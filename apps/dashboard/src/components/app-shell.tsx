@@ -15,6 +15,7 @@ import {
   Moon,
   Route,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Store,
   Sun,
@@ -31,7 +32,8 @@ import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
 import { ErrorState } from "@/components/states";
 import { Spinner } from "@/components/ui/spinner";
-import { clearApiCache, useRefreshing } from "@/lib/api";
+import { clearApiCache, useApiQuery, useRefreshing } from "@/lib/api";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -345,6 +347,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
                 jump sideways when it loads. */}
             <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
               <div className="mx-auto w-full max-w-6xl p-4 md:p-6">
+                {orgId && <SuspendedBanner />}
                 {isLoaded && !orgId ? <ChooseOrganization /> : <WorkspaceGate>{children}</WorkspaceGate>}
               </div>
             </div>
@@ -353,5 +356,18 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
       </TooltipProvider>
       </LiveNotifications>
     </WorkspaceProvider>
+  );
+}
+
+/** Phase 19: a platform admin suspended this organization; reads work, writes and AI replies are refused by the API. */
+function SuspendedBanner() {
+  const { data } = useApiQuery<{ suspended: boolean }>("/organization/status");
+  if (!data?.suspended) return null;
+  return (
+    <Alert variant="destructive" className="mb-4">
+      <ShieldAlert aria-hidden />
+      <AlertTitle>This organization is suspended</AlertTitle>
+      <AlertDescription>You can view your data, but changes and AI replies are paused. Contact support.</AlertDescription>
+    </Alert>
   );
 }

@@ -874,6 +874,54 @@ upgrade    newer approved version shown on the install (update.newPermissions) -
 - Dashboard: `/marketplace` (tabs Browse, Installed, Publishing, Review for reviewers, Activity), `/marketplace/[id]` (install sheet,
   reviews, report dialog), `/marketplace/publish[?listing=]` (`components/marketplace/`).
 
+## Platform administration (Phase 19)
+
+`apps/api/src/platform/`: `auth.ts` (sign-in, sessions, admins), `routes.ts` (organizations, usage, health, audit, Clerk webhook),
+`cli.ts` (first admin, break-glass 2FA reset). The only code allowed to query across organizations.
+
+```
+accounts   PlatformAdmin (email, name, scrypt N=2^15 password, TOTP secret sealed AES-256-GCM under PLATFORM_AUTH_KEY, status
+           ACTIVE|DISABLED); PlatformRecoveryCode (SHA-256), PlatformLoginChallenge, PlatformEnrollment, PlatformSession. Never Clerk
+create     CLI platform:create-admin --email --name | POST /platform/admins { email, name } -> PlatformEnrollment (24 h, SHA-256 token)
+           -> DASHBOARD_ORIGIN/platform/enroll/<token> -> GET /platform/auth/enroll/:token { email }
+           -> POST .../start { password } (rules; secret held sealed, pending) -> { otpauthUri, qrDataUrl, secret }
+           -> POST .../finish { code } -> enrolled, 10 recovery codes (once), session cookie
+login      POST /platform/auth/login { email, password } -> { challenge } (5 min, single use, hashed) | 401 "Email or password is
+           incorrect" (unknown email hashes a decoy) -> POST /platform/auth/verify { challenge, code | recoveryCode } -> cookie | 401
+           "Code is incorrect". TOTP: +-1 step, a step accepted only after totpLastStep (one UPDATE claims it)
+brute      login_failed audit rows: 5 per account in 15 min (since last login/lock) -> lockedUntil +15 min, same 401;
+           20 per IP in 15 min -> 429 Retry-After. Counted in Postgres, so it holds across API processes
+session    platform_session cookie (HttpOnly; Secure; SameSite=Strict; Path=/platform), 32 random bytes; PlatformSession stores SHA-256,
+           ip, userAgent; platformAdmin(req): 401 unless found, admin ACTIVE + enrolled, < 8 h, seen < 30 min (lastSeenAt <= 1/min)
+csrf       every non-GET /platform/* needs X-Platform-Request: 1 (403); CORS credentials only on /platform/* (DASHBOARD_ORIGIN)
+account    POST /platform/auth/password { currentPassword, newPassword, code } (ends other sessions) | /recovery-codes { code } |
+           GET/DELETE /platform/auth/sessions[/:id] | /logout | GET /me
+admins     GET/POST /platform/admins | POST /:id/reset-2fa (not yourself) | /:id/disable (not the last active) | /:id/enable
+read       GET /platform/organizations?q&status&plan&limit&cursor | /summary | /:id (writes viewed_detail) | /platform/usage?from&to
+           (<= 366 days, UsageEvent) | /platform/health | /platform/audit?organizationId
+change     POST /:id/suspend { reason } (409 twice) | /:id/reinstate (409 if not) | PUT /:id/limits { overrides: { key: n | null } }
+           (merged; null clears) -> one transaction with its audit row
+delete     DELETE /:id { confirmName } -> 409 with an active Stripe subscription -> audit delete_requested -> Clerk -> 202;
+           rows go only through POST /webhooks/clerk (Svix, CLERK_WEBHOOK_SIGNING_SECRET, 5 min): organization.deleted -> cascade +
+           audit "deleted" (actor clerk-webhook); organization.created/updated store the name
+limits     Organization.limitOverrides (partial PlanLimits) over PLANS[plan].limits in billing.limits / check (enforced only when billing is on)
+```
+
+Suspension (`Organization.status`, read uncached by `suspension.ts`, so it applies on the next request everywhere):
+- `platformRoutes`' preHandler (registered before every tenant route): non-GET from the organization's members/admins -> 403.
+- `runTurn` (agent-runtime) checks first: error event kind `suspended`, nothing saved (test chat, web chat, channels, voice, workflow
+  AI steps, /v1 messages). `billing.check` also refuses (tools, calls).
+- `/v1` non-GET -> 403 `organization_suspended`; `POST /chat/:key/session` 403; `placeCall` 409; workflow hook 403; an inbound call
+  hears "this service is unavailable" and is hung up; inbound WhatsApp/email: verified, logged REJECTED "organization suspended", 200.
+- Sweeps skip it: workflow `DUE`, `queueDueEvaluations`, `quietInsights`, webhook `orgFilter`, `workspacesWithFailures`. The usage
+  meter still runs. The 5-minute sweep also deletes expired platform sessions, challenges and enrollments.
+
+- `PlatformAuditLog`: no relation to `Organization` (outlives it; name in `detail.organizationName`); `actorId` is an admin id, "cli",
+  "clerk-webhook" or "unknown"; sign-in events carry the IP.
+- Dashboard: route group `(platform)` outside the Clerk app shell (`/platform` is public in `proxy.ts`): `useApi` sends
+  `credentials: "include"` and `X-Platform-Request` only for `/platform/*` paths. Pages: `/platform` (Organizations, Activity, Admins),
+  `/platform/organizations/[id]`, `/platform/sign-in`, `/platform/enroll/[token]`.
+
 ## Conversation intelligence (Phase 15)
 
 ```

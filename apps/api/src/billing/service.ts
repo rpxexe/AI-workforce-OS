@@ -1,8 +1,9 @@
 // Plans, billing periods, usage from the ledger, and plan limits. Stripe is not known here: subscriptions arrive
 // as plan + status + period through `applySubscription`, written by the webhook route.
 import { prisma } from "@workforce/database";
-import { LIMIT_LABELS, PLANS, USAGE_KINDS, type LimitKey, type LimitUsage, type PlanId, type UsageKind, type UsageLimiter, type UsageSummary } from "@workforce/shared";
+import { LIMIT_LABELS, PLANS, USAGE_KINDS, type LimitKey, type LimitUsage, type PlanId, type PlanLimits, type UsageKind, type UsageLimiter, type UsageSummary } from "@workforce/shared";
 import type { FastifyBaseLogger } from "fastify";
+import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { meter, type MeterConfig } from "./meter.ts";
 
 /** Subscription states in which the paid plan applies; anything else falls back to Free. */
@@ -32,6 +33,10 @@ export function billingService(config: MeterConfig & { enforced: boolean }, log:
   }
 
   const planOf = (a: Account): PlanId => (PAYING.includes(a.status) && a.plan in PLANS ? (a.plan as PlanId) : "free");
+
+  /** A platform admin's custom limits (Phase 19), each in place of the plan's value. */
+  const overridesOf = async (organizationId: string) =>
+    ((await prisma.organization.findUnique({ where: { id: organizationId }, select: { limitOverrides: true } }))?.limitOverrides ?? {}) as Partial<PlanLimits>;
 
   /** The subscription's current period; without one (or outside it), the calendar month in UTC. */
   function periodOf(a: Account, now = new Date()) {
@@ -77,14 +82,16 @@ export function billingService(config: MeterConfig & { enforced: boolean }, log:
   }
 
   /** Every limit with its current use, after metering the period so far. */
-  async function limits(organizationId: string): Promise<{ account: Account; plan: PlanId; period: { start: Date; end: Date }; limits: LimitUsage[] }> {
+  async function limits(organizationId: string): Promise<{ custom: Partial<PlanLimits>; account: Account; plan: PlanId; period: { start: Date; end: Date }; limits: LimitUsage[] }> {
     const a = await account(organizationId);
     const period = periodOf(a);
     await meterSince(organizationId, new Date(Math.max(period.start.getTime(), Date.now() - READ_WINDOW_MS)));
     const plan = planOf(a);
     const keys = Object.keys(PLANS[plan].limits) as LimitKey[];
     const use = await used(organizationId, keys, period);
-    return { account: a, plan, period, limits: keys.map((key) => ({ key, label: LIMIT_LABELS[key], used: use[key], limit: PLANS[plan].limits[key] })) };
+    const custom = await overridesOf(organizationId);
+    const max = { ...PLANS[plan].limits, ...custom };
+    return { custom, account: a, plan, period, limits: keys.map((key) => ({ key, label: LIMIT_LABELS[key], used: use[key], limit: max[key] })) };
   }
 
   /**
@@ -92,15 +99,20 @@ export function billingService(config: MeterConfig & { enforced: boolean }, log:
    * must not stop conversations (the ledger still records the usage).
    */
   const check: UsageLimiter = async (organizationId, keys, adding = {}) => {
+    // Suspension (Phase 19) applies whether billing is on or not: every channel, call and tool asks here first.
+    if (await suspended(organizationId)) return SUSPENDED_MESSAGE;
     if (!config.enforced) return null;
     try {
       const a = await account(organizationId);
       const plan = PLANS[planOf(a)];
+      const custom = await overridesOf(organizationId);
+      const max = { ...plan.limits, ...custom };
       await meterSince(organizationId, new Date(Date.now() - HOT_WINDOW_MS));
       const use = await used(organizationId, keys, periodOf(a));
       for (const key of keys) {
-        const limit = plan.limits[key];
+        const limit = max[key];
         const over = key === "aiUsageUsd" ? use[key] >= limit : use[key] + (adding[key] ?? (key === "storageMb" ? 0 : 1)) > limit;
+        if (over && key in custom) return `This organization has reached its limit for ${LIMIT_LABELS[key].toLowerCase()} (${limit}). Contact support to change it.`;
         if (over)
           return `This organization has reached its ${plan.name} plan limit for ${LIMIT_LABELS[key].toLowerCase()} (${limit}). An admin can upgrade the plan in Billing.`;
       }

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-30, Phase 18 built: the AI Employee Marketplace (publish, scan, platform review, permission review and install, opt-in upgrades, ratings, reports, suspension, audit log).
+Last updated: 2026-11-30, Phase 19 built: platform administration (every organization's plan, usage, limits and health; suspend/reinstate, custom limits, delete, Clerk's webhook, audit).
 
 ## Phases
 
@@ -25,7 +25,8 @@ Last updated: 2026-11-30, Phase 18 built: the AI Employee Marketplace (publish, 
 | 16 | Analytics, usage metering and billing: a usage ledger (`UsageEvent`, one immutable row per source row: provider attempts with cost and the amount billed, conversations, AI messages, voice minutes, tool calls, workflow runs; id `<sourceType>:<sourceId>`, so metering is idempotent), the meter (set-based SQL, before limit checks and billing reads, plus a 5-minute sweep), provider cost x (1 + `BILLING_MARKUP`, set in the server's environment) on the platform's providers only, platform unit prices for speech, calls and email; plans in code (Free, Starter, Growth, Scale) with limits enforced on the server (AI employees, conversations, AI messages, voice minutes, knowledge storage, usage spend, tool calls); Stripe isolated in `billing/stripe.ts` (fetch, no SDK): Checkout, plan changes, the customer portal, signed webhooks re-reading subscriptions, the period's usage added to the renewal invoice once, invoices mirrored; tenant analytics for a date range (`/analytics/report`); the Billing (plan, usage, invoices, limits) and Reports pages | Built; 6 tests (`billing.test.ts`, fake Stripe API). **No real Stripe account used yet**; **Billing and Reports pages not tried in a browser** (they typecheck, lint and build) |
 | 17 | Public Developer API and SDK foundations: a hand-written public contract (`packages/shared/src/public-api.ts`: zod schemas, route table, webhook payloads) separate from internal types, `/v1` routes for employees (create, save a version, publish, send a message, stream the reply), conversations (incl. resolve), customers (incl. set/delete a remembered fact), knowledge (incl. create a source, upload a document, search), workflows (incl. starting a run), executions, tools and analytics; API keys per workspace with scopes, SHA-256 hashes only, expiry, rotation with a grace period, revocation, last use, per-key rate limit and IP allowlist, edits; Idempotency-Key on writes; a developer audit log; webhooks for 11 events derived from rows (conversation.started/completed, message.received/sent, workflow.started/completed/failed, human.handoff, call.completed, employee.published, customer.updated) with a per-endpoint scan cursor (catch-up up to 7 days), Standard Webhooks signatures (two during a secret rotation), 8 attempts over ~3 days, test events, a paged delivery log, redelivery, on Inngest when configured; `GET /v1/openapi.json`; `@workforce/sdk` (standalone, generated types, builds to `dist/` for npm) and a Python SDK (`packages/sdk-python`); Settings > API Keys and Settings > Webhooks | Built; 10 tests (`developer.test.ts`, fake model, fake embedder, fake receiver, the Python SDK against the API). **Settings > API Keys and Webhooks not tried in a browser** (they typecheck, lint and build). **No webhook sent to a real receiver yet. Neither SDK published** |
 | 18 | AI Employee Marketplace: listings owned by a publishing organization, immutable versions (name, description, category, industry, semver, changelog, capabilities, required integrations, required tools, a settings form, Markdown docs, pricing metadata, the employee template) validated by a strict schema (`packages/shared/src/marketplace.ts`: data only, unknown fields refused, no code); an automated scan at submission (blocks prompt-injection phrases, invisible/bidi characters, secrets, unknown `{{settings}}`; warns on links, data-sharing phrases, code-like text, network tools); platform reviewers (`MARKETPLACE_REVIEWER_IDS`) approve/reject versions, resolve abuse reports and suspend/reinstate listings; consumers browse/search, review permissions (approve each tool and set its hosts/URLs, accept the data-access notice) and install a tenant-owned draft employee rendered from the template; upgrades only when a consumer chooses, as a new draft employee version, approving only the tools the new version adds; ratings (one per installing organization, anonymous) and reports; `MarketplaceAuditLog` per organization; the Marketplace pages (Browse, Installed, Publishing, Review, Activity, listing page, publish form) | Built; 3 tests (`marketplace.test.ts`: scan, strict submissions, the whole publish -> review -> install -> upgrade -> review -> report -> suspend flow and what each side can see). **Pages not tried in a browser**; they typecheck, lint and build. Paid listings are metadata only (no checkout) |
-| 19+ | Not started | Owner pastes the next phase prompt |
+| 19 | Platform administration (for the platform team, not organizations). **Backend rebuilt to the v2 prompt (section 3); dashboard section 4 not yet pasted**, so the v1 pages are only rewired to the new API. Own sign-in, never Clerk: `PlatformAdmin` (email + scrypt password + mandatory TOTP sealed under `PLATFORM_AUTH_KEY`), two-step login (password -> 5-minute challenge -> code or recovery code), no code accepted twice, 10 hashed single-use recovery codes, 5 failures per account lock 15 min (same 401), 20 per IP -> 429; CSRF header `X-Platform-Request: 1`; `platform_session` cookie (HttpOnly Secure SameSite=Strict Path=/platform), 30 min idle / 8 h; enrollment links `/platform/enroll/<token>` (24 h, once) from the CLI (`platform:create-admin`, `platform:reset-2fa`) or an invite; password change, recovery-code regeneration, own sessions; admins invite / reset 2FA / disable / enable. Organizations list (search, status, plan, cursor) and summary, detail (limits, workspaces, Clerk members, provider hints, counts; audited view), usage across organizations, platform health, audit log. Suspend / reinstate (`Organization.status`): writes 403, no AI answer anywhere (`runTurn` kind `suspended`), `/v1` `organization_suspended`, web chat 403, outbound calls 409, inbound calls hung up, inbound messages logged REJECTED, sweeps skip it. Custom limits (`limitOverrides`, null clears). Delete through Clerk + `/webhooks/clerk` (Svix; created/updated names, deleted rows). `PlatformAuditLog` | Built; 10 tests (`platform.test.ts`: RFC 6238 vectors, scrypt, enrollment, login, lockout, IP 429, sessions, admins, CLI, list/summary/detail without secrets, suspension incl. /v1 and runTurn, limits, delete + webhook, audit). **Not tested: web chat, workflow hook, inbound WhatsApp and sweeps under suspension; log redaction. Pages not tried in a browser. Clerk not tried for real; the cookie not tried across real subdomains** |
+| 20+ | Not started | Owner pastes the next phase prompt |
 
 Also done after Phase 9: **background jobs on Inngest** (document processing, memory learning, answering WhatsApp and
 email, workflow runs with sleeps, a one-minute sweep), with the in-process backend kept for tests and development
@@ -38,6 +39,17 @@ id; replies threaded by a tagged Reply-To; delivery events), the `send_email` to
 (`resend.test.ts`); **not yet sent through a real Resend account**.
 
 ## Open items
+
+- **Phase 19 for real.** Production needs `prisma migrate deploy` for `20261130102014_platform_admin`. Set `PLATFORM_AUTH_KEY`
+  (`openssl rand -base64 32`; without it every `/platform/auth` route answers 503). Serve the dashboard and the API on custom domains
+  under one registrable domain (app.example.com and api.example.com); on *.vercel.app / *.onrender.com the browser drops the
+  SameSite=Strict cookie. In Clerk, add a webhook endpoint at `PUBLIC_URL/webhooks/clerk` for organization.created, organization.updated
+  and organization.deleted and put its secret in `CLERK_WEBHOOK_SIGNING_SECRET`. Then on the server:
+  `pnpm --filter @workforce/api platform:create-admin --email you@example.com --name "Your Name"`, open the link, enroll a real
+  authenticator app, save the recovery codes. As that admin: open an organization (members and providers listed), set a custom limit of
+  0 employees and try to create one (402; only when billing is on), suspend it and check its members can read but not save and the
+  employee does not answer, reinstate; delete a throwaway organization (its name typed) and check it is gone in Clerk and here; invite a
+  second admin, reset their 2FA, disable and enable them.
 
 - **Phase 18 for real.** Production needs `prisma migrate deploy` for `20261130040650_marketplace`. Set `MARKETPLACE_REVIEWER_IDS` to the
   Clerk user ids of the platform team, or nothing can be approved and the catalog stays empty. Then: as an admin of one organization,
@@ -474,7 +486,7 @@ a regression gate on manual publishes and rollouts of versions not from suggesti
 page), the daily analysis without Inngest, KPI paging (newest 10,000 evaluations per side), significance beyond a 95% Welch
 test, notifications about new suggestions.
 
-Billing, skipped: plans editable without a deploy (in code), per-organization custom limits or contracts, trials and coupons
+Billing, skipped: plans editable without a deploy (in code), contracts, trials and coupons
 (Stripe's portal can apply them, our plan follows the subscription), taxes (GST/VAT; add Stripe Tax or a gateway that does it),
 currencies other than USD, usage of a cancelled subscription's last partial period (no renewal invoice to add it to), Stripe
 Billing meters (usage is one invoice line per period from our ledger, so another gateway needs no meter setup), stopping a
@@ -510,6 +522,14 @@ a KMS or key rotation (one server secret), private or http base URLs for custom 
 Ollama), built-in prices for models other than Anthropic's (entered per key), budgets per period and alerts (only a cost limit
 per call), cost known before an OpenRouter call (recorded after), usage paging (newest 100 calls) and export, a shared
 latency/cooldown memory across API processes, refusal fallbacks inside a provider (a refusal ends the request).
+
+Platform administration, skipped: impersonation / viewing as a customer (by design, later phase), a read-only support role (one
+role), emailing invitations (the link is handed
+over), password change or reset other than a 2FA reset (which sets a new password), WebAuthn/passkeys, rate limits per IP on sign-in
+(per-account lockout only), editing plans or subscriptions (Stripe's dashboard), cancelling a Stripe subscription on delete (refused
+while one is active), stopping a call or workflow run already in progress at suspension, `POST /v1/knowledge/search` for suspended
+organizations (refused with the other non-GET API routes), notifying the organization, Clerk members beyond the first 100, a shared
+suspension cache across API processes.
 
 Not installed: Cloudflare R2, a Redis client, Prettier, Turborepo.
 

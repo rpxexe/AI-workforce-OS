@@ -35,6 +35,7 @@ import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
+import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import {
   conversationInclude,
   employeeInclude,
@@ -196,7 +197,7 @@ function handlers({ ai, engine, employees, knowledge }: Deps): Handlers {
           yield { type: "done", conversationId, status: "held", handoff: false, message: toMessage({ ...event.message, conversationId }), reply: null };
         } else {
           req.log.error({ err: event.cause, kind: event.kind }, "API turn failed");
-          yield { type: "error", error: { type: event.kind === "limit" ? "limit_reached" : "server_error", message: event.message } };
+          yield { type: "error", error: { type: event.kind === "limit" ? "limit_reached" : event.kind === "suspended" ? "organization_suspended" : "server_error", message: event.message } };
         }
       }
     })();
@@ -546,7 +547,7 @@ export function publicRoutes(app: FastifyInstance, deps: Deps) {
 
   app.register(
     async (v1) => {
-      v1.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; rate?: { resetSec: number } }, req, reply) => {
+      v1.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; rate?: { resetSec: number }; type?: string }, req, reply) => {
         if (err.rate) reply.header("retry-after", String(err.rate.resetSec));
         if (err instanceof ZodError) {
           const issues = err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
@@ -557,7 +558,7 @@ export function publicRoutes(app: FastifyInstance, deps: Deps) {
         const message = err.expose || status < 500 ? err.message : "Internal server error";
         // Field problems found outside Zod (a webhook URL that is private) keep their paths, as on the internal API.
         const issues = status === 400 ? (err as { issues?: ApiError["issues"] }).issues : undefined;
-        const type = TYPES[status] ?? (status >= 500 ? "server_error" : "invalid_request");
+        const type = err.type ?? TYPES[status] ?? (status >= 500 ? "server_error" : "invalid_request");
         return reply.code(status).send({ error: { type, message, ...(issues && { issues }) } } satisfies PublicErrorBody);
       });
       // Support can find a request in the log by this id.
@@ -581,6 +582,9 @@ export function publicRoutes(app: FastifyInstance, deps: Deps) {
             const key = await verifyKey(req.headers.authorization, req.ip, req.log);
             reply.header("x-ratelimit-limit", String(key.rate.limit)).header("x-ratelimit-remaining", String(key.rate.remaining)).header("x-ratelimit-reset", String(key.rate.resetSec));
             if (!key.scopes.includes(spec.scope)) throw httpError(403, `This API key does not have the ${spec.scope} scope`);
+            // Phase 19: a suspended organization's keys still read; writes (and so AI answers) are refused.
+            if (spec.method !== "GET" && (await suspended(key.organizationId)))
+              throw Object.assign(httpError(403, SUSPENDED_MESSAGE), { type: "organization_suspended" });
             const input = {
               params: "params" in spec ? spec.params.parse(req.params) : undefined,
               query: "query" in spec ? spec.query.parse(req.query) : undefined,

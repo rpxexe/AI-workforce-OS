@@ -106,7 +106,7 @@ export type TurnEvent =
   /** People have the conversation: the message was saved and the AI did not answer. */
   | { type: "held"; conversation: ConversationSummary; message: ConversationMessage }
   /** `message` is safe to show; `cause` is for the server log. */
-  | { type: "error"; kind: AIProviderErrorKind | "timeout" | "internal" | "limit"; message: string; cause?: unknown };
+  | { type: "error"; kind: AIProviderErrorKind | "timeout" | "internal" | "limit" | "suspended"; message: string; cause?: unknown };
 
 /** Model calls per turn. The last one is not offered tools, so it has to answer. */
 const MAX_STEPS = 6;
@@ -122,6 +122,7 @@ const MESSAGES: Record<Extract<TurnEvent, { type: "error" }>["kind"], string> = 
   unavailable: "The AI provider is unavailable right now. Try again.",
   internal: "Something went wrong while answering. Try again.",
   limit: "This organization has reached a plan limit. An admin can upgrade the plan in Billing.",
+  suspended: "This organization is suspended. Contact support.",
 };
 
 /** A message safe to show for an error a provider call threw. */
@@ -205,6 +206,18 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
     }
     return { type: "held", conversation: toSummary(saved), message: toMessage(message) };
   };
+
+  // Phase 19: a suspended organization gets no answers on any channel, and nothing is saved (checked before anything else).
+  try {
+    const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true } });
+    if (org?.status === "SUSPENDED") {
+      yield { type: "error", kind: "suspended", message: MESSAGES.suspended };
+      return;
+    }
+  } catch (err) {
+    yield { type: "error", kind: "internal", message: MESSAGES.internal, cause: err };
+    return;
+  }
 
   let conversation: { status: ConversationStatus; handoffs: HandoffRequest[] } | null = null;
   if (conversationId) {

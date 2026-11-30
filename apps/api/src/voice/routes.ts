@@ -21,6 +21,7 @@ import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
+import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
@@ -257,6 +258,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       // The number must be on the account that called: another organization's connection cannot ring it.
       if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId)
         return telephony.sayAndHangUp("This number is not in service.");
+      if (await suspended(number.organizationId)) return telephony.sayAndHangUp("Sorry, this service is unavailable.");
       const version = await liveVersion(number.employeeId, from);
       if (!version) return telephony.sayAndHangUp("Sorry, no one is available to take your call right now. Please try again later.");
       const speech = await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null });
@@ -517,6 +519,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const speech = telephony.delegated ? null : await speechFor({ ...within(scope), employeeId: id, workflowId: scope.workflowId ?? null });
     if (speech && (!speech.stt?.open || !speech.tts))
       throw httpError(503, "No live speech recognition or speech synthesis is configured: connect them in Settings, or in the server's .env");
+    if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
     const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
     if (refused) throw httpError(402, refused);
 

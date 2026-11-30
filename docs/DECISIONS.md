@@ -586,3 +586,28 @@ insert, so the window is milliseconds.
 Bounded lists load whole and page in the browser with `usePaged`: current employees (50 per plan), an employee's
 attached knowledge (20 at most). Migrations that build or drop indexes on big tables use `CREATE/DROP INDEX
 CONCURRENTLY` alone in their file (it cannot run in a transaction).
+
+## Platform admins sign in without Clerk; they see metadata only (Phase 19)
+
+Platform access must not depend on the customer-facing identity provider: a Clerk compromise or misconfiguration never grants it.
+So platform admins are our own accounts: email, scrypt password and a mandatory TOTP code (RFC 6238, implemented with node:crypto,
+no dependency), with 10 hashed single-use recovery codes and no SMS/email fallback (weaker). Nobody signs up: the first admin
+comes from a CLI on the server, later ones are invited, and both use a one-time 24-hour enrollment link
+(`/platform/enroll/<token>`, stored hashed). Authenticator secrets are sealed under their own `PLATFORM_AUTH_KEY`, not
+`AI_CREDENTIALS_KEY`, so rotating or leaking one key never touches the other. Login is two steps (password, then a 5-minute challenge
+with the code), so the code is only asked of someone who knew the password. A lost authenticator plus lost codes means another admin, or the CLI, resets 2FA (sessions end,
+re-enrollment). Sessions are an opaque token in an HttpOnly Secure SameSite=Strict cookie (never readable by JavaScript), stored as
+SHA-256, 30 minutes idle and 8 hours absolute; this needs the dashboard and API on one registrable domain. Failures all answer the
+same 401 so no route reveals whether an email exists; five failures lock the account for 15 minutes and twenty from one address
+answer 429. Both are counted from audit rows in Postgres, so they hold across API processes. Writes need `X-Platform-Request: 1`
+(a custom header forces a CORS preflight that only `DASHBOARD_ORIGIN` passes), on top of SameSite=Strict.
+
+Admins see counts, metadata, plan, usage, limits, provider connection names and hints and Clerk members; never messages, customer
+memory or profiles, document contents, transcripts or decrypted secrets (GDPR, India DPDP). Impersonation is not built. One role.
+
+A suspended organization keeps read access (its data stays visible) while every write and every AI answer is refused; inbound
+provider webhooks are still accepted and the message logged REJECTED, so providers do not retry forever. Suspension is one
+column read uncached at each entry point (a primary-key read), so it applies on the next request on every process; `runTurn` checks it
+first, which covers every channel at once. Custom limits live on `Organization` and go through the existing
+limiter. Deleting has one path whichever side starts it: the platform deletes in Clerk, and Clerk's webhook deletes the rows (the
+existing cascade); deletion is refused while a Stripe subscription is active, and audited in a table without a foreign key.

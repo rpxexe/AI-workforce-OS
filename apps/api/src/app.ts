@@ -41,6 +41,8 @@ import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
 import type { HandoffNotice, HeldNotice } from "@workforce/agent-runtime";
 import { inlineJobs, inngestJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
+import { deleteExpiredPlatformAuth, platformAuthRoutes, platformKeysFromEnv, type PlatformKeys } from "./platform/auth.ts";
+import { clerkAdminFromEnv, platformRoutes, type ClerkAdmin } from "./platform/routes.ts";
 import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } from "./marketplace.ts";
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
@@ -105,6 +107,8 @@ export async function buildApp(
     webhooks?: { fetch?: typeof fetch };
     /** Phase 18: platform reviewers and whether listings may be priced; default from .env (MARKETPLACE_*). */
     marketplace?: MarketplaceConfig;
+    /** Phase 19: Clerk (delete, members), Clerk's webhook secret and PLATFORM_AUTH_KEY; default from .env (none in test apps). */
+    platform?: { clerk: ClerkAdmin | null; clerkWebhookSecret: string | null; keys: PlatformKeys | null };
     logger?: boolean;
   } = {},
 ) {
@@ -122,6 +126,17 @@ export async function buildApp(
       "*.authToken",
       "*.accessToken",
       "*.encryptedCredentials",
+      // Phase 19: platform sign-in.
+      "*.currentPassword",
+      "*.newPassword",
+      "*.code",
+      "*.recoveryCode",
+      "*.recoveryCodes",
+      "*.challenge",
+      "*.token",
+      "*.qrDataUrl",
+      "*.otpauthUri",
+      'res.headers["set-cookie"]',
     ],
     censor: "[redacted]",
   };
@@ -137,7 +152,8 @@ export async function buildApp(
   await app.register(cors, {
     // The web chat widget runs on customers' websites; its routes check the origin against the channel's own list.
     delegator: (req, done) =>
-      done(null, { origin: req.url.startsWith("/chat/") ? true : dashboardOrigin, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
+      // Only the platform area sends a cookie (its session); every other route authenticates with a bearer token.
+      done(null, { origin: req.url.startsWith("/chat/") ? true : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
   });
   await app.register(websocket);
 
@@ -154,7 +170,8 @@ export async function buildApp(
   }
   const authenticate = options.authenticate ?? clerkAuthenticate;
 
-  app.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean }, req, reply) => {
+  app.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; retryAfterSec?: number }, req, reply) => {
+    if (err.retryAfterSec) reply.header("retry-after", String(err.retryAfterSec));
     if (err instanceof ZodError) {
       const issues = err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
       return reply.code(400).send({ error: "Validation failed", issues } satisfies ApiError);
@@ -190,6 +207,14 @@ export async function buildApp(
   const stripe = stripeConfig ? stripeClient(stripeConfig) : null;
   const billing = billingService({ ...(options.billing?.meter ?? meterConfigFromEnv()), enforced: options.billing?.enforced ?? stripe !== null }, app.log);
   const planLimits = billing.check;
+  // Phase 19: platform administration. First, so its suspension hook covers every route registered after it.
+  const platformConfig =
+    options.platform ??
+    (options.authenticate
+      ? { clerk: null, clerkWebhookSecret: null, keys: null }
+      : { clerk: clerkAdminFromEnv(), clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || null, keys: platformKeysFromEnv() });
+  platformAuthRoutes(app, { keys: platformConfig.keys, dashboardOrigin });
+  platformRoutes(app, authenticate, { ...platformConfig, billing, jobBackend: () => jobs.current?.backend ?? "inline" });
   billingRoutes(app, authenticate, { billing, stripe, dashboardOrigin });
   dashboardRoutes(app, authenticate, billing);
   reportRoutes(app, authenticate);
@@ -529,7 +554,11 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     await Promise.all(scopes.map((scope) => send("improvement/analyze", scope)));
     return scopes.length;
   };
-  const meterAll = () => billing.meter(null, new Date(Date.now() - 3 * 86_400_000));
+  // The usage meter over every organization (3 days back, idempotent), then expired platform sessions, challenges and links.
+  const meterAll = async () => {
+    await billing.meter(null, new Date(Date.now() - 3 * 86_400_000));
+    await deleteExpiredPlatformAuth();
+  };
   /** Queues evaluations of conversations that went quiet; the evaluation-sweep schedule, or a timer without Inngest. */
   const sweepEvaluations = async (step: Pick<Steps, "run">) => {
     const ids = await step.run("queue-evaluations", () => queueDueEvaluations({ idleMs: EVALUATION_IDLE_MS }));
