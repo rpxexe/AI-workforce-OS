@@ -10,7 +10,7 @@ const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "AI Workforce OS",
+  title: "Avoxbot",
   description: "Build, deploy and manage AI employees",
 };
 
