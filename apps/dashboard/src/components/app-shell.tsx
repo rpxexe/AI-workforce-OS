@@ -27,6 +27,7 @@ import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, type ReactNode } from "react";
 import { CommandMenu } from "@/components/command-menu";
+import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
 import { ErrorState } from "@/components/states";
 import { Spinner } from "@/components/ui/spinner";
@@ -153,7 +154,7 @@ function WorkspaceSwitcher() {
   if (!state.workspace) {
     if (state.loading) return <Skeleton className="h-9 w-full" />;
     return (
-      <SidebarMenuButton variant="outline" className={SWITCHER_CLASS} tooltip="AI Workforce OS" asChild>
+      <SidebarMenuButton variant="outline" className={SWITCHER_CLASS} tooltip="Avoxbot" asChild>
         <Link href="/">
           <Brand name="No workspace" />
         </Link>
@@ -225,14 +226,20 @@ function AppSidebar() {
     <Sidebar collapsible="icon">
       {/* h-14 matches the page header, so both bottom borders form one line. */}
       <SidebarHeader className="h-14 justify-center border-b">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <WorkspaceSwitcher />
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <Link href="/" aria-label="Avoxbot home" className="flex items-center px-2 text-sidebar-foreground group-data-[collapsible=icon]:px-1">
+          <Logo className="group-data-[collapsible=icon]:hidden" />
+          <LogoMark className="hidden group-data-[collapsible=icon]:block" />
+        </Link>
       </SidebarHeader>
 
       <SidebarContent className="gap-0">
+        <SidebarGroup className="pb-0.5">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <WorkspaceSwitcher />
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
         {NAV_GROUPS.map((group) => (
           <SidebarGroup key={group.label} className="py-0.5">
             {/* -mt-6 matches h-6 so the hidden label takes no space when collapsed. */}
@@ -272,7 +279,7 @@ function ChooseOrganization() {
     <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-10 text-center">
       <h1 className="text-xl font-semibold tracking-tight">Choose an organization</h1>
       <p className="text-sm text-muted-foreground">
-        Everything in AI Workforce OS belongs to an organization. Create one, or pick one you have been invited to.
+        Everything in Avoxbot belongs to an organization. Create one, or pick one you have been invited to.
       </p>
       <OrganizationList hidePersonal afterSelectOrganizationUrl="/" afterCreateOrganizationUrl="/" />
     </div>

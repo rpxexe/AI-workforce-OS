@@ -16,7 +16,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <title>Something went wrong · AI Workforce OS</title>
+        <title>Something went wrong · Avoxbot</title>
         <script dangerouslySetInnerHTML={{ __html: applyTheme }} />
       </head>
       <body className="flex min-h-svh items-center justify-center bg-background p-4 font-sans text-foreground antialiased">
