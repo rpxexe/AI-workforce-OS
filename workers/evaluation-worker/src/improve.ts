@@ -185,7 +185,8 @@ export async function analyzeWorkspace(scope: Scope, deps: ImproveDeps, { days =
 export async function workspacesWithFailures(days = 14) {
   return prisma.$queryRaw<Scope[]>`
     SELECT DISTINCT "organizationId", "workspaceId" FROM "Evaluation"
-    WHERE trigger IN ('auto', 'manual') AND failures > 0 AND "createdAt" >= ${new Date(Date.now() - days * 86_400_000)}`;
+    WHERE trigger IN ('auto', 'manual') AND failures > 0 AND "createdAt" >= ${new Date(Date.now() - days * 86_400_000)}
+      AND "organizationId" NOT IN (SELECT id FROM "Organization" WHERE status = 'SUSPENDED')`;
 }
 
 // ---- KPI ----

@@ -12,6 +12,13 @@ const toWorkspace = (w: { id: string; name: string; createdAt: Date }): Workspac
 export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate) {
   const { member, admin } = guards(authenticate);
 
+  // Phase 19: whether a platform admin suspended this organization (the app shell shows a banner).
+  app.get("/organization/status", async (req): Promise<{ suspended: boolean }> => {
+    const { organizationId } = member(req);
+    const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true } });
+    return { suspended: org?.status === "SUSPENDED" };
+  });
+
   // Also where an organization first appears in our database: Clerk creates organizations,
   // and the first signed-in request from one provisions its row and a default workspace.
   app.get("/workspaces", async (req): Promise<Workspace[]> => {

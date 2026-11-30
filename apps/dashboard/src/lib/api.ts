@@ -78,13 +78,17 @@ function useRequest() {
   const { getToken } = useAuth();
   return useCallback(
     async <T>(path: string, { method = "GET", body, file }: Init = {}): Promise<T> => {
-      const token = await getToken();
+      // The platform area (Phase 19) signs in with its own cookie, never Clerk; every write carries the CSRF header.
+      const platform = path.startsWith("/platform/");
+      const token = platform ? null : await getToken();
       let res: Response;
       try {
         res = await fetch(`${API_URL}${path}`, {
           method,
+          ...(platform && { credentials: "include" as const }),
           headers: {
             ...(token && { authorization: `Bearer ${token}` }),
+            ...(platform && method !== "GET" && { "x-platform-request": "1" }),
             ...(file ? { "content-type": "application/octet-stream" } : body !== undefined && { "content-type": "application/json" }),
           },
           body: file ?? (body === undefined ? undefined : JSON.stringify(body)),

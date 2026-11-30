@@ -26,6 +26,7 @@ import type { STTProvider } from "@workforce/stt";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
 import { configOf } from "../employees.ts";
+import { suspended } from "../suspension.ts";
 
 export type Ai = {
   /** A provider bound to a route (tenant and task): the model router. */
@@ -303,6 +304,8 @@ export function channelService(deps: {
     const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId };
     const reject = (error: string) => updateMessage(log, rowId, { status: "REJECTED", error });
 
+    // Phase 19: verified and logged, never answered; the provider still gets its 200.
+    if (await suspended(channel.organizationId)) return reject("organization suspended");
     if (!channel.enabled) return reject("The channel is turned off");
     if (await overLimit(channel.id, inbound.from)) return reject(`Rate limited: more than ${RATE_LIMIT_PER_MINUTE} messages in a minute`);
     const live = await liveEmployee(channel.employeeId, inbound.from);

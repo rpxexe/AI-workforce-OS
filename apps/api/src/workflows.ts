@@ -35,6 +35,7 @@ import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import { cursorQuery, decodeCursor, keysetAfter, keysetPage, pagingContext } from "./cursor.ts";
 import { within } from "./employees.ts";
+import { SUSPENDED_MESSAGE, suspended } from "./suspension.ts";
 
 type Tenant = { organizationId: string; workspaceId: string };
 
@@ -463,6 +464,7 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
     const { id, token } = hookParams.parse(req.params);
     const workflow = await prisma.workflow.findUnique({ where: { id }, include: { publishedVersion: true } });
     if (!workflow || workflow.deletedAt || !sameSecret(token, workflow.hookToken)) throw httpError(404, "Not found");
+    if (await suspended(workflow.organizationId)) throw httpError(403, SUSPENDED_MESSAGE);
     const definition = workflow.publishedVersion && workflowDefinitionSchema.parse(workflow.publishedVersion.definition);
     const trigger = definition?.nodes.find((n) => n.type === "trigger");
     if (trigger && nodeConfigSchemas.trigger.parse(trigger.config).kind !== "webhook")

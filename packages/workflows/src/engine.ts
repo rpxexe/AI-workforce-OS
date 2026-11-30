@@ -47,7 +47,8 @@ function settings(node: WorkflowNode, data: StepRun["data"]) {
 }
 
 /** Due runs of active workflows: queued, waiting whose time has come, or running under an expired lock (their runner died). */
-const DUE = Prisma.sql`w.status = 'ACTIVE' AND w."deletedAt" IS NULL AND (
+// Phase 19: a suspended organization's runs wait until it is reinstated.
+const DUE = Prisma.sql`w.status = 'ACTIVE' AND w."deletedAt" IS NULL AND w."organizationId" NOT IN (SELECT id FROM "Organization" WHERE status = 'SUSPENDED') AND (
   (x.status IN ('QUEUED', 'WAITING') AND x."runAt" <= now())
   OR (x.status = 'RUNNING' AND x."lockedUntil" < now()))`;
 

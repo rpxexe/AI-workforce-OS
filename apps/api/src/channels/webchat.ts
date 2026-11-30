@@ -16,6 +16,7 @@ import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCu
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { httpError } from "../auth.ts";
+import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import type { Presence } from "../live.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
@@ -89,6 +90,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
   // Starts (or resumes) a visitor's chat: who they are, the greeting, and the conversation so far.
   app.post("/chat/:key/session", async (req) => {
     const { channel, config } = await channelFor(req);
+    if (await suspended(channel.organizationId)) throw httpError(403, SUSPENDED_MESSAGE);
     const body = chatSessionSchema.parse(req.body ?? {});
     const live = await liveEmployee(channel.employeeId);
     if (!live) throw httpError(503, "No one is available to chat right now");

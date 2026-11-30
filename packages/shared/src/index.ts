@@ -30,3 +30,4 @@ export * from "./developer.ts";
 export * from "./public-api.ts";
 export * from "./dashboard.ts";
 export * from "./marketplace.ts";
+export * from "./platform.ts";

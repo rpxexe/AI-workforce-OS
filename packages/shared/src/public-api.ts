@@ -191,7 +191,7 @@ export const publicCall = z.object({
 
 export const publicError = z.object({
   error: z.object({
-    /** invalid_request, authentication_failed, permission_denied, not_found, conflict, limit_reached, server_error. */
+    /** invalid_request, authentication_failed, permission_denied, not_found, conflict, limit_reached, rate_limited, organization_suspended, server_error. */
     type: z.string(),
     message: z.string(),
     issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),

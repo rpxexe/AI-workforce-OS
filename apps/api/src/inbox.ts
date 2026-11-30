@@ -132,6 +132,7 @@ export async function quietInsights({ idleMs, limit = INSIGHT_BATCH, organizatio
     WHERE c.channel <> ${EVALUATION_CHANNEL} AND (${organizationId ?? null}::text IS NULL OR c."organizationId" = ${organizationId ?? null})
       AND c."updatedAt" <= ${new Date(Date.now() - idleMs)} AND c."updatedAt" > now() - interval '3 days'
       AND (i.id IS NULL OR i."activityAt" < c."updatedAt" OR i."analyzerVersion" < ${ANALYZER_VERSION})
+      AND c."organizationId" NOT IN (SELECT id FROM "Organization" WHERE status = 'SUSPENDED')
     ORDER BY c."updatedAt" ASC
     LIMIT ${limit}`;
 }

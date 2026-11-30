@@ -12,6 +12,13 @@ datasource db {
 model Organization {
   id         String      @id
   name       String
+  // Phase 19: set by a platform admin. A suspended organization can sign in and read; every write and every AI answer is refused.
+  status          OrganizationStatus @default(ACTIVE)
+  suspendedAt     DateTime?
+  suspendedReason String?
+  suspendedBy     String? // the platform admin's id
+  // Phase 19: custom limits set by a platform admin (partial PlanLimits); each key replaces the plan's value.
+  limitOverrides  Json?
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
   workspaces Workspace[]
@@ -1578,4 +1585,101 @@ model MarketplaceAuditLog {
 
   @@index([organizationId, createdAt])
   @@index([listingId, createdAt])
+}
+
+// ---- Phase 19: platform administration ----
+// Platform admins sign in here, never through Clerk: email + password + TOTP (mandatory). Nobody registers: the first admin comes
+// from the CLI (apps/api/src/platform/cli.ts), later ones are invited; both get a one-time enrollment link (24 h).
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlatformAdminStatus {
+  ACTIVE
+  DISABLED
+}
+
+model PlatformAdmin {
+  id               String                   @id @default(cuid())
+  email            String                   @unique // lower-case
+  name             String
+  passwordHash     String? // scrypt$N$r$p$salt$hash; null until enrolled
+  totpSecretSealed String? // AES-256-GCM under PLATFORM_AUTH_KEY; null until enrolled
+  totpLastStep     Int? // the newest 30-second step accepted, so a code is never accepted twice
+  status           PlatformAdminStatus      @default(ACTIVE)
+  enrolledAt       DateTime?
+  failedAttempts   Int                      @default(0) // failures in the current 15-minute window
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  lastLoginIp      String?
+  createdAt        DateTime                 @default(now())
+  createdBy        String // an admin's id, or "cli"
+  sessions         PlatformSession[]
+  recoveryCodes    PlatformRecoveryCode[]
+  challenges       PlatformLoginChallenge[]
+  enrollments      PlatformEnrollment[]
+}
+
+// A signed-in browser: the cookie holds a random token, only its SHA-256 is stored. 30 minutes idle, 8 hours at most.
+model PlatformSession {
+  id         String        @id @default(cuid())
+  adminId    String
+  admin      PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash  String        @unique
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime      @default(now())
+  lastSeenAt DateTime      @default(now())
+  expiresAt  DateTime
+
+  @@index([adminId])
+}
+
+model PlatformRecoveryCode {
+  id       String        @id @default(cuid())
+  adminId  String
+  admin    PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  codeHash String // SHA-256
+  usedAt   DateTime?
+
+  @@index([adminId])
+}
+
+// Between a correct password and the authenticator code: random, 5 minutes, single use, stored hashed.
+model PlatformLoginChallenge {
+  id            String        @id @default(cuid())
+  adminId       String
+  admin         PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  challengeHash String        @unique
+  expiresAt     DateTime
+  usedAt        DateTime?
+}
+
+// A one-time enrollment link (24 h): an invitation, the CLI's first admin, or a 2FA reset.
+model PlatformEnrollment {
+  id                  String        @id @default(cuid())
+  adminId             String
+  admin               PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash           String        @unique
+  pendingSecretSealed String? // the authenticator secret shown by /start, until /finish proves it
+  expiresAt           DateTime
+  usedAt              DateTime?
+}
+
+// What platform admins did, and sign-in events. No relation to Organization: rows outlive deleted organizations.
+model PlatformAuditLog {
+  id             String   @id @default(cuid())
+  actorId        String // a PlatformAdmin id, "cli", "clerk-webhook", or "unknown" for a sign-in with an unknown email
+  action         String // login_succeeded | login_failed | locked | logout | enrolled | password_changed | recovery_codes_regenerated | recovery_code_used | admin_invited | two_factor_reset | admin_disabled | admin_enabled | suspend | reinstate | set_limits | delete_requested | deleted | viewed_detail
+  ip             String?
+  organizationId String?
+  detail         Json? // never secrets or customer content
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+  @@index([ip, action, createdAt]) // failed attempts per IP
+  @@index([actorId, action, createdAt]) // failed attempts per account
 }

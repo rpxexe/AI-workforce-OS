@@ -33,8 +33,9 @@ const LOG_KEEP = 20;
  * `newOrg`; a Clerk id never has a second underscore). Tests share the development database and deliver their own, so a
  * running dev server must not claim them.
  */
+// Phase 19: suspended organizations' events wait (the scan cursor catches up after reinstatement, up to 7 days).
 const orgFilter = (column: Prisma.Sql, organizationId: string | null) =>
-  organizationId ? Prisma.sql`AND ${column} = ${organizationId}` : Prisma.sql`AND NOT starts_with(${column}, 'org_test_')`;
+  Prisma.sql`${organizationId ? Prisma.sql`AND ${column} = ${organizationId}` : Prisma.sql`AND NOT starts_with(${column}, 'org_test_')`} AND ${column} NOT IN (SELECT id FROM "Organization" WHERE status = 'SUSPENDED')`;
 
 export const newWebhookSecret = () => `whsec_${randomBytes(24).toString("base64")}`;
 

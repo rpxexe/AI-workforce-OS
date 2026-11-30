@@ -136,6 +136,7 @@ export async function queueDueEvaluations({ idleMs, limit = 50, organizationId }
     SELECT c.id, c."organizationId", c."workspaceId" FROM "Conversation" c
     WHERE c.channel <> ${EVALUATION_CHANNEL} AND (${organizationId ?? null}::text IS NULL OR c."organizationId" = ${organizationId ?? null})
       AND c."updatedAt" <= ${quietSince} AND c."updatedAt" > now() - interval '3 days'
+      AND c."organizationId" NOT IN (SELECT id FROM "Organization" WHERE status = 'SUSPENDED')
       AND EXISTS (SELECT 1 FROM "ConversationMessage" m WHERE m."conversationId" = c.id AND m.role = 'ASSISTANT')
       AND NOT EXISTS (
         SELECT 1 FROM "Evaluation" e WHERE e."conversationId" = c.id
