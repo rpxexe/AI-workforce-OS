@@ -45,7 +45,7 @@ export function ModelsEditor({ rows, onChange, legend = "Models" }: { rows: Mode
             <Switch checked={m.tools} onCheckedChange={(tools) => setModel(i, { tools })} aria-label="Can call tools" />
             Tools
           </Label>
-          <Button type="button" variant="ghost" size="icon" aria-label="Remove model" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+          <Button variant="destructive-soft" type="button" size="icon" aria-label="Remove model" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
             <Trash2 aria-hidden />
           </Button>
         </div>

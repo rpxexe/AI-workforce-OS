@@ -845,6 +845,35 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   addresses, expiry), edit, rotate with a grace period, revoke, the developer activity log (admins); endpoints with events, on/off,
   send test, rotate secret, deliveries (filter by event, load more) with payload and attempts, send again. Secrets are shown once.
 
+## AI Employee Marketplace (Phase 18)
+
+```
+publisher  POST /marketplace/publisher/listings | /:id/versions (admin) -> marketplaceVersionSchema (strict: data only) -> pricing policy
+           (MARKETPLACE_MONETIZATION) -> scanVersion (block: injection, invisible/bidi chars, secrets, unknown {{settings}};
+           warn: links, data-sharing phrases, code-like text, network tools) -> MarketplaceVersion PENDING_REVIEW (semver above every earlier one)
+reviewer   MARKETPLACE_REVIEWER_IDS (Clerk user ids; anyone else gets 404) -> GET /marketplace/review -> approve | reject (notes required)
+           -> only a PENDING_REVIEW row changes; reports resolved; listings suspended/reinstated (hidden, not installable, no upgrades)
+consumer   GET /marketplace/listings (ACTIVE with an APPROVED version; latest approved by createdAt) -> permission review -> POST
+           /workspaces/:ws/marketplace/installs { versionId, name, config, approvedTools (exactly requiredPermissions, each config parsed by
+           the tool's own schema), acceptTerms: true } -> employees.create (plan limits) with the template rendered ({{key}} -> value, plain
+           substitution) over defaultEmployeeConfig -> ToolPermission rows -> MarketplaceInstall -> audit
+upgrade    newer approved version shown on the install (update.newPermissions) -> POST .../installs/:id/upgrade { versionId, config?,
+           approvedTools (exactly the added tools), acceptTerms } -> employees.saveVersion (a draft; publishing stays separate) with the
+           template over the employee's latest version (name, hours, escalation kept) -> new grants -> install moves to the version
+```
+
+- Models: `MarketplaceListing` (publisher organization, ACTIVE/SUSPENDED), `MarketplaceVersion` (manifest JSON, scan `findings`, review
+  outcome; never edited otherwise), `MarketplaceInstall` (consumer organization + workspace, the employee (unique), listing/version (SetNull
+  when the publisher's listing goes), the approved tools and settings), `MarketplaceReview` (one per listing per organization, installs only),
+  `MarketplaceReport`, `MarketplaceAuditLog` (actor's organization; `GET /marketplace/audit` shows only the caller's own organization's rows).
+- Isolation: publishers get install counts and average ratings only; reviews are returned without organization or user; installed employees
+  are ordinary tenant rows the publisher's organization cannot reach (404).
+- Other routes: `GET /marketplace/settings` ({ reviewer, monetization }), `GET /marketplace/listings/:id` (latest version, approved history,
+  reviews, `installed`, the organization's connected provider types), `POST /marketplace/listings/:id/reviews` (admin, installed),
+  `POST /marketplace/listings/:id/reports` (member), `GET /workspaces/:ws/marketplace/installs`.
+- Dashboard: `/marketplace` (tabs Browse, Installed, Publishing, Review for reviewers, Activity), `/marketplace/[id]` (install sheet,
+  reviews, report dialog), `/marketplace/publish[?listing=]` (`components/marketplace/`).
+
 ## Conversation intelligence (Phase 15)
 
 ```

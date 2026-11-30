@@ -17,19 +17,21 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      // A raised card: the type's icon in a tinted tile (like the dashboard's attention rows), title over a muted
-      // description, an outline action button, and the close button on the top-right corner.
+      // A raised card with a thin accent on the left in the type's color, the type's icon centered in a tinted tile, title
+      // over a muted description (which names the fields of a failed form), and the close button inside the top-right corner.
       toastOptions={{
         classNames: {
-          toast: "group/toast font-sans gap-3! p-3! pr-4! shadow-lg! items-center!",
-          icon: "m-0! size-8! shrink-0 rounded-md border bg-muted/40 flex! items-center justify-center text-muted-foreground group-data-[type=success]/toast:text-success group-data-[type=success]/toast:bg-success/10 group-data-[type=success]/toast:border-success/20 group-data-[type=error]/toast:text-destructive group-data-[type=error]/toast:bg-destructive/10 group-data-[type=error]/toast:border-destructive/20 group-data-[type=warning]/toast:text-warning group-data-[type=warning]/toast:bg-warning/10 group-data-[type=warning]/toast:border-warning/20 group-data-[type=info]/toast:text-info group-data-[type=info]/toast:bg-info/10 group-data-[type=info]/toast:border-info/20",
-          content: "gap-0.5!",
+          toast:
+            "group/toast font-sans gap-3! p-3! pr-10! shadow-lg! items-start! border-l-[3px]! data-[type=success]:border-l-success! data-[type=error]:border-l-destructive! data-[type=warning]:border-l-warning! data-[type=info]:border-l-info! data-[type=loading]:border-l-muted-foreground!",
+          icon: "m-0! size-8! shrink-0 rounded-md border bg-muted/40 flex! items-center! justify-center! text-muted-foreground [&>svg]:m-0! [&_.sonner-loader]:static! [&_.sonner-loader]:translate-none! group-data-[type=success]/toast:text-success group-data-[type=success]/toast:bg-success/10 group-data-[type=success]/toast:border-success/20 group-data-[type=error]/toast:text-destructive group-data-[type=error]/toast:bg-destructive/10 group-data-[type=error]/toast:border-destructive/20 group-data-[type=warning]/toast:text-warning group-data-[type=warning]/toast:bg-warning/10 group-data-[type=warning]/toast:border-warning/20 group-data-[type=info]/toast:text-info group-data-[type=info]/toast:bg-info/10 group-data-[type=info]/toast:border-info/20",
+          content: "gap-0.5! self-center! min-w-0",
           title: "text-sm! font-medium! leading-snug!",
-          description: "text-xs! leading-snug! text-muted-foreground!",
+          description: "text-xs! leading-snug! text-muted-foreground! whitespace-pre-line!",
           actionButton:
-            "h-7! rounded-md! border! border-border! bg-background! px-2.5! text-xs! font-medium! text-foreground! hover:bg-muted!",
-          cancelButton: "h-7! rounded-md! bg-transparent! px-2.5! text-xs! text-muted-foreground! hover:text-foreground!",
-          closeButton: "bg-popover! border-border! text-muted-foreground! hover:text-foreground!",
+            "h-7! self-center! rounded-md! border! border-border! bg-background! px-2.5! text-xs! font-medium! text-foreground! hover:bg-muted!",
+          cancelButton: "h-7! self-center! rounded-md! bg-transparent! px-2.5! text-xs! text-muted-foreground! hover:text-foreground!",
+          closeButton:
+            "top-2! right-2! left-auto! translate-none! size-6! rounded-md! border-0! bg-transparent! text-muted-foreground! hover:bg-muted! hover:text-foreground! [&>svg]:size-3.5!",
         },
       }}
       icons={{
@@ -46,10 +48,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
           "--width": "380px",
-          // Close button on the top-right corner instead of sonner's top-left.
+          // Close button inside the top-right corner instead of sonner's top-left one.
           "--toast-close-button-start": "unset",
-          "--toast-close-button-end": "0",
-          "--toast-close-button-transform": "translate(35%, -35%)",
+          "--toast-close-button-end": "0.5rem",
+          "--toast-close-button-transform": "none",
         } as React.CSSProperties
       }
       {...props}

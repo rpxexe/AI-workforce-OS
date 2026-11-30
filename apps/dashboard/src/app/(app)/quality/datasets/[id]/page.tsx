@@ -113,7 +113,7 @@ function CaseItem({ c, onDelete }: { c: EvalCaseInfo; onDelete?: () => void }) {
             "Written by hand"
           )}
           {onDelete && (
-            <Button variant="ghost" size="icon" onClick={onDelete} aria-label={`Delete case ${c.name}`}>
+            <Button variant="destructive-soft" size="icon" onClick={onDelete} aria-label={`Delete case ${c.name}`}>
               <Trash2 aria-hidden />
             </Button>
           )}
@@ -270,7 +270,7 @@ function DatasetView({
       <PageHeader title={data.name} description={data.description || "A regression dataset: its customer messages are replayed against an employee version and graded."}>
         {isAdmin && (
           <Button
-            variant="outline"
+            variant="destructive-soft"
             onClick={() =>
               setConfirmation({
                 title: `Delete ${data.name}?`,

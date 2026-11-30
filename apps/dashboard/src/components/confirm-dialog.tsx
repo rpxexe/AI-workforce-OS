@@ -24,7 +24,7 @@ export function ConfirmDialog({ request, onClose }: { request: Confirmation | nu
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={request?.onConfirm}>{request?.confirmLabel}</AlertDialogAction>
+          <AlertDialogAction variant={/^(delete|remove|revoke|archive|stop)/i.test(request?.confirmLabel ?? "") ? "destructive" : "default"} onClick={request?.onConfirm}>{request?.confirmLabel}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

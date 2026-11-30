@@ -266,7 +266,7 @@ function SourceView({
               aria-hidden
             />
             <Button
-              variant="outline"
+              variant="destructive-soft"
               onClick={() =>
                 setConfirm({
                   title: `Delete ${data.name}?`,
@@ -490,7 +490,7 @@ function SourceView({
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <Button
-                                  variant="ghost"
+                                  variant="destructive-soft"
                                   size="icon"
                                   aria-label={`Delete ${d.name}`}
                                   onClick={() =>

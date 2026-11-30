@@ -177,7 +177,7 @@ export function EvaluatorForm({
                         <SelectItem value="require">Must say</SelectItem>
                       </SelectContent>
                     </Select>
-                    <Button type="button" variant="ghost" size="icon" onClick={() => setRules(rules.filter((_, j) => j !== i))} disabled={rules.length === 1} aria-label={`Remove rule ${i + 1}`}>
+                    <Button variant="destructive-soft" type="button" size="icon" onClick={() => setRules(rules.filter((_, j) => j !== i))} disabled={rules.length === 1} aria-label={`Remove rule ${i + 1}`}>
                       <Trash2 aria-hidden />
                     </Button>
                     <Textarea

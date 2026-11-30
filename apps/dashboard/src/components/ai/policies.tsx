@@ -106,7 +106,7 @@ function PolicyForm({ task, existing, settings, onDone }: { task: AiTask; existi
             {fallbacks.map((f, i) => (
               <div key={i} className="flex items-start gap-2">
                 <TargetFields id={`${task}-fallback-${i}`} value={f} settings={settings} onChange={(t) => setFallbacks(fallbacks.map((x, j) => (j === i ? t : x)))} />
-                <Button type="button" variant="ghost" size="icon" aria-label="Remove fallback" onClick={() => setFallbacks(fallbacks.filter((_, j) => j !== i))}>
+                <Button variant="destructive-soft" type="button" size="icon" aria-label="Remove fallback" onClick={() => setFallbacks(fallbacks.filter((_, j) => j !== i))}>
                   <Trash2 aria-hidden />
                 </Button>
               </div>

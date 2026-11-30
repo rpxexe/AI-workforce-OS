@@ -41,6 +41,7 @@ import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
 import type { HandoffNotice, HeldNotice } from "@workforce/agent-runtime";
 import { inlineJobs, inngestJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
+import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } from "./marketplace.ts";
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
@@ -102,6 +103,8 @@ export async function buildApp(
     billing?: { stripe?: StripeConfig | null; enforced?: boolean; meter?: MeterConfig };
     /** Phase 17: the network webhook deliveries use; defaults to safeFetch (public https only). Tests pass a fake receiver. */
     webhooks?: { fetch?: typeof fetch };
+    /** Phase 18: platform reviewers and whether listings may be priced; default from .env (MARKETPLACE_*). */
+    marketplace?: MarketplaceConfig;
     logger?: boolean;
   } = {},
 ) {
@@ -404,6 +407,9 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
   publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions });
   const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
+
+  // Phase 18: the AI Employee Marketplace.
+  marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv() });
 
   const definitions: JobDefinitions = {
     "knowledge/document.uploaded": {

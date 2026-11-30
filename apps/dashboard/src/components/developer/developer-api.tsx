@@ -373,7 +373,7 @@ export function ApiKeys({ isAdmin }: { isAdmin: boolean }) {
                                   </Button>
                                 )}
                                 {(key.status === "active" || key.status === "expiring") && (
-                                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => revoke(key)}>
+                                  <Button size="sm" variant="destructive-soft" onClick={() => revoke(key)}>
                                     Revoke
                                   </Button>
                                 )}
@@ -878,7 +878,7 @@ export function Webhooks({ isAdmin }: { isAdmin: boolean }) {
                                   <Button size="sm" variant="ghost" onClick={() => open({ mode: "rotate", endpoint: e })}>
                                     Rotate secret
                                   </Button>
-                                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(e)}>
+                                  <Button size="sm" variant="destructive-soft" onClick={() => remove(e)}>
                                     Delete
                                   </Button>
                                 </>

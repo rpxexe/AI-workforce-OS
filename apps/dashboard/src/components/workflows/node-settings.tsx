@@ -296,7 +296,7 @@ export function NodeSettings({
           <p className="truncate font-mono text-xs text-muted-foreground">id: {node.id}</p>
         </div>
         {!readOnly && (
-          <Button variant="ghost" size="icon" aria-label="Delete step" onClick={onDelete}>
+          <Button variant="destructive-soft" size="icon" aria-label="Delete step" onClick={onDelete}>
             <Trash2 aria-hidden />
           </Button>
         )}

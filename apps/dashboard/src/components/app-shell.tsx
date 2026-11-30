@@ -16,6 +16,7 @@ import {
   Route,
   Settings,
   ShieldCheck,
+  Store,
   Sun,
   Users,
   Workflow,
@@ -83,6 +84,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/customers", label: "Customers", icon: Users },
       { href: "/knowledge", label: "Knowledge", icon: BookOpen },
       { href: "/workflows", label: "Workflows", icon: Workflow },
+      { href: "/marketplace", label: "Marketplace", icon: Store },
     ],
   },
   {
@@ -287,6 +289,7 @@ const GO_KEYS: Record<string, string> = {
   "/customers": "u",
   "/knowledge": "k",
   "/workflows": "w",
+  "/marketplace": "p",
   "/quality": "q",
   "/improvements": "i",
   "/model-routing": "m",

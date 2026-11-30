@@ -44,6 +44,11 @@ model Organization {
   apiKeys            ApiKey[]
   webhookEndpoints   WebhookEndpoint[]
   developerAudit     DeveloperAuditLog[]
+  marketplaceListings MarketplaceListing[]
+  marketplaceInstalls MarketplaceInstall[]
+  marketplaceReviews  MarketplaceReview[]
+  marketplaceReports  MarketplaceReport[]
+  marketplaceAudit    MarketplaceAuditLog[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -63,6 +68,7 @@ model Workspace {
   apiKeys        ApiKey[]
   webhookEndpoints WebhookEndpoint[]
   apiIdempotency ApiIdempotency[]
+  marketplaceInstalls MarketplaceInstall[]
 
   @@unique([organizationId, name])
 }
@@ -104,6 +110,8 @@ model AiEmployee {
   releases         EmployeeRelease[]
   // The regression dataset versions of this employee are tested against before release.
   regressionSuite  EvalDataset?
+  // Set when the employee was installed from the marketplace (Phase 18).
+  marketplaceInstall MarketplaceInstall?
   createdBy String // Clerk user id
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
@@ -1440,4 +1448,134 @@ model DeveloperAuditLog {
   createdAt      DateTime     @default(now())
 
   @@index([organizationId, createdAt])
+}
+
+// ---- Phase 18: AI Employee Marketplace ----
+// A package is data only (manifest JSON validated by marketplaceVersionSchema); nothing in it runs. Publishers see install counts
+// and ratings, never who installed or anything inside installing organizations.
+
+enum MarketplaceListingStatus {
+  ACTIVE
+  SUSPENDED // hidden from the catalog by a platform reviewer; existing installs keep working, upgrades stop
+}
+
+enum MarketplaceVersionStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+// A listing, owned by the publishing organization. What it shows comes from its latest approved version.
+model MarketplaceListing {
+  id              String                   @id @default(cuid())
+  publisherOrgId  String
+  publisher       Organization             @relation(fields: [publisherOrgId], references: [id], onDelete: Cascade)
+  status          MarketplaceListingStatus @default(ACTIVE)
+  suspendedReason String?
+  createdBy       String
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  versions        MarketplaceVersion[]
+  installs        MarketplaceInstall[]
+  reviews         MarketplaceReview[]
+  reports         MarketplaceReport[]
+
+  @@index([publisherOrgId])
+}
+
+// One submitted version. Rows are never edited after submission except for the review outcome.
+model MarketplaceVersion {
+  id          String                   @id @default(cuid())
+  listingId   String
+  listing     MarketplaceListing       @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  version     String // semver
+  manifest    Json // MarketplaceManifest
+  findings    Json                     @default("[]") // ScanFinding[] from the automated scan at submission
+  status      MarketplaceVersionStatus @default(PENDING_REVIEW)
+  reviewNotes String?
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  submittedBy String
+  createdAt   DateTime                 @default(now())
+  installs    MarketplaceInstall[]
+
+  @@unique([listingId, version])
+  @@index([status, createdAt])
+}
+
+// An installed copy: the employee belongs to the installing organization; the row only remembers where it came from.
+model MarketplaceInstall {
+  id             String              @id @default(cuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employeeId     String              @unique
+  employee       AiEmployee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  // Null once the publisher's listing is gone; the employee stays.
+  listingId      String?
+  listing        MarketplaceListing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  versionId      String?
+  installedVersion MarketplaceVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)
+  listingName    String
+  version        String
+  config         Json // ConfigValues
+  permissions    String[] // tools approved by the installer
+  installedBy    String
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([organizationId, workspaceId])
+  @@index([listingId])
+}
+
+// One rating per organization per listing, only from organizations that installed it.
+model MarketplaceReview {
+  id             String             @id @default(cuid())
+  listingId      String
+  listing        MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  rating         Int
+  body           String
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([listingId, organizationId])
+}
+
+// An abuse or security report about a listing, for platform reviewers.
+model MarketplaceReport {
+  id             String             @id @default(cuid())
+  listingId      String
+  listing        MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  reason         String
+  details        String
+  resolution     String?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  createdAt      DateTime           @default(now())
+
+  @@index([resolvedAt, createdAt])
+}
+
+model MarketplaceAuditLog {
+  id             String       @id @default(cuid())
+  organizationId String // the actor's organization
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorId        String // Clerk user id
+  // listing.create | version.submit | version.approve | version.reject | listing.suspend | listing.reinstate | install | upgrade
+  // | review.save | report.create | report.resolve
+  action         String
+  listingId      String?
+  targetId       String
+  detail         Json         @default("{}")
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([listingId, createdAt])
 }
