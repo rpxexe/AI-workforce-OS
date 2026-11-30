@@ -198,7 +198,7 @@ function MemoryRow({ memory, base, isAdmin, onSaved, onDelete }: {
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={`Delete ${memory.key}`} onClick={onDelete}>
+                <Button variant="destructive-soft" size="icon" aria-label={`Delete ${memory.key}`} onClick={onDelete}>
                   <Trash2 aria-hidden />
                 </Button>
               </TooltipTrigger>

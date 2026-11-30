@@ -311,7 +311,7 @@ function WorkflowEditor({
                   </TooltipTrigger>
                   <TooltipContent>{`Copy version ${data.version} into a new workflow`}</TooltipContent>
                 </Tooltip>
-                <Button variant="outline" onClick={remove} disabled={busy} className="text-destructive">
+                <Button variant="destructive-soft" onClick={remove} disabled={busy}>
                   <Trash2 aria-hidden />
                   Delete
                 </Button>

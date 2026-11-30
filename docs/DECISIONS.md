@@ -457,6 +457,26 @@ problem re-discovered.
   nearest-rank `stats()`, averages and one-decimal means are rounded in JS from SQL sums and counts, and ties keep the most recent
   group first (`max(...) DESC`), as the in-memory version did.
 
+## Marketplace packages are data, reviewed by people, and installed as copies (Phase 18)
+
+A marketplace version is a JSON manifest checked by a strict zod schema: texts, lists, a settings form and a template of the
+employee's versioned fields. Unknown fields are refused rather than dropped, so a package cannot smuggle in scripts or URLs to load,
+and tools can only be the built-in registry's. Nothing runs: settings reach the template by plain `{{key}}` substitution. Running
+publisher code would need a real sandbox (isolated process, no network, no tenant data); it was not built, so packages cannot carry code.
+
+The danger left is what the texts tell the model. The automated scan refuses the obvious (instructions to ignore other instructions,
+invisible and bidi characters, secret-looking keys, placeholders that are not settings) and flags the rest for the reviewer; approval by
+a platform reviewer (`MARKETPLACE_REVIEWER_IDS`, not an organization role, since Clerk roles are per organization) is required before
+anything is listed. Network tools are only ever configured by the installer: the publisher names `http_request`, the installer chooses the hosts.
+Required integrations (llm, email, telephony...) are information only and grant nothing; tools are actions the model takes
+by itself, so each needs the installer's approval. An email integration (replying on the email channel) never implies the `send_email` tool.
+
+Installing creates an ordinary employee in the installer's organization, so every existing tenant check applies and the publisher has no path
+to it. Upgrades never happen by themselves: the installer reviews the tools a new version adds, and the upgrade saves a draft version that
+someone still has to publish. Upgrading replaces the package's texts (role, instructions, goals...) and keeps the employee's own name, hours
+and escalation; edits made to those texts after installing are in the earlier version (compare and republish if needed).
+The audit log is per organization and never shows a publisher who installed its listing.
+
 ## Traps already hit
 
 - **`tsx watch` does not start under `pnpm --parallel` on Windows.** Fixed by using `node --watch`.

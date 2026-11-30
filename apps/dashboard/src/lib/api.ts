@@ -23,7 +23,26 @@ export class ApiRequestError extends Error {
  * toast while the request runs, which then turns into the success or error. `false` stays silent,
  * for changes the page already shows as they happen (a chat message appearing, a toggle flipping).
  */
-export type ToastOption = string | { loading?: string; success: string } | false;
+export type ToastOption = string | { loading?: string; success: string; description?: string } | false;
+
+/** "template.goals.2" -> "Goals (line 3)"; "approvedTools.0.config.url" -> "Url". The last named part of a field path, in words. */
+const fieldName = (path: string) => {
+  const parts = path.split(".");
+  const name = parts.filter((p) => !/^\d+$/.test(p)).at(-1) ?? path;
+  const index = parts.at(-1)?.match(/^\d+$/) ? ` (line ${Number(parts.at(-1)) + 1})` : "";
+  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1) + index;
+};
+
+/** A failed request as a toast: the reason, and which fields caused it when the API named them. */
+const errorToast = (err: unknown) => {
+  if (!(err instanceof ApiRequestError) || err.issues.length === 0)
+    return { title: err instanceof Error ? err.message : "Something went wrong. Try again.", description: undefined };
+  const shown = err.issues.slice(0, 3).map((i) => (i.path ? `${fieldName(i.path)}: ${i.message}` : i.message));
+  const more = err.issues.length > 3 ? `\nand ${err.issues.length - 3} more` : "";
+  const title = err.message === "Validation failed" ? (err.issues.length === 1 ? "Check this field" : `Check these ${err.issues.length} fields`) : err.message;
+  return { title, description: shown.join("\n") + more };
+};
 
 /**
  * `file` sends the file itself as the request body (uploads); otherwise `body` is sent as JSON.
@@ -38,15 +57,16 @@ export function useApi() {
     async <T>(path: string, init: Init = {}): Promise<T> => {
       const { method = "GET", toast: option } = init;
       if (method === "GET" || option === false) return request<T>(path, init);
-      const { loading, success } = typeof option === "string" ? { loading: undefined, success: option } : (option ?? {});
+      const { loading, success, description } = typeof option === "string" ? { loading: undefined, success: option, description: undefined } : (option ?? {});
       const id = loading ? toast.loading(loading) : undefined;
       try {
         const data = await request<T>(path, init);
-        if (success) toast.success(success, { id });
+        if (success) toast.success(success, { id, description });
         else if (id !== undefined) toast.dismiss(id);
         return data;
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Something went wrong. Try again.", { id });
+        const { title, description: detail } = errorToast(err);
+        toast.error(title, { id, description: detail });
         throw err;
       }
     },
