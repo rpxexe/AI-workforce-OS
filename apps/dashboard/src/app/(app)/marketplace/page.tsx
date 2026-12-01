@@ -1,17 +1,14 @@
 "use client";
 
-import type { MarketplaceSettings } from "@workforce/shared";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { Activity, Browse, Installed, Publishing, Review } from "@/components/marketplace/sections";
+import { Activity, Browse, Installed, Publishing } from "@/components/marketplace/sections";
 import { PageHeader } from "@/components/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 
 const MarketplaceTabs = withWorkspace(function MarketplaceTabs({ workspace }) {
   const isAdmin = useIsAdmin();
-  const { data: settings } = useApiQuery<MarketplaceSettings>("/marketplace/settings");
   const router = useRouter();
   const tab = useSearchParams().get("tab") ?? "browse";
   return (
@@ -20,7 +17,6 @@ const MarketplaceTabs = withWorkspace(function MarketplaceTabs({ workspace }) {
         <TabsTrigger value="browse">Browse</TabsTrigger>
         <TabsTrigger value="installed">Installed</TabsTrigger>
         {isAdmin && <TabsTrigger value="publishing">Publishing</TabsTrigger>}
-        {settings?.reviewer && <TabsTrigger value="review">Review</TabsTrigger>}
         {isAdmin && <TabsTrigger value="activity">Activity</TabsTrigger>}
       </TabsList>
       <TabsContent value="browse">
@@ -32,11 +28,6 @@ const MarketplaceTabs = withWorkspace(function MarketplaceTabs({ workspace }) {
       {isAdmin && (
         <TabsContent value="publishing">
           <Publishing />
-        </TabsContent>
-      )}
-      {settings?.reviewer && (
-        <TabsContent value="review">
-          <Review />
         </TabsContent>
       )}
       {isAdmin && (

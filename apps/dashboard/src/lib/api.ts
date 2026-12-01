@@ -88,7 +88,7 @@ function useRequest() {
           ...(platform && { credentials: "include" as const }),
           headers: {
             ...(token && { authorization: `Bearer ${token}` }),
-            ...(platform && method !== "GET" && { "x-platform-request": "1" }),
+            ...(platform && { "x-platform-request": "1" }),
             ...(file ? { "content-type": "application/octet-stream" } : body !== undefined && { "content-type": "application/json" }),
           },
           body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
@@ -97,12 +97,23 @@ function useRequest() {
         throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
       }
       const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) throw new ApiRequestError(res.status, data as ApiError | null);
+      if (!res.ok) {
+        const error = new ApiRequestError(res.status, data as ApiError | null);
+        // A missing or expired platform session (not a wrong password or code, which are 401s too): sign in again, then come back.
+        if (platform && res.status === 401 && error.message === PLATFORM_SIGNED_OUT && !window.location.pathname.startsWith("/platform/login"))
+          // A full load on purpose: it also drops every in-memory response of the ended session.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          window.location.assign(`/platform/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        throw error;
+      }
       return data as T;
     },
     [getToken],
   );
 }
+
+/** The API's 401 message when a platform request has no valid session (apps/api/src/platform/auth.ts). */
+const PLATFORM_SIGNED_OUT = "Sign in required";
 
 /**
  * POSTs `body` to an endpoint that answers with server-sent events and calls `onEvent` for each

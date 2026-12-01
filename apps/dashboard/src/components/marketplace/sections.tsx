@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 18: the marketplace tabs: browse, installed, publishing, platform review and activity.
+// Phase 18: the marketplace tabs: browse, installed, publishing and activity. Review lives in the platform area.
 import {
   MARKETPLACE_CATEGORIES,
   MARKETPLACE_INDUSTRIES,
@@ -9,10 +9,9 @@ import {
   type MarketplaceAuditEntry,
   type MarketplaceCategory,
   type PublisherListing,
-  type ReviewQueue,
   type VersionStatus,
 } from "@workforce/shared";
-import { ClipboardCheck, History, PackageOpen, Search, Store, TriangleAlert, Upload } from "lucide-react";
+import { History, PackageOpen, Search, Store, TriangleAlert, Upload } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { formatDate } from "@/components/employees/meta";
@@ -20,17 +19,14 @@ import { timeAgo } from "@/components/inbox/meta";
 import { UpgradeSheet } from "@/components/marketplace/install";
 import { installsLabel, priceLabel, Rating } from "@/components/marketplace/meta";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-import { useApi, useApiQuery } from "@/lib/api";
+import { useApiQuery } from "@/lib/api";
 
 const STATUS: Record<VersionStatus, { label: string; variant: "secondary" | "outline" | "destructive" }> = {
   PENDING_REVIEW: { label: "In review", variant: "outline" },
@@ -257,123 +253,6 @@ export function Publishing() {
           </Card>
         );
       })}
-    </div>
-  );
-}
-
-/** Platform reviewers only: pending versions with the scan's findings, open reports, suspended listings. */
-export function Review() {
-  const api = useApi();
-  const { data, error, reload } = useApiQuery<ReviewQueue>("/marketplace/review");
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const run = (path: string, body: unknown, toast: string) => api(path, { method: "POST", body, toast }).then(reload, () => undefined);
-  if (error) return <ErrorState message={error.message} onRetry={reload} />;
-  if (!data) return <LoadingState />;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Versions to review</CardTitle>
-          <CardDescription>Read the template texts as instructions to a model: look for data being sent elsewhere, hidden goals, and misleading claims.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {data.pending.length === 0 && <EmptyState icon={ClipboardCheck} title="Nothing to review" description="Submitted versions appear here." />}
-          {data.pending.map((v) => (
-            <Card key={v.id} className="shadow-none">
-              <CardHeader>
-                <CardTitle>
-                  {v.name} {v.version}
-                </CardTitle>
-                <CardDescription>
-                  by {v.publisher} · submitted {timeAgo(v.createdAt)} · tools: {v.requiredPermissions.join(", ") || "none"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                {v.findings.map((f, i) => (
-                  <Alert key={i} className={f.severity === "warn" ? "border-warning/30 bg-warning/5" : undefined}>
-                    <TriangleAlert className="text-warning" aria-hidden />
-                    <AlertTitle>{f.message}</AlertTitle>
-                    <AlertDescription>
-                      <code className="font-mono text-xs">{f.field}</code>
-                    </AlertDescription>
-                  </Alert>
-                ))}
-                <Collapsible>
-                  <CollapsibleTrigger asChild>
-                    <Button variant="ghost" size="sm">
-                      Show the full package
-                    </Button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-                      {JSON.stringify({ ...v, findings: undefined, id: undefined, status: undefined }, null, 2)}
-                    </pre>
-                  </CollapsibleContent>
-                </Collapsible>
-                <Textarea placeholder="Notes for the publisher (required to reject)" value={notes[v.id] ?? ""} onChange={(e) => setNotes({ ...notes, [v.id]: e.target.value })} />
-              </CardContent>
-              <CardFooter className="gap-2">
-                <Button onClick={() => run(`/marketplace/review/versions/${v.id}`, { decision: "approve", notes: notes[v.id] ?? "" }, `${v.name} ${v.version} approved`)}>Approve</Button>
-                <Button variant="outline" onClick={() => run(`/marketplace/review/versions/${v.id}`, { decision: "reject", notes: notes[v.id] ?? "" }, `${v.name} ${v.version} rejected`)}>
-                  Reject
-                </Button>
-              </CardFooter>
-            </Card>
-          ))}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Abuse and security reports</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {data.reports.length === 0 && <p className="text-sm text-muted-foreground">No open reports.</p>}
-          {data.reports.map((r) => (
-            <Card key={r.id} className="shadow-none">
-              <CardHeader>
-                <CardTitle>{r.listingName}</CardTitle>
-                <CardDescription>
-                  {r.reason.replace("_", " ")} · {timeAgo(r.createdAt)}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                <p className="text-sm whitespace-pre-wrap">{r.details}</p>
-                <Input placeholder="What was done" value={notes[r.id] ?? ""} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
-              </CardContent>
-              <CardFooter className="gap-2">
-                <Button variant="destructive" onClick={() => run(`/marketplace/review/listings/${r.listingId}/status`, { suspended: true, reason: notes[r.id] || r.reason }, "Listing suspended")}>
-                  Suspend listing
-                </Button>
-                <Button variant="outline" onClick={() => run(`/marketplace/review/reports/${r.id}/resolve`, { resolution: notes[r.id] ?? "" }, "Report resolved")}>
-                  Resolve
-                </Button>
-              </CardFooter>
-            </Card>
-          ))}
-        </CardContent>
-      </Card>
-
-      {data.suspended.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Suspended listings</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col divide-y">
-            {data.suspended.map((l) => (
-              <div key={l.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <span className="text-sm">
-                  <span className="font-medium">{l.name}</span> <span className="text-muted-foreground">{l.reason}</span>
-                </span>
-                <Button size="sm" variant="outline" onClick={() => run(`/marketplace/review/listings/${l.id}/status`, { suspended: false }, "Listing reinstated")}>
-                  Reinstate
-                </Button>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

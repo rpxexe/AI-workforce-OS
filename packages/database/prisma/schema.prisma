@@ -1616,6 +1616,7 @@ model PlatformAdmin {
   lastLoginIp      String?
   createdAt        DateTime                 @default(now())
   createdBy        String // an admin's id, or "cli"
+  marketplaceReviewer Boolean              @default(false) // may approve marketplace versions, resolve reports, suspend listings
   sessions         PlatformSession[]
   recoveryCodes    PlatformRecoveryCode[]
   challenges       PlatformLoginChallenge[]

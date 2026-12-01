@@ -54,6 +54,15 @@ export type PlatformAuditEntry = {
   createdAt: string;
 };
 
+/** Audit log filters: each category is a fixed set of actions. */
+export const PLATFORM_AUDIT_CATEGORIES = {
+  signins: ["login_succeeded", "login_failed", "locked", "logout", "recovery_code_used"],
+  organizations: ["suspend", "reinstate", "set_limits", "delete_requested", "deleted", "viewed_detail"],
+  admins: ["enrolled", "password_changed", "recovery_codes_regenerated", "admin_invited", "two_factor_reset", "admin_disabled", "admin_enabled", "marketplace_reviewer_granted", "marketplace_reviewer_revoked"],
+  marketplace: ["marketplace_version_approved", "marketplace_version_rejected", "marketplace_listing_suspended", "marketplace_listing_reinstated", "marketplace_report_resolved"],
+} as const;
+export type PlatformAuditCategory = keyof typeof PLATFORM_AUDIT_CATEGORIES;
+
 export type PlatformAuditPage = { data: PlatformAuditEntry[]; nextCursor: string | null };
 
 export type PlatformOrganizationDetail = PlatformOrganization & {
@@ -105,6 +114,8 @@ export type PlatformUsage = {
   organizations: PlatformUsageRow[];
   /** The ten organizations billed the most in the range. */
   top: PlatformUsageRow[];
+  /** Every UTC day in the range up to today, zeros included, for the trend chart. */
+  daily: { date: string; billedUsd: number; costUsd: number; conversations: number }[];
 };
 
 export type PlatformHealth = {
@@ -125,13 +136,15 @@ export type PlatformAdminInfo = {
   status: "ACTIVE" | "DISABLED";
   /** False until the enrollment link was used (new, or 2FA reset). */
   enrolled: boolean;
+  /** May review the marketplace: approve or reject versions, resolve reports, suspend listings. */
+  marketplaceReviewer: boolean;
   lastLoginAt: string | null;
   lockedUntil: string | null;
   createdBy: string;
   createdAt: string;
 };
 
-export type PlatformMe = { admin: { id: string; email: string; name: string } };
+export type PlatformMe = { admin: { id: string; email: string; name: string; marketplaceReviewer: boolean } };
 
 export type PlatformSessionInfo = { id: string; ip: string | null; userAgent: string | null; createdAt: string; lastSeenAt: string; current: boolean };
 
@@ -152,6 +165,7 @@ export const platformEnrollStartSchema = z.object({ password });
 export const platformEnrollFinishSchema = z.object({ code: totpCode });
 export const platformPasswordSchema = z.object({ currentPassword: z.string().max(128), newPassword: password, code: totpCode });
 export const platformCodeSchema = z.object({ code: totpCode });
+export const marketplaceReviewerSchema = z.object({ enabled: z.boolean() });
 export const platformInviteSchema = z.object({ email: z.email().max(320), name: z.string().trim().min(1).max(200) });
 
 export const platformListQuery = z.object({

@@ -20,6 +20,7 @@ import {
   type OperationResult,
   type EmployeeConfig,
   type PublicErrorBody,
+  type PublicErrorType,
   type PublicRoutes,
   type StreamEvent,
   type UsageLimiter,
@@ -77,7 +78,7 @@ type Handlers = {
   ) => PublicRoutes[K] extends { stream: true } ? Promise<AsyncIterable<OperationResult<K>>> : Promise<OperationResult<K>>;
 };
 
-const TYPES: Record<number, string> = {
+const TYPES: Record<number, PublicErrorType> = {
   400: "invalid_request",
   401: "authentication_failed",
   402: "limit_reached",
@@ -547,7 +548,7 @@ export function publicRoutes(app: FastifyInstance, deps: Deps) {
 
   app.register(
     async (v1) => {
-      v1.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; rate?: { resetSec: number }; type?: string }, req, reply) => {
+      v1.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; rate?: { resetSec: number }; type?: PublicErrorType }, req, reply) => {
         if (err.rate) reply.header("retry-after", String(err.rate.resetSec));
         if (err instanceof ZodError) {
           const issues = err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));

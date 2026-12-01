@@ -1,0 +1,109 @@
+# Deployment Quick Start
+
+Recommended production setup for AI Workforce OS (Avoxbot), checked 2026-11-30:
+
+| Part | Host | Why |
+|---|---|---|
+| Dashboard (`apps/dashboard`, Next.js 16) | **Vercel Pro** ($20/seat; Hobby is non-commercial only) | Best Next.js hosting |
+| API (`apps/api`, Fastify) | **Render Starter** ($7/mo) or **Railway Hobby** ($5/mo incl. $5 usage) | Must be always-on: phone-call WebSockets (up to 30 min), SSE, in-process timers. Cannot run on Vercel. |
+| Database | **Neon** Postgres (pgvector on every plan) | Already the production database |
+| Background jobs | **Inngest** Free (50k executions/month) | Durable jobs; without it jobs run in the API process and are lost on restart |
+
+Lowest-cost alternative: API **and** dashboard as two services on Railway Hobby + Neon Free + Inngest Free (about $5-15/month). Free tiers that sleep (Render free, Railway Free plan) break phone calls and timers.
+
+## 1. Database (Neon)
+
+1. neon.com > New Project (Postgres 17, region near your API host).
+2. Copy two connection strings: **pooled** (host contains `-pooler`) for the app, **direct** for migrations.
+3. Apply all migrations from your machine:
+
+```bash
+corepack enable && pnpm install
+DATABASE_URL='<direct url>' pnpm --filter @workforce/database exec prisma migrate deploy
+```
+
+## 2. API (Render)
+
+New > Web Service > this repo, branch `main`:
+
+| Setting | Value |
+|---|---|
+| Root Directory | *(empty)* |
+| Build Command | `corepack enable && pnpm install --frozen-lockfile` |
+| Start Command | `pnpm --filter @workforce/api start` |
+| Instance | Starter or larger |
+| Health Check Path | `/health` |
+| Pre-Deploy Command (optional) | `DATABASE_URL=$DIRECT_DATABASE_URL pnpm --filter @workforce/database exec prisma migrate deploy` |
+
+Environment (placeholders):
+
+```env
+NODE_VERSION=24
+API_PORT=10000                      # the code reads API_PORT, not PORT
+DATABASE_URL=<neon pooled url>
+DIRECT_DATABASE_URL=<neon direct url>   # only for the pre-deploy command
+DASHBOARD_ORIGIN=https://app.example.com
+PUBLIC_URL=https://api.example.com      # or https://<service>.onrender.com
+TRUST_PROXY=true
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxx
+CLERK_SECRET_KEY=sk_live_xxxx
+OPENROUTER_API_KEY=sk-or-v1-xxxx
+AI_CREDENTIALS_KEY=<openssl rand -base64 32>   # keep forever, back it up
+INNGEST_EVENT_KEY=xxxx
+INNGEST_SIGNING_KEY=signkey-prod-xxxx
+```
+
+Check: `curl https://<api>/health` returns `{"status":"ok","db":"ok"}`.
+
+*(Railway instead: same build/start commands, set `PORT=4000` and `API_PORT=4000`, Generate Domain, Healthcheck Path `/health`.)*
+
+## 3. Dashboard (Vercel)
+
+Add New > Project > import the repo:
+
+| Setting | Value |
+|---|---|
+| Root Directory | `apps/dashboard` (keep "Include files outside the root directory" on) |
+| Framework | Next.js |
+| Install / Build / Output | defaults (pnpm workspace install, `next build`, `.next`) |
+| Node.js | 24.x |
+| Env | `NEXT_PUBLIC_API_URL=https://api.example.com`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
+
+Then set the API's `DASHBOARD_ORIGIN` to the dashboard URL (no trailing slash) and restart the API.
+
+## 4. Clerk
+
+Production instance > add your domain and DNS records > **enable Organizations** > use the `pk_live_`/`sk_live_` keys on both Vercel and the API.
+
+## 5. Inngest
+
+app.inngest.com > create the app > sync `https://<api>/api/inngest`. The 15 functions (9 events, 6 schedules) should appear.
+
+## 6. Optional webhooks
+
+| Service | URL |
+|---|---|
+| Stripe | `PUBLIC_URL/billing/stripe/webhook` |
+| Resend | `PUBLIC_URL/channels/email/resend/webhook` |
+| WhatsApp | `PUBLIC_URL/channels/whatsapp/<meta\|twilio\|telnyx>/webhook` |
+| Phone numbers | set automatically when added; press **Reconnect** after changing PUBLIC_URL |
+
+## 7. Smoke test
+
+1. Open the dashboard > sign up > create an organization > the Default workspace loads.
+2. Employees > New employee > Test chat "Hello" > a streamed reply.
+3. Knowledge > New source > upload a PDF > status Ready.
+4. Publish the employee > Channels > Web chat > Open preview > chat works.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| API exits `DATABASE_URL is not set` / `Missing in .env: ...` | Add the variables on the host |
+| "No open ports detected" / 502 | `API_PORT` must match the platform port |
+| Browser CORS errors | `DASHBOARD_ORIGIN` exactly equals the dashboard origin |
+| Dashboard calls `localhost:4000` | Set `NEXT_PUBLIC_API_URL` and **redeploy** |
+| `extension "vector" is not available` | Use Neon or a pgvector image/template |
+| 503 when connecting providers/webhooks | Set `AI_CREDENTIALS_KEY` (32+ chars) |
+
+Full details: `PROJECT_DEPLOYMENT_AND_TECHNICAL_DOCUMENTATION.docx`, chapters 3-8 and 15.

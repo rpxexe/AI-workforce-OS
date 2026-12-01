@@ -276,7 +276,7 @@ export type PublicRelease = {
 
 export type PublicErrorBody = {
   error: {
-    type: string;
+    type: "invalid_request" | "authentication_failed" | "permission_denied" | "not_found" | "conflict" | "limit_reached" | "rate_limited" | "organization_suspended" | "server_error";
     message: string;
     issues?: {
       path: string;

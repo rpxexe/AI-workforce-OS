@@ -1,4 +1,4 @@
-// Phase 18: the AI Employee Marketplace. Publishers submit versions (data only), platform reviewers approve them,
+// Phase 18: the AI Employee Marketplace. Publishers submit versions (data only), platform admins marked as marketplace reviewers approve them,
 // organizations review permissions and install a tenant-owned copy, and choose when to upgrade it.
 import { configOf } from "@workforce/agent-runtime";
 import { Prisma, prisma } from "@workforce/database";
@@ -37,16 +37,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate, type Member } from "./auth.ts";
 import { within, type EmployeeActions, type Scope } from "./employees.ts";
+import { marketplaceReviewer, platformAudit } from "./platform/auth.ts";
 
 export type MarketplaceConfig = {
-  /** Clerk user ids of platform reviewers (MARKETPLACE_REVIEWER_IDS). Without any, nothing can be approved. */
-  reviewers: string[];
   /** Whether listings may carry a price (MARKETPLACE_MONETIZATION=true). Payments themselves are not built. */
   monetization: boolean;
 };
 
 export const marketplaceConfigFromEnv = (): MarketplaceConfig => ({
-  reviewers: (process.env.MARKETPLACE_REVIEWER_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   monetization: process.env.MARKETPLACE_MONETIZATION === "true",
 });
 
@@ -193,13 +191,6 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
   const { member, admin, inWorkspace } = guards(authenticate);
   const { employees, config } = deps;
 
-  /** Platform reviewers: named in the server's environment, never by an organization. Others get a 404. */
-  const reviewer = (req: FastifyRequest) => {
-    const auth = member(req);
-    if (!config.reviewers.includes(auth.userId)) throw httpError(404, "Not found");
-    return auth;
-  };
-
   /** Validates a submission: schema, pricing policy, and the scan's blocking findings. */
   const submission = (body: unknown) => {
     const manifest = marketplaceVersionSchema.parse(body);
@@ -220,8 +211,8 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
   };
 
   app.get("/marketplace/settings", async (req): Promise<MarketplaceSettings> => {
-    const auth = member(req);
-    return { reviewer: config.reviewers.includes(auth.userId), monetization: config.monetization };
+    member(req);
+    return { monetization: config.monetization };
   });
 
   // ---- catalog (consumers) ----
@@ -349,10 +340,16 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
     return reply.code(201).send((await publisherListings(auth.organizationId, id))[0]);
   });
 
-  // ---- platform review ----
+  // ---- platform review: platform admins marked as marketplace reviewers (platform sign-in, never Clerk) ----
 
-  app.get("/marketplace/review", async (req): Promise<ReviewQueue> => {
-    reviewer(req);
+  /** Recorded in the platform audit log against the publishing organization, so it shows on that organization's page. */
+  const reviewAudit = (tx: Prisma.TransactionClient, req: FastifyRequest, adminId: string, action: string, listingId: string, detail: Record<string, unknown>) =>
+    tx.marketplaceListing
+      .findUniqueOrThrow({ where: { id: listingId }, select: { publisherOrgId: true, publisher: { select: { name: true } } } })
+      .then((l) => platformAudit(tx, { actorId: adminId, action, ip: req.ip, organizationId: l.publisherOrgId, detail: { organizationName: l.publisher.name, listingId, ...detail } }));
+
+  app.get("/platform/marketplace/review", async (req): Promise<ReviewQueue> => {
+    await marketplaceReviewer(req);
     const [pending, reports, suspended] = await Promise.all([
       prisma.marketplaceVersion.findMany({ where: { status: "PENDING_REVIEW" }, orderBy: { createdAt: "asc" }, take: 100, include: { listing: { select: { publisher: { select: { name: true } } } } } }),
       prisma.marketplaceReport.findMany({ where: { resolvedAt: null }, orderBy: { createdAt: "asc" }, take: 100, include: { listing: { include: { versions: { orderBy: { createdAt: "desc" }, take: 1 } } } } }),
@@ -366,8 +363,8 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
     };
   });
 
-  app.post("/marketplace/review/versions/:id", async (req) => {
-    const auth = reviewer(req);
+  app.post("/platform/marketplace/versions/:id", async (req) => {
+    const actor = await marketplaceReviewer(req);
     const { id } = idParams.parse(req.params);
     const { decision, notes } = marketplaceDecisionSchema.parse(req.body);
     if (decision === "reject" && !notes) throw httpError(400, "Tell the publisher why it was rejected");
@@ -375,38 +372,38 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
       // Only a pending version changes, so two reviewers cannot both decide.
       const { count } = await tx.marketplaceVersion.updateMany({
         where: { id, status: "PENDING_REVIEW" },
-        data: { status: decision === "approve" ? "APPROVED" : "REJECTED", reviewNotes: notes || null, reviewedBy: auth.userId, reviewedAt: new Date() },
+        data: { status: decision === "approve" ? "APPROVED" : "REJECTED", reviewNotes: notes || null, reviewedBy: actor.adminId, reviewedAt: new Date() },
       });
       if (!count) throw httpError(409, "This version was already reviewed");
       const v = await tx.marketplaceVersion.findUniqueOrThrow({ where: { id }, select: { listingId: true, version: true } });
-      await audit(tx, { auth, action: `version.${decision}`, listingId: v.listingId, targetId: id, detail: { version: v.version, notes } });
+      await reviewAudit(tx, req, actor.adminId, `marketplace_version_${decision === "approve" ? "approved" : "rejected"}`, v.listingId, { versionId: id, version: v.version, notes });
     });
     return { ok: true };
   });
 
-  app.post("/marketplace/review/listings/:id/status", async (req) => {
-    const auth = reviewer(req);
+  app.post("/platform/marketplace/listings/:id/status", async (req) => {
+    const actor = await marketplaceReviewer(req);
     const { id } = idParams.parse(req.params);
     const { suspended, reason } = listingStatusSchema.parse(req.body);
     if (suspended && !reason) throw httpError(400, "Give a reason for the suspension");
     await prisma.$transaction(async (tx) => {
       const { count } = await tx.marketplaceListing.updateMany({ where: { id }, data: { status: suspended ? "SUSPENDED" : "ACTIVE", suspendedReason: suspended ? reason : null } });
       if (!count) throw httpError(404, "Listing not found");
-      await audit(tx, { auth, action: suspended ? "listing.suspend" : "listing.reinstate", listingId: id, targetId: id, detail: { reason } });
+      await reviewAudit(tx, req, actor.adminId, suspended ? "marketplace_listing_suspended" : "marketplace_listing_reinstated", id, { reason });
     });
     return { ok: true };
   });
 
-  app.post("/marketplace/review/reports/:id/resolve", async (req) => {
-    const auth = reviewer(req);
+  app.post("/platform/marketplace/reports/:id/resolve", async (req) => {
+    const actor = await marketplaceReviewer(req);
     const { id } = idParams.parse(req.params);
     const { resolution } = resolveReportSchema.parse(req.body);
     await prisma.$transaction(async (tx) => {
       const report = await tx.marketplaceReport.findUnique({ where: { id }, select: { listingId: true, resolvedAt: true } });
       if (!report) throw httpError(404, "Report not found");
       if (report.resolvedAt) throw httpError(409, "This report was already resolved");
-      await tx.marketplaceReport.update({ where: { id }, data: { resolution, resolvedBy: auth.userId, resolvedAt: new Date() } });
-      await audit(tx, { auth, action: "report.resolve", listingId: report.listingId, targetId: id, detail: { resolution } });
+      await tx.marketplaceReport.update({ where: { id }, data: { resolution, resolvedBy: actor.adminId, resolvedAt: new Date() } });
+      await reviewAudit(tx, req, actor.adminId, "marketplace_report_resolved", report.listingId, { reportId: id, resolution });
     });
     return { ok: true };
   });

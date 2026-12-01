@@ -7,6 +7,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { openCredentials, sealKey } from "@workforce/providers";
 import {
   PLATFORM_REQUEST_HEADER,
+  marketplaceReviewerSchema,
   platformCodeSchema,
   platformEnrollFinishSchema,
   platformEnrollStartSchema,
@@ -210,11 +211,14 @@ async function fail(admin: AdminRow | null, ip: string, stage: string) {
 
 /** Accepts the code once: the step must be newer than the last one accepted, claimed in one statement. */
 async function acceptTotp(admin: AdminRow & { totpSecretSealed: string }, code: string, keys: PlatformKeys) {
-  const step = /^\d{6}$/.test(code) ? matchStep(openSecret(admin.totpSecretSealed, keys), code, admin.totpLastStep) : null;
+  if (!/^\d{6}$/.test(code)) return false;
+  const { credentials, stale } = openCredentials(admin.totpSecretSealed, keys);
+  const step = matchStep(credentials.apiKey!, code, admin.totpLastStep);
   if (step === null) return false;
   const { count } = await prisma.platformAdmin.updateMany({
     where: { id: admin.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
-    data: { totpLastStep: step },
+    // Opened with PLATFORM_AUTH_KEY_PREVIOUS: sealed again with the current key, so the old one can be removed once every admin signed in.
+    data: { totpLastStep: step, ...(stale && { totpSecretSealed: sealKey(credentials.apiKey!, keys.current) }) },
   });
   return count === 1;
 }
@@ -243,7 +247,7 @@ async function startSession(db: Prisma.TransactionClient, adminId: string, req: 
 const setCookie = (reply: FastifyReply, token: string) => reply.header("set-cookie", cookie(token, ABSOLUTE_MS / 1000));
 const clearCookie = (reply: FastifyReply) => reply.header("set-cookie", cookie("", 0));
 
-export type PlatformActor = { adminId: string; email: string; name: string; sessionId: string };
+export type PlatformActor = { adminId: string; email: string; name: string; sessionId: string; marketplaceReviewer: boolean };
 
 /** The signed-in platform admin (active and enrolled), or 401. Never reads Clerk. */
 export async function platformAdmin(req: FastifyRequest): Promise<PlatformActor> {
@@ -256,7 +260,14 @@ export async function platformAdmin(req: FastifyRequest): Promise<PlatformActor>
     throw httpError(401, "Sign in required");
   }
   if (now - session.lastSeenAt.getTime() > SEEN_WRITE_MS) await prisma.platformSession.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
-  return { adminId: session.admin.id, email: session.admin.email, name: session.admin.name, sessionId: session.id };
+  return { adminId: session.admin.id, email: session.admin.email, name: session.admin.name, sessionId: session.id, marketplaceReviewer: session.admin.marketplaceReviewer };
+}
+
+/** A signed-in platform admin allowed to review the marketplace (set per admin on the Admins page), or 403. */
+export async function marketplaceReviewer(req: FastifyRequest): Promise<PlatformActor> {
+  const actor = await platformAdmin(req);
+  if (!actor.marketplaceReviewer) throw httpError(403, "Only marketplace reviewers can do this");
+  return actor;
 }
 
 /** Expired sessions (absolute or idle), challenges and enrollments; the 5-minute sweep. */
@@ -299,6 +310,7 @@ const toAdminInfo = (a: AdminRow): PlatformAdminInfo => ({
   name: a.name,
   status: a.status,
   enrolled: Boolean(a.enrolledAt),
+  marketplaceReviewer: a.marketplaceReviewer,
   lastLoginAt: a.lastLoginAt?.toISOString() ?? null,
   lockedUntil: locked(a) ? a.lockedUntil!.toISOString() : null,
   createdBy: a.createdBy,
@@ -373,7 +385,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       return startSession(tx, admin.id, req);
     });
     setCookie(reply, token);
-    return { admin: { id: admin.id, email: admin.email, name: admin.name } };
+    return { admin: { id: admin.id, email: admin.email, name: admin.name, marketplaceReviewer: admin.marketplaceReviewer } };
   });
 
   app.post("/platform/auth/logout", async (req, reply) => {
@@ -391,7 +403,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
 
   app.get("/platform/auth/me", async (req): Promise<PlatformMe> => {
     const a = await platformAdmin(req);
-    return { admin: { id: a.adminId, email: a.email, name: a.name } };
+    return { admin: { id: a.adminId, email: a.email, name: a.name, marketplaceReviewer: a.marketplaceReviewer } };
   });
 
   // ---- enrollment (a link, not a session) ----
@@ -413,7 +425,8 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       prisma.platformAdmin.update({ where: { id: row.adminId }, data: { passwordHash: await hashPassword(password) } }),
     ]);
     const uri = otpauthUri(secret, row.admin.email);
-    return { otpauthUri: uri, qrDataUrl: await QRCode.toDataURL(uri), secret };
+    // A 1-module quiet zone (the default 4 leaves a wide white border); 330 px stays sharp at 165 CSS px on 2x screens.
+    return { otpauthUri: uri, qrDataUrl: await QRCode.toDataURL(uri, { margin: 1, width: 330 }), secret };
   });
 
   // Signs the person in too: the code just used cannot be used again, so a separate sign-in would wait for the next one.
@@ -440,7 +453,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       return { recoveryCodes: codes, sessionToken: await startSession(tx, row.adminId, req) };
     });
     setCookie(reply, sessionToken);
-    return { admin: { id: row.admin.id, email: row.admin.email, name: row.admin.name }, recoveryCodes };
+    return { admin: { id: row.admin.id, email: row.admin.email, name: row.admin.name, marketplaceReviewer: row.admin.marketplaceReviewer }, recoveryCodes };
   });
 
   // ---- the signed-in admin's own account ----
@@ -557,6 +570,22 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
     await prisma.$transaction([
       prisma.platformAdmin.update({ where: { id }, data: { status: "ACTIVE", failedAttempts: 0, lockedUntil: null } }),
       prisma.platformAuditLog.create({ data: { actorId: actor.adminId, action: "admin_enabled", ip: req.ip, detail: { adminId: id, email: admin.email } } }),
+    ]);
+    return { ok: true };
+  });
+
+  // Any platform admin may grant or revoke it, their own included; every change is audited.
+  app.post("/platform/admins/:id/marketplace-reviewer", async (req) => {
+    const actor = await platformAdmin(req);
+    const { id } = idParams.parse(req.params);
+    const { enabled } = marketplaceReviewerSchema.parse(req.body);
+    const admin = await target(id);
+    if (admin.marketplaceReviewer === enabled) return { ok: true };
+    await prisma.$transaction([
+      prisma.platformAdmin.update({ where: { id }, data: { marketplaceReviewer: enabled } }),
+      prisma.platformAuditLog.create({
+        data: { actorId: actor.adminId, action: enabled ? "marketplace_reviewer_granted" : "marketplace_reviewer_revoked", ip: req.ip, detail: { adminId: id, email: admin.email } },
+      }),
     ]);
     return { ok: true };
   });

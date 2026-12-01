@@ -12,24 +12,22 @@ import {
   LayoutDashboard,
   Lightbulb,
   MessagesSquare,
-  Moon,
   Route,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Store,
-  Sun,
   Users,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useEffect, type ReactNode } from "react";
 import { CommandMenu } from "@/components/command-menu";
 import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
+import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
 import { ErrorState } from "@/components/states";
 import { Spinner } from "@/components/ui/spinner";
 import { clearApiCache, useApiQuery, useRefreshing } from "@/lib/api";
@@ -43,7 +41,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -106,10 +103,6 @@ const NAV = [...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
 
 const isActive = (pathname: string, href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
-
-// Active item is solid primary in light mode and a gray fill in dark mode, as in the shadcn Mail example.
-const NAV_ITEM_CLASS =
-  "h-8 font-medium data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:hover:bg-primary/90 data-[active=true]:hover:text-primary-foreground dark:data-[active=true]:bg-sidebar-accent dark:data-[active=true]:text-sidebar-accent-foreground dark:data-[active=true]:hover:bg-sidebar-accent";
 
 function NavLink({ href, label, icon: Icon }: NavItem) {
   const pathname = usePathname();
@@ -200,26 +193,6 @@ function WorkspaceSwitcher() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** One click flips light and dark. The label is fixed: resolvedTheme is unknown on the server, so a label built from it would not hydrate. */
-function ThemeToggle() {
-  const { resolvedTheme, setTheme } = useTheme();
-  const dark = resolvedTheme === "dark";
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      onClick={() => setTheme(dark ? "light" : "dark")}
-      aria-label="Toggle light and dark mode"
-      className="[&_svg]:transition-transform hover:[&_svg]:rotate-12"
-    >
-      {/* Picked by the html class, not by `resolvedTheme`, so the server render already shows the right icon. */}
-      <Moon className="dark:hidden" aria-hidden />
-      <Sun className="hidden dark:block" aria-hidden />
-    </Button>
   );
 }
 

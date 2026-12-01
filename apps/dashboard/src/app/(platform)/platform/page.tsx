@@ -1,147 +1,299 @@
 "use client";
 
-// Phase 19: the platform area, for the people who operate Avoxbot. Every organization with its plan and activity, what platform
-// admins did, and the platform admins themselves. The shell has already checked the platform session.
-import { PLANS, type PlatformAuditPage, type PlatformOrganizationPage } from "@workforce/shared";
-import { Building2, ChevronRight, History, Search, SearchX } from "lucide-react";
+// The platform's home, laid out like the organization dashboard: four numbers, what needs a platform admin now,
+// plans, the organizations billed most and the latest admin activity. Every number links to its page.
+import { PLANS, type PlanId, type PlatformAdminInfo, type PlatformAuditPage, type PlatformHealth, type PlatformMe, type PlatformOrganizationSummary, type PlatformUsage, type ReviewQueue } from "@workforce/shared";
+import {
+  Activity,
+  ArrowRight,
+  BarChart3,
+  Building2,
+  CircleCheck,
+  FileWarning,
+  History,
+  ClipboardCheck,
+  KeyRound,
+  Lock,
+  MessagesSquare,
+  ShieldAlert,
+  Timer,
+  Webhook,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { RelativeTime } from "@/components/customers/meta";
-import { PlatformAdmins } from "@/components/platform/admins";
-import { AuditTable } from "@/components/platform/audit-table";
-import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/states";
-import { TablePager, useCursorPaged } from "@/components/table-pager";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useState, type ReactNode } from "react";
+import { Skeleton as Skullet } from "skullet/react";
+import { AUDIT_SAMPLE, AuditTable } from "@/components/platform/audit-table";
+import { PROVIDER_FAILURE_ALERT } from "@/components/platform/meta";
+import { EmptyState, ErrorState, PageHeader, StatTile } from "@/components/states";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Progress } from "@/components/ui/progress";
 import { useApiQuery } from "@/lib/api";
 
-type Status = "all" | "active" | "suspended";
+const PLAN_IDS = Object.keys(PLANS) as PlanId[];
+const n = (v: number) => v.toLocaleString("en-US");
+const usd = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-export default function PlatformPage() {
+/** A link to the page with the full story, for a card's header. */
+function More({ href, children }: { href: string; children: string }) {
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Platform" description="Every organization on the platform: plan, usage, limits and health. Customer content is never shown here." />
-      <Tabs defaultValue="organizations">
-        <TabsList>
-          <TabsTrigger value="organizations">Organizations</TabsTrigger>
-          <TabsTrigger value="activity">Activity</TabsTrigger>
-          <TabsTrigger value="admins">Admins</TabsTrigger>
-        </TabsList>
-        <TabsContent value="organizations" className="mt-4">
-          <Organizations />
-        </TabsContent>
-        <TabsContent value="activity" className="mt-4">
-          <Activity />
-        </TabsContent>
-        <TabsContent value="admins" className="mt-4">
-          <PlatformAdmins />
-        </TabsContent>
-      </Tabs>
-    </div>
+    <Button variant="ghost" size="sm" asChild>
+      <Link href={href}>
+        {children}
+        <ArrowRight aria-hidden />
+      </Link>
+    </Button>
   );
 }
 
-function Organizations() {
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<Status>("all");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(query.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [query]);
-  const paged = useCursorPaged(`${search}:${status}`);
-  const { data, error, loading, reload } = useApiQuery<PlatformOrganizationPage>(
-    `/platform/organizations?${status === "all" ? "" : `status=${status}&`}${paged.query}${search ? `&q=${encodeURIComponent(search)}` : ""}`,
-    { keepPrevious: true },
+/** A stat tile that opens the page behind its number. */
+function TileLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="rounded-xl outline-none transition-opacity hover:opacity-80 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      {children}
+    </Link>
   );
-  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
+}
+
+export default function PlatformDashboardPage() {
+  // The last 30 days; the API's `to` is exclusive, so it is tomorrow. Read once per mount: render must stay pure.
+  const [now] = useState(Date.now);
+  const from = isoDay(new Date(now - 29 * 86_400_000));
+  const to = isoDay(new Date(now + 86_400_000));
+  const summary = useApiQuery<PlatformOrganizationSummary>("/platform/organizations/summary");
+  const health = useApiQuery<PlatformHealth>("/platform/health");
+  const usage = useApiQuery<PlatformUsage>(`/platform/usage?from=${from}&to=${to}`);
+  const admins = useApiQuery<PlatformAdminInfo[]>("/platform/admins");
+  const audit = useApiQuery<PlatformAuditPage>("/platform/audit?limit=6");
+  // Only marketplace reviewers can read the queue; others never ask for it.
+  const me = useApiQuery<PlatformMe>("/platform/auth/me");
+  const review = useApiQuery<ReviewQueue>(me.data?.admin.marketplaceReviewer ? "/platform/marketplace/review" : null);
+
+  const failed = [summary, health, usage].find((q) => q.error);
+  const s = summary.data;
+  const h = health.data;
+  const u = usage.data;
+  // Stands in for the real numbers so Skullet can draw a skeleton the shape of this page; never shown as data.
+  const SAMPLE = {
+    s: { total: 40, active: 38, suspended: 2, newLast30Days: 5, byPlan: Object.fromEntries(PLAN_IDS.map((p) => [p, 10])) as PlatformOrganizationSummary["byPlan"] },
+    h: { overdueWorkflowRuns: [], webhookDeliveries: { pending: 0, failed: 0 }, failedDocuments: [], providers: { attempts: 1000, failures: 10, failureRate: 0.01 }, jobBackend: "inngest" } satisfies PlatformHealth,
+    u: {
+      from,
+      to,
+      totals: { costUsd: 40, billedUsd: 50, conversations: 1000, messages: 4000, voiceMinutes: 200, toolCalls: 300 },
+      organizations: [],
+      top: Array.from({ length: 5 }, (_, i) => ({ organizationId: `org_sample${i}`, name: "Sample organization", costUsd: 4, billedUsd: 5, conversations: 100, messages: 400, voiceMinutes: 20, toolCalls: 30 })),
+      daily: [],
+    } satisfies PlatformUsage,
+  };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <InputGroup className="sm:max-w-sm">
-          <InputGroupAddon>
-            <Search aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or id" aria-label="Search organizations" maxLength={200} />
-        </InputGroup>
-        <ToggleGroup type="single" variant="outline" size="sm" value={status} onValueChange={(v) => v && setStatus(v as Status)} aria-label="Filter organizations">
-          <ToggleGroupItem value="all" className="px-3">All</ToggleGroupItem>
-          <ToggleGroupItem value="active" className="px-3">Active</ToggleGroupItem>
-          <ToggleGroupItem value="suspended" className="px-3">Suspended</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
-      {error ? (
-        <ErrorState message={error.message} onRetry={reload} />
-      ) : !data ? (
-        <LoadingState />
-      ) : data.data.length === 0 ? (
-        <EmptyState icon={search ? SearchX : Building2} title="No organizations" description={search ? `Nothing matches “${search}”.` : "Organizations appear after their first sign-in."} />
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Dashboard" description="The platform at a glance. Usage covers the last 30 days. Customer content is never shown here." />
+      {failed?.error ? (
+        <ErrorState message={failed.error.message} onRetry={failed.reload} />
       ) : (
-        <Card className={`gap-0 py-0 ${loading ? "opacity-60" : ""}`} aria-busy={loading}>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Organization</TableHead>
-                <TableHead>Plan</TableHead>
-                <TableHead className="hidden text-right lg:table-cell">Employees</TableHead>
-                <TableHead className="hidden text-right lg:table-cell">Workspaces</TableHead>
-                <TableHead className="text-right">Last activity</TableHead>
-                <TableHead className="w-10">
-                  <span className="sr-only">Opens</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.data.map((o) => (
-                <TableRow key={o.id} className="group">
-                  <TableCell className="max-w-72">
-                    <Link href={`/platform/organizations/${encodeURIComponent(o.id)}`} className="flex min-w-0 flex-col">
-                      <span className="flex items-center gap-2">
-                        <span className="truncate font-medium group-hover:underline">{o.name}</span>
-                        {o.suspended && <Badge variant="destructive">Suspended</Badge>}
-                      </span>
-                      <span className="truncate font-mono text-xs text-muted-foreground">{o.id}</span>
-                    </Link>
-                  </TableCell>
-                  <TableCell>
-                    <span className="flex flex-col">
-                      <span>{PLANS[o.plan].name}</span>
-                      {o.billingStatus !== "active" && <span className="text-xs text-muted-foreground">{o.billingStatus}</span>}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden text-right tabular-nums lg:table-cell">{o.employees}</TableCell>
-                  <TableCell className="hidden text-right tabular-nums lg:table-cell">{o.workspaces}</TableCell>
-                  <TableCell className="text-right text-muted-foreground">{o.lastActivityAt ? <RelativeTime iso={o.lastActivityAt} /> : "—"}</TableCell>
-                  <TableCell>
-                    <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <TablePager {...pager} className="px-4 pb-3" />
-        </Card>
+        <Skullet data={s && h && u ? { s, h, u } : undefined} sample={SAMPLE} id="platform-dashboard" label="Loading the dashboard">
+          {({ s, h, u }) => (
+        <div className="flex flex-col gap-6">
+          <section aria-label="Platform" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <TileLink href="/platform/organizations">
+              <StatTile label="Organizations" icon={Building2} value={n(s.total)} hint={`${n(s.newLast30Days)} new in 30 days · ${n(s.suspended)} suspended`} />
+            </TileLink>
+            <TileLink href="/platform/usage">
+              <StatTile label="Billed, 30 days" icon={BarChart3} value={usd(u.totals.billedUsd)} hint={`${usd(u.totals.costUsd)} provider cost`} />
+            </TileLink>
+            <TileLink href="/platform/usage">
+              <StatTile label="Conversations, 30 days" icon={MessagesSquare} value={n(u.totals.conversations)} hint={`${n(u.totals.messages)} AI messages · ${n(Math.round(u.totals.voiceMinutes))} voice min`} />
+            </TileLink>
+            <TileLink href="/platform/health">
+              <StatTile
+                label="Provider failure rate"
+                icon={Activity}
+                value={`${(h.providers.failureRate * 100).toFixed(1)}%`}
+                hint={`${n(h.providers.failures)} of ${n(h.providers.attempts)} attempts, last 24 hours`}
+              />
+            </TileLink>
+          </section>
+
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="lg:col-span-2">
+              <Attention summary={s} health={h} admins={admins.data ?? []} review={review.data} now={now} />
+            </div>
+            <Plans summary={s} />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-3">
+            <TopOrganizations usage={u} />
+            <Card className="h-full gap-0 lg:col-span-2">
+              <CardHeader className="pb-4">
+                <CardTitle>Recent admin activity</CardTitle>
+                <CardDescription>What platform admins did last.</CardDescription>
+                <CardAction>
+                  <More href="/platform/audit">Audit log</More>
+                </CardAction>
+              </CardHeader>
+              {audit.error ? (
+                <CardContent>
+                  <ErrorState message={audit.error.message} onRetry={audit.reload} />
+                </CardContent>
+              ) : (
+                <Skullet data={audit.data} sample={{ ...AUDIT_SAMPLE, data: AUDIT_SAMPLE.data.slice(0, 6) }} id="platform-dashboard-audit" label="Loading recent activity">
+                  {(page) =>
+                    page.data.length === 0 ? (
+                      <CardContent>
+                        <EmptyState icon={History} title="Nothing recorded yet" description="Suspensions, custom limits, deletions and admin changes appear here." />
+                      </CardContent>
+                    ) : (
+                      <AuditTable rows={page.data} showOrganization />
+                    )
+                  }
+                </Skullet>
+              )}
+            </Card>
+          </div>
+        </div>
+          )}
+        </Skullet>
       )}
     </div>
   );
 }
 
-function Activity() {
-  const paged = useCursorPaged("audit");
-  const { data, error, loading, reload } = useApiQuery<PlatformAuditPage>(`/platform/audit?${paged.query}`, { keepPrevious: true });
-  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
-  if (error) return <ErrorState message={error.message} onRetry={reload} />;
-  if (!data) return <LoadingState />;
-  if (data.data.length === 0) return <EmptyState icon={History} title="No activity yet" description="Suspensions, custom limits and deletions are recorded here." />;
+type Tone = "danger" | "warning" | "info";
+type Task = { key: string; tone: Tone; icon: LucideIcon; title: string; description: string; href: string; action: string };
+const TONE: Record<Tone, string> = { danger: "text-destructive", warning: "text-warning", info: "text-info" };
+const RANK: Record<Tone, number> = { danger: 0, warning: 1, info: 2 };
+
+/** What a platform admin should look at now, most urgent first. */
+function Attention({ summary: s, health: h, admins, review, now }: { summary: PlatformOrganizationSummary; health: PlatformHealth; admins: PlatformAdminInfo[]; review: ReviewQueue | undefined; now: number }) {
+  const tasks: Task[] = [];
+  const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
+  if (h.providers.attempts > 0 && h.providers.failureRate >= PROVIDER_FAILURE_ALERT)
+    tasks.push({ key: "providers", tone: "danger", icon: Activity, title: `Providers are failing ${(h.providers.failureRate * 100).toFixed(1)}% of attempts`, description: `${plural(h.providers.failures, "failure", "failures")} in the last 24 hours.`, href: "/platform/health", action: "Health" });
+  if (h.overdueWorkflowRuns.length > 0)
+    tasks.push({ key: "runs", tone: "danger", icon: Timer, title: `${plural(h.overdueWorkflowRuns.length, "workflow run is", "workflow runs are")} overdue`, description: "Stuck or backlogged; check the job backend.", href: "/platform/health", action: "Health" });
+  if (h.webhookDeliveries.failed > 0)
+    tasks.push({ key: "webhooks", tone: "warning", icon: Webhook, title: `${plural(h.webhookDeliveries.failed, "webhook delivery", "webhook deliveries")} failed`, description: `${n(h.webhookDeliveries.pending)} pending, last 7 days.`, href: "/platform/health", action: "Health" });
+  if (h.failedDocuments.length > 0)
+    tasks.push({ key: "documents", tone: "warning", icon: FileWarning, title: `${plural(h.failedDocuments.length, "document", "documents")} failed processing`, description: "Knowledge uploads in the last 7 days.", href: "/platform/health", action: "Health" });
+  if (s.suspended > 0)
+    tasks.push({ key: "suspended", tone: "info", icon: ShieldAlert, title: `${plural(s.suspended, "organization is", "organizations are")} suspended`, description: "Reads work; writes and AI replies are refused.", href: "/platform/organizations", action: "Organizations" });
+  // A lock that expires while the page is open shows until the next load.
+  const locked = admins.filter((a) => a.status === "ACTIVE" && a.lockedUntil && Date.parse(a.lockedUntil) > now);
+  if (locked.length > 0)
+    tasks.push({ key: "locked", tone: "warning", icon: Lock, title: `${plural(locked.length, "admin is", "admins are")} locked out`, description: locked.map((a) => a.email).slice(0, 3).join(", "), href: "/platform/admins", action: "Admins" });
+  const pending = admins.filter((a) => a.status === "ACTIVE" && !a.enrolled);
+  if (pending.length > 0)
+    tasks.push({ key: "enroll", tone: "info", icon: KeyRound, title: `${plural(pending.length, "admin has", "admins have")} not finished setup`, description: pending.map((a) => a.email).slice(0, 3).join(", "), href: "/platform/admins", action: "Admins" });
+  if (review && review.reports.length > 0)
+    tasks.push({ key: "reports", tone: "warning", icon: ShieldAlert, title: `${plural(review.reports.length, "marketplace report is", "marketplace reports are")} open`, description: "Abuse or security reports on listings.", href: "/platform/marketplace", action: "Review" });
+  if (review && review.pending.length > 0)
+    tasks.push({ key: "pending", tone: "info", icon: ClipboardCheck, title: `${plural(review.pending.length, "marketplace version is", "marketplace versions are")} waiting for review`, description: "Nobody can install them until they are approved.", href: "/platform/marketplace", action: "Review" });
+  tasks.sort((a, b) => RANK[a.tone] - RANK[b.tone]);
+
   return (
-    <Card className={`gap-0 py-0 ${loading ? "opacity-60" : ""}`} aria-busy={loading}>
-      <AuditTable rows={data.data} showOrganization />
-      <TablePager {...pager} className="px-4 pb-3" />
+    <Card className="h-full">
+      <CardHeader>
+        <CardTitle>Needs attention</CardTitle>
+        <CardDescription>Most urgent first.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {tasks.length === 0 ? (
+          <EmptyState icon={CircleCheck} title="All clear" description="Providers, jobs, webhooks and admins are all within range." />
+        ) : (
+          <ItemGroup className="gap-2">
+            {tasks.map((t) => (
+              <Item key={t.key} variant="outline" size="sm">
+                <ItemMedia variant="icon">
+                  <t.icon className={TONE[t.tone]} aria-hidden />
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{t.title}</ItemTitle>
+                  <ItemDescription>{t.description}</ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href={t.href}>{t.action}</Link>
+                  </Button>
+                </ItemActions>
+              </Item>
+            ))}
+          </ItemGroup>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Organizations per plan, as a share of all of them. */
+function Plans({ summary: s }: { summary: PlatformOrganizationSummary }) {
+  const paying = PLAN_IDS.filter((p) => p !== "free").reduce((sum, p) => sum + s.byPlan[p], 0);
+  return (
+    <Card className="h-full">
+      <CardHeader>
+        <CardTitle>Plans</CardTitle>
+        <CardDescription>
+          {n(paying)} paying of {n(s.total)}
+        </CardDescription>
+        <CardAction>
+          <More href="/platform/organizations">Organizations</More>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {PLAN_IDS.map((p) => {
+          const share = s.total > 0 ? s.byPlan[p] / s.total : 0;
+          return (
+            <div key={p} className="flex flex-col gap-1.5">
+              <div className="flex justify-between gap-2 text-sm">
+                <span>{PLANS[p].name}</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {n(s.byPlan[p])} · {Math.round(share * 100)}%
+                </span>
+              </div>
+              <Progress value={share * 100} className="h-2" aria-label={`${PLANS[p].name} share`} />
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The organizations billed most in the last 30 days. */
+function TopOrganizations({ usage }: { usage: PlatformUsage }) {
+  const top = usage.top.slice(0, 5);
+  return (
+    <Card className="h-full">
+      <CardHeader>
+        <CardTitle>Top organizations</CardTitle>
+        <CardDescription>Billed most in 30 days.</CardDescription>
+        <CardAction>
+          <More href="/platform/usage">Usage</More>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        {top.length === 0 ? (
+          <EmptyState icon={BarChart3} title="No usage yet" description="Nothing was billed in the last 30 days." />
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {top.map((o) => (
+              <li key={o.organizationId}>
+                <Link href={`/platform/organizations/${encodeURIComponent(o.organizationId)}`} className="flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-muted/50">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-medium">{o.name ?? o.organizationId}</span>
+                    <span className="truncate text-xs text-muted-foreground">{n(o.conversations)} conversations</span>
+                  </span>
+                  <span className="text-sm font-semibold tabular-nums">{usd(o.billedUsd)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
     </Card>
   );
 }

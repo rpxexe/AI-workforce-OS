@@ -466,8 +466,11 @@ publisher code would need a real sandbox (isolated process, no network, no tenan
 
 The danger left is what the texts tell the model. The automated scan refuses the obvious (instructions to ignore other instructions,
 invisible and bidi characters, secret-looking keys, placeholders that are not settings) and flags the rest for the reviewer; approval by
-a platform reviewer (`MARKETPLACE_REVIEWER_IDS`, not an organization role, since Clerk roles are per organization) is required before
-anything is listed. Network tools are only ever configured by the installer: the publisher names `http_request`, the installer chooses the hosts.
+a marketplace reviewer is required before anything is listed. Reviewers are platform admins with "Marketplace reviewer" switched on
+(Platform > Admins), not an organization role (Clerk roles are per organization). Until 2026-12-01 they were Clerk user ids in
+`MARKETPLACE_REVIEWER_IDS`; that needed a restart for every change, left no record, and gave review power to an ordinary Clerk account.
+Review now runs on the platform sign-in (password + mandatory TOTP), changes apply at once, and every grant, revoke and decision is in
+`PlatformAuditLog` (decisions against the publishing organization, so they show on its platform page). Network tools are only ever configured by the installer: the publisher names `http_request`, the installer chooses the hosts.
 Required integrations (llm, email, telephony...) are information only and grant nothing; tools are actions the model takes
 by itself, so each needs the installer's approval. An email integration (replying on the email channel) never implies the `send_email` tool.
 
@@ -554,6 +557,17 @@ The audit log is per organization and never shows a publisher who installed its 
 - **Tailwind runs through `postcss.config.mjs` (`@tailwindcss/postcss`), not a custom Turbopack CSS loader.** The old
   `turbopack.rules` loader (`@tailwindcss/turbopack`) left stale CSS in `.next/cache`. Production builds, including Vercel's,
   which restores that cache, shipped the pre-redesign `globals.css`: wrong font variable, old colors and radius.
+- **Fastify logs the request URL, and some URLs carry a credential** (Phase 19): `/platform/auth/enroll/<token>` and
+  `/hooks/workflows/<id>/<token>`. Redact paths only cover fields, so a `req` serializer in `app.ts` masks those path segments.
+- **Next.js rejects extra exports from `page.tsx`** ("not a valid Page export field"): shared constants go in a component file.
+  Removing a page leaves `.next/types` pointing at it, and `tsc` fails until `next typegen` (the `typecheck` script runs it).
+- **There is no Prettier config**: `prettier --write` reformats a whole file to 80 columns. Do not run it on a single file.
+- **A field-name check for content must ignore numbers**: `/platform/usage` has `totals.messages`, a count. `platform.test.ts`
+  only flags forbidden names whose value is text, an object or a list.
+- **A test that creates employees must remove them in `finally`**: the Free plan allows one, so one failed assertion made the
+  next two platform tests fail with 402.
+- **`PLATFORM_AUTH_KEY_PREVIOUS` opened old secrets but never re-sealed them**, so the old key could never be removed. Fixed in
+  `acceptTotp`, as `AI_CREDENTIALS_KEY_PREVIOUS` already did for provider keys.
 
 ## Checking the signed-in UI without a login
 
