@@ -6,6 +6,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Platform sign-in background: blurred colour blobs drifting slowly. */
+  --animate-drift: drift 22s ease-in-out infinite alternate;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist), ui-sans-serif, sans-serif, system-ui;
@@ -244,4 +246,9 @@
   display: flex;
   flex-direction: column;
   gap: inherit;
+}
+@keyframes drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(6%, -4%, 0) scale(1.08); }
+  100% { transform: translate3d(-5%, 5%, 0) scale(0.95); }
 }

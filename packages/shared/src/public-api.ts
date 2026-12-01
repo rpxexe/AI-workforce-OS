@@ -189,10 +189,23 @@ export const publicCall = z.object({
   endedAt: timestamp.nullable(),
 });
 
+/** Every `error.type` the public API sends. `organization_suspended`: a platform admin suspended the organization (Phase 19). */
+export const PUBLIC_ERROR_TYPES = [
+  "invalid_request",
+  "authentication_failed",
+  "permission_denied",
+  "not_found",
+  "conflict",
+  "limit_reached",
+  "rate_limited",
+  "organization_suspended",
+  "server_error",
+] as const;
+export type PublicErrorType = (typeof PUBLIC_ERROR_TYPES)[number];
+
 export const publicError = z.object({
   error: z.object({
-    /** invalid_request, authentication_failed, permission_denied, not_found, conflict, limit_reached, rate_limited, organization_suspended, server_error. */
-    type: z.string(),
+    type: z.enum(PUBLIC_ERROR_TYPES),
     message: z.string(),
     issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
   }),

@@ -12,12 +12,14 @@ import {
   deleteOrganizationSchema,
   limitOverridesSchema,
   PLANS,
+  PLATFORM_AUDIT_CATEGORIES,
   platformListQuery,
   platformUsageQuery,
   suspendSchema,
   type LimitOverrides,
   type OrganizationHealth,
   type PlanId,
+  type PlatformAuditCategory,
   type PlatformAuditEntry,
   type PlatformAuditPage,
   type PlatformHealth,
@@ -375,11 +377,19 @@ export function platformRoutes(
   app.get("/platform/usage", async (req): Promise<PlatformUsage> => {
     await platformAdmin(req);
     const { from, to } = platformUsageQuery.parse(req.query);
-    const rows = await prisma.usageEvent.groupBy({
-      by: ["organizationId", "kind"],
-      where: { occurredAt: { gte: from, lt: to } },
-      _sum: { quantity: true, costUsd: true, amountUsd: true },
-    });
+    const [rows, perDay] = await Promise.all([
+      prisma.usageEvent.groupBy({
+        by: ["organizationId", "kind"],
+        where: { occurredAt: { gte: from, lt: to } },
+        _sum: { quantity: true, costUsd: true, amountUsd: true },
+      }),
+      // Timestamps are stored as UTC, so the day is the stored date.
+      prisma.$queryRaw<{ date: string; billed: number | null; cost: number | null; conversations: number | null }[]>`
+        SELECT to_char("occurredAt", 'YYYY-MM-DD') AS date, sum("amountUsd")::float8 AS billed, sum("costUsd")::float8 AS cost,
+               sum(CASE WHEN kind = 'conversation' THEN quantity ELSE 0 END)::float8 AS conversations
+        FROM "UsageEvent" WHERE "occurredAt" >= ${from} AND "occurredAt" < ${to}
+        GROUP BY 1`,
+    ]);
     const byOrg = new Map<string, PlatformUsageRow>();
     const empty = (organizationId: string): PlatformUsageRow => ({ organizationId, name: null, costUsd: 0, billedUsd: 0, conversations: 0, messages: 0, voiceMinutes: 0, toolCalls: 0 });
     const FIELD = { conversation: "conversations", message: "messages", voice_minutes: "voiceMinutes", tool_call: "toolCalls" } as const;
@@ -396,7 +406,15 @@ export function platformRoutes(
     const organizations = [...byOrg.values()].sort((x, y) => y.billedUsd - x.billedUsd || y.costUsd - x.costUsd);
     const totals = { costUsd: 0, billedUsd: 0, conversations: 0, messages: 0, voiceMinutes: 0, toolCalls: 0 };
     for (const r of organizations) for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += r[k];
-    return { from: from.toISOString(), to: to.toISOString(), totals, organizations, top: organizations.slice(0, 10) };
+    const byDay = new Map(perDay.map((d) => [d.date, d]));
+    const daily: PlatformUsage["daily"] = [];
+    const last = Math.min(to.getTime() - 1, Date.now());
+    for (let t = Date.parse(from.toISOString().slice(0, 10)); t <= last; t += 86_400_000) {
+      const date = new Date(t).toISOString().slice(0, 10);
+      const d = byDay.get(date);
+      daily.push({ date, billedUsd: d?.billed ?? 0, costUsd: d?.cost ?? 0, conversations: d?.conversations ?? 0 });
+    }
+    return { from: from.toISOString(), to: to.toISOString(), totals, organizations, top: organizations.slice(0, 10), daily };
   });
 
   app.get("/platform/health", async (req): Promise<PlatformHealth> => {
@@ -428,11 +446,13 @@ export function platformRoutes(
 
   app.get("/platform/audit", async (req): Promise<PlatformAuditPage> => {
     await platformAdmin(req);
-    const { organizationId, limit, cursor } = z.object({ organizationId: z.string().max(200).optional(), ...cursorQuery }).parse(req.query);
-    const context = pagingContext("platform-audit", organizationId);
+    const { organizationId, category, limit, cursor } = z
+      .object({ organizationId: z.string().max(200).optional(), category: z.enum(Object.keys(PLATFORM_AUDIT_CATEGORIES) as [PlatformAuditCategory, ...PlatformAuditCategory[]]).optional(), ...cursorQuery })
+      .parse(req.query);
+    const context = pagingContext("platform-audit", organizationId, category);
     const after = decodeCursor(cursor, context, "date");
     const rows = await prisma.platformAuditLog.findMany({
-      where: { ...(organizationId && { organizationId }), ...keysetAfter("createdAt", after) },
+      where: { ...(organizationId && { organizationId }), ...(category && { action: { in: [...PLATFORM_AUDIT_CATEGORIES[category]] } }), ...keysetAfter("createdAt", after) },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit + 1,
     });

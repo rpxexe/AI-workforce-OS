@@ -851,8 +851,10 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
 publisher  POST /marketplace/publisher/listings | /:id/versions (admin) -> marketplaceVersionSchema (strict: data only) -> pricing policy
            (MARKETPLACE_MONETIZATION) -> scanVersion (block: injection, invisible/bidi chars, secrets, unknown {{settings}};
            warn: links, data-sharing phrases, code-like text, network tools) -> MarketplaceVersion PENDING_REVIEW (semver above every earlier one)
-reviewer   MARKETPLACE_REVIEWER_IDS (Clerk user ids; anyone else gets 404) -> GET /marketplace/review -> approve | reject (notes required)
-           -> only a PENDING_REVIEW row changes; reports resolved; listings suspended/reinstated (hidden, not installable, no upgrades)
+reviewer   platform admin with PlatformAdmin.marketplaceReviewer (platform session; Clerk 401, other admins 403) -> GET /platform/marketplace/review
+           -> POST /platform/marketplace/versions/:id approve | reject (notes required) -> only a PENDING_REVIEW row changes;
+           /reports/:id/resolve; /listings/:id/status suspend/reinstate (hidden, not installable, no upgrades); each decision in
+           PlatformAuditLog against the publishing organization. Granted/revoked per admin: POST /platform/admins/:id/marketplace-reviewer
 consumer   GET /marketplace/listings (ACTIVE with an APPROVED version; latest approved by createdAt) -> permission review -> POST
            /workspaces/:ws/marketplace/installs { versionId, name, config, approvedTools (exactly requiredPermissions, each config parsed by
            the tool's own schema), acceptTerms: true } -> employees.create (plan limits) with the template rendered ({{key}} -> value, plain
@@ -918,9 +920,18 @@ Suspension (`Organization.status`, read uncached by `suspension.ts`, so it appli
 
 - `PlatformAuditLog`: no relation to `Organization` (outlives it; name in `detail.organizationName`); `actorId` is an admin id, "cli",
   "clerk-webhook" or "unknown"; sign-in events carry the IP.
-- Dashboard: route group `(platform)` outside the Clerk app shell (`/platform` is public in `proxy.ts`): `useApi` sends
-  `credentials: "include"` and `X-Platform-Request` only for `/platform/*` paths. Pages: `/platform` (Organizations, Activity, Admins),
-  `/platform/organizations/[id]`, `/platform/sign-in`, `/platform/enroll/[token]`.
+- Logs: Fastify's redact paths cover passwords, codes, recovery codes, challenges, tokens, the QR/otpauth values and cookies;
+  the `req` serializer replaces the token in `/platform/auth/enroll/<token>` and `/hooks/workflows/<id>/<token>` URLs with `[redacted]`.
+- `PLATFORM_AUTH_KEY_PREVIOUS`: a TOTP secret that opens only with the old key is sealed again with the current one when its code is
+  accepted (`acceptTotp`), like `AI_CREDENTIALS_KEY_PREVIOUS`.
+- Dashboard: route group `(platform)` outside the Clerk app shell (`/platform` is public in `proxy.ts`), its own sidebar
+  (`components/platform/shell.tsx`, Sign out calls logout). `useApi` sends `credentials: "include"` and `X-Platform-Request: 1` on every
+  `/platform/*` request; a 401 "Sign in required" does a full load of `/platform/login?next=<path>` (only `/platform/*` paths are
+  followed back). Pages: `/platform/login` -> `/platform/login/verify` (the challenge passes in sessionStorage, never the URL; OTP or
+  "Use a recovery code"), `/platform/enroll/[token]`, `/platform/organizations` (summary tiles, search, status and plan filters, cursor
+  pager), `/platform/organizations/[id]` (tabs Overview, Members, Usage & limits, Providers, Audit; Edit limits sheet, suspend with a
+  reason, reinstate confirmation, typed-name delete), `/platform/usage`, `/platform/health`, `/platform/audit`, `/platform/admins`,
+  `/platform/account` (password, recovery codes, sessions). `/platform` redirects to Organizations. The customer app has no link to it.
 
 ## Conversation intelligence (Phase 15)
 

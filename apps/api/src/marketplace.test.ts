@@ -1,17 +1,30 @@
 // Needs the database from .env to be running (pnpm infra:up && pnpm db:migrate).
 // Phase 18: publish -> scan -> review -> permission review and install -> opt-in upgrade, and what each side can see.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { marketplaceVersionSchema, type EmployeeDetail, type InstalledTemplate, type ListingDetail, type ListingSummary, type MarketplaceVersionInput, type PublisherListing, type ReviewQueue, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { scanVersion } from "./marketplace.ts";
+import { SESSION_COOKIE, sha256 } from "./platform/auth.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const publisher = newOrg();
 const consumer = newOrg();
-const platform = newOrg(); // the reviewer's organization
-const reviewerHeaders = { "x-test-user": "user_reviewer", "x-test-org": platform, "x-test-role": "org:member" };
+const platform = newOrg(); // an organization with no listing of its own
+const stamp = randomBytes(4).toString("hex");
+/** Platform sessions (made in the database, as platform.test.ts covers sign-in): a marketplace reviewer and an admin without it. */
+let reviewerHeaders: Record<string, string>;
+let plainAdminHeaders: Record<string, string>;
+const adminIds: string[] = [];
+async function platformSession(name: string, marketplaceReviewer: boolean) {
+  const admin = await prisma.platformAdmin.create({ data: { email: `${name}-${stamp}@example.test`, name, createdBy: "cli", enrolledAt: new Date(), marketplaceReviewer } });
+  adminIds.push(admin.id);
+  const token = randomBytes(32).toString("hex");
+  await prisma.platformSession.create({ data: { adminId: admin.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3_600_000) } });
+  return { cookie: `${SESSION_COOKIE}=${token}`, "x-platform-request": "1" };
+}
 let app: Awaited<ReturnType<typeof buildApp>>;
 let wsConsumer: string;
 let wsPublisher: string;
@@ -35,7 +48,9 @@ type H = Record<string, string>;
 const call = (method: "GET" | "POST", url: string, headers: H, payload?: unknown) => app.inject({ method, url, headers, ...(payload !== undefined && { payload: payload as object }) });
 
 before(async () => {
-  app = await buildApp({ authenticate: headerAuth, logger: false, marketplace: { reviewers: ["user_reviewer"], monetization: false } });
+  app = await buildApp({ authenticate: headerAuth, logger: false, marketplace: { monetization: false } });
+  reviewerHeaders = await platformSession("reviewer", true);
+  plainAdminHeaders = await platformSession("plain", false);
   for (const org of [publisher, consumer, platform]) await call("GET", "/workspaces", adminOf(org));
   wsConsumer = ((await call("GET", "/workspaces", adminOf(consumer))).json() as Workspace[])[0]!.id;
   wsPublisher = ((await call("GET", "/workspaces", adminOf(publisher))).json() as Workspace[])[0]!.id;
@@ -43,6 +58,8 @@ before(async () => {
 
 after(async () => {
   await deleteOrgs(publisher, consumer, platform);
+  await prisma.platformAuditLog.deleteMany({ where: { actorId: { in: adminIds } } });
+  await prisma.platformAdmin.deleteMany({ where: { id: { in: adminIds } } });
   await app.close();
 });
 
@@ -82,14 +99,16 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
   const catalog = async () => (await call("GET", "/marketplace/listings", memberOf(consumer))).json() as ListingSummary[];
   assert.ok(!(await catalog()).some((l) => l.id === listing.id));
 
-  // Only reviewers can review (others see a 404); a rejection needs a reason.
-  assert.equal((await call("GET", "/marketplace/review", adminOf(publisher))).statusCode, 404);
-  assert.equal((await call("POST", `/marketplace/review/versions/${v1.id}`, adminOf(publisher), { decision: "approve" })).statusCode, 404);
-  const queue = (await call("GET", "/marketplace/review", reviewerHeaders)).json() as ReviewQueue;
+  // Only platform admins marked as reviewers can review: an organization's Clerk session is 401, another platform admin 403.
+  assert.equal((await call("GET", "/platform/marketplace/review", adminOf(publisher))).statusCode, 401);
+  assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, { ...adminOf(publisher), "x-platform-request": "1" }, { decision: "approve" })).statusCode, 401);
+  assert.equal((await call("GET", "/platform/marketplace/review", plainAdminHeaders)).statusCode, 403);
+  assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, plainAdminHeaders, { decision: "approve" })).statusCode, 403);
+  const queue = (await call("GET", "/platform/marketplace/review", reviewerHeaders)).json() as ReviewQueue;
   assert.ok(queue.pending.some((p) => p.id === v1.id));
-  assert.equal((await call("POST", `/marketplace/review/versions/${v1.id}`, reviewerHeaders, { decision: "reject" })).statusCode, 400);
-  assert.equal((await call("POST", `/marketplace/review/versions/${v1.id}`, reviewerHeaders, { decision: "approve" })).statusCode, 200);
-  assert.equal((await call("POST", `/marketplace/review/versions/${v1.id}`, reviewerHeaders, { decision: "reject", notes: "x" })).statusCode, 409);
+  assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, reviewerHeaders, { decision: "reject" })).statusCode, 400);
+  assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, reviewerHeaders, { decision: "approve" })).statusCode, 200);
+  assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, reviewerHeaders, { decision: "reject", notes: "x" })).statusCode, 409);
   assert.ok((await catalog()).some((l) => l.id === listing.id));
 
   const detail = (await call("GET", `/marketplace/listings/${listing.id}`, memberOf(consumer))).json() as ListingDetail;
@@ -137,7 +156,7 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
   const v2 = (v2res.json() as PublisherListing).versions[0]!;
   const installs = async () => (await call("GET", installUrl, memberOf(consumer))).json() as InstalledTemplate[];
   assert.equal((await installs())[0]!.update, null);
-  await call("POST", `/marketplace/review/versions/${v2.id}`, reviewerHeaders, { decision: "approve" });
+  await call("POST", `/platform/marketplace/versions/${v2.id}`, reviewerHeaders, { decision: "approve" });
   const offered = (await installs())[0]!;
   assert.deepEqual(offered.update && { version: offered.update.version, newPermissions: offered.update.newPermissions }, { version: "1.1.0", newPermissions: ["send_webhook"] });
   // Still on 1.0.0 until the consumer upgrades.
@@ -169,10 +188,10 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
 
   // A report reaches reviewers; suspension hides the listing and stops upgrades, the installed employee stays.
   assert.equal((await call("POST", `/marketplace/listings/${listing.id}/reports`, memberOf(consumer), { reason: "data_exfiltration", details: "Asks for card numbers" })).statusCode, 201);
-  const report = ((await call("GET", "/marketplace/review", reviewerHeaders)).json() as ReviewQueue).reports.find((r) => r.listingId === listing.id)!;
+  const report = ((await call("GET", "/platform/marketplace/review", reviewerHeaders)).json() as ReviewQueue).reports.find((r) => r.listingId === listing.id)!;
   assert.ok(report);
-  assert.equal((await call("POST", `/marketplace/review/listings/${listing.id}/status`, reviewerHeaders, { suspended: true, reason: "Under investigation" })).statusCode, 200);
-  assert.equal((await call("POST", `/marketplace/review/reports/${report.id}/resolve`, reviewerHeaders, { resolution: "Suspended" })).statusCode, 200);
+  assert.equal((await call("POST", `/platform/marketplace/listings/${listing.id}/status`, reviewerHeaders, { suspended: true, reason: "Under investigation" })).statusCode, 200);
+  assert.equal((await call("POST", `/platform/marketplace/reports/${report.id}/resolve`, reviewerHeaders, { resolution: "Suspended" })).statusCode, 200);
   assert.ok(!(await catalog()).some((l) => l.id === listing.id));
   assert.equal((await call("GET", `/marketplace/listings/${listing.id}`, memberOf(consumer))).statusCode, 404);
   assert.equal((await call("POST", installUrl, adminOf(consumer), good)).statusCode, 404);
@@ -182,6 +201,8 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
   // Each side's audit log has its own actions.
   const consumerActions = ((await call("GET", "/marketplace/audit", adminOf(consumer))).json() as { action: string }[]).map((a) => a.action);
   for (const a of ["install", "upgrade", "review.save", "report.create"]) assert.ok(consumerActions.includes(a), a);
-  const reviewerActions = ((await call("GET", "/marketplace/audit", adminOf(platform))).json() as { action: string }[]).map((a) => a.action);
-  for (const a of ["version.approve", "listing.suspend", "report.resolve"]) assert.ok(reviewerActions.includes(a), a);
+  // Review decisions go to the platform audit log, against the publishing organization; never to an organization's own log.
+  const reviewerActions = (await prisma.platformAuditLog.findMany({ where: { actorId: adminIds[0] } })).map((a) => a.action);
+  for (const a of ["marketplace_version_approved", "marketplace_listing_suspended", "marketplace_report_resolved"]) assert.ok(reviewerActions.includes(a), a);
+  assert.ok((await prisma.platformAuditLog.findMany({ where: { actorId: adminIds[0] } })).every((a) => a.organizationId === publisher));
 });

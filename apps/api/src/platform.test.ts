@@ -12,15 +12,19 @@ import {
   defaultEmployeeConfig,
   type CreatedApiKey,
   type PlatformAdminInfo,
+  type PlatformMe,
   type PlatformAuditPage,
   type PlatformEnrollmentLink,
   type PlatformOrganizationDetail,
   type PlatformOrganizationPage,
   type PlatformOrganizationSummary,
+  type PlatformUsage,
   type PlatformSessionInfo,
   type Workspace,
 } from "@workforce/shared";
+import { queueDueEvaluations } from "@workforce/evaluation-worker";
 import { buildApp } from "./app.ts";
+import { quietInsights } from "./inbox.ts";
 import { runCli } from "./platform/cli.ts";
 import { base32, CODE_FAILED, currentStep, hashPassword, LOGIN_FAILED, matchStep, SESSION_COOKIE, totp, verifyPassword } from "./platform/auth.ts";
 import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
@@ -31,7 +35,7 @@ const paying = newOrg();
 const KEY = "platform-test-key-0123456789abcdef0123";
 const webhookSecret = `whsec_${Buffer.from("platform-test-webhook").toString("base64")}`;
 const run = randomUUID().slice(0, 8);
-const emails = { first: `first-${run}@test.example`, second: `second-${run}@test.example`, locked: `locked-${run}@test.example` };
+const emails = { first: `first-${run}@test.example`, second: `second-${run}@test.example`, locked: `locked-${run}@test.example`, logged: `logged-${run}@test.example` };
 const PASSWORD = "correct horse battery staple";
 const deletedInClerk: string[] = [];
 /** A fresh address per run, so failed attempts from earlier runs (same database) never reach the per-IP limit. */
@@ -190,7 +194,9 @@ test("login: generic 401s, challenge single use, a recovery code works once; Cle
 });
 
 test("lockout after 5 failures (same 401 with the right password), lifted after 15 minutes; the 21st failure from one IP is 429", async () => {
-  const link = await runCli(["create-admin", "--email", emails.locked, "--name", "Locked Admin"], () => {});
+  const printed: string[] = [];
+  const link = await runCli(["create-admin", "--email", emails.locked, "--name", "Locked Admin"], (line) => printed.push(line));
+  assert.ok(printed.join("\n").includes(link.url), "the CLI prints the enrollment link");
   const locked = await enroll(link.url);
   lockedTotp = locked.secret;
   for (let i = 0; i < 5; i++) await login(emails.locked, "wrong password!!");
@@ -248,6 +254,16 @@ test("sessions: idle and absolute expiry, logout, password change ends others, d
   assert.equal((await call("POST", `/platform/admins/${lockedId}/enable`, staff)).statusCode, 200);
   const list = (await call("GET", "/platform/admins", staff)).json<PlatformAdminInfo[]>();
   assert.equal(list.find((a) => a.email === emails.locked)?.status, "ACTIVE");
+  // Marketplace reviewer: off by default, granted and revoked by any admin, audited, shown on /me.
+  assert.equal(list.find((a) => a.email === emails.locked)?.marketplaceReviewer, false);
+  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: "yes" })).statusCode, 400);
+  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: true }, { csrf: false })).statusCode, 403);
+  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: true })).statusCode, 200);
+  assert.equal((await call("GET", "/platform/auth/me", staff)).json<PlatformMe>().admin.marketplaceReviewer, true);
+  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: false })).statusCode, 200);
+  assert.equal((await call("GET", "/platform/marketplace/review", staff)).statusCode, 403, "revoked at once");
+  const reviewerLog = await prisma.platformAuditLog.findMany({ where: { actorId: me, action: { startsWith: "marketplace_reviewer_" } }, orderBy: { createdAt: "asc" } });
+  assert.deepEqual(reviewerLog.map((r) => r.action), ["marketplace_reviewer_granted", "marketplace_reviewer_revoked"]);
   // The last-active-admin rule, when the development database has no other admins.
   const others = await prisma.platformAdmin.count({ where: { status: "ACTIVE", email: { notIn: [emails.first] } } });
   await prisma.platformAdmin.updateMany({ where: { email: { in: [emails.second, emails.locked] } }, data: { status: "DISABLED" } });
@@ -286,39 +302,181 @@ test("organizations: paging, search, filters, summary; detail has members and hi
   assert.equal(summary.total, summary.active + summary.suspended);
   assert.equal(Object.values(summary.byPlan).reduce((a, b) => a + b, 0), summary.total);
   assert.equal((await call("GET", "/platform/usage?from=2026-01-01&to=2027-06-01", staff)).statusCode, 400, "more than 366 days");
+  // The trend has one row per day of the range (zeros included), in order.
+  const usage = (await call("GET", "/platform/usage?from=2026-01-01&to=2026-01-08", staff)).json<PlatformUsage>();
+  assert.deepEqual(usage.daily.map((d) => d.date), ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07"]);
   assert.equal((await call("GET", "/platform/health", staff)).statusCode, 200);
+});
+
+test("log lines never carry a password, authenticator secret, code, recovery code, challenge, session or enrollment token", async () => {
+  const lines: string[] = [];
+  const main = app;
+  app = await buildApp({ authenticate: headerAuth, logger: { stream: { write: (line) => void lines.push(line) } }, platform: { clerk: null, clerkWebhookSecret: null, keys: { current: KEY } } });
+  try {
+    const email = emails.logged;
+    const link = (await call("POST", "/platform/admins", staff, { email, name: "Logged Admin" })).json<PlatformEnrollmentLink>();
+    const enrolled = await enroll(link.url);
+    const challenge = (await login(email)).json<{ challenge: string }>().challenge;
+    const code = await freshCode(email, enrolled.secret);
+    const session = cookieOf(await call("POST", "/platform/auth/verify", {}, { challenge, code }));
+    await call("POST", "/platform/auth/verify", {}, { challenge: (await login(email)).json<{ challenge: string }>().challenge, recoveryCode: enrolled.recoveryCodes[0] });
+    await call("POST", "/platform/auth/password", session, { currentPassword: PASSWORD, newPassword: `${PASSWORD} two`, code: await freshCode(email, enrolled.secret) });
+    await login(email, "wrong password!!");
+    assert.ok(lines.length > 10, "requests were logged");
+    const log = lines.join("\n");
+    for (const s of [PASSWORD, enrolled.secret, enrolled.token, challenge, session.cookie.split("=")[1]!, ...enrolled.recoveryCodes])
+      assert.ok(!log.includes(s), `the log contains ${s.slice(0, 4)}…`);
+    // Six digits can occur in timestamps by chance; a logged code would be a quoted value.
+    assert.ok(!log.includes(`"${code}"`), "the log contains the code");
+  } finally {
+    await app.close();
+    app = main;
+  }
+});
+
+/** Field names that would carry customer content or secrets; none may appear anywhere in a platform admin's response. */
+const FORBIDDEN_KEYS = new Set([
+  "content",
+  "text",
+  "transcript",
+  "value",
+  "profile",
+  "messages",
+  "memories",
+  "secret",
+  "keyHash",
+  "encryptedSecret",
+  "encryptedCredentials",
+  "passwordHash",
+  "totpSecretSealed",
+  "pendingSecretSealed",
+  "tokenHash",
+  "codeHash",
+  "challengeHash",
+]);
+/** Paths of fields that carry text or structure; counts and flags (a number named `messages`) carry no content. */
+const keysOf = (v: unknown, path = ""): string[] =>
+  Array.isArray(v)
+    ? v.flatMap((x, i) => keysOf(x, `${path}[${i}]`))
+    : v && typeof v === "object"
+      ? Object.entries(v).flatMap(([k, x]) => [...(typeof x === "number" || typeof x === "boolean" || x === null ? [] : [`${path}.${k}`]), ...keysOf(x, `${path}.${k}`)])
+      : [];
+
+test("no platform response carries messages, memory, profiles, document text, transcripts, secrets or key hashes", async () => {
+  const mark = `leak-${run}`;
+  const created = await call("POST", `/workspaces/${ws}/employees`, adminOf(tenant), { ...defaultEmployeeConfig(), name: "Ava", role: "Support" });
+  assert.equal(created.statusCode, 201, created.body);
+  const employeeId = created.json<{ id: string }>().id;
+  try {
+    const conversation = await prisma.conversation.create({ data: { organizationId: tenant, workspaceId: ws, employeeId, title: `${mark}-title`, createdBy: "user_admin" } });
+    await prisma.conversationMessage.create({ data: { organizationId: tenant, workspaceId: ws, conversationId: conversation.id, role: "USER", content: `${mark}-message` } });
+    const customer = await prisma.customer.create({ data: { organizationId: tenant, workspaceId: ws, externalId: `${mark}-customer` } });
+    await prisma.customerProfile.create({ data: { customerId: customer.id, name: `${mark}-profile`, email: `${mark}@customer.example` } });
+    await prisma.customerMemory.create({ data: { customerId: customer.id, category: "fact", key: "budget", value: `${mark}-memory` } });
+    const source = await prisma.knowledgeSource.create({ data: { organizationId: tenant, workspaceId: ws, name: "Docs", createdBy: "user_admin" } });
+    const document = await prisma.knowledgeDocument.create({ data: { organizationId: tenant, workspaceId: ws, sourceId: source.id, name: "faq.txt", kind: "txt", sizeBytes: 10, createdBy: "user_admin" } });
+    await prisma.knowledgeChunk.create({ data: { id: randomUUID(), organizationId: tenant, workspaceId: ws, sourceId: source.id, documentId: document.id, index: 0, content: `${mark}-document` } });
+    const callRow = await prisma.call.create({
+      data: { organizationId: tenant, workspaceId: ws, employeeId, employeeVersion: 1, direction: "INBOUND", status: "COMPLETED", from: "+15550001", to: "+15550002", greeting: `${mark}-greeting` },
+    });
+    await prisma.callTranscript.create({ data: { callId: callRow.id, speaker: "CUSTOMER", text: `${mark}-transcript`, offsetMs: 0 } });
+    await prisma.webhookEndpoint.create({ data: { organizationId: tenant, workspaceId: ws, url: "https://hooks.example/x", encryptedSecret: `${mark}-webhook-secret`, createdBy: "user_admin" } });
+    const apiKey = (await call("POST", "/developer/api-keys", adminOf(tenant), { name: "Scan", workspaceId: ws, scopes: ["employees:read"] })).json<CreatedApiKey>();
+    const keyHash = (await prisma.apiKey.findFirstOrThrow({ where: { organizationId: tenant, name: "Scan" } })).hash;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const urls = [
+      "/platform/auth/me",
+      "/platform/auth/sessions",
+      "/platform/admins",
+      "/platform/organizations",
+      `/platform/organizations?q=${tenant}`,
+      "/platform/organizations/summary",
+      `/platform/organizations/${tenant}`,
+      `/platform/usage?from=2026-01-01&to=${today}T23:59:59Z`,
+      "/platform/health",
+      "/platform/audit",
+      `/platform/audit?organizationId=${tenant}`,
+    ];
+    for (const url of urls) {
+      const res = await call("GET", url, staff);
+      assert.equal(res.statusCode, 200, `${url}: ${res.body}`);
+      for (const needle of [mark, apiKey.secret, keyHash, KEY, first.secret, ...first.recoveryCodes])
+        assert.ok(!res.body.includes(needle), `${url} leaks ${needle === mark ? "customer content" : "a secret"}`);
+      for (const path of keysOf(res.json())) assert.ok(!FORBIDDEN_KEYS.has(path.split(".").at(-1)!.replace(/\[\d+\]$/, "")), `${url} has the field ${path}`);
+    }
+  } finally {
+    // The later tests count conversations and employees (the Free plan allows one).
+    await prisma.call.deleteMany({ where: { organizationId: tenant } });
+    await prisma.conversation.deleteMany({ where: { organizationId: tenant } });
+    await prisma.aiEmployee.deleteMany({ where: { id: employeeId } });
+    await prisma.platformAuditLog.deleteMany({ where: { organizationId: tenant } });
+  }
 });
 
 test("suspension: reads allowed, writes 403, /v1 403 organization_suspended, no AI answer and nothing saved; reinstating restores", async () => {
   await prisma.platformAuditLog.deleteMany({ where: { organizationId: tenant } });
   const key = (await call("POST", "/developer/api-keys", adminOf(tenant), { name: "Integration", workspaceId: ws, scopes: ["employees:read", "employees:write"] })).json<CreatedApiKey>();
-  assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, {})).statusCode, 400, "a reason is required");
-  assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, { reason: "Unpaid invoices" })).statusCode, 200);
-  assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, { reason: "Again" })).statusCode, 409);
+  // For the sweeps: a quiet conversation with an AI reply. For the hook: a workflow with a webhook URL.
+  const created = await call("POST", `/workspaces/${ws}/employees`, adminOf(tenant), { ...defaultEmployeeConfig(), name: "Ava", role: "Support" });
+  assert.equal(created.statusCode, 201, created.body);
+  const employeeId = created.json<{ id: string }>().id;
+  try {
+    const quiet = await prisma.conversation.create({ data: { organizationId: tenant, workspaceId: ws, employeeId, title: "Quiet", createdBy: "user_admin" } });
+    await prisma.conversationMessage.create({ data: { organizationId: tenant, workspaceId: ws, conversationId: quiet.id, role: "ASSISTANT", content: "Hello" } });
+    const hookToken = `hook-${run}`;
+    const workflow = await prisma.workflow.create({ data: { organizationId: tenant, workspaceId: ws, name: "Hook", hookToken, createdBy: "user_admin" } });
+    const hook = () => app.inject({ method: "POST", url: `/hooks/workflows/${workflow.id}/${hookToken}`, payload: {} });
 
-  assert.equal((await call("GET", "/workspaces", adminOf(tenant))).statusCode, 200, "reads work");
-  const write = await call("POST", "/workspaces", adminOf(tenant), { name: "Second" });
-  assert.deepEqual([write.statusCode, write.json<{ error: string }>().error], [403, "This organization is suspended. Contact support."]);
-  const bearer = { authorization: `Bearer ${key.secret}` };
-  assert.equal((await call("GET", "/v1/employees", bearer)).statusCode, 200);
-  const v1 = await call("POST", "/v1/employees", bearer, { ...defaultEmployeeConfig(), name: "Ava", role: "Support" });
-  assert.deepEqual([v1.statusCode, v1.json<{ error: { type: string } }>().error.type], [403, "organization_suspended"]);
+    assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, {})).statusCode, 400, "a reason is required");
+    assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, { reason: "Unpaid invoices" })).statusCode, 200);
+    assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, { reason: "Again" })).statusCode, 409);
 
-  const before = await prisma.conversation.count({ where: { organizationId: tenant } });
-  const provider = { name: "never", stream: () => { throw new Error("the model must not be called"); } };
-  const events = [];
-  for await (const e of runTurn({ provider, organizationId: tenant, workspaceId: ws, employeeId: "e", userMessage: "hi", employee: defaultEmployeeConfig(), timeoutMs: 1000 } as never)) events.push(e);
-  assert.deepEqual(events.map((e) => [e.type, (e as { kind?: string }).kind]), [["error", "suspended"]]);
-  assert.equal(await prisma.conversation.count({ where: { organizationId: tenant } }), before, "nothing saved");
+    assert.equal((await call("GET", "/workspaces", adminOf(tenant))).statusCode, 200, "reads work");
+    const write = await call("POST", "/workspaces", adminOf(tenant), { name: "Second" });
+    assert.deepEqual([write.statusCode, write.json<{ error: string }>().error], [403, "This organization is suspended. Contact support."]);
+    const bearer = { authorization: `Bearer ${key.secret}` };
+    assert.equal((await call("GET", "/v1/employees", bearer)).statusCode, 200);
+    const v1 = await call("POST", "/v1/employees", bearer, { ...defaultEmployeeConfig(), name: "Ava", role: "Support" });
+    assert.deepEqual([v1.statusCode, v1.json<{ error: { type: string } }>().error.type], [403, "organization_suspended"]);
 
-  assert.equal((await call("GET", `/platform/organizations/${tenant}`, staff)).json<PlatformOrganizationDetail>().health, "suspended");
-  assert.equal((await call("POST", `/platform/organizations/${tenant}/reinstate`, staff)).statusCode, 200);
-  assert.equal((await call("POST", `/platform/organizations/${tenant}/reinstate`, staff)).statusCode, 409);
-  assert.equal((await call("POST", "/workspaces", adminOf(tenant), { name: "Second" })).statusCode, 201, "writes work again");
+    const before = await prisma.conversation.count({ where: { organizationId: tenant } });
+    const provider = { name: "never", stream: () => { throw new Error("the model must not be called"); } };
+    const events = [];
+    for await (const e of runTurn({ provider, organizationId: tenant, workspaceId: ws, employeeId: "e", userMessage: "hi", employee: defaultEmployeeConfig(), timeoutMs: 1000 } as never)) events.push(e);
+    assert.deepEqual(events.map((e) => [e.type, (e as { kind?: string }).kind]), [["error", "suspended"]]);
+    assert.equal(await prisma.conversation.count({ where: { organizationId: tenant } }), before, "nothing saved");
 
-  // suspend, viewed_detail, reinstate: one row each (refused attempts write none).
-  const audit = (await call("GET", `/platform/audit?organizationId=${tenant}`, staff)).json<PlatformAuditPage>().data;
-  assert.deepEqual(audit.map((a) => a.action).reverse(), ["suspend", "viewed_detail", "reinstate"]);
+    assert.equal((await hook()).statusCode, 403, "workflow hook");
+    assert.deepEqual(await quietInsights({ idleMs: 0, organizationId: tenant }), [], "the insights sweep skips it");
+    assert.deepEqual(await queueDueEvaluations({ idleMs: 0, organizationId: tenant }), [], "the evaluation sweep skips it");
+
+    assert.equal((await call("GET", `/platform/organizations/${tenant}`, staff)).json<PlatformOrganizationDetail>().health, "suspended");
+    assert.equal((await call("POST", `/platform/organizations/${tenant}/reinstate`, staff)).statusCode, 200);
+    assert.equal((await call("POST", `/platform/organizations/${tenant}/reinstate`, staff)).statusCode, 409);
+    assert.equal((await call("POST", "/workspaces", adminOf(tenant), { name: "Second" })).statusCode, 201, "writes work again");
+    assert.notEqual((await hook()).statusCode, 403, "the hook is no longer refused (this workflow is unpublished)");
+    assert.deepEqual((await quietInsights({ idleMs: 0, organizationId: tenant })).map((r) => r.conversationId), [quiet.id], "the insights sweep sees it again");
+
+    // suspend, viewed_detail, reinstate: one row each (refused attempts write none).
+    const audit = (await call("GET", `/platform/audit?organizationId=${tenant}`, staff)).json<PlatformAuditPage>().data;
+    assert.deepEqual(audit.map((a) => a.action).reverse(), ["suspend", "viewed_detail", "reinstate"]);
+    // Audit paging: one row per page, newest first, no row twice.
+    const p1 = (await call("GET", `/platform/audit?organizationId=${tenant}&limit=1`, staff)).json<PlatformAuditPage>();
+    const p2 = (await call("GET", `/platform/audit?organizationId=${tenant}&limit=1&cursor=${encodeURIComponent(p1.nextCursor!)}`, staff)).json<PlatformAuditPage>();
+    assert.deepEqual([...p1.data, ...p2.data].map((a) => a.action), ["reinstate", "viewed_detail"]);
+    // Category filter: only that category's actions; an unknown category is a 400.
+    const orgOnly = (await call("GET", `/platform/audit?organizationId=${tenant}&category=organizations`, staff)).json<PlatformAuditPage>().data;
+    assert.deepEqual(orgOnly.map((a) => a.action).reverse(), ["suspend", "viewed_detail", "reinstate"]);
+    assert.equal((await call("GET", `/platform/audit?organizationId=${tenant}&category=signins`, staff)).json<PlatformAuditPage>().data.length, 0);
+    assert.equal((await call("GET", "/platform/audit?category=nope", staff)).statusCode, 400);
+  } finally {
+    // The later tests count employees (the Free plan allows one); a failed assertion must not leave the organization suspended.
+    await prisma.organization.update({ where: { id: tenant }, data: { status: "ACTIVE", suspendedAt: null, suspendedReason: null, suspendedBy: null } });
+    await prisma.workflow.deleteMany({ where: { organizationId: tenant } });
+    await prisma.conversation.deleteMany({ where: { organizationId: tenant } });
+    await prisma.aiEmployee.deleteMany({ where: { id: employeeId } });
+  }
 });
 
 test("custom limits replace the plan's, are enforced, cleared with null; invalid values 400", async () => {

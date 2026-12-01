@@ -257,4 +257,4 @@ export type ReviewQueue = {
 
 export type MarketplaceAuditEntry = { id: string; actorId: string; action: string; listingId: string | null; targetId: string; detail: Record<string, unknown>; createdAt: string };
 
-export type MarketplaceSettings = { reviewer: boolean; monetization: boolean };
+export type MarketplaceSettings = { monetization: boolean };

@@ -105,11 +105,12 @@ export async function buildApp(
     billing?: { stripe?: StripeConfig | null; enforced?: boolean; meter?: MeterConfig };
     /** Phase 17: the network webhook deliveries use; defaults to safeFetch (public https only). Tests pass a fake receiver. */
     webhooks?: { fetch?: typeof fetch };
-    /** Phase 18: platform reviewers and whether listings may be priced; default from .env (MARKETPLACE_*). */
+    /** Phase 18: whether listings may be priced; default from .env (MARKETPLACE_MONETIZATION). Reviewers are platform admins. */
     marketplace?: MarketplaceConfig;
     /** Phase 19: Clerk (delete, members), Clerk's webhook secret and PLATFORM_AUTH_KEY; default from .env (none in test apps). */
     platform?: { clerk: ClerkAdmin | null; clerkWebhookSecret: string | null; keys: PlatformKeys | null };
-    logger?: boolean;
+    /** false: no log. `stream`: log lines go there instead of stdout (tests read them). */
+    logger?: boolean | { stream: { write: (line: string) => void } };
   } = {},
 ) {
   // Secrets never reach the log: credentials in bodies, keys in headers (Phase 14).
@@ -140,11 +141,20 @@ export async function buildApp(
     ],
     censor: "[redacted]",
   };
+  // Tokens that sit in the URL path (platform enrollment links, workflow hook URLs) never reach the log either.
+  const serializers = {
+    req: (req: { method: string; url: string; host?: string; ip?: string }) => ({
+      method: req.method,
+      url: req.url.replace(/^(\/platform\/auth\/enroll\/|\/hooks\/workflows\/[^/]+\/)[^/?]+/, "$1[redacted]"),
+      host: req.host,
+      remoteAddress: req.ip,
+    }),
+  };
   // Behind a proxy or load balancer, TRUST_PROXY makes req.ip the caller's address (API key IP allowlists, last use):
   // "true" (trust X-Forwarded-For from anyone in front) or the proxies' addresses/ranges, comma-separated. Unset: the address that connected.
   const trustProxy = process.env.TRUST_PROXY;
   const app = Fastify({
-    logger: options.logger === false ? false : { redact },
+    logger: options.logger === false ? false : { redact, serializers, ...(typeof options.logger === "object" && { stream: options.logger.stream }) },
     trustProxy: !trustProxy ? false : trustProxy === "true" ? true : trustProxy.split(",").map((p) => p.trim()),
   });
 

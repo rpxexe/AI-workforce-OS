@@ -558,6 +558,18 @@ test("not answering: a paused employee, a turned-off channel, a customer over th
   assert.match(off.error ?? "", /turned off/);
   await setChannel("whatsapp", { config: { phoneNumberId: PNID } });
 
+  // Phase 19: a suspended organization's inbound messages are verified (200) and logged REJECTED, never answered; its web chat refuses.
+  const web = await prisma.employeeChannel.findFirstOrThrow({ where: { employeeId: ava, kind: "web_chat" } });
+  await prisma.organization.update({ where: { id: orgA }, data: { status: "SUSPENDED" } });
+  try {
+    const held = await settled(await waSend({ type: "text", text: { body: "still there?" } }));
+    assert.deepEqual([held.status, held.error], ["REJECTED", "organization suspended"]);
+    assert.equal((await chat(web.address, "session", {})).statusCode, 403);
+  } finally {
+    await prisma.organization.update({ where: { id: orgA }, data: { status: "ACTIVE" } });
+  }
+  assert.equal((await chat(web.address, "session", {})).statusCode, 200, "reinstated: the web chat works again");
+
   const spammer = "+15550003333";
   const channel = await prisma.employeeChannel.findFirstOrThrow({ where: { employeeId: ava, kind: "whatsapp" } });
   await prisma.channelMessage.createMany({
