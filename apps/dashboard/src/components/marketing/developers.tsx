@@ -10,7 +10,9 @@ const SNIPPETS = [
     id: "stream",
     label: "Stream a reply",
     file: "reply.ts",
-    code: `const wf = createClient({ apiKey: process.env.WORKFORCE_API_KEY! });
+    code: `import { createClient } from "@workforce/sdk";
+
+const wf = createClient({ apiKey: process.env.WORKFORCE_API_KEY! });
 
 for await (const event of wf.employees.streamMessage(employeeId, {
   message: "Do you have anything on Saturday?",
@@ -23,7 +25,9 @@ for await (const event of wf.employees.streamMessage(employeeId, {
     id: "webhook",
     label: "Verify a webhook",
     file: "webhook.ts",
-    code: `export async function POST(req: Request) {
+    code: `import { verifyWebhook } from "@workforce/sdk";
+
+export async function POST(req: Request) {
   const event = await verifyWebhook(await req.text(), req.headers, process.env.WEBHOOK_SECRET!);
 
   if (event.type === "conversation.completed") {

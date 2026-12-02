@@ -2,7 +2,6 @@ import Link from "next/link";
 import { ChannelCard } from "@/components/marketing/channel-card";
 import { CHANNELS } from "@/components/marketing/channel-list";
 import { DemoButton } from "@/components/marketing/demo-button";
-import { FadeIn } from "@/components/marketing/fade-in";
 import { HeroCycle } from "@/components/marketing/hero-cycle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,24 +16,24 @@ export function Hero() {
     <section className="relative overflow-hidden border-b">
       <div className={cn("pointer-events-none absolute inset-0", GRID_BG)} />
       <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:py-28 lg:grid-cols-[1.1fr_1fr] [&>*]:min-w-0">
-        <FadeIn onLoad className="flex flex-col items-start gap-6">
-          <Badge data-reveal variant="outline" className="font-mono text-xs text-muted-foreground">
+        <div className="flex flex-col items-start gap-6">
+          <Badge variant="outline" className="font-mono text-xs text-muted-foreground">
             Voice · WhatsApp · Web chat · Email
           </Badge>
-          <h1 data-reveal className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
+          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
             AI employees that answer every channel
           </h1>
-          <p data-reveal className="max-w-xl text-lg text-muted-foreground text-pretty">
+          <p className="max-w-xl text-lg text-muted-foreground text-pretty">
             Build an AI employee once. It takes calls, replies on WhatsApp, chats on your website and answers email. It
             remembers every customer and hands off to your team when it should.
           </p>
-          <div data-reveal className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-3">
             <Button size="lg" asChild>
               <Link href="/sign-up">Sign up</Link>
             </Button>
             <DemoButton size="lg" />
           </div>
-        </FadeIn>
+        </div>
         <HeroCycle className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-2">
             {CHANNELS.map((c, i) => (

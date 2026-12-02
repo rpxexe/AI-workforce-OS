@@ -18,13 +18,15 @@ export function HeroCycle({ children, className }: { children: React.ReactNode; 
       const chips = gsap.utils.toArray<HTMLElement>("[data-chip]", ref.current);
       if (slides.length < 2) return;
       gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+        // Start states set once; the loop only uses .to (a fromTo renders immediately and would hide slide 0 at build time).
+        gsap.set(slides.slice(1), { y: 12 });
         const tl = gsap.timeline({ repeat: -1 });
         slides.forEach((slide, i) => {
           const next = (i + 1) % slides.length;
           tl.to({}, { duration: 3 }) // hold
             .to(slide, { autoAlpha: 0, y: -12, duration: 0.5, ease: "power2.in" })
             .to(chips[i] ?? {}, { opacity: 0.4, duration: 0.3 }, "<")
-            .fromTo(slides[next]!, { autoAlpha: 0, y: 12 }, { autoAlpha: 1, y: 0, duration: 0.5, ease: "power2.out" })
+            .to(slides[next]!, { autoAlpha: 1, y: 0, duration: 0.5, ease: "power2.out" })
             .to(chips[next] ?? {}, { opacity: 1, duration: 0.3 }, "<");
         });
       });
