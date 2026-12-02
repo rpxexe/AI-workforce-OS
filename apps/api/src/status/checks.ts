@@ -124,3 +124,15 @@ export async function runChecks(probes: Probe[], now: Date, deps: { prisma: Db; 
     deps.prisma.statusRun.deleteMany({ where: { minute: { lt: cutoff } } }),
   ]);
 }
+
+/** Claims this minute for one API process: true for the first claimant, false when another process already has it. */
+export async function claimMinute(db: Db, now: Date): Promise<boolean> {
+  const minute = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
+  try {
+    await db.statusRun.create({ data: { minute } });
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === "P2002") return false; // unique violation: someone else checks this minute
+    throw err;
+  }
+}

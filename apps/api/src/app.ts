@@ -47,6 +47,8 @@ import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } f
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
+import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
+import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
 import { qualityRoutes } from "./quality.ts";
 import { toolRoutes } from "./tools.ts";
@@ -164,7 +166,8 @@ export async function buildApp(
     // The web chat widget runs on customers' websites; its routes check the origin against the channel's own list.
     delegator: (req, done) =>
       // Only the platform area sends a cookie (its session); every other route authenticates with a bearer token.
-      done(null, { origin: req.url.startsWith("/chat/") ? true : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
+      // The public status routes are read by the landing page's badge and by anyone: any origin, no credentials.
+      done(null, { origin: req.url.startsWith("/chat/") ? true : req.url.startsWith("/status") ? "*" : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
   });
   await app.register(websocket);
 
@@ -229,6 +232,8 @@ export async function buildApp(
       : { clerk: clerkAdminFromEnv(), clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || null, keys: platformKeysFromEnv() });
   platformAuthRoutes(app, { keys: platformConfig.keys, dashboardOrigin });
   platformRoutes(app, authenticate, { ...platformConfig, billing, jobBackend: () => jobs.current?.backend ?? "inline" });
+  // Test apps read fresh pages; real ones cache for 30 seconds.
+  statusRoutes(app, { cacheMs: options.authenticate ? 0 : 30_000 });
   billingRoutes(app, authenticate, { billing, stripe, dashboardOrigin });
   dashboardRoutes(app, authenticate, billing);
   reportRoutes(app, authenticate);
@@ -590,6 +595,20 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     await Promise.all(rows.map((row) => send("insights/analyze", row)));
     return rows.length;
   };
+  /** One round of status checks, by whichever API process claims this minute first (Inngest schedule or timer). */
+  const statusTick = async () => {
+    const now = new Date();
+    if (!(await claimMinute(prisma, now))) return false;
+    const probes = probesFromEnv(process.env, {
+      prisma,
+      ping: () => shared.ping(),
+      redis: !!process.env.REDIS_URL,
+      apiUrl: process.env.PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`,
+      jobs: queued(),
+    });
+    await runChecks(probes, now, { prisma, log: app.log });
+    return true;
+  };
   const schedules: Schedule[] = [
     {
       id: "workflow-sweep",
@@ -612,6 +631,8 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     { id: "usage-meter", cron: "*/5 * * * *", handler: (step) => step.run("meter", () => meterAll()) },
     // Webhooks with Inngest: new events and due deliveries every minute (up to 20 rounds of 25), instead of each process's timer.
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
+    // The public status page: one round of checks a minute.
+    { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -649,9 +670,19 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
         webhookRound = webhookRound.then(() => webhooks.tick()).catch((err: unknown) => app.log.error({ err }, "Webhook round failed"));
       }, WEBHOOK_TICK_MS);
 
+  // Status checks without Inngest: every process ticks each minute; claimMinute lets only one of them check.
+  let statusRound: Promise<unknown> = Promise.resolve();
+  const statusTimer = options.authenticate || queued()
+    ? undefined
+    : setInterval(() => {
+        statusRound = statusRound.then(statusTick).catch((err: unknown) => app.log.error({ err }, "Status checks failed"));
+      }, 60_000);
+
   app.addHook("onClose", async () => {
     clearInterval(timer);
     clearInterval(webhookTimer);
+    clearInterval(statusTimer);
+    await statusRound;
     await webhookRound;
     await sweep;
     await stopRunner();
