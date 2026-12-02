@@ -2,7 +2,8 @@
 
 import { useAuth } from "@clerk/nextjs";
 import type { ApiError } from "@workforce/shared";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { keepPreviousData, QueryCache, QueryClient, useIsFetching, useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { toast } from "sonner";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -153,59 +154,49 @@ export function useApiStream() {
   );
 }
 
-type Result<T> = { key: string; attempt: number; data?: T; error?: ApiRequestError };
-
 /**
  * The last good response per user, organization and path, kept in memory only (never in browser storage), so a page
  * opened again shows its data at once while it reloads. Keys carry the user and the organization, so a response is
- * never shown to another account or in another organization. Entries older than CACHE_MS are not shown, and the
+ * never shown to another account or in another organization. Unused entries are dropped after CACHE_MS, and the
  * app shell empties the cache when the user signs out or switches account.
  */
-const cache = new Map<string, { data: unknown; at: number }>();
-const CACHE_ENTRIES = 100;
 const CACHE_MS = 5 * 60_000;
-function remember(key: string, data: unknown) {
-  cache.delete(key);
-  cache.set(key, { data, at: Date.now() });
-  if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value as string);
-}
-function recall<T>(key: string): T | undefined {
-  const hit = cache.get(key);
-  if (!hit) return undefined;
-  if (Date.now() - hit.at > CACHE_MS) {
-    cache.delete(key);
-    return undefined;
-  }
-  return hit.data as T;
-}
+const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // A failed refresh keeps what was shown and says so, instead of swapping it for an error box.
+    onError: (error, query) => {
+      if (query.state.data !== undefined)
+        toast.error(`Could not refresh: ${error.message} Showing what was loaded before.`, { id: `refresh:${String(query.queryKey[2])}` });
+    },
+  }),
+  defaultOptions: {
+    queries: {
+      gcTime: CACHE_MS,
+      staleTime: 0,
+      // Parity with the hand-written loader: no refetch on focus/reconnect, so open forms are not reset under the user.
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      // One quiet retry for a dropped connection or a server error; a 4xx is the answer, not a glitch.
+      retry: (count, error) => count < 1 && error instanceof ApiRequestError && (error.status === 0 || error.status >= 500),
+    },
+  },
+});
+
 /** Forgets every cached response; called when the signed-in user or the organization changes. */
 export function clearApiCache() {
-  cache.clear();
+  queryClient.removeQueries();
 }
 
-// How many loads are refreshing data already on screen, for the app shell's busy indicator.
-let refreshing = 0;
-const listeners = new Set<() => void>();
-const bump = (by: number) => {
-  refreshing += by;
-  for (const l of listeners) l();
-};
 /** True while any page is refreshing data it already shows (cached or from before a reload). */
 export function useRefreshing() {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => refreshing > 0,
-    () => false,
-  );
+  return useIsFetching({ predicate: (q) => q.state.data !== undefined }, queryClient) > 0;
 }
 
 /**
  * Loads `path` and reloads when it changes. `data` from the previous attempt stays visible while
  * a reload is in flight, so lists do not flash back to a skeleton after every action. A path loaded
  * before in this session shows its cached data straight away while the fresh copy loads.
+ * The same path used by several components on screen is fetched once.
  *
  * `keepPrevious`: while a new path with nothing cached loads, keep returning the last path's data, so a chart can
  * morph to the new numbers instead of being rebuilt. A failed load still returns no data, so the error shows.
@@ -213,60 +204,31 @@ export function useRefreshing() {
 export function useApiQuery<T>(path: string | null, { keepPrevious = false }: { keepPrevious?: boolean } = {}) {
   const api = useApi();
   const { userId, orgId } = useAuth();
-  const key = path === null ? null : `${userId ?? ""}|${orgId ?? ""}|${path}`;
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<Result<T>>();
-
-  useEffect(() => {
-    if (path === null || key === null) return;
-    let cancelled = false;
-    // Something is already on screen (cached or the last load): this is a refresh, shown by the app shell.
-    const background = recall(key) !== undefined || attempt > 0;
-    if (background) bump(1);
-    let counted = background;
-    const done = () => {
-      if (counted) bump(-1);
-      counted = false;
-    };
-    api<T>(path).then(
-      (data) => {
-        done();
-        if (cancelled) return;
-        remember(key, data);
-        setResult({ key, attempt, data });
-      },
-      (error: ApiRequestError) => {
-        done();
-        if (cancelled) return;
-        // A failed refresh keeps what was shown and says so, instead of swapping it for an error box.
-        if (recall(key) !== undefined) toast.error(`Could not refresh: ${error.message} Showing what was loaded before.`, { id: `refresh:${path}` });
-        setResult({ key, attempt, error });
-      },
-    );
-    return () => {
-      cancelled = true;
-      done();
-    };
-  }, [api, path, key, attempt]);
-
-  const sameKey = result?.key === key ? result : undefined;
-  const settled = sameKey?.attempt === attempt;
-  const cached = key !== null ? recall<T>(key) : undefined;
-  const failed = settled ? sameKey?.error : undefined;
+  const queryKey = [userId ?? "", orgId ?? "", path] as const;
+  const query = useQuery<T, ApiRequestError>(
+    {
+      queryKey,
+      queryFn: () => api<T>(path!),
+      enabled: path !== null,
+      placeholderData: keepPrevious ? keepPreviousData : undefined,
+    },
+    queryClient,
+  );
+  const { refetch } = query;
   return {
+    data: query.data,
     // After a failed refresh, the cached copy stays; `error` is then only set when there is nothing to show.
-    data: sameKey?.data ?? cached ?? (keepPrevious && !settled ? result?.data : undefined),
-    error: failed && cached === undefined ? failed : undefined,
-    loading: path !== null && !settled,
-    reload: useCallback(() => setAttempt((n) => n + 1), []),
+    error: query.data === undefined ? (query.error ?? undefined) : undefined,
+    loading: path !== null && query.isFetching,
+    reload: useCallback(() => {
+      if (path !== null) void refetch();
+    }, [path, refetch]),
     /** Replace the loaded value with one the server just returned from a mutation. */
     setData: useCallback(
       (data: T) => {
-        if (key === null) return;
-        remember(key, data);
-        setResult({ key, attempt, data });
+        if (path !== null) queryClient.setQueryData([userId ?? "", orgId ?? "", path], data);
       },
-      [key, attempt],
+      [userId, orgId, path],
     ),
   };
 }
