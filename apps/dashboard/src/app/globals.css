@@ -252,3 +252,13 @@
   50% { transform: translate3d(6%, -4%, 0) scale(1.08); }
   100% { transform: translate3d(-5%, 5%, 0) scale(0.95); }
 }
+
+/* The landing page's channel cards: the selected card's bar fills over one step (STEP_MS in channel-steps.tsx). */
+@keyframes channel-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}

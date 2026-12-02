@@ -9,3 +9,16 @@ export function isPublicPath(pathname: string): boolean {
   // The share image of a route group is served as /opengraph-image-<hash>.
   return PUBLIC_EXACT.has(pathname) || pathname.startsWith("/opengraph-image") || PUBLIC_PREFIXES.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
+
+/** The marketing pages and their files: no sign-in, no Clerk state needed to render them. */
+const isMarketingPath = (pathname: string) =>
+  PUBLIC_EXACT.has(pathname) || pathname.startsWith("/opengraph-image") || pathname === "/status" || pathname.startsWith("/status/");
+
+/**
+ * True when the proxy can skip Clerk entirely: a marketing page and no Clerk cookie (a visitor who never signed in).
+ * Clerk's development instance otherwise "handshakes" every new visitor through redirects (seconds on the landing page).
+ * Signed-in visitors carry __client_uat / __session (suffixed per instance), so they still reach Clerk and / redirects them.
+ */
+export function skipsClerk(pathname: string, cookieNames: string[]): boolean {
+  return isMarketingPath(pathname) && !cookieNames.some((name) => name.startsWith("__client_uat") || name.startsWith("__session"));
+}
