@@ -1,7 +1,8 @@
-import { ArrowRight, MessageCircle } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { AppFrame } from "@/components/marketing/app-frame";
 import { DemoButton } from "@/components/marketing/demo-button";
+import { IconCycle } from "@/components/marketing/icon-cycle";
 import { Waveform } from "@/components/marketing/waveform";
 import { Button } from "@/components/ui/button";
 
@@ -26,7 +27,7 @@ export function Hero() {
             </Chip>
             that answer
             <Chip>
-              <MessageCircle className="size-[0.45em]" />
+              <IconCycle />
             </Chip>
             every channel
           </h1>
