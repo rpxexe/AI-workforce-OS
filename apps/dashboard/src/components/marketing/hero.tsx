@@ -29,9 +29,9 @@ export function Hero() {
         <div className="flex flex-col items-center gap-6 text-center">
           <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
             AI employees
-            {/* The waveform runs edge to edge: the pill's own outline clips the outer bars. */}
+            {/* A dense, low waveform across the whole pill. */}
             <Chip flush>
-              <Waveform className="h-full w-full justify-between [&>span]:w-[0.06em]" />
+              <Waveform dense className="h-full w-full justify-between px-[0.08em] [&>span]:w-[0.035em]" />
             </Chip>
             that answer
             <Chip>
