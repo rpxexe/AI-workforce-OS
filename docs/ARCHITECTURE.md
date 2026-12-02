@@ -893,9 +893,10 @@ login      POST /platform/auth/login { email, password } -> { challenge } (5 min
            "Code is incorrect". TOTP: +-1 step, a step accepted only after totpLastStep (one UPDATE claims it)
 brute      login_failed audit rows: 5 per account in 15 min (since last login/lock) -> lockedUntil +15 min, same 401;
            20 per IP in 15 min -> 429 Retry-After. Counted in Postgres, so it holds across API processes
-session    platform_session cookie (HttpOnly; Secure; SameSite=Strict; Path=/platform), 32 random bytes; PlatformSession stores SHA-256,
+session    platform_session cookie (HttpOnly; Secure; SameSite=Strict; Path=/api/platform), 32 random bytes; PlatformSession stores SHA-256,
            ip, userAgent; platformAdmin(req): 401 unless found, admin ACTIVE + enrolled, < 8 h, seen < 30 min (lastSeenAt <= 1/min)
 csrf       every non-GET /platform/* needs X-Platform-Request: 1 (403); CORS credentials only on /platform/* (DASHBOARD_ORIGIN)
+proxy      the dashboard calls /api/platform/* on its own origin; next.config.ts rewrites it to NEXT_PUBLIC_API_URL/platform/* (same-site cookie)
 account    POST /platform/auth/password { currentPassword, newPassword, code } (ends other sessions) | /recovery-codes { code } |
            GET/DELETE /platform/auth/sessions[/:id] | /logout | GET /me
 admins     GET/POST /platform/admins | POST /:id/reset-2fa (not yourself) | /:id/disable (not the last active) | /:id/enable

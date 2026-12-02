@@ -59,7 +59,7 @@ const call = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: H
 const cookieOf = (res: Awaited<ReturnType<typeof call>>) => {
   const set = String(res.headers["set-cookie"]);
   assert.match(set, new RegExp(`^${SESSION_COOKIE}=[A-Za-z0-9_-]{43};`));
-  for (const attr of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/platform"]) assert.ok(set.includes(attr), `cookie has ${attr}`);
+  for (const attr of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/api/platform"]) assert.ok(set.includes(attr), `cookie has ${attr}`);
   return { cookie: set.split(";")[0]! };
 };
 

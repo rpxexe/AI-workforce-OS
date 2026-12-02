@@ -79,13 +79,13 @@ function useRequest() {
   return useCallback(
     async <T>(path: string, { method = "GET", body, file }: Init = {}): Promise<T> => {
       // The platform area (Phase 19) signs in with its own cookie, never Clerk; every write carries the CSRF header.
+      // Its calls go through the dashboard's own origin (next.config.ts rewrites), so the cookie stays same-site.
       const platform = path.startsWith("/platform/");
       const token = platform ? null : await getToken();
       let res: Response;
       try {
-        res = await fetch(`${API_URL}${path}`, {
+        res = await fetch(platform ? `/api${path}` : `${API_URL}${path}`, {
           method,
-          ...(platform && { credentials: "include" as const }),
           headers: {
             ...(token && { authorization: `Bearer ${token}` }),
             ...(platform && { "x-platform-request": "1" }),
