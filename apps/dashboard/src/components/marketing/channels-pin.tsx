@@ -18,6 +18,8 @@ export function ChannelsPin({ children, className }: { children: React.ReactNode
       const steps = gsap.utils.toArray<HTMLElement>("[data-step]", ref.current);
       const panels = gsap.utils.toArray<HTMLElement>("[data-panel]", ref.current);
       gsap.matchMedia().add("(min-width: 768px) and (prefers-reduced-motion: no-preference)", () => {
+        // Full-screen height only while pinned; otherwise the section is as tall as its content.
+        gsap.set(ref.current, { minHeight: "100svh" });
         gsap.set(panels, { gridArea: "1 / 1" });
         gsap.set(panels.slice(1), { autoAlpha: 0, y: 24 });
         gsap.set(steps.slice(1), { opacity: 0.35 });

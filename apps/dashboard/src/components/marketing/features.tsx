@@ -3,6 +3,7 @@ import { FadeIn } from "@/components/marketing/fade-in";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
+// lg: 4 columns; wide cards span 2, ordered so every row fills (2+1+1, 1+2+1, 2+2).
 const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: boolean }[] = [
   {
     icon: GitCommitVertical,
@@ -20,8 +21,8 @@ const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: boolean 
     wide: true,
   },
   { icon: ShieldCheck, title: "Quality checks", text: "Conversations are graded for accuracy, tone and policy, and failing patterns become suggested improvements." },
-  { icon: GitBranch, title: "Journey builder", text: "Draw follow-ups visually: wait, call, message, branch on what the customer said." },
-  { icon: Store, title: "Marketplace", text: "Start from ready-made employees and journeys instead of a blank page." },
+  { icon: GitBranch, title: "Journey builder", text: "Draw follow-ups visually: wait, call, message, branch on what the customer said.", wide: true },
+  { icon: Store, title: "Marketplace", text: "Start from ready-made employees and journeys instead of a blank page.", wide: true },
 ];
 
 export function Features() {
@@ -34,7 +35,7 @@ export function Features() {
             Everything an AI employee needs to do real work
           </h2>
         </FadeIn>
-        <FadeIn className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <FadeIn className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {FEATURES.map((f) => (
             <Card key={f.title} data-reveal className={cn("gap-3 transition-colors hover:bg-muted/40", f.wide && "lg:col-span-2")}>
               <CardHeader className="gap-3">

@@ -5,7 +5,7 @@ import { ChannelsPin } from "@/components/marketing/channels-pin";
 export function Channels() {
   return (
     <section id="channels" className="scroll-mt-20 border-b">
-      <ChannelsPin className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 md:min-h-svh md:grid-cols-2 [&>*]:min-w-0">
+      <ChannelsPin className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 md:grid-cols-2 [&>*]:min-w-0">
         <div className="flex flex-col gap-8">
           <div className="flex flex-col gap-3">
             <p className="font-mono text-sm text-muted-foreground">Channels</p>
