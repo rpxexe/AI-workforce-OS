@@ -11,7 +11,8 @@ gsap.registerPlugin(useGSAP);
 const ICONS = [Bot, MessageCircle, MessagesSquare, Mail];
 
 /**
- * The headline chip's icons, stacked in one cell: each slides out to the left as the next slides in from the right, looping.
+ * The headline chip's icons, stacked in one cell: the next one slides in from the right and bumps the current one out
+ * to the left, looping.
  * Before hydration and with reduced motion, only the robot shows. Decorative.
  */
 export function IconCycle() {
@@ -20,13 +21,16 @@ export function IconCycle() {
     () => {
       const icons = gsap.utils.toArray<SVGElement>("[data-icon]", ref.current);
       gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
-        gsap.set(icons.slice(1), { xPercent: 110, autoAlpha: 0 });
+        // Waiting icons sit just off the right edge (the chip clips them).
+        gsap.set(icons.slice(1), { xPercent: 110, autoAlpha: 1 });
         const tl = gsap.timeline({ repeat: -1 });
         icons.forEach((icon, i) => {
           const next = icons[(i + 1) % icons.length]!;
-          tl.to({}, { duration: 1.4 }) // hold
-            .to(icon, { xPercent: -110, autoAlpha: 0, duration: 0.45, ease: "power3.in" })
-            .fromTo(next, { xPercent: 110, autoAlpha: 0 }, { xPercent: 0, autoAlpha: 1, duration: 0.45, ease: "power3.out", immediateRender: false }, "<0.15");
+          tl.to({}, { duration: 1.6 }) // hold
+            // The next icon rushes in from the right and overshoots a little...
+            .fromTo(next, { xPercent: 110 }, { xPercent: 0, duration: 0.55, ease: "back.out(2.2)", immediateRender: false })
+            // ...bumping the current one out to the left as it arrives.
+            .to(icon, { xPercent: -120, duration: 0.3, ease: "power3.in" }, "<0.12");
         });
       });
     },

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 gsap.registerPlugin(useGSAP);
 
 // Resting heights (in % of the box), so the static waveform (reduced motion, before hydration) still reads as a voice.
-const BARS = [35, 70, 50, 95, 60, 80, 40, 65, 30];
+const BARS = [35, 70, 50, 100, 60, 80, 40, 65, 30];
 
 /** The voice waveform, Avoxbot's signature mark. Decorative. */
 export function Waveform({ className }: { className?: string }) {

@@ -5,11 +5,18 @@ import { DemoButton } from "@/components/marketing/demo-button";
 import { IconCycle } from "@/components/marketing/icon-cycle";
 import { Waveform } from "@/components/marketing/waveform";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /** A pill set inline in the headline, sized to the text. */
-function Chip({ children }: { children: React.ReactNode }) {
+function Chip({ children, flush = false }: { children: React.ReactNode; flush?: boolean }) {
   return (
-    <span aria-hidden className="mx-[0.2em] inline-flex h-[0.8em] -translate-y-[0.06em] items-center gap-2 rounded-full border bg-muted px-[0.35em] align-middle">
+    <span
+      aria-hidden
+      className={cn(
+        "mx-[0.2em] inline-flex h-[0.8em] -translate-y-[0.06em] items-center gap-2 overflow-hidden rounded-full border bg-muted align-middle",
+        flush ? "w-[1.6em] px-0" : "px-[0.35em]",
+      )}
+    >
       {children}
     </span>
   );
@@ -22,8 +29,9 @@ export function Hero() {
         <div className="flex flex-col items-center gap-6 text-center">
           <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
             AI employees
-            <Chip>
-              <Waveform className="h-[0.45em]" />
+            {/* The waveform runs edge to edge: the pill's own outline clips the outer bars. */}
+            <Chip flush>
+              <Waveform className="h-full w-full justify-between [&>span]:w-[0.06em]" />
             </Chip>
             that answer
             <Chip>
