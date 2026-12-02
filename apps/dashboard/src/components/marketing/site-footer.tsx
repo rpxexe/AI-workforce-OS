@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo, LogoMark } from "@/components/logo";
 import { SECTIONS } from "@/components/marketing/site-header";
+import { StatusBadge } from "@/components/marketing/status-badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 
@@ -33,10 +34,10 @@ export function SiteFooter() {
         ))}
       </div>
       <Separator />
-      {/* The live status badge goes in this row (Phase 20.4, Task 10). */}
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-sm text-muted-foreground">
         {/* No year: new Date() in a server component breaks static prerendering under cacheComponents. */}
         <p>© Avoxbot</p>
+        <StatusBadge />
       </div>
       {/* The wordmark, huge and faint, cropped by the page bottom. */}
       <div aria-hidden className="mx-auto max-w-6xl overflow-hidden px-4">
