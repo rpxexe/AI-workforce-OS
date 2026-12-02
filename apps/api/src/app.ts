@@ -598,6 +598,10 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
       async handler(step) {
         const ids = await step.run("find-due-runs", () => engine.dueRuns(100));
         await Promise.all(ids.map((executionId) => send("workflow/run.due", { executionId })));
+        // The status page's "Background jobs" component reads this: no beat for 3 minutes means schedules stopped.
+        await step.run("heartbeat", () =>
+          prisma.statusHeartbeat.upsert({ where: { name: "workflow-sweep" }, create: { name: "workflow-sweep", at: new Date() }, update: { at: new Date() } }),
+        );
         return ids.length;
       },
     },
