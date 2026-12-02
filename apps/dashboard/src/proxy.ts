@@ -1,7 +1,7 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 
 // /platform signs in with its own accounts (never Clerk); the API checks its session cookie.
-const PUBLIC_PATHS = ["/sign-in", "/sign-up", "/platform"];
+const PUBLIC_PATHS = ["/sign-in", "/sign-up", "/platform", "/api/platform"];
 
 // Every page requires a session unless it is listed above, so a new route is protected by default.
 // Signed-out visitors are sent to the app's own sign-in page. Data is protected separately by the API.

@@ -229,8 +229,9 @@ const cookieOf = (req: FastifyRequest) => {
   return null;
 };
 
+// Path matches the dashboard proxy (next.config.ts rewrites /api/platform/* here), so the browser sees one site.
 // shortcut: Secure always; browsers accept it on http://localhost, but a dashboard on plain http elsewhere cannot sign in.
-const cookie = (value: string, maxAgeSec: number) => `${SESSION_COOKIE}=${value}; HttpOnly; Secure; SameSite=Strict; Path=/platform; Max-Age=${maxAgeSec}`;
+const cookie = (value: string, maxAgeSec: number) => `${SESSION_COOKIE}=${value}; HttpOnly; Secure; SameSite=Strict; Path=/api/platform; Max-Age=${maxAgeSec}`;
 
 async function startSession(db: Prisma.TransactionClient, adminId: string, req: FastifyRequest) {
   const token = randomToken();

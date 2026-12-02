@@ -597,7 +597,7 @@ comes from a CLI on the server, later ones are invited, and both use a one-time 
 `AI_CREDENTIALS_KEY`, so rotating or leaking one key never touches the other. Login is two steps (password, then a 5-minute challenge
 with the code), so the code is only asked of someone who knew the password. A lost authenticator plus lost codes means another admin, or the CLI, resets 2FA (sessions end,
 re-enrollment). Sessions are an opaque token in an HttpOnly Secure SameSite=Strict cookie (never readable by JavaScript), stored as
-SHA-256, 30 minutes idle and 8 hours absolute; this needs the dashboard and API on one registrable domain. Failures all answer the
+SHA-256, 30 minutes idle and 8 hours absolute; the browser only talks to the dashboard origin: `next.config.ts` rewrites `/api/platform/*` to the API, because `*.vercel.app` and `*.up.railway.app` are different sites and browsers drop cross-site cookies (sign-in, then logged out at once). Do not switch to `SameSite=None` instead: Safari blocks it anyway. Failures all answer the
 same 401 so no route reveals whether an email exists; five failures lock the account for 15 minutes and twenty from one address
 answer 429. Both are counted from audit rows in Postgres, so they hold across API processes. Writes need `X-Platform-Request: 1`
 (a custom header forces a CORS preflight that only `DASHBOARD_ORIGIN` passes), on top of SameSite=Strict.
