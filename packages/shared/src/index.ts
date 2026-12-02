@@ -5,6 +5,8 @@ export type HealthResponse = {
   status: "ok" | "degraded";
   /** Whether the API could reach PostgreSQL. */
   db: boolean;
+  /** Whether Redis answered a PING within a second; "off" when REDIS_URL is not set (one instance, state in process). */
+  redis: boolean | "off";
 };
 
 /** Body of every non-2xx API response. */
