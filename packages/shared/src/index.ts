@@ -31,3 +31,4 @@ export * from "./public-api.ts";
 export * from "./dashboard.ts";
 export * from "./marketplace.ts";
 export * from "./platform.ts";
+export * from "./paging.ts";

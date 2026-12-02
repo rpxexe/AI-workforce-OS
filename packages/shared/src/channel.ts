@@ -1,6 +1,7 @@
 // Channels: where customers reach an AI employee. Every channel turns its messages into the same
 // conversation model and answers through the same agent runtime.
 import { z } from "zod";
+import { pagingQuery, type CursorPage } from "./paging.ts";
 import { TOOL_NAMES, type ToolName } from "./tool.ts";
 import { e164 } from "./voice.ts";
 
@@ -100,9 +101,15 @@ export const listChannelMessagesQuery = z.object({
   customerId: z.string().min(1).optional(),
   conversationId: z.string().min(1).optional(),
   channel: z.enum(CHANNEL_KINDS).optional(),
+  /** Only messages not answered or not delivered (FAILED, REJECTED). */
+  problems: z.literal("true").optional(),
+  ...pagingQuery,
 });
 
 // ---- API responses (dates are ISO strings) ----
+
+/** One page of the channel log, newest first. */
+export type ChannelMessagePage = CursorPage<ChannelMessageRecord>;
 
 export type EmployeeChannelInfo = {
   kind: MessagingChannel;

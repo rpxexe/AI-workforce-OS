@@ -199,7 +199,7 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
   assert.equal((await call("GET", `/workspaces/${wsConsumer}/employees/${install.employeeId}`, adminOf(consumer))).statusCode, 200);
 
   // Each side's audit log has its own actions.
-  const consumerActions = ((await call("GET", "/marketplace/audit", adminOf(consumer))).json() as { action: string }[]).map((a) => a.action);
+  const consumerActions = ((await call("GET", "/marketplace/audit", adminOf(consumer))).json() as { data: { action: string }[] }).data.map((a) => a.action);
   for (const a of ["install", "upgrade", "review.save", "report.create"]) assert.ok(consumerActions.includes(a), a);
   // Review decisions go to the platform audit log, against the publishing organization; never to an organization's own log.
   const reviewerActions = (await prisma.platformAuditLog.findMany({ where: { actorId: adminIds[0] } })).map((a) => a.action);

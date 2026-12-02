@@ -252,7 +252,7 @@ test("list: the whole tab newest change first, archived on its own tab, and noth
   assert.deepEqual((await page("limit=5&q=%25")).data, []);
   for (const bad of ["limit=0", "limit=101", "limit=1&cursor=nope", `limit=1&cursor=${first.nextCursor}`])
     assert.equal((await call("GET", `${employees(ws)}?${bad}`, memberOf(orgA))).statusCode, 400, bad);
-  assert.deepEqual(await (await call("GET", `${employees(wsB)}?archived=true&limit=5`, adminOf(orgB))).json<EmployeePage>(), { data: [], nextCursor: null });
+  assert.deepEqual(await (await call("GET", `${employees(wsB)}?archived=true&limit=5`, adminOf(orgB))).json<EmployeePage>(), { data: [], nextCursor: null, prevCursor: null });
   assert.equal((await call("GET", employees(ws), adminOf(orgB))).statusCode, 404);
   assert.deepEqual((await call("GET", employees(wsB), adminOf(orgB))).json<EmployeeSummary[]>(), []);
 });

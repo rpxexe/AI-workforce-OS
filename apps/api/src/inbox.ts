@@ -41,7 +41,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import type { Ai, ChannelService } from "./channels/service.ts";
-import { decodeCursor, keysetAfter, keysetPage, pagingContext } from "./cursor.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import { detailQuery, messageWindow, newMessages, olderMessages } from "./messages.ts";
 import { configOf, within } from "./employees.ts";
 
@@ -265,23 +265,23 @@ export function inboxRoutes(
   app.get("/workspaces/:workspaceId/inbox", async (req): Promise<InboxPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
-    const { view, employeeId, limit, cursor } = inboxQuerySchema.parse(req.query);
+    const { view, employeeId, ...paging } = inboxQuerySchema.parse(req.query);
     // The queue serves whoever has waited longest first.
-    const order = view === "queue" ? "asc" : "desc";
+    const listOrder = view === "queue" ? "asc" : "desc";
     // A cursor only continues the list it came from: same workspace, view (for "mine", the same person) and employee.
     const context = pagingContext(scope.workspaceId, view, view === "mine" ? scope.userId : undefined, employeeId);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "updatedAt", listOrder);
     const rows = await prisma.conversation.findMany({
-      where: { AND: [{ ...within(scope), ...REAL, ...(employeeId && { employeeId }) }, viewWhere(view, scope.userId), keysetAfter("updatedAt", after, order)] },
-      orderBy: [{ updatedAt: order }, { id: order }],
-      take: limit + 1,
+      where: { AND: [{ ...within(scope), ...REAL, ...(employeeId && { employeeId }) }, viewWhere(view, scope.userId), k.where] },
+      orderBy: [{ updatedAt: k.order }, { id: k.order }],
+      take: k.take,
       include: {
         ...listInclude,
         messages: { orderBy: { createdAt: "desc" }, take: 1, select: { role: true, content: true, createdAt: true } },
         handoffs: { where: { endedAt: null }, orderBy: { requestedAt: "desc" }, take: 1, select: { trigger: true, reason: true, requestedAt: true } },
       },
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (c) => c.updatedAt, context);
+    const { page, nextCursor, prevCursor } = k.page(rows, (c) => c.updatedAt);
     const data = page.map((c): InboxItem => {
       const last = c.messages[0];
       const open = c.handoffs[0];
@@ -291,7 +291,7 @@ export function inboxRoutes(
         handoff: open ? { trigger: open.trigger as HandoffTrigger, reason: open.reason, requestedAt: open.requestedAt.toISOString() } : null,
       };
     });
-    return { data, nextCursor };
+    return { data, nextCursor, prevCursor };
   });
 
   // How many conversations each view holds, for the tabs and the queue badge.

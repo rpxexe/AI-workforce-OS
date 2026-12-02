@@ -24,7 +24,7 @@ import {
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
-import { cursorQuery, decodeCursor, keysetAfter, keysetPage, pagingContext } from "./cursor.ts";
+import { cursorQuery, keysetQuery, pagingContext } from "./cursor.ts";
 import { employeeParams, within, type Scope } from "./employees.ts";
 import type { ProviderService } from "./providers/service.ts";
 
@@ -159,20 +159,20 @@ export function knowledgeRoutes(
   // Sources by name (unique in a workspace; id breaks ties anyway), one page at a time; documents counted for that page only.
   app.get(`${base}/sources`, async (req): Promise<KnowledgeSourcePage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const { q, filter, limit, cursor } = listQuery.parse(req.query);
+    const { q, filter, ...paging } = listQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     const search = q || undefined;
     // A cursor only continues the list it came from: same workspace, search and filter.
     const context = pagingContext(scope.workspaceId, search, filter);
-    const after = decodeCursor(cursor, context, "text");
+    const k = keysetQuery(paging, context, "text", "name", "asc");
     const filters = { all: {}, filled: { documents: { some: {} } }, empty: { documents: { none: {} } } } satisfies Record<string, Prisma.KnowledgeSourceWhereInput>;
     const rows = await prisma.knowledgeSource.findMany({
-      where: { AND: [sourcesMatching(scope, search), filters[filter], keysetAfter("name", after, "asc")] },
-      orderBy: [{ name: "asc" }, { id: "asc" }],
+      where: { AND: [sourcesMatching(scope, search), filters[filter], k.where] },
+      orderBy: [{ name: k.order }, { id: k.order }],
       include: sourceInclude,
-      take: limit + 1,
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (s) => s.name, context);
+    const { page, nextCursor, prevCursor } = k.page(rows, (s) => s.name);
     const groups = page.length
       ? await prisma.knowledgeDocument.groupBy({
           by: ["sourceId", "status"],
@@ -183,6 +183,7 @@ export function knowledgeRoutes(
     return {
       data: page.map((s) => ({ ...toSource(s), ...byStatus(groups.filter((g) => g.sourceId === s.id)) })),
       nextCursor,
+      prevCursor,
     };
   });
 
@@ -242,22 +243,22 @@ export function knowledgeRoutes(
   // A source's documents, newest first, one page at a time; ?status= keeps ready, processing (pending included) or failed.
   app.get(`${base}/sources/:sourceId/documents`, async (req): Promise<KnowledgeDocumentPage> => {
     const { workspaceId, sourceId } = sourceParams.parse(req.params);
-    const { status, limit, cursor } = documentsQuery.parse(req.query);
+    const { status, ...paging } = documentsQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the list it came from: same workspace, source and status.
     const context = pagingContext(scope.workspaceId, sourceId, status);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "createdAt");
     const source = await prisma.knowledgeSource.findFirst({ where: { id: sourceId, ...within(scope) }, select: { id: true } });
     if (!source) throw httpError(404, "Knowledge source not found");
     const statuses = { all: undefined, ready: ["READY"], processing: ["PENDING", "PROCESSING"], failed: ["FAILED"] } as const;
     const rows = await prisma.knowledgeDocument.findMany({
-      where: { AND: [{ sourceId, ...within(scope), status: statuses[status] && { in: [...statuses[status]] } }, keysetAfter("createdAt", after)] },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { AND: [{ sourceId, ...within(scope), status: statuses[status] && { in: [...statuses[status]] } }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
       select: documentSelect,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (d) => d.createdAt, context);
-    return { data: page.map(toDocument), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (d) => d.createdAt);
+    return { data: page.map(toDocument), nextCursor, prevCursor };
   });
 
   // Deleting a source removes its documents, chunks and embeddings, and detaches it from employees.

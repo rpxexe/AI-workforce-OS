@@ -43,6 +43,7 @@ const SAMPLE: PlatformOrganizationPage = {
     lastActivityAt: "2026-01-01T00:00:00.000Z",
   })),
   nextCursor: null,
+  prevCursor: null,
 };
 
 export default function PlatformOrganizationsPage() {
@@ -60,7 +61,7 @@ export default function PlatformOrganizationsPage() {
   const { data, error, loading, reload } = useApiQuery<PlatformOrganizationPage>(`/platform/organizations?${filters}${paged.query}`, { keepPrevious: true });
   const s = summary.data;
   const pager = paged.pager({
-    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null),
     rows: loading ? 1 : (data?.data.length ?? 1),
     // The summary counts the whole platform, so it is the total only with no search or plan filter.
     total: s && !search && plan === "all" ? (status === "all" ? s.total : status === "active" ? s.active : s.suspended) : undefined,

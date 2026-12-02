@@ -2,6 +2,7 @@
 // regression tests -> human approval -> percentage rollout (A/B) -> promote or roll back, with the chosen KPI
 // tracked for both versions. Nothing here changes what customers get until a person acts.
 import { z } from "zod";
+import { pagingQuery, type CursorPage } from "./paging.ts";
 import type { EmployeeConfig } from "./employee.ts";
 import { EVAL_DIMENSION_LABELS, EVAL_DIMENSIONS, type EvalDimension, type EvalRunInfo, type EvaluationFinding } from "./evaluation.ts";
 
@@ -121,7 +122,9 @@ export type EmployeeReleases = {
 
 // ---- Request bodies ----
 
-export const improvementsQuerySchema = z.object({ employeeId: z.string().min(1).optional() });
+/** ?employeeId= and ?approval= narrow the list; newest first, one page at a time. */
+export const improvementsQuerySchema = z.object({ employeeId: z.string().min(1).optional(), approval: z.enum(["pending", "approved", "rejected"]).optional(), ...pagingQuery });
+export type ImprovementPage = CursorPage<ImprovementSummary>;
 
 export const decisionSchema = z.object({
   decision: z.enum(["approve", "reject"]),

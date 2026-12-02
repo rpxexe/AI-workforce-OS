@@ -74,7 +74,7 @@ export type KnowledgeSource = {
 export type KnowledgeSourceSummary = KnowledgeSource & { readyDocuments: number; processingDocuments: number; failedDocuments: number };
 
 /** One page of sources, by name; `nextCursor` opens the next page, null on the last. */
-export type KnowledgeSourcePage = { data: KnowledgeSourceSummary[]; nextCursor: string | null };
+export type KnowledgeSourcePage = { data: KnowledgeSourceSummary[]; nextCursor: string | null; prevCursor: string | null };
 
 /** Headline numbers over every source matching the search (processing includes pending). */
 export type KnowledgeSourceCounts = {
@@ -90,7 +90,7 @@ export type KnowledgeSourceCounts = {
 export type KnowledgeSourceDetail = KnowledgeSourceSummary & { passages: number; totalBytes: number };
 
 /** One page of a source's documents, newest first; `nextCursor` opens the next page, null on the last. */
-export type KnowledgeDocumentPage = { data: KnowledgeDocument[]; nextCursor: string | null };
+export type KnowledgeDocumentPage = { data: KnowledgeDocument[]; nextCursor: string | null; prevCursor: string | null };
 
 /** One excerpt found by a search, with enough to trace it back to where it came from. */
 export type KnowledgeMatch = {

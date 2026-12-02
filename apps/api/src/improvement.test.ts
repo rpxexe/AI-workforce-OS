@@ -17,7 +17,7 @@ import {
   type EmployeeReleases,
   type EvaluationRecord,
   type ImprovementDetail,
-  type ImprovementSummary,
+  type ImprovementPage,
   type RolloutInfo,
   type Workspace,
 } from "@workforce/shared";
@@ -98,7 +98,7 @@ const gradedConversation = async (message: string) => {
   return list[0];
 };
 
-const suggestions = async () => (await call("GET", `/workspaces/${ws}/improvements`, undefined, memberOf(orgA))).json<ImprovementSummary[]>();
+const suggestions = async () => (await call("GET", `/workspaces/${ws}/improvements`, undefined, memberOf(orgA))).json<ImprovementPage>().data;
 const detailOf = async (id: string) => (await call("GET", `/workspaces/${ws}/improvements/${id}`, undefined, memberOf(orgA))).json<ImprovementDetail>();
 const employee = async () => (await call("GET", `/workspaces/${ws}/employees/${ava}`)).json<EmployeeDetail>();
 const releases = async () => (await call("GET", `/workspaces/${ws}/employees/${ava}/releases`, undefined, memberOf(orgA))).json<EmployeeReleases>();

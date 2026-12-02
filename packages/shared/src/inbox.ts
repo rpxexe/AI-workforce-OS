@@ -52,6 +52,9 @@ export const inboxQuerySchema = z.object({
   employeeId: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   cursor: z.string().min(1).max(1000).optional(),
+  // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
+  before: z.string().min(1).max(1000).optional(),
+  last: z.literal("1").optional(),
 });
 
 /** ?employeeId= for the counts: every view counted at once. */
@@ -109,7 +112,7 @@ export type InboxItem = {
 };
 
 /** One page of a view (the queue oldest first, the others newest first); nextCursor null ends it. Counts: GET …/inbox/counts. */
-export type InboxPage = { data: InboxItem[]; nextCursor: string | null };
+export type InboxPage = { data: InboxItem[]; nextCursor: string | null; prevCursor: string | null };
 export type InboxCounts = Record<InboxView, number>;
 
 

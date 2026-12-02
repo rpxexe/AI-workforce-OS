@@ -16,7 +16,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate, type Member } from "./auth.ts";
-import { decodeCursor, keysetAfter, keysetPage, pagingContext } from "./cursor.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import { within } from "./employees.ts";
 
 const customerParams = z.object({ workspaceId: z.string().min(1), customerId: z.string().min(1) });
@@ -84,11 +84,11 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
   // One page of customers, newest seen first. No counting here: the tiles come from /customers/counts, once per search.
   app.get("/workspaces/:workspaceId/customers", async (req): Promise<CustomerPage> => {
     const { workspaceId } = customerParams.pick({ workspaceId: true }).parse(req.params);
-    const { q, filter, limit, cursor } = listCustomersQuery.parse(req.query);
+    const { q, filter, ...paging } = listCustomersQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the list it came from: same workspace, search and filter.
     const context = pagingContext(scope.workspaceId, q, filter);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "lastSeenAt");
     const has = (field: "email" | "phone"): Prisma.CustomerWhereInput => ({ profile: { [field]: { not: null } } });
     const filters: Record<CustomerFilter, Prisma.CustomerWhereInput> = {
       all: {},
@@ -97,13 +97,13 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
       phone: has("phone"),
     };
     const rows = await prisma.customer.findMany({
-      where: { AND: [searchOf(scope, q), filters[filter], keysetAfter("lastSeenAt", after)] },
+      where: { AND: [searchOf(scope, q), filters[filter], k.where] },
       include: { profile: true },
-      orderBy: [{ lastSeenAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      orderBy: [{ lastSeenAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.lastSeenAt, context);
-    return { data: page.map(toSummary), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.lastSeenAt);
+    return { data: page.map(toSummary), nextCursor, prevCursor };
   });
 
   // The tiles and filter counts for a search: every number in one pass over the search's customers.

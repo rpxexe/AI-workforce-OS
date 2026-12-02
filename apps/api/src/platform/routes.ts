@@ -34,7 +34,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { httpError, type Authenticate } from "../auth.ts";
 import type { BillingService } from "../billing/service.ts";
-import { cursorQuery, decodeCursor, keysetAfter, keysetPage, pagingContext } from "../cursor.ts";
+import { cursorQuery, keysetQuery, pagingContext } from "../cursor.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { platformAdmin, platformAudit, type PlatformActor } from "./auth.ts";
 
@@ -139,23 +139,23 @@ export function platformRoutes(
 
   app.get("/platform/organizations", async (req): Promise<PlatformOrganizationPage> => {
     await platformAdmin(req);
-    const { q, status, plan, limit, cursor } = z.object({ ...platformListQuery.shape, ...cursorQuery }).parse(req.query);
+    const { q, status, plan, ...paging } = z.object({ ...platformListQuery.shape, ...cursorQuery }).parse(req.query);
     const context = pagingContext("platform-orgs", q, status, plan);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "createdAt");
     const rows = await prisma.organization.findMany({
       where: {
         AND: [
           q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { id: { contains: q } }] } : {},
           status ? { status: status === "suspended" ? "SUSPENDED" : "ACTIVE" } : {},
           plan ? planWhere(plan) : {},
-          keysetAfter("createdAt", after),
+          k.where,
         ],
       },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
       include: { billingAccount: true, _count: { select: { workspaces: true, employees: { where: { status: { not: "ARCHIVED" } } } } } },
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.createdAt, context);
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
     const ids = page.map((r) => r.id);
     const [activity, recent, billed] = await Promise.all([
       prisma.conversation.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids } }, _max: { updatedAt: true } }),
@@ -189,6 +189,7 @@ export function platformRoutes(
         }),
       ),
       nextCursor,
+      prevCursor,
     };
   });
 
@@ -446,18 +447,18 @@ export function platformRoutes(
 
   app.get("/platform/audit", async (req): Promise<PlatformAuditPage> => {
     await platformAdmin(req);
-    const { organizationId, category, limit, cursor } = z
+    const { organizationId, category, ...paging } = z
       .object({ organizationId: z.string().max(200).optional(), category: z.enum(Object.keys(PLATFORM_AUDIT_CATEGORIES) as [PlatformAuditCategory, ...PlatformAuditCategory[]]).optional(), ...cursorQuery })
       .parse(req.query);
     const context = pagingContext("platform-audit", organizationId, category);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "createdAt");
     const rows = await prisma.platformAuditLog.findMany({
-      where: { ...(organizationId && { organizationId }), ...(category && { action: { in: [...PLATFORM_AUDIT_CATEGORIES[category]] } }), ...keysetAfter("createdAt", after) },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { ...(organizationId && { organizationId }), ...(category && { action: { in: [...PLATFORM_AUDIT_CATEGORIES[category]] } }), ...k.where },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.createdAt, context);
-    return { data: await toAudit(page), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return { data: await toAudit(page), nextCursor, prevCursor };
   });
 
   // Clerk's webhook (Svix-signed, 5-minute tolerance): organization names, and the one place an organization's rows are deleted,

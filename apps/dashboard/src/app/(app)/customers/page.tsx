@@ -35,7 +35,7 @@ const FILTERS: Record<CustomerFilter, { label: string; count: (c: CustomerCounts
   phone: { label: "Has phone", count: (c) => c.withPhone },
 };
 type Filter = CustomerFilter;
-const SAMPLE_PAGE: CustomerPage = { data: SAMPLE, nextCursor: null };
+const SAMPLE_PAGE: CustomerPage = { data: SAMPLE, nextCursor: null, prevCursor: null };
 
 export default withWorkspace(function CustomersPage({ workspace }) {
   const [query, setQuery] = useState("");
@@ -57,7 +57,7 @@ export default withWorkspace(function CustomersPage({ workspace }) {
   const { data: counts } = useApiQuery<CustomerCounts>(`${base}/counts${search ? `?q=${encodeURIComponent(search)}` : ""}`, { keepPrevious: true });
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
-    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null),
     rows: loading ? 1 : (data?.data.length ?? 1),
     total: counts && FILTERS[filter].count(counts),
   });

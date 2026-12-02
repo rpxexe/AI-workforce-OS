@@ -1,6 +1,6 @@
 "use client";
 
-import { LIMIT_KEYS, LIMIT_LABELS, PLAN_IDS, PLANS, USAGE_KIND_LABELS, USAGE_KINDS, type BillingOverview, type LimitUsage, type PlanId, type UsageKind } from "@workforce/shared";
+import { LIMIT_KEYS, LIMIT_LABELS, PLAN_IDS, PLANS, USAGE_KIND_LABELS, USAGE_KINDS, type BillingOverview, type LimitUsage, type PlanId, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
 import { useSearchParams } from "next/navigation";
 import { CalendarClock, Check, CreditCard, Cpu, DollarSign, ExternalLink, FileText, Gauge, Info, MessageSquare, MessagesSquare, Phone, Receipt, Workflow, Wrench, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,7 +20,7 @@ import { useApi, useApiQuery, type ToastOption } from "@/lib/api";
 import { usePageTab } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { useIsAdmin } from "@/lib/workspace";
-import { TablePager, usePaged } from "@/components/table-pager";
+import { TablePager, useCursorPaged } from "@/components/table-pager";
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -42,17 +43,6 @@ const SAMPLE: BillingOverview = {
     byKind: USAGE_KINDS.map((kind) => ({ kind, quantity: 1250, events: 320 })),
     amountUsd: 18.4,
     daily: Array.from({ length: 20 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), amountUsd: 0.5 + ((i * 7) % 10) / 10 })),
-    recent: Array.from({ length: 5 }, (_, i) => ({
-      id: `sample-${i}`,
-      kind: "message",
-      quantity: 12,
-      amountUsd: 0.36,
-      sourceType: "conversation",
-      sourceId: "cm0sampleconversation000000",
-      workspaceId: null,
-      occurredAt: "2026-01-01T00:00:00.000Z",
-      detail: null,
-    })),
   },
   invoices: [],
   plans: PLAN_IDS.map((id) => ({ id, ...PLANS[id] })),
@@ -263,7 +253,6 @@ function BillingTabs({
   busy: string | null;
   choose: (plan: PlanId) => void;
 }) {
-  const usage = usePaged(data.usage.recent, 20);
   const [tab, setTab] = usePageTab("/billing");
   return (
     <div className="flex flex-col gap-6">
@@ -302,51 +291,7 @@ function BillingTabs({
               <StatTile key={k.kind} label={USAGE_KIND_LABELS[k.kind]} icon={KIND_ICONS[k.kind]} value={number(k.quantity)} hint={`${k.events} ledger ${k.events === 1 ? "entry" : "entries"}`} />
             ))}
           </section>
-          <Card>
-            <CardHeader>
-              <CardTitle>Newest ledger entries</CardTitle>
-            </CardHeader>
-            <CardContent className="overflow-x-auto">
-              {data.usage.recent.length === 0 ? (
-                <EmptyState icon={Receipt} title="Nothing recorded yet" description="Usage appears here as conversations, calls and tools run this period." />
-              ) : (
-                <>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>When</TableHead>
-                        <TableHead>Kind</TableHead>
-                        <TableHead className="text-right">Quantity</TableHead>
-                        <TableHead className="text-right">Billed</TableHead>
-                        <TableHead>Source</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {usage.rows.map((e) => (
-                        <TableRow key={e.id}>
-                          <TableCell className="whitespace-nowrap text-muted-foreground">{new Date(e.occurredAt).toLocaleString()}</TableCell>
-                          <TableCell>{USAGE_KIND_LABELS[e.kind]}</TableCell>
-                          <TableCell className="text-right tabular-nums">{number(e.quantity)}</TableCell>
-                          <TableCell className="text-right tabular-nums">{e.amountUsd === null ? "—" : usd(e.amountUsd)}</TableCell>
-                          <TableCell>
-                            <span className="flex items-center gap-2">
-                              <Badge variant="outline" className="font-normal">
-                                {e.sourceType}
-                              </Badge>
-                              <span className="max-w-48 truncate font-mono text-xs text-muted-foreground" title={e.sourceId}>
-                                {e.sourceId}
-                              </span>
-                            </span>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                  <TablePager {...usage.pager} />
-                </>
-              )}
-            </CardContent>
-          </Card>
+          <Ledger usage={data.usage} />
         </TabsContent>
 
         <TabsContent value="invoices">
@@ -425,5 +370,82 @@ export default function BillingPage() {
     <Suspense>
       <Billing />
     </Suspense>
+  );
+}
+
+/** The period's ledger entries, newest first, a page at a time from the server; the tiles above count them, so pages line up. */
+function Ledger({ usage }: { usage: UsageSummary }) {
+  const [kind, setKind] = useState<UsageKind | "all">("all");
+  const paged = useCursorPaged(kind);
+  const range = `from=${encodeURIComponent(usage.from)}&to=${encodeURIComponent(usage.to)}${kind === "all" ? "" : `&kind=${kind}`}`;
+  const page = useApiQuery<UsageEventPage>(`/billing/usage/events?${range}&${paged.query}`, { keepPrevious: true });
+  const total = kind === "all" ? usage.byKind.reduce((n, k) => n + k.events, 0) : (usage.byKind.find((k) => k.kind === kind)?.events ?? 0);
+  const pager = paged.pager({
+    nextCursor: page.loading ? null : (page.data?.nextCursor ?? null),
+    prevCursor: page.loading ? null : (page.data?.prevCursor ?? null),
+    rows: page.loading ? 1 : (page.data?.data.length ?? 1),
+    total,
+  });
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardTitle>Ledger entries</CardTitle>
+        <Select value={kind} onValueChange={(v) => setKind(v as UsageKind | "all")}>
+          <SelectTrigger className="w-44" aria-label="Kind">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All kinds</SelectItem>
+            {USAGE_KINDS.map((k) => (
+              <SelectItem key={k} value={k}>
+                {USAGE_KIND_LABELS[k]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
+        {page.error ? (
+          <ErrorState message={page.error.message} onRetry={page.reload} />
+        ) : page.data && page.data.data.length === 0 ? (
+          <EmptyState icon={Receipt} title="Nothing recorded yet" description="Usage appears here as conversations, calls and tools run this period." />
+        ) : (
+          <>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>When</TableHead>
+                        <TableHead>Kind</TableHead>
+                        <TableHead className="text-right">Quantity</TableHead>
+                        <TableHead className="text-right">Billed</TableHead>
+                        <TableHead>Source</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(page.data?.data ?? []).map((e) => (
+                        <TableRow key={e.id}>
+                          <TableCell className="whitespace-nowrap text-muted-foreground">{new Date(e.occurredAt).toLocaleString()}</TableCell>
+                          <TableCell>{USAGE_KIND_LABELS[e.kind]}</TableCell>
+                          <TableCell className="text-right tabular-nums">{number(e.quantity)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{e.amountUsd === null ? "—" : usd(e.amountUsd)}</TableCell>
+                          <TableCell>
+                            <span className="flex items-center gap-2">
+                              <Badge variant="outline" className="font-normal">
+                                {e.sourceType}
+                              </Badge>
+                              <span className="max-w-48 truncate font-mono text-xs text-muted-foreground" title={e.sourceId}>
+                                {e.sourceId}
+                              </span>
+                            </span>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+            <TablePager {...pager} />
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }

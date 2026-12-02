@@ -50,6 +50,7 @@ export const SAMPLE_PAGE: WorkflowPage = {
     lastRunStatus: "COMPLETED",
   })),
   nextCursor: null,
+  prevCursor: null,
 };
 
 /**
@@ -79,7 +80,7 @@ export function WorkflowList({ workspaceId, isAdmin, newButton, refresh }: { wor
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
     total: s && (filter === "all" ? s.total : s.statuses[filter]),
-    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null),
+    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null), prevCursor: list.loading ? null : (list.data?.prevCursor ?? null),
     rows: list.loading ? 1 : (list.data?.data.length ?? 1),
   });
   const { reload: reloadSummary } = summary;

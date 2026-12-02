@@ -1,23 +1,35 @@
 "use client";
 
-import { CHANNEL_CAPABILITIES, CHANNEL_KINDS, type ChannelKind, type ChannelMessageRecord, type ChannelMessageStatus } from "@workforce/shared";
+import { CHANNEL_CAPABILITIES, CHANNEL_KINDS, type ChannelKind, type ChannelMessagePage, type ChannelMessageStatus } from "@workforce/shared";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { TablePager, useCursorPaged } from "@/components/table-pager";
 import { useApiQuery } from "@/lib/api";
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 const BAD: ChannelMessageStatus[] = ["FAILED", "REJECTED"];
 
-/** Every message in and out of this employee's channels, newest first: the audit log, with delivery state. */
+/**
+ * Every message in and out of this employee's channels, newest first: the audit log, with delivery state. Paged on the
+ * server with no count (a log), so the last page is a full one; "Problems" keeps what was not answered or not delivered.
+ */
 export function ChannelLog({ workspaceId, employeeId }: { workspaceId: string; employeeId: string }) {
   const [channel, setChannel] = useState<ChannelKind | "all">("all");
-  const query = `employeeId=${employeeId}${channel === "all" ? "" : `&channel=${channel}`}`;
-  const log = useApiQuery<ChannelMessageRecord[]>(`/workspaces/${workspaceId}/channel-messages?${query}`);
-  const failed = log.data?.filter((m) => BAD.includes(m.status)).length ?? 0;
+  const [show, setShow] = useState<"all" | "problems">("all");
+  const paged = useCursorPaged(`${channel}:${show}`);
+  const query = `employeeId=${employeeId}${channel === "all" ? "" : `&channel=${channel}`}${show === "problems" ? "&problems=true" : ""}`;
+  const log = useApiQuery<ChannelMessagePage>(`/workspaces/${workspaceId}/channel-messages?${query}&${paged.query}`, { keepPrevious: true });
+  const pager = paged.pager({
+    nextCursor: log.loading ? null : (log.data?.nextCursor ?? null),
+    prevCursor: log.loading ? null : (log.data?.prevCursor ?? null),
+    rows: log.loading ? 1 : (log.data?.data.length ?? 1),
+  });
+  const messages = log.data?.data;
 
   return (
     <div className="flex flex-col gap-3">
@@ -36,12 +48,14 @@ export function ChannelLog({ workspaceId, employeeId }: { workspaceId: string; e
           </SelectContent>
         </Select>
         <div className="flex items-center gap-3">
-          {log.data && (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {log.data.length} {log.data.length === 1 ? "message" : "messages"}
-              {failed > 0 && `, ${failed} not answered or not delivered`}
-            </span>
-          )}
+          <ToggleGroup type="single" variant="outline" size="sm" value={show} onValueChange={(v) => v && setShow(v as "all" | "problems")} aria-label="Show messages">
+            <ToggleGroupItem value="all" className="px-3">
+              All
+            </ToggleGroupItem>
+            <ToggleGroupItem value="problems" className="px-3">
+              Problems
+            </ToggleGroupItem>
+          </ToggleGroup>
           <Button size="sm" variant="ghost" onClick={log.reload}>
             Refresh
           </Button>
@@ -50,13 +64,13 @@ export function ChannelLog({ workspaceId, employeeId }: { workspaceId: string; e
 
       {log.error ? (
         <p className="text-sm text-destructive">{log.error.message}</p>
-      ) : !log.data ? (
+      ) : !messages ? (
         <Skeleton className="h-24 w-full" />
-      ) : log.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No messages yet.</p>
+      ) : messages.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{show === "problems" ? "No messages with problems." : "No messages yet."}</p>
       ) : (
         <ul className="flex flex-col divide-y">
-          {log.data.map((m) => {
+          {messages.map((m) => {
             const inbound = m.direction === "INBOUND";
             const Icon = inbound ? ArrowDownLeft : ArrowUpRight;
             return (
@@ -85,6 +99,7 @@ export function ChannelLog({ workspaceId, employeeId }: { workspaceId: string; e
           })}
         </ul>
       )}
+      <TablePager {...pager} />
     </div>
   );
 }

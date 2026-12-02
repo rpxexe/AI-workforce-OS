@@ -6,7 +6,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, type AnalyticsReport, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type UsageSummary, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type AnalyticsReport, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type UsageEventPage, type UsageSummary, type Workspace } from "@workforce/shared";
 import { createToolExecutor, toolRegistry } from "@workforce/tools";
 import { buildApp } from "./app.ts";
 import { billingService } from "./billing/service.ts";
@@ -160,9 +160,13 @@ test("the ledger: one traceable row per source, metered twice without doubling, 
   const usage1 = (await app.inject({ method: "GET", url: `/billing/usage?from=${new Date(Date.now() - 86_400_000).toISOString()}&to=${new Date(Date.now() + 60_000).toISOString()}`, headers: memberOf(orgA) })).json<UsageSummary>();
   assert.ok(!("unpriced" in usage1) && !("costUsd" in usage1), "tenants never see provider cost");
   assert.ok(Math.abs(usage1.amountUsd - (0.015 + 0.03 + 0.06)) < 1e-6);
-  assert.ok(usage1.recent.some((e) => e.sourceType === "call" && e.sourceId === settled.id));
-  const usageB = (await app.inject({ method: "GET", url: `/billing/usage?from=2026-01-01&to=2027-01-01`, headers: memberOf(orgB) })).json<UsageSummary>();
-  assert.equal(usageB.recent.length, 0, "another organization sees none of it");
+  const range = `from=${new Date(Date.now() - 86_400_000).toISOString()}&to=${new Date(Date.now() + 60_000).toISOString()}`;
+  const events = (await app.inject({ method: "GET", url: `/billing/usage/events?${range}&limit=100`, headers: memberOf(orgA) })).json<UsageEventPage>();
+  assert.ok(events.data.some((e) => e.sourceType === "call" && e.sourceId === settled.id));
+  const calls = (await app.inject({ method: "GET", url: `/billing/usage/events?${range}&kind=voice_minutes`, headers: memberOf(orgA) })).json<UsageEventPage>();
+  assert.ok(calls.data.length > 0 && calls.data.every((e) => e.kind === "voice_minutes"), "?kind= keeps one kind");
+  const eventsB = (await app.inject({ method: "GET", url: `/billing/usage/events?from=2026-01-01&to=2027-01-01`, headers: memberOf(orgB) })).json<UsageEventPage>();
+  assert.equal(eventsB.data.length, 0, "another organization sees none of it");
   assert.equal((await app.inject({ method: "GET", url: "/billing/usage?from=2026-02-01&to=2026-01-01", headers: memberOf(orgA) })).statusCode, 400);
 });
 

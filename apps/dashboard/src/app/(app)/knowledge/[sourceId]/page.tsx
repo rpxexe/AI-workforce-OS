@@ -119,7 +119,7 @@ export default withWorkspace(function KnowledgeSourcePage({ workspace }) {
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
     total: totals[filter],
-    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null),
+    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null), prevCursor: list.loading ? null : (list.data?.prevCursor ?? null),
     rows: list.loading ? 1 : (list.data?.data.length ?? 1),
   });
   const { reload: reloadSource } = detail;

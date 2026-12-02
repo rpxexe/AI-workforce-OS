@@ -1,9 +1,10 @@
 // Billing routes: the overview (plan, limits, usage, invoices), the usage ledger for a range, buying or changing a plan,
 // the Stripe customer portal, and Stripe's webhook. Every read is scoped to the organization in the session.
 import { prisma } from "@workforce/database";
-import { checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, type BillingOverview, type UsageSummary } from "@workforce/shared";
+import { checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, usageEventsQuerySchema, type BillingOverview, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { guards, httpError, type Authenticate } from "../auth.ts";
+import { keysetQuery, pagingContext } from "../cursor.ts";
 import type { BillingService } from "./service.ts";
 import { periodOf, StripeError, type Stripe, type StripeInvoice, type StripeSubscription } from "./stripe.ts";
 
@@ -67,6 +68,34 @@ export function billingRoutes(
     const { organizationId } = member(req);
     const { from, to } = rangeQuerySchema.parse(req.query);
     return billing.summary(organizationId, from, to);
+  });
+
+  // The range's ledger entries one page at a time, newest first, each pointing at the row it came from.
+  app.get("/billing/usage/events", async (req): Promise<UsageEventPage> => {
+    const { organizationId } = member(req);
+    const { from, to, kind, ...paging } = usageEventsQuerySchema.parse(req.query);
+    const k = keysetQuery(paging, pagingContext(organizationId, "usage-events", from.toISOString(), to.toISOString(), kind), "date", "occurredAt");
+    const rows = await prisma.usageEvent.findMany({
+      where: { AND: [{ organizationId, occurredAt: { gte: from, lt: to }, ...(kind && { kind }) }, k.where] },
+      orderBy: [{ occurredAt: k.order }, { id: k.order }],
+      take: k.take,
+    });
+    const { page, nextCursor, prevCursor } = k.page(rows, (e) => e.occurredAt);
+    return {
+      data: page.map((e) => ({
+        id: e.id,
+        kind: e.kind as UsageKind,
+        quantity: e.quantity,
+        amountUsd: e.amountUsd,
+        sourceType: e.sourceType,
+        sourceId: e.sourceId,
+        workspaceId: e.workspaceId,
+        occurredAt: e.occurredAt.toISOString(),
+        detail: e.detail,
+      })),
+      nextCursor,
+      prevCursor,
+    };
   });
 
   /**

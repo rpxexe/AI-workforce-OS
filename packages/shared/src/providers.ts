@@ -1,6 +1,7 @@
 // Phase 14: every outside service the platform talks to, described once. The catalog below is the registry's metadata
 // (the API adds the adapters); the dashboard renders connection forms from it, the API validates against it.
 import { z } from "zod";
+import { dayRangeQuery, pagingQuery, type CursorPage } from "./paging.ts";
 import { modelInfoSchema } from "./ai.ts";
 
 export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage"] as const;
@@ -609,6 +610,10 @@ export type ProviderMetric = {
   characters: number;
   seconds: number;
 };
+
+/** GET /providers/audit: newest first, one page at a time, optionally within ?from= and ?to=. */
+export const providerAuditQuery = z.object({ ...dayRangeQuery, ...pagingQuery });
+export type ProviderAuditPage = CursorPage<ProviderAuditEntry>;
 
 export type ProviderAuditEntry = {
   id: string;

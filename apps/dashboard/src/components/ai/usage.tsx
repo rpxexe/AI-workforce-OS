@@ -1,6 +1,6 @@
 "use client";
 
-import { AI_TASK_LABELS, type AiTask, type AiUsageSummary } from "@workforce/shared";
+import { AI_TASK_LABELS, type AiTask, type AiUsageCallPage, type AiUsageSummary } from "@workforce/shared";
 import { Activity, CircleX, DollarSign, Shuffle, Timer } from "lucide-react";
 import { useState } from "react";
 import { timeAgo } from "@/components/inbox/meta";
@@ -10,8 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApiQuery } from "@/lib/api";
-import { TablePager, usePaged } from "@/components/table-pager";
+import { TablePager, useCursorPaged } from "@/components/table-pager";
 
 const money = (v: number | null) => (v === null ? "—" : v < 0.01 && v > 0 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 const count = (n: number) => n.toLocaleString();
@@ -32,23 +33,6 @@ const SAMPLE: AiUsageSummary = {
     avgLatencyMs: 1450,
   })),
   byTask: ["chat", "voice", "memory"].map((task) => ({ task, calls: 400, costUsd: 4.11 })),
-  recent: Array.from({ length: 5 }, (_, i) => ({
-    id: `sample-${i}`,
-    task: "chat",
-    requestId: `sample-request-${i}`,
-    attempt: 1,
-    provider: "openai",
-    model: "gpt-4o-mini",
-    credentialId: null,
-    inputTokens: 1200,
-    outputTokens: 300,
-    costUsd: 0.0012,
-    latencyMs: 1450,
-    success: true,
-    errorKind: null,
-    error: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  })),
 };
 
 export function Usage() {
@@ -88,7 +72,6 @@ export function Usage() {
 }
 
 function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
-  const calls = usePaged(data.recent, 20, days);
   return data.totals.calls === 0 ? (
     <EmptyState icon={Activity} title="No model calls yet" description="Calls appear here as employees answer, graders run and memory is learned." />
   ) : (
@@ -143,8 +126,42 @@ function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
         ))}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="px-4 text-sm font-medium">Recent calls</h3>
+      <Calls days={days} totals={data.totals} />
+    </div>
+  );
+}
+
+type Outcome = "all" | "failed";
+
+/** The period's calls, newest first, a page at a time from the server; the totals above count them, so pages line up. */
+function Calls({ days, totals }: { days: string; totals: AiUsageSummary["totals"] }) {
+  const [outcome, setOutcome] = useState<Outcome>("all");
+  const paged = useCursorPaged(`${days}:${outcome}`);
+  const calls = useApiQuery<AiUsageCallPage>(`/ai/usage/calls?days=${days}&outcome=${outcome}&${paged.query}`, { keepPrevious: true });
+  const pager = paged.pager({
+    nextCursor: calls.loading ? null : (calls.data?.nextCursor ?? null),
+    prevCursor: calls.loading ? null : (calls.data?.prevCursor ?? null),
+    rows: calls.loading ? 1 : (calls.data?.data.length ?? 1),
+    total: outcome === "failed" ? totals.failures : totals.calls,
+  });
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4">
+        <h3 className="text-sm font-medium">Calls</h3>
+        <ToggleGroup type="single" variant="outline" size="sm" value={outcome} onValueChange={(v) => v && setOutcome(v as Outcome)} aria-label="Filter calls">
+          <ToggleGroupItem value="all" className="px-3">
+            All
+          </ToggleGroupItem>
+          <ToggleGroupItem value="failed" className="px-3">
+            Failed <span className="text-muted-foreground tabular-nums">{count(totals.failures)}</span>
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      {calls.error ? (
+        <ErrorState message={calls.error.message} onRetry={calls.reload} />
+      ) : calls.data && calls.data.data.length === 0 ? (
+        <EmptyState icon={CircleX} title="No failed calls" description="Every model call in this period was answered." />
+      ) : (
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -159,7 +176,7 @@ function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {calls.rows.map((r) => (
+              {(calls.data?.data ?? []).map((r) => (
                 <TableRow key={r.id}>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{timeAgo(r.createdAt)}</TableCell>
                   <TableCell>{taskLabel(r.task)}</TableCell>
@@ -190,9 +207,9 @@ function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
               ))}
             </TableBody>
           </Table>
-          <TablePager {...calls.pager} />
+          <TablePager {...pager} />
         </div>
-      </div>
+      )}
     </div>
   );
 }

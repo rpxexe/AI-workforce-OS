@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 
-const SAMPLE_DELETED: WorkflowPage = { data: SAMPLE_PAGE.data.slice(0, 3), nextCursor: null };
+const SAMPLE_DELETED: WorkflowPage = { data: SAMPLE_PAGE.data.slice(0, 3), nextCursor: null, prevCursor: null };
 
 function NewWorkflow({ workspaceId, onCancel }: { workspaceId: string; onCancel: () => void }) {
   const api = useApi();
@@ -122,7 +122,7 @@ function DeletedWorkflows({ workspaceId, onRestored }: { workspaceId: string; on
     keepPrevious: true,
   });
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
-  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
+  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
   const [busy, setBusy] = useState<string>();
   if (error) return <ErrorState message={error.message} onRetry={reload} />;
   const restore = async (workflow: WorkflowSummary) => {

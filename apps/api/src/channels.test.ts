@@ -13,7 +13,7 @@ import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT, identifyCustomer, memoryService } from "@workforce/memory";
 import {
   defaultEmployeeConfig,
-  type ChannelMessageRecord,
+  type ChannelMessagePage,
   type EmployeeChannelInfo,
   type EmployeeChannels,
   type EmployeeDetail,
@@ -193,7 +193,7 @@ const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 40
 };
 
 const messages = async (query = "", headers = adminOf(orgA)) =>
-  (await call("GET", `/workspaces/${ws}/channel-messages?${query}`, undefined, headers)).json<ChannelMessageRecord[]>();
+  (await call("GET", `/workspaces/${ws}/channel-messages?${query}`, undefined, headers)).json<ChannelMessagePage>().data;
 
 /** A webhook from Meta, signed like Meta signs it. */
 const waWebhook = (body: object, signature?: string) => {
@@ -643,7 +643,7 @@ test("channel settings: validation, roles, isolation, one number per employee, t
   assert.equal((await call("GET", `/workspaces/${ws}/employees/${ava}/channels`, undefined, adminOf(orgB))).statusCode, 404);
   assert.equal((await call("GET", `/workspaces/${wsB}/employees/${ava}/channels`, undefined, adminOf(orgB))).statusCode, 404);
   assert.equal((await call("PUT", `/workspaces/${wsB}/employees/${ava}/channels/web_chat`, { config: {} }, adminOf(orgB))).statusCode, 404);
-  assert.deepEqual((await call("GET", `/workspaces/${wsB}/channel-messages`, undefined, adminOf(orgB))).json(), []);
+  assert.deepEqual((await call("GET", `/workspaces/${wsB}/channel-messages`, undefined, adminOf(orgB))).json<ChannelMessagePage>().data, []);
   assert.equal((await call("GET", `/workspaces/${ws}/channel-messages`, undefined, adminOf(orgB))).statusCode, 404);
 
   const whatsappOnly = await messages(`employeeId=${ava}&channel=whatsapp`);

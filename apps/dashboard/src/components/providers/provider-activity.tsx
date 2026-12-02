@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { PROVIDER_TYPE_LABELS, providerMeta, type ProviderAuditEntry, type ProviderMetric, type ProviderSettings, type ProviderType } from "@workforce/shared";
+import { PROVIDER_TYPE_LABELS, providerMeta, type ProviderAuditEntry, type ProviderAuditPage, type ProviderMetric, type ProviderSettings, type ProviderType } from "@workforce/shared";
 import { Activity, ScrollText } from "lucide-react";
 import { useState } from "react";
 import { Skeleton as Skullet } from "skullet/react";
@@ -10,7 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiQuery } from "@/lib/api";
-import { TablePager, usePaged } from "@/components/table-pager";
+import { LogPeriodSelect, useLogPeriod } from "@/components/log-period";
+import { TablePager, useCursorPaged, type Pager } from "@/components/table-pager";
 
 const providerName = (type: string, id: string) => providerMeta(type, id)?.name ?? id;
 const typeLabel = (type: string) => PROVIDER_TYPE_LABELS[type as ProviderType] ?? type;
@@ -28,7 +29,7 @@ const ACTIONS: Record<string, string> = {
 };
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
-const SAMPLE_AUDIT: ProviderAuditEntry[] = Array.from({ length: 5 }, (_, i) => ({
+const SAMPLE_AUDIT_ROWS: ProviderAuditEntry[] = Array.from({ length: 5 }, (_, i) => ({
   id: `sample-${i}`,
   connectionId: null,
   providerType: "llm",
@@ -38,6 +39,7 @@ const SAMPLE_AUDIT: ProviderAuditEntry[] = Array.from({ length: 5 }, (_, i) => (
   detail: { displayName: "Production OpenAI" },
   createdAt: "2026-01-01T00:00:00.000Z",
 }));
+const SAMPLE_AUDIT: ProviderAuditPage = { data: SAMPLE_AUDIT_ROWS, nextCursor: null, prevCursor: null };
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_METRICS: { days: number; providers: ProviderMetric[] } = {
@@ -59,20 +61,30 @@ const SAMPLE_METRICS: { days: number; providers: ProviderMetric[] } = {
 /** Who changed which connection, newest first (admins). Details hold field names and results, never secrets. */
 export function AuditLog({ settings }: { settings: ProviderSettings }) {
   const { userId } = useAuth();
-  const { data, error, reload } = useApiQuery<ProviderAuditEntry[]>("/providers/audit");
+  const period = useLogPeriod();
+  const paged = useCursorPaged(period.period);
+  const { data, error, loading, reload } = useApiQuery<ProviderAuditPage>(`/providers/audit?${paged.query}${period.query}`, { keepPrevious: true });
+  const pager = paged.pager({
+    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    prevCursor: loading ? null : (data?.prevCursor ?? null),
+    rows: loading ? 1 : (data?.data.length ?? 1),
+  });
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Audit log</CardTitle>
-        <CardDescription>The last 100 changes to provider connections: who connected, configured, tested, rotated or deleted what.</CardDescription>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1.5">
+          <CardTitle>Audit log</CardTitle>
+          <CardDescription>Changes to provider connections: who connected, configured, tested, rotated or deleted what.</CardDescription>
+        </div>
+        <LogPeriodSelect period={period.period} onChange={period.choose} />
       </CardHeader>
       <CardContent>
         {error && !data ? (
           <ErrorState message={error.message} onRetry={reload} />
         ) : (
           <Skullet data={data} sample={SAMPLE_AUDIT} id="provider-audit" label="Loading audit log">
-            {(data) => <AuditTable data={data} settings={settings} userId={userId} />}
+            {(data) => <AuditTable data={data.data} pager={pager} settings={settings} userId={userId} />}
           </Skullet>
         )}
       </CardContent>
@@ -80,8 +92,7 @@ export function AuditLog({ settings }: { settings: ProviderSettings }) {
   );
 }
 
-function AuditTable({ data, settings, userId }: { data: ProviderAuditEntry[]; settings: ProviderSettings; userId: string | null | undefined }) {
-  const entries = usePaged(data, 20);
+function AuditTable({ data, pager, settings, userId }: { data: ProviderAuditEntry[]; pager: Pager; settings: ProviderSettings; userId: string | null | undefined }) {
   const nameOf = (e: ProviderAuditEntry) =>
     settings.connections.find((c) => c.id === e.connectionId)?.displayName ?? (typeof e.detail.displayName === "string" ? e.detail.displayName : "—");
   return data.length === 0 ? (
@@ -99,7 +110,7 @@ function AuditTable({ data, settings, userId }: { data: ProviderAuditEntry[]; se
           </TableRow>
         </TableHeader>
         <TableBody>
-          {entries.rows.map((e) => (
+          {data.map((e) => (
             <TableRow key={e.id}>
               <TableCell className="whitespace-nowrap text-muted-foreground">{when(e.createdAt)}</TableCell>
               <TableCell>
@@ -113,7 +124,7 @@ function AuditTable({ data, settings, userId }: { data: ProviderAuditEntry[]; se
           ))}
         </TableBody>
       </Table>
-      <TablePager {...entries.pager} />
+      <TablePager {...pager} />
     </>
   );
 }

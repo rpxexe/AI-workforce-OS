@@ -461,7 +461,7 @@ test("test connection: results stored and audited, duplicate presses share one c
   for (let i = 0; i < 10; i++) codes.push((await call("POST", `/providers/connections/${id}/test`, adminOf(orgA))).statusCode);
   assert.deepEqual(codes.filter((c) => c === 429).length, 1);
   const audit = await call("GET", "/providers/audit", adminOf(orgA));
-  assert.ok(audit.json<{ action: string }[]>().some((a) => a.action === "test"));
+  assert.ok(audit.json<{ data: { action: string }[] }>().data.some((a) => a.action === "test"));
   assert.ok(!audit.payload.includes("dg-secret"));
   assert.equal((await call("GET", "/providers/audit", memberOf(orgA))).statusCode, 403);
 });

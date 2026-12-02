@@ -30,11 +30,14 @@ import {
   type AiUsageSummary,
   type ModelInfo,
   type ModelTarget,
+  aiUsageCallsQuery,
+  type AiUsageCallPage,
 } from "@workforce/shared";
 import { isPrivateAddress, safeFetch } from "@workforce/tools";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import type { Broadcast } from "./shared.ts";
 
 // ---- Keys at rest (Phase 14: @workforce/providers seals every connection) ----
@@ -355,12 +358,11 @@ export function aiRoutes(app: FastifyInstance, authenticate: Authenticate, platf
     const sums = { _sum: { inputTokens: true, outputTokens: true }, _avg: { latencyMs: true }, _count: { _all: true } } as const;
     // Costs only of the organization's own keys (its own vendor bill): the platform's provider cost is never shown (Phase 16).
     const ownKeys = { ...where, credentialId: { not: null } };
-    const [byModel, failedByModel, byTask, fallbacks, recent, ownByModel, ownByTask] = await Promise.all([
+    const [byModel, failedByModel, byTask, fallbacks, ownByModel, ownByTask] = await Promise.all([
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where, ...sums }),
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where: { ...where, success: false }, _count: { _all: true } }),
       prisma.aiUsage.groupBy({ by: ["task"], where, _count: { _all: true } }),
       prisma.aiUsage.count({ where: { ...where, attempt: { gt: 1 } } }),
-      prisma.aiUsage.findMany({ where, orderBy: { createdAt: "desc" }, take: 100 }),
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where: ownKeys, _sum: { costUsd: true } }),
       prisma.aiUsage.groupBy({ by: ["task"], where: ownKeys, _sum: { costUsd: true } }),
     ]);
@@ -390,7 +392,24 @@ export function aiRoutes(app: FastifyInstance, authenticate: Authenticate, platf
       },
       byModel: groups,
       byTask: byTask.map((t) => ({ task: t.task, calls: t._count._all, costUsd: ownByTask.find((o) => o.task === t.task)?._sum.costUsd ?? 0 })).sort((a, b) => b.calls - a.calls),
-      recent: recent.map((r) => ({
+    };
+  });
+
+  // The period's calls one page at a time (newest first); the summary above counts them all.
+  app.get("/ai/usage/calls", async (req): Promise<AiUsageCallPage> => {
+    const { organizationId } = member(req);
+    const { days, outcome, ...paging } = aiUsageCallsQuery.parse(req.query);
+    const k = keysetQuery(paging, pagingContext(organizationId, "ai-calls", String(days), outcome), "date", "createdAt");
+    const rows = await prisma.aiUsage.findMany({
+      where: {
+        AND: [{ organizationId, providerType: "llm", createdAt: { gte: new Date(Date.now() - days * 86_400_000) }, ...(outcome === "failed" && { success: false }) }, k.where],
+      },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
+    });
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return {
+      data: page.map((r) => ({
         id: r.id,
         task: r.task,
         requestId: r.requestId,
@@ -407,6 +426,8 @@ export function aiRoutes(app: FastifyInstance, authenticate: Authenticate, platf
         error: r.error,
         createdAt: r.createdAt.toISOString(),
       })),
+      nextCursor,
+      prevCursor,
     };
   });
 }

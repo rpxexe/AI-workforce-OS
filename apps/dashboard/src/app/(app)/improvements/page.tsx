@@ -1,6 +1,6 @@
 "use client";
 
-import { EVAL_DIMENSION_LABELS, type ImprovementSummary } from "@workforce/shared";
+import { EVAL_DIMENSION_LABELS, type ImprovementPage, type ImprovementSummary } from "@workforce/shared";
 import { Lightbulb, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -11,15 +11,16 @@ import { EmptyState, ErrorState, PageHeader } from "@/components/states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
-import { TablePager, usePaged } from "@/components/table-pager";
+import { TablePager, useCursorPaged, type Pager } from "@/components/table-pager";
 
 /** How long the list is refreshed after asking for an analysis (it runs in the background). */
 const WATCH_MS = 60_000;
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
-const SAMPLE: ImprovementSummary[] = Array.from({ length: 4 }, (_, i) => ({
+const SAMPLE_ROWS: ImprovementSummary[] = Array.from({ length: 4 }, (_, i) => ({
   id: `sample-${i}`,
   employee: { id: "sample-employee", name: "Support assistant" },
   baseVersion: 3,
@@ -32,12 +33,24 @@ const SAMPLE: ImprovementSummary[] = Array.from({ length: 4 }, (_, i) => ({
   failures: 12,
   createdAt: "2026-01-01T00:00:00.000Z",
 }));
+const SAMPLE: ImprovementPage = { data: SAMPLE_ROWS, nextCursor: null, prevCursor: null };
+
+/** Approval filter: what still needs a decision, and what was decided. */
+const APPROVALS = { all: "All", pending: "Waiting", approved: "Approved", rejected: "Rejected" } as const;
+type Approval = keyof typeof APPROVALS;
 
 export default withWorkspace(function ImprovementsPage({ workspace }) {
   const isAdmin = useIsAdmin();
   const api = useApi();
   const path = `/workspaces/${workspace.id}/improvements`;
-  const { data, error, reload } = useApiQuery<ImprovementSummary[]>(path);
+  const [approval, setApproval] = useState<Approval>("all");
+  const paged = useCursorPaged(approval);
+  const { data, error, loading, reload } = useApiQuery<ImprovementPage>(`${path}?${paged.query}${approval === "all" ? "" : `&approval=${approval}`}`, { keepPrevious: true });
+  const pager = paged.pager({
+    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    prevCursor: loading ? null : (data?.prevCursor ?? null),
+    rows: loading ? 1 : (data?.data.length ?? 1),
+  });
   const [watching, setWatching] = useState(false);
 
   useEffect(() => {
@@ -77,25 +90,36 @@ export default withWorkspace(function ImprovementsPage({ workspace }) {
         </Alert>
       )}
 
+      <ToggleGroup type="single" variant="outline" size="sm" value={approval} onValueChange={(v) => v && setApproval(v as Approval)} aria-label="Filter suggestions" className="w-fit flex-wrap">
+        {(Object.keys(APPROVALS) as Approval[]).map((k) => (
+          <ToggleGroupItem key={k} value={k} className="px-3">
+            {APPROVALS[k]}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+
       {error && !data ? (
         <ErrorState message={error.message} onRetry={reload} />
       ) : (
         <Skullet data={data} sample={SAMPLE} id="improvements-list" label="Loading improvements">
-          {(data) => <SuggestionList data={data} />}
+          {(data) => <SuggestionList data={data.data} pager={pager} filtered={approval !== "all"} />}
         </Skullet>
       )}
     </div>
   );
 });
 
-function SuggestionList({ data }: { data: ImprovementSummary[] }) {
-  const suggestions = usePaged(data, 20);
+function SuggestionList({ data, pager, filtered }: { data: ImprovementSummary[]; pager: Pager; filtered: boolean }) {
   return data.length === 0 ? (
+    filtered ? (
+      <EmptyState icon={Lightbulb} title="No suggestions here" description="None of the suggestions match this filter." />
+    ) : (
         <EmptyState
           icon={Lightbulb}
           title="No suggestions yet"
           description="A suggestion is written when an evaluator fails at least 3 conversations (and 20% of them) on an employee's live version in the last 14 days."
         />
+    )
       ) : (
       <>
         <Table>
@@ -109,7 +133,7 @@ function SuggestionList({ data }: { data: ImprovementSummary[] }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {suggestions.rows.map((s) => (
+            {data.map((s) => (
               <TableRow key={s.id}>
                 <TableCell>
                   <Link href={`/improvements/${s.id}`} className="font-medium underline-offset-2 hover:underline">
@@ -133,7 +157,7 @@ function SuggestionList({ data }: { data: ImprovementSummary[] }) {
             ))}
           </TableBody>
         </Table>
-        <TablePager {...suggestions.pager} />
+        <TablePager {...pager} />
       </>
       );
 }
