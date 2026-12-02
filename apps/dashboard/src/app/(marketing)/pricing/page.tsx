@@ -1,0 +1,207 @@
+import { LIMIT_KEYS, LIMIT_LABELS, PLAN_IDS, PLANS, type LimitKey } from "@workforce/shared";
+import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { DemoButton } from "@/components/marketing/demo-button";
+import { FinalCta } from "@/components/marketing/final-cta";
+import { PlanGrid } from "@/components/marketing/plan-grid";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+export const metadata: Metadata = {
+  title: "Pricing · Avoxbot",
+  description: "Start free. Every plan includes every channel and feature; plans differ in limits. Usage is billed on top.",
+  alternates: { canonical: "/pricing" },
+};
+
+const n = (v: number) => v.toLocaleString("en-US");
+const CELL: Record<LimitKey, (v: number) => string> = {
+  employees: n,
+  conversations: n,
+  messages: n,
+  voiceMinutes: n,
+  storageMb: (v) => (v >= 1000 ? `${n(v / 1000)} GB` : `${n(v)} MB`),
+  aiUsageUsd: (v) => `$${n(v)}`,
+  toolCalls: n,
+};
+
+// Every plan includes all of these: plans differ only in their limits (packages/shared/src/billing.ts).
+const INCLUDED: { group: string; rows: [name: string, detail: string][] }[] = [
+  {
+    group: "Channels",
+    rows: [
+      ["Voice calls", "Inbound and outbound phone calls in a natural voice"],
+      ["WhatsApp", "Replies to customers on WhatsApp"],
+      ["Web chat", "A chat widget for your website"],
+      ["Email", "Answers your support inbox"],
+    ],
+  },
+  {
+    group: "AI employees",
+    rows: [
+      ["Versioned instructions", "Personality, goals and rules; publish when ready"],
+      ["Knowledge base", "Answers from your documents, with sources"],
+      ["Customer memory", "Remembers each customer across channels"],
+      ["Tools", "Calendar, email, HTTP requests and webhooks"],
+      ["Model routing", "Pick models per task, with fallback"],
+    ],
+  },
+  {
+    group: "Teams",
+    rows: [
+      ["Human handoff", "Hand a conversation to your team, with Copilot drafts"],
+      ["Quality checks", "Reviews conversations and suggests improvements"],
+      ["Journey builder", "Multi-step customer journeys"],
+      ["Marketplace templates", "Start from ready-made employees"],
+    ],
+  },
+  {
+    group: "Developers",
+    rows: [
+      ["API and SDK", "Public REST API and a TypeScript SDK"],
+      ["Webhooks", "Signed event delivery to your endpoints"],
+      ["OpenAPI", "An OpenAPI 3.1 description of the API"],
+    ],
+  },
+];
+
+const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, "");
+
+const FAQ = [
+  {
+    q: 'What does "plus usage" mean?',
+    a: "AI models, speech and phone minutes on our providers are billed on your monthly invoice on top of the plan price, up to your plan's usage cap.",
+  },
+  { q: "Do all plans have every feature?", a: "Yes. Every plan includes every channel and feature. Plans differ in their limits: employees, conversations, messages, voice minutes, storage and tool calls." },
+  { q: "What happens when I reach a limit?", a: "That kind of work pauses with a clear message in the dashboard until the next period, or until you move to a bigger plan." },
+  { q: "Can I change plans later?", a: "Yes, from Billing in the dashboard, at any time." },
+];
+
+export default function PricingPage() {
+
+  return (
+    <>
+      <section className="mx-auto flex max-w-6xl flex-col gap-14 px-4 pt-16 pb-20 sm:pt-24">
+        <div className="flex max-w-2xl flex-col items-start gap-5">
+          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">Choose your Avoxbot plan</h1>
+          <p className="text-lg text-muted-foreground text-pretty">
+            Start for free, then move to Starter, Growth or Scale as your volume grows. Every plan has every channel and
+            feature; plans differ in their limits.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <DemoButton className="rounded-full" />
+            <Button variant="ghost" className="rounded-full" asChild>
+              <Link href="#breakdown">
+                See feature breakdown <ArrowRight />
+              </Link>
+            </Button>
+          </div>
+        </div>
+
+        <PlanGrid />
+      </section>
+
+      <section id="breakdown" className="scroll-mt-24 border-t bg-muted/30">
+        <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-20">
+          <div className="flex flex-col gap-3">
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Feature breakdown</h2>
+            <p className="text-muted-foreground">Limits per billing period, and everything every plan includes.</p>
+          </div>
+          <div className="overflow-hidden rounded-2xl border bg-card">
+            <Table className="min-w-[44rem]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-2/5 py-4 pl-6 text-base text-foreground">Limits</TableHead>
+                  {PLAN_IDS.map((id) => (
+                    <TableHead key={id} className="py-4 text-center">
+                      <span className="block font-semibold text-foreground">{PLANS[id].name}</span>
+                      <span className="text-xs font-normal">{PLANS[id].monthlyUsd ? `$${n(PLANS[id].monthlyUsd)} per month` : "Free"}</span>
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {LIMIT_KEYS.map((key) => (
+                  <TableRow key={key}>
+                    <TableCell className="pl-6 text-muted-foreground">{LIMIT_LABELS[key]}</TableCell>
+                    {PLAN_IDS.map((id) => (
+                      <TableCell key={id} className="text-center tabular-nums">
+                        {CELL[key](PLANS[id].limits[key])}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+                {INCLUDED.map((g) => (
+                  <IncludedGroup key={g.group} group={g.group} rows={g.rows} />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      </section>
+
+      <section className="border-t">
+        <div className="mx-auto flex max-w-6xl flex-col items-start gap-4 px-4 py-20">
+          <h2 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">Building AI employees into your own product?</h2>
+          <p className="max-w-2xl text-muted-foreground text-pretty">
+            Every plan includes the public API, the TypeScript SDK and signed webhooks. Start conversations, read
+            transcripts and react to events from your own code.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button variant="outline" className="rounded-full" asChild>
+              <a href={`${API}/v1/openapi.json`} target="_blank" rel="noreferrer">
+                See the API reference <ArrowUpRight />
+              </a>
+            </Button>
+            <Button variant="ghost" className="rounded-full" asChild>
+              <Link href="/#developers">
+                How it works <ArrowRight />
+              </Link>
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="border-t">
+        <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 lg:grid-cols-[1fr_2fr]">
+          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Questions</h2>
+          <Accordion type="single" collapsible>
+            {FAQ.map((f) => (
+              <AccordionItem key={f.q} value={f.q}>
+                <AccordionTrigger className="text-base">{f.q}</AccordionTrigger>
+                <AccordionContent className="text-muted-foreground">{f.a}</AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </div>
+      </section>
+
+      <FinalCta />
+    </>
+  );
+}
+
+function IncludedGroup({ group, rows }: { group: string; rows: [string, string][] }) {
+  return (
+    <>
+      <TableRow className="bg-muted/40 hover:bg-muted/40">
+        <TableCell colSpan={PLAN_IDS.length + 1} className="py-3 pl-6 font-semibold">
+          {group}
+        </TableCell>
+      </TableRow>
+      {rows.map(([name, detail]) => (
+        <TableRow key={name}>
+          <TableCell className="pl-6 whitespace-normal">
+            <span className="font-medium">{name}:</span> <span className="text-muted-foreground">{detail}</span>
+          </TableCell>
+          {PLAN_IDS.map((id) => (
+            <TableCell key={id} className="text-center">
+              <Check className="mx-auto size-4" aria-label="Included" />
+            </TableCell>
+          ))}
+        </TableRow>
+      ))}
+    </>
+  );
+}

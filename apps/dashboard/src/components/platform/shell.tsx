@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlatformMe } from "@workforce/shared";
-import { Activity, BarChart3, Building2, ClipboardCheck, EllipsisVertical, EyeOff, History, LayoutDashboard, LogOut, ShieldCheck, ShieldUser, Timer, UserCog, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, Megaphone, Building2, ClipboardCheck, EllipsisVertical, EyeOff, History, LayoutDashboard, LogOut, ShieldCheck, ShieldUser, Timer, UserCog, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -57,6 +57,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/platform/organizations", label: "Organizations", icon: Building2 },
       { href: "/platform/usage", label: "Usage", icon: BarChart3 },
       { href: "/platform/health", label: "Health", icon: Activity },
+      { href: "/platform/status", label: "Status incidents", icon: Megaphone },
     ],
   },
   {

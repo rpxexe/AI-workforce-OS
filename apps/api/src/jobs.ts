@@ -12,6 +12,7 @@
 //   insights-sweep (cron, 5 min)  queues insights/analyze for quiet conversations with a missing or stale insight
 //   improvement/analyze           finds failure patterns in a workspace and writes improvement suggestions (never changes an employee)
 //   improvement-analysis (cron, daily 06:00) queues improvement/analyze for workspaces with recent failures
+//   status-check (cron, 1 min)   the public status page's checks (claimMinute lets one process run each minute)
 //
 // One set of handlers, two backends. Inngest (durable: retries, sleeps and per-customer ordering that
 // survive restarts and span API processes) when INNGEST_EVENT_KEY or INNGEST_DEV is set; otherwise

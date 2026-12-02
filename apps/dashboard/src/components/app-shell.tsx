@@ -71,7 +71,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [
-      { href: "/", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/analytics", label: "Analytics", icon: ChartColumn },
       { href: "/reports", label: "Reports", icon: FileChartColumn },
     ],
@@ -102,7 +102,7 @@ const BILLING: NavItem = { href: "/billing", label: "Billing", icon: CreditCard 
 const NAV = [...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
 
-const isActive = (pathname: string, href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+const isActive = (pathname: string, href: string) => (href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(href));
 
 function NavLink({ href, label, icon: Icon }: NavItem) {
   const pathname = usePathname();
@@ -150,7 +150,7 @@ function WorkspaceSwitcher() {
     if (state.loading) return <Skeleton className="h-9 w-full" />;
     return (
       <SidebarMenuButton variant="outline" className={SWITCHER_CLASS} tooltip="Avoxbot" asChild>
-        <Link href="/">
+        <Link href="/dashboard">
           <Brand name="No workspace" />
         </Link>
       </SidebarMenuButton>
@@ -201,7 +201,7 @@ function AppSidebar() {
     <Sidebar collapsible="icon">
       {/* h-14 matches the page header, so both bottom borders form one line. */}
       <SidebarHeader className="h-14 justify-center border-b">
-        <Link href="/" aria-label="Avoxbot home" className="flex items-center px-2 text-sidebar-foreground group-data-[collapsible=icon]:px-1">
+        <Link href="/dashboard" aria-label="Avoxbot home" className="flex items-center px-2 text-sidebar-foreground group-data-[collapsible=icon]:px-1">
           <Logo className="group-data-[collapsible=icon]:hidden" />
           <LogoMark className="hidden group-data-[collapsible=icon]:block" />
         </Link>
@@ -256,14 +256,14 @@ function ChooseOrganization() {
       <p className="text-sm text-muted-foreground">
         Everything in Avoxbot belongs to an organization. Create one, or pick one you have been invited to.
       </p>
-      <OrganizationList hidePersonal afterSelectOrganizationUrl="/" afterCreateOrganizationUrl="/" />
+      <OrganizationList hidePersonal afterSelectOrganizationUrl="/dashboard" afterCreateOrganizationUrl="/dashboard" />
     </div>
   );
 }
 
 /** G then this letter opens the page (shown in the command menu). */
 const GO_KEYS: Record<string, string> = {
-  "/": "d",
+  "/dashboard": "d",
   "/analytics": "a",
   "/reports": "r",
   "/employees": "e",
@@ -312,7 +312,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               <div className="flex justify-center">{orgId && <CommandMenu pages={COMMAND_PAGES} />}</div>
               <div className="flex items-center justify-end gap-2">
                 {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
-                <OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/" afterCreateOrganizationUrl="/" />
+                <OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/dashboard" afterCreateOrganizationUrl="/dashboard" />
                 <ThemeToggle />
               </div>
             </header>

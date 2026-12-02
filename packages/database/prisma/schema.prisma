@@ -1688,3 +1688,64 @@ model PlatformAuditLog {
   @@index([ip, action, createdAt]) // failed attempts per IP
   @@index([actorId, action, createdAt]) // failed attempts per account
 }
+
+// Phase 20: the public status page. Platform data: no organizationId, never tenant-scoped.
+
+/// One check of one component (StatusComponent id in packages/shared/src/status.ts). Kept 48 hours.
+model StatusCheck {
+  id        String   @id @default(cuid())
+  component String
+  ok        Boolean
+  latencyMs Int
+  checkedAt DateTime @default(now())
+
+  @@index([component, checkedAt])
+  @@index([checkedAt])
+}
+
+/// Per component and UTC day, for the 90-day bars without scanning raw checks.
+model StatusDay {
+  component  String
+  day        DateTime @db.Date
+  checks     Int      @default(0)
+  failures   Int      @default(0)
+  latencySum Int      @default(0)
+
+  @@id([component, day])
+}
+
+model StatusIncident {
+  id         String                 @id @default(cuid())
+  title      String
+  impact     String // degraded | partial_outage | major_outage | maintenance
+  status     String // investigating | identified | monitoring | resolved
+  components String[]
+  startedAt  DateTime               @default(now())
+  resolvedAt DateTime?
+  updates    StatusIncidentUpdate[]
+
+  @@index([resolvedAt, startedAt])
+}
+
+model StatusIncidentUpdate {
+  id         String         @id @default(cuid())
+  incidentId String
+  incident   StatusIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  status     String
+  body       String
+  adminId    String // a PlatformAdmin id
+  createdAt  DateTime       @default(now())
+
+  @@index([incidentId, createdAt])
+}
+
+/// One row per minute that was checked: several API processes race to insert it, and only the winner checks.
+model StatusRun {
+  minute DateTime @id
+}
+
+/// Liveness of a background loop (e.g. "workflow-sweep"), for the Background jobs component.
+model StatusHeartbeat {
+  name String   @id
+  at   DateTime
+}

@@ -934,6 +934,45 @@ Suspension (`Organization.status`, read uncached by `suspension.ts`, so it appli
   reason, reinstate confirmation, typed-name delete), `/platform/usage`, `/platform/health`, `/platform/audit`, `/platform/admins`,
   `/platform/account` (password, recovery codes, sessions). `/platform` redirects to Organizations. The customer app has no link to it.
 
+## Landing page and status page (Phase 20)
+
+Dashboard routes: `app/(marketing)` serves `/` (landing) and `/status`; the signed-in home moved from `/` to `/dashboard`.
+`lib/public-paths.ts` lists what signed-out visitors may open (`isPublicPath`) and when `proxy.ts` skips Clerk altogether
+(`skipsClerk`: a marketing path and no `__client_uat`/`__session` cookie). Signed-in visitors to `/` go to `/dashboard` in the proxy.
+`ClerkProvider` lives in `components/auth-provider.tsx`, used by the `(app)`, `(auth)` and `(platform)/platform` layouts only.
+
+```
+components/marketing/   site-header (NavigationMenu panels: nav-menus.tsx), site-footer (+ status-badge), smooth-scroll (Lenis on
+                        gsap.ticker, own hash-link handler), hero (+ icon-cycle, waveform, app-frame, in-turn), channels
+                        (channel-steps: Tabs, one timeout per step, CSS progress), features, developers, pricing (lib/plan-cards),
+                        final-cta, demo-button (NEXT_PUBLIC_DEMO_BOOKING_URL dialog, else mailto), status-bars
+app/(marketing)/        layout (SmoothScroll + header/footer), page, status/page (per request, Suspense), opengraph-image
+app/sitemap.ts, robots.ts   public pages only; metadataBase from NEXT_PUBLIC_SITE_URL
+```
+
+GSAP and Lenis are imported only under `components/marketing` and `app/(marketing)`. Everything is in the server HTML; animation
+only changes how it appears, and `prefers-reduced-motion` turns it off (Lenis not started, timelines not built).
+
+Status (API): `packages/shared/src/status.ts` holds the components (`STATUS_COMPONENTS`), states and rules (`componentState`,
+`overallState`, `dayLevel`). `apps/api/src/status/checks.ts`: `probesFromEnv` (a probe per configured component; unconfigured ones
+are not monitored; providers count as up below HTTP 500; database and heartbeat probes run with `statement_timeout`), `runChecks`
+(parallel, 5 s each, `StatusCheck` rows, `StatusDay` upserts, 48 h prune, reasons to the log only), `claimMinute` (`StatusRun`
+primary key). `apps/api/src/status/routes.ts`: `statusPage()` and the routes below. The `status-check` schedule (Inngest) and a
+60 s timer in every non-test API process both call `statusTick`; `claimMinute` lets one of them check each minute.
+`workflow-sweep` upserts `StatusHeartbeat("workflow-sweep")` for the Background jobs component (monitored with Inngest only).
+
+```
+GET   /status                                public, any origin, Cache-Control 30 s (in-memory 30 s per process): StatusPage
+GET   /status/summary                        public, same: { status, updatedAt }
+GET   /platform/status/incidents             platform admin; newest 50
+POST  /platform/status/incidents             platform admin + X-Platform-Request; { title, impact, components, body }; 201; audited
+POST  /platform/status/incidents/:id/updates { status, body }; resolved sets resolvedAt once; audited
+PATCH /platform/status/incidents/:id         { title?, impact?, components? }; audited
+```
+
+Models (platform data, no `organizationId`): `StatusCheck`, `StatusDay` (`@@id([component, day])`), `StatusIncident`,
+`StatusIncidentUpdate`, `StatusRun`, `StatusHeartbeat`.
+
 ## Conversation intelligence (Phase 15)
 
 ```

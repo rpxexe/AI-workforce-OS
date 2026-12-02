@@ -1,3 +1,4 @@
+import { AuthProvider } from "@/components/auth-provider";
 import { cookies } from "next/headers";
 import { PlatformShell } from "@/components/platform/shell";
 
@@ -5,5 +6,9 @@ import { PlatformShell } from "@/components/platform/shell";
 export default async function PlatformLayout({ children }: LayoutProps<"/platform">) {
   // Same cookie the sidebar writes when it is toggled, so a reload keeps it collapsed or expanded.
   const sidebarOpen = (await cookies()).get("sidebar_state")?.value !== "false";
-  return <PlatformShell defaultOpen={sidebarOpen}>{children}</PlatformShell>;
+  return (
+    <AuthProvider>
+      <PlatformShell defaultOpen={sidebarOpen}>{children}</PlatformShell>
+    </AuthProvider>
+  );
 }
