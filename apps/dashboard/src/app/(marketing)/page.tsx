@@ -1,6 +1,7 @@
 import { Channels } from "@/components/marketing/channels";
 import { Developers } from "@/components/marketing/developers";
 import { Features } from "@/components/marketing/features";
+import { FinalCta } from "@/components/marketing/final-cta";
 import { Hero } from "@/components/marketing/hero";
 import { Pricing } from "@/components/marketing/pricing";
 
@@ -13,6 +14,7 @@ export default function LandingPage() {
       <Features />
       <Developers />
       <Pricing />
+      <FinalCta />
     </>
   );
 }
