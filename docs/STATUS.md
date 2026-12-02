@@ -541,5 +541,5 @@ while one is active), stopping a call or workflow run already in progress at sus
 organizations (refused with the other non-GET API routes), notifying the organization, Clerk members beyond the first 100, a shared
 suspension cache across API processes.
 
-Not installed: Cloudflare R2, a Redis client, Prettier, Turborepo.
+Not installed: Cloudflare R2, Prettier, Turborepo. Redis (`ioredis`) is optional, used only when `REDIS_URL` is set (`apps/api/src/shared.ts`).
 

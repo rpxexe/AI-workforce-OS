@@ -1,14 +1,13 @@
-// Real-time notifications for people in the dashboard: an in-process event bus per workspace, streamed to
-// signed-in members as server-sent events, plus who is answering each conversation (for the web chat widget).
-//
-// shortcut: in-process only, so every API instance has its own bus and presence. With more than one API
-// instance, publish through Redis pub/sub (the dev stack already runs Redis) instead of the EventEmitter.
-import { EventEmitter } from "node:events";
+// Real-time notifications for people in the dashboard: an event bus per workspace (shared.ts: through Redis when
+// REDIS_URL is set, so every API instance sees every event), streamed to signed-in members as server-sent events,
+// plus who is answering each conversation (for the web chat widget), copied to every instance the same way.
 import { Readable } from "node:stream";
-import type { LiveEvent } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, type Authenticate } from "./auth.ts";
+import { localShared, type Broadcast, type LiveBus } from "./shared.ts";
+
+export type { LiveBus } from "./shared.ts";
 
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
 
@@ -17,33 +16,23 @@ const HEARTBEAT_MS = 25_000;
 /** How long a typing ping counts as "typing". */
 const TYPING_MS = 6_000;
 
-export type LiveBus = ReturnType<typeof liveBus>;
-
-export function liveBus() {
-  const emitter = new EventEmitter();
-  // Every open dashboard tab is a listener; the default limit of 10 is a leak warning, not a real limit.
-  emitter.setMaxListeners(0);
-  return {
-    publish(workspaceId: string, event: LiveEvent) {
-      emitter.emit(workspaceId, event);
-    },
-    subscribe(workspaceId: string, listener: (event: LiveEvent) => void) {
-      emitter.on(workspaceId, listener);
-      return () => void emitter.off(workspaceId, listener);
-    },
-  };
-}
+/** An in-process bus (tests pass one to see what was published). */
+export const liveBus = (): LiveBus => localShared().live;
 
 export type Presence = ReturnType<typeof agentPresence>;
 
 /** Which person answers a conversation, and whether they are typing, as the widget shows it. */
-export function agentPresence() {
+export function agentPresence(broadcast: Broadcast = localShared().broadcast) {
   const agents = new Map<string, { name: string; typingUntil: number }>();
+  // Every change is applied on every instance, so the widget sees it whichever instance it asks.
+  const send = broadcast<{ conversationId: string; name: string; typingUntil: number } | { conversationId: string; forget: true }>("presence", (msg) => {
+    if ("forget" in msg) agents.delete(msg.conversationId);
+    else agents.set(msg.conversationId, { name: msg.name || agents.get(msg.conversationId)?.name || "", typingUntil: msg.typingUntil });
+  });
   return {
     /** Records the person's name; `typing` also marks them as typing for a few seconds. */
     touch(conversationId: string, name: string, typing: boolean) {
-      const now = Date.now();
-      agents.set(conversationId, { name: name || agents.get(conversationId)?.name || "", typingUntil: typing ? now + TYPING_MS : 0 });
+      send({ conversationId, name, typingUntil: typing ? Date.now() + TYPING_MS : 0 });
     },
     /** The person answering, or null when nobody has written from the dashboard since the API started. */
     of(conversationId: string): { name: string | null; typing: boolean } | null {
@@ -51,7 +40,7 @@ export function agentPresence() {
       return agent ? { name: agent.name || null, typing: agent.typingUntil > Date.now() } : null;
     },
     forget(conversationId: string) {
-      agents.delete(conversationId);
+      send({ conversationId, forget: true });
     },
   };
 }

@@ -59,7 +59,11 @@ export type RouterDeps = {
   maxAttempts?: number;
   /** How long a model that just failed for availability reasons is tried last. */
   cooldownMs?: number;
+  /** Where cooldowns are kept (model key to the time it ends). Default: this process only; the API shares them across instances. */
+  cooldowns?: Cooldowns;
 };
+
+export type Cooldowns = { get(key: string): number | undefined; set(key: string, until: number): void; delete(key: string): void };
 
 /**
  * Failures another model may not have. A refusal is the model's judgement of the request: not shopped around. Since Phase
@@ -96,7 +100,7 @@ export function createRouter(deps: RouterDeps) {
   const cooldownMs = deps.cooldownMs ?? 30_000;
   /** Average latency of successful calls per model (exponential, newest weighs 30%). */
   const latency = new Map<string, number>();
-  const cooling = new Map<string, number>();
+  const cooling: Cooldowns = deps.cooldowns ?? new Map<string, number>();
 
   /** The targets to try, in order: eligible ones, deduplicated, sorted by the strategy, models cooling down last. */
   const order = (plan: RoutePlan, request: CompletionRequest) => {
@@ -170,7 +174,7 @@ export function createRouter(deps: RouterDeps) {
                 const costUsd = event.costUsd ?? costOf(target.info, event.inputTokens, event.outputTokens);
                 const key = keyOf(target);
                 latency.set(key, Math.round((latency.get(key) ?? latencyMs) * 0.7 + latencyMs * 0.3));
-                cooling.delete(key);
+                if (cooling.get(key) !== undefined) cooling.delete(key);
                 deps.record({ ...base, ...who, ...handledBy, attempt, inputTokens: event.inputTokens, outputTokens: event.outputTokens, costUsd, latencyMs, success: true, errorKind: null, error: null });
                 yield { ...event, ...handledBy, ...(costUsd !== null && { costUsd }) };
                 return;

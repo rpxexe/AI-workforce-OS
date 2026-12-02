@@ -36,6 +36,7 @@ import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
+import type { Counter } from "../shared.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import {
   conversationInclude,
@@ -69,6 +70,8 @@ type Deps = {
   engine: Pick<WorkflowEngine, "start">;
   employees: Pick<EmployeeActions, "create" | "saveVersion" | "publish" | "latestVersion">;
   knowledge: { uploadDocument: (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyRequest["log"]) => Promise<{ id: string }> };
+  /** Per-key request counts, shared by every API instance. */
+  count: Counter;
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
 type Handlers = {
@@ -580,7 +583,7 @@ export function publicRoutes(app: FastifyInstance, deps: Deps) {
           url: spec.path.replace(/^\/v1/, "").replace(/\{(\w+)\}/g, ":$1"),
           ...("bodyLimit" in spec && { bodyLimit: spec.bodyLimit }),
           handler: async (req, reply) => {
-            const key = await verifyKey(req.headers.authorization, req.ip, req.log);
+            const key = await verifyKey(req.headers.authorization, req.ip, req.log, deps.count);
             reply.header("x-ratelimit-limit", String(key.rate.limit)).header("x-ratelimit-remaining", String(key.rate.remaining)).header("x-ratelimit-reset", String(key.rate.resetSec));
             if (!key.scopes.includes(spec.scope)) throw httpError(403, `This API key does not have the ${spec.scope} scope`);
             // Phase 19: a suspended organization's keys still read; writes (and so AI answers) are refused.

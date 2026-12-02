@@ -7,6 +7,7 @@ import { prisma, type Prisma } from "@workforce/database";
 import type { ApiKeyInfo, ApiKeyStatus, ApiScope } from "@workforce/shared";
 import type { FastifyBaseLogger } from "fastify";
 import { httpError } from "../auth.ts";
+import type { Counter } from "../shared.ts";
 
 const KEY = /^wfk_([0-9a-f]{12})_[A-Za-z0-9_-]{43}$/;
 /** lastUsedAt is written at most this often per key, so busy keys do not write on every request. */
@@ -60,24 +61,17 @@ export function ipAllowed(ip: string, allowed: string[]) {
   return isIP(ip) !== 0 && list.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
 }
 
-// shortcut: counts per API process (a fixed one-minute window), so N processes allow up to N x the limit; count in Redis or Postgres when that matters
-const windows = new Map<string, { minute: number; count: number }>();
-/** Counts one request against the key's per-minute limit. */
-export function countRequest(keyId: string, limit: number, now = Date.now()) {
-  const minute = Math.floor(now / 60_000);
-  if (windows.size > 10_000) for (const [id, w] of windows) if (w.minute < minute) windows.delete(id);
-  const window = windows.get(keyId);
-  const current = window && window.minute === minute ? window : { minute, count: 0 };
-  current.count++;
-  windows.set(keyId, current);
-  return { limit, remaining: Math.max(0, limit - current.count), resetSec: Math.ceil(((minute + 1) * 60_000 - now) / 1000), over: current.count > limit };
+/** Counts one request against the key's per-minute limit (a fixed one-minute window, shared by every API instance through `count`). */
+export async function countRequest(count: Counter, keyId: string, limit: number) {
+  const { count: used, resetMs } = await count(`apikey:${keyId}`, 60_000);
+  return { limit, remaining: Math.max(0, limit - used), resetSec: Math.ceil(resetMs / 1000), over: used > limit };
 }
 
 /**
  * The key in `Authorization: Bearer <key>`, or a 401. The tenant comes from the key's row, never from the request.
  * Every failure says only what the caller can fix; an unknown and a wrong key read the same.
  */
-export async function verifyKey(header: string | undefined, ip: string, log: FastifyBaseLogger): Promise<KeyScope> {
+export async function verifyKey(header: string | undefined, ip: string, log: FastifyBaseLogger, count: Counter): Promise<KeyScope> {
   const presented = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
   const match = KEY.exec(presented);
   if (!match) throw httpError(401, "Send an API key as `Authorization: Bearer wfk_...`");
@@ -87,7 +81,7 @@ export async function verifyKey(header: string | undefined, ip: string, log: Fas
   if (key.revokedAt) throw httpError(401, "This API key was revoked");
   if (key.expiresAt && key.expiresAt <= now) throw httpError(401, key.replacedById ? "This API key has expired (it was rotated)" : "This API key has expired");
   if (!ipAllowed(ip, key.allowedIps)) throw httpError(403, `This API key cannot be used from ${ip}`);
-  const rate = countRequest(key.id, key.rateLimitPerMinute, now.getTime());
+  const rate = await countRequest(count, key.id, key.rateLimitPerMinute);
   if (rate.over) throw Object.assign(httpError(429, `Over this key's limit of ${rate.limit} requests a minute`), { rate });
   if (!key.lastUsedAt || now.getTime() - key.lastUsedAt.getTime() > LAST_USED_EVERY_MS)
     prisma.apiKey
