@@ -10,6 +10,8 @@ const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
+  // Absolute URLs for Open Graph images, canonical links and the sitemap; the public address of the landing page.
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
   title: "Avoxbot",
   description: "Build, deploy and manage AI employees",
 };
