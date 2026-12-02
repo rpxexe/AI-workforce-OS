@@ -1,11 +1,15 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
 import { isPublicPath } from "@/lib/public-paths";
 
 // Every page requires a session unless isPublicPath lists it, so a new route is protected by default.
 // Signed-out visitors are sent to the app's own sign-in page. Data is protected separately by the API.
 export default clerkMiddleware(
   async (auth, request) => {
-    if (!isPublicPath(request.nextUrl.pathname)) await auth.protect();
+    const { pathname } = request.nextUrl;
+    // Signed-in users skip the landing page. Done here, not in the page, so the page stays static.
+    if (pathname === "/" && (await auth()).userId) return NextResponse.redirect(new URL("/dashboard", request.url));
+    if (!isPublicPath(pathname)) await auth.protect();
   },
   { signInUrl: "/sign-in", signUpUrl: "/sign-up" },
 );
