@@ -15,7 +15,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate, type Member } from "./auth.ts";
-import { decodeCursor, keysetPage, pagingContext } from "./cursor.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import { assertPublishable, release } from "./releases.ts";
 
 type VersionRow = Prisma.AiEmployeeVersionGetPayload<object>;
@@ -98,10 +98,11 @@ export async function listEmployees(scope: { organizationId: string; workspaceId
  */
 export async function pageEmployees(
   scope: { organizationId: string; workspaceId: string },
-  { archived, q, limit, cursor }: { archived: boolean; q?: string; limit: number; cursor?: string },
+  { archived, q, ...paging }: { archived: boolean; q?: string; limit: number; cursor?: string; before?: string; last?: "1" },
 ): Promise<EmployeePage> {
   const context = pagingContext(scope.workspaceId, archived, q);
-  const after = decodeCursor(cursor, context, "date");
+  const k = keysetQuery(paging, context, "date", "updatedAt");
+  const after = k.position;
   // Wildcards in the search match themselves, as Prisma's contains does elsewhere.
   const term = q ? `%${q.replace(/[\\%_]/g, "\\$&")}%` : null;
   const ids = await prisma.$queryRaw<{ id: string; updatedAt: Date }[]>`
@@ -111,14 +112,14 @@ export async function pageEmployees(
     WHERE e."organizationId" = ${scope.organizationId} AND e."workspaceId" = ${scope.workspaceId}
       AND ${archived ? Prisma.sql`e.status = 'ARCHIVED'` : Prisma.sql`e.status <> 'ARCHIVED'`}
       AND (${term}::text IS NULL OR latest.name ILIKE ${term} OR latest.role ILIKE ${term})
-      AND ${after ? Prisma.sql`(e."updatedAt", e.id) < (${after.value}, ${after.id})` : Prisma.sql`true`}
-    ORDER BY e."updatedAt" DESC, e.id DESC
-    LIMIT ${limit + 1}`;
-  const { page, nextCursor } = keysetPage(ids, limit, (r) => r.updatedAt, context);
+      AND ${after ? (k.order === "desc" ? Prisma.sql`(e."updatedAt", e.id) < (${after.value}, ${after.id})` : Prisma.sql`(e."updatedAt", e.id) > (${after.value}, ${after.id})`) : Prisma.sql`true`}
+    ORDER BY e."updatedAt" ${Prisma.raw(k.order)}, e.id ${Prisma.raw(k.order)}
+    LIMIT ${k.take}`;
+  const { page, nextCursor, prevCursor } = k.page(ids, (r) => r.updatedAt);
   const rows = await prisma.aiEmployee.findMany({ where: { ...within(scope), id: { in: page.map((r) => r.id) } }, include: summaryInclude });
   const position = new Map(page.map((r, i) => [r.id, i]));
   rows.sort((x, y) => position.get(x.id)! - position.get(y.id)!);
-  return { data: toSummaries(rows), nextCursor };
+  return { data: toSummaries(rows), nextCursor, prevCursor };
 }
 
 /**
@@ -170,9 +171,9 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
 
   app.get(base, async (req): Promise<EmployeeSummary[] | EmployeePage> => {
     const { scope } = await scoped(req, member);
-    const { archived, q, limit, cursor } = listEmployeesQuery.parse(req.query);
+    const { archived, q, limit, cursor, before, last } = listEmployeesQuery.parse(req.query);
     if (limit === undefined) return listEmployees(scope, archived === "true");
-    return pageEmployees(scope, { archived: archived === "true", q, limit, cursor });
+    return pageEmployees(scope, { archived: archived === "true", q, limit, cursor, before, last });
   });
 
   app.post(base, async (req, reply) => {

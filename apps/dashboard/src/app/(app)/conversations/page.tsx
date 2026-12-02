@@ -41,6 +41,7 @@ const SAMPLE: InboxPage = {
     updatedAt: "2026-01-01T00:00:00.000Z",
   })),
   nextCursor: null,
+  prevCursor: null,
 };
 
 /** How often the inbox looks for new handoffs. */
@@ -58,7 +59,7 @@ export default withWorkspace(function InboxPage({ workspace }) {
   const { nameOf } = useMembers();
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
-    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null),
     rows: loading ? 1 : (data?.data.length ?? 1),
     total: counts.data?.[view],
   });

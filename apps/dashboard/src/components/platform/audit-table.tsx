@@ -148,6 +148,7 @@ export const AUDIT_SAMPLE: PlatformAuditPage = {
     createdAt: "2026-01-01T00:00:00.000Z",
   })),
   nextCursor: null,
+  prevCursor: null,
 };
 
 /** The audit log, paged by cursor and filtered by category on the server; one organization's entries when `organizationId` is given. */
@@ -156,7 +157,7 @@ export function AuditLog({ organizationId }: { organizationId?: string }) {
   const paged = useCursorPaged(`${organizationId ?? "all"}:${category}`);
   const filter = `${organizationId ? `organizationId=${encodeURIComponent(organizationId)}&` : ""}${category === "all" ? "" : `category=${category}&`}`;
   const { data, error, loading, reload } = useApiQuery<PlatformAuditPage>(`/platform/audit?${filter}${paged.query}`, { keepPrevious: true });
-  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
+  const pager = paged.pager({ nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null), rows: loading ? 1 : (data?.data.length ?? 1) });
 
   return (
     <div className="flex flex-col gap-4">

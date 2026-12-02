@@ -160,6 +160,9 @@ export const listEmployeesQuery = z.object({
   q: z.string().trim().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.string().min(1).max(1000).optional(),
+  // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
+  before: z.string().min(1).max(1000).optional(),
+  last: z.literal("1").optional(),
 });
 
 // ---- API responses (dates are ISO strings) ----
@@ -176,7 +179,7 @@ export type EmployeeSummary = Pick<EmployeeConfig, "name" | "role" | "descriptio
 };
 
 /** One page of employees (?limit= given); pass `nextCursor` back as ?cursor= (same ?archived= and ?q=) for the next. */
-export type EmployeePage = { data: EmployeeSummary[]; nextCursor: string | null };
+export type EmployeePage = { data: EmployeeSummary[]; nextCursor: string | null; prevCursor: string | null };
 
 export type EmployeeDetail = {
   id: string;

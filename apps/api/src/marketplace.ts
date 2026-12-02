@@ -23,7 +23,6 @@ import {
   type InstalledTemplate,
   type ListingDetail,
   type ListingSummary,
-  type MarketplaceAuditEntry,
   type MarketplaceManifest,
   type MarketplaceSettings,
   type MarketplaceVersion,
@@ -31,11 +30,14 @@ import {
   type ReviewQueue,
   type ScanFinding,
   type ToolName,
+  marketplaceAuditQuery,
+  type MarketplaceAuditPage,
 } from "@workforce/shared";
 import { toolRegistry } from "@workforce/tools";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate, type Member } from "./auth.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import { within, type EmployeeActions, type Scope } from "./employees.ts";
 import { marketplaceReviewer, platformAudit } from "./platform/auth.ts";
 
@@ -409,10 +411,21 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
   });
 
   /** The organization's own marketplace actions. Never other organizations' actions on its listings: that would reveal who installed them. */
-  app.get("/marketplace/audit", async (req): Promise<MarketplaceAuditEntry[]> => {
+  app.get("/marketplace/audit", async (req): Promise<MarketplaceAuditPage> => {
     const auth = admin(req);
-    const rows = await prisma.marketplaceAuditLog.findMany({ where: { organizationId: auth.organizationId }, orderBy: { createdAt: "desc" }, take: 200 });
-    return rows.map((r) => ({ id: r.id, actorId: r.actorId, action: r.action, listingId: r.listingId, targetId: r.targetId, detail: r.detail as Record<string, unknown>, createdAt: r.createdAt.toISOString() }));
+    const { from, to, ...paging } = marketplaceAuditQuery.parse(req.query);
+    const k = keysetQuery(paging, pagingContext(auth.organizationId, "marketplace-audit", from?.toISOString(), to?.toISOString()), "date", "createdAt");
+    const rows = await prisma.marketplaceAuditLog.findMany({
+      where: { AND: [{ organizationId: auth.organizationId, createdAt: { gte: from, lt: to } }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
+    });
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return {
+      data: page.map((r) => ({ id: r.id, actorId: r.actorId, action: r.action, listingId: r.listingId, targetId: r.targetId, detail: r.detail as Record<string, unknown>, createdAt: r.createdAt.toISOString() })),
+      nextCursor,
+      prevCursor,
+    };
   });
 
   // ---- installs (per workspace) ----

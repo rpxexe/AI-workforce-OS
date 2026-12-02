@@ -1,6 +1,7 @@
 // Phase 18: the AI Employee Marketplace. A package is data only (texts, lists, a form for its settings): nothing in it
 // runs. Installing renders its template into a new employee owned by the installing organization.
 import { z } from "zod";
+import { dayRangeQuery, pagingQuery, type CursorPage } from "./paging.ts";
 import { AVATARS, LANGUAGES } from "./employee.ts";
 import { PROVIDER_TYPES } from "./providers.ts";
 import { TOOL_NAMES, type ToolName } from "./tool.ts";
@@ -256,5 +257,8 @@ export type ReviewQueue = {
 };
 
 export type MarketplaceAuditEntry = { id: string; actorId: string; action: string; listingId: string | null; targetId: string; detail: Record<string, unknown>; createdAt: string };
+/** GET /marketplace/audit: newest first, one page at a time, optionally within ?from= and ?to=. */
+export const marketplaceAuditQuery = z.object({ ...dayRangeQuery, ...pagingQuery });
+export type MarketplaceAuditPage = CursorPage<MarketplaceAuditEntry>;
 
 export type MarketplaceSettings = { monetization: boolean };

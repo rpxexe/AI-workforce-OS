@@ -33,7 +33,7 @@ import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
-import { cursorQuery, decodeCursor, keysetAfter, keysetPage, pagingContext } from "./cursor.ts";
+import { cursorQuery, keysetQuery, pagingContext } from "./cursor.ts";
 import { within } from "./employees.ts";
 import { SUSPENDED_MESSAGE, suspended } from "./suspension.ts";
 
@@ -193,21 +193,21 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
 
   app.get(base, async (req): Promise<WorkflowPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const { q, status, deleted, limit, cursor } = listQuery.parse(req.query);
+    const { q, status, deleted, ...paging } = listQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the list it came from: same workspace, search, status and deleted or not.
     const context = pagingContext(scope.workspaceId, q, status, deleted);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "updatedAt");
     const rows = await prisma.workflow.findMany({
-      where: { AND: [{ ...searchOf(scope, q), deletedAt: deleted ? { not: null } : null, status }, keysetAfter("updatedAt", after)] },
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { AND: [{ ...searchOf(scope, q), deletedAt: deleted ? { not: null } : null, status }, k.where] },
+      orderBy: [{ updatedAt: k.order }, { id: k.order }],
+      take: k.take,
       include: {
         versions: { ...summaryInclude.versions, select: { ...summaryInclude.versions.select, definition: true }, take: 1 },
         publishedVersion: { select: { number: true, definition: true } },
       },
     });
-    const { page: workflows, nextCursor } = keysetPage(rows, limit, (w) => w.updatedAt, context);
+    const { page: workflows, nextCursor, prevCursor } = k.page(rows, (w) => w.updatedAt);
     const ids = workflows.map((w) => w.id);
     // Each workflow's latest run and its run count in one pass over the (workflowId, createdAt) index.
     const runs = ids.length
@@ -229,7 +229,7 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
         lastRunStatus: last?.status ?? null,
       };
     });
-    return { data, nextCursor };
+    return { data, nextCursor, prevCursor };
   });
 
   app.get(`${base}/summary`, async (req): Promise<WorkflowListSummary> => {
@@ -422,19 +422,19 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
   // A workflow's runs, newest first, one page at a time over the (…, workflowId, createdAt) index.
   app.get(`${base}/:id/executions`, async (req): Promise<WorkflowExecutionPage> => {
     const { workspaceId, id } = workflowParams.parse(req.params);
-    const { limit, cursor } = runsQuery.parse(req.query);
+    const paging = runsQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the run history it came from: same workspace and workflow.
     const context = pagingContext(scope.workspaceId, id);
-    const after = decodeCursor(cursor, context, "date");
+    const k = keysetQuery(paging, context, "date", "createdAt");
     const rows = await prisma.workflowExecution.findMany({
-      where: { AND: [{ workflowId: id, ...within(scope) }, keysetAfter("createdAt", after)] },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { AND: [{ workflowId: id, ...within(scope) }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
       include: executionInclude,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (e) => e.createdAt, context);
-    return { data: page.map(toExecution), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (e) => e.createdAt);
+    return { data: page.map(toExecution), nextCursor, prevCursor };
   });
 
   app.get("/workspaces/:workspaceId/workflow-executions/:executionId", async (req) => {

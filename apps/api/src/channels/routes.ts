@@ -17,11 +17,13 @@ import {
   type MessagingChannel,
   type ToolName,
   type WhatsAppProviderName,
+  type ChannelMessagePage,
 } from "@workforce/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ProviderService } from "../providers/service.ts";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
+import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeParams, within } from "../employees.ts";
 import { whatsappProviderOf, type ChannelRow, type ChannelService } from "./service.ts";
 
@@ -267,16 +269,19 @@ export function channelRoutes(
     return reply.code(204).send();
   });
 
-  app.get("/workspaces/:workspaceId/channel-messages", async (req): Promise<ChannelMessageRecord[]> => {
+  // The log one page at a time, newest first; ?problems=true keeps messages not answered or not delivered.
+  app.get("/workspaces/:workspaceId/channel-messages", async (req): Promise<ChannelMessagePage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const filters = listChannelMessagesQuery.parse(req.query);
+    const { problems, limit, cursor, before, last, ...filters } = listChannelMessagesQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
+    const context = pagingContext(scope.workspaceId, filters.employeeId, filters.customerId, filters.conversationId, filters.channel, problems);
+    const k = keysetQuery({ limit, cursor, before, last }, context, "date", "createdAt");
     const rows = await prisma.channelMessage.findMany({
-      where: { ...within(scope), ...filters },
-      orderBy: { createdAt: "desc" },
-      // shortcut: newest 100 only, add a cursor when the log needs paging
-      take: 100,
+      where: { AND: [{ ...within(scope), ...filters, ...(problems && { status: { in: ["FAILED", "REJECTED"] } }) }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    return rows.map(toRecord);
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return { data: page.map(toRecord), nextCursor, prevCursor };
   });
 }

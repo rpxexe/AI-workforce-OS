@@ -426,7 +426,7 @@ test("roles, isolation and the webhook token", async () => {
   // Another organization sees nothing.
   assert.equal((await inject("GET", `/workspaces/${ws}/workflows/${id}`, undefined, adminOf(orgB))).statusCode, 404);
   assert.equal((await inject("GET", `/workspaces/${wsB}/workflows/${id}`, undefined, adminOf(orgB))).statusCode, 404);
-  assert.deepEqual((await inject("GET", `/workspaces/${wsB}/workflows`, undefined, adminOf(orgB))).json(), { data: [], nextCursor: null });
+  assert.deepEqual((await inject("GET", `/workspaces/${wsB}/workflows`, undefined, adminOf(orgB))).json(), { data: [], nextCursor: null, prevCursor: null });
   // A draft's trigger comes from its latest version; never run means no runs.
   const hooked = blankWorkflow();
   const webhook = await createWorkflow({ ...hooked, nodes: hooked.nodes.map((n) => (n.type === "trigger" ? { ...n, config: { kind: "webhook" } } : n)) });
@@ -461,7 +461,7 @@ test("the list pages with cursors, searches and filters on the server; the tiles
     return pages;
   };
 
-  assert.deepEqual(await list(""), { data: [], nextCursor: null });
+  assert.deepEqual(await list(""), { data: [], nextCursor: null, prevCursor: null });
   assert.deepEqual(await summary(), { total: 0, statuses: { DRAFT: 0, ACTIVE: 0, PAUSED: 0 }, unpublished: 0, runs: 0, failing: 0 });
 
   const ids: Record<string, string> = {};
@@ -517,7 +517,7 @@ test("the list pages with cursors, searches and filters on the server; the tiles
   assert.deepEqual(await walk("q=100%25"), [["Epsilon 100%"]]);
   assert.deepEqual(await walk("status=DRAFT"), [["Epsilon 100%", "Delta"]]);
   assert.deepEqual(await walk("status=ACTIVE&q=a"), [["Gamma", "Alpha"]]);
-  assert.deepEqual(await list("q=nothing-like-this"), { data: [], nextCursor: null });
+  assert.deepEqual(await list("q=nothing-like-this"), { data: [], nextCursor: null, prevCursor: null });
 
   assert.deepEqual(await summary(), {
     total: 5,
@@ -757,5 +757,5 @@ test("a workflow's run history pages newest first with cursors", async () => {
   // Another organization finds neither the workspace nor, in its own workspace, any run.
   assert.equal((await runs("limit=1", id, adminOf(orgB))).statusCode, 404);
   const foreign = await inject("GET", `/workspaces/${wsB}/workflows/${id}/executions`, undefined, adminOf(orgB));
-  assert.deepEqual(foreign.json(), { data: [], nextCursor: null });
+  assert.deepEqual(foreign.json(), { data: [], nextCursor: null, prevCursor: null });
 });

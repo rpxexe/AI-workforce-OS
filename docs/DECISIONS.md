@@ -588,8 +588,15 @@ the caller's tenant, and a cursor used with another search or filter is a 400.
 
 Pages never count. Tiles and "of N" come from a separate counts/summary request per search (customers/counts,
 workflows/summary, knowledge/sources/summary), so changing page costs one indexed range read. The delivery log has no
-count at all. The footer (useCursorPaged, rules in lib/cursor-pages.ts with tests) has first, previous and next but
-no last page, since a page's cursor comes from the one before; Next is off while a page loads.
+count at all. The footer (useCursorPaged, rules in lib/cursor-pages.ts with tests) has first, previous, next and
+last. Lists page from either end (`keysetQuery` in cursor.ts): each page returns nextCursor and prevCursor, ?before=
+reads the reverse order and flips the rows, and ?last=1 opens the end at the same cost as the first page. When the
+list has a total, Last asks for only the remainder (45 rows, 20 a page: the last 5), so pages from either end line up
+and keep their numbers; a log without a count gets a full last page labelled "Last page". There is still no jump to
+page N: that needs OFFSET, which this design left on purpose. Logs get filters instead (period, status, kind,
+outcome), so the rows people look for are near the top. The lists that used to load a fixed newest 100 or 200 and page
+in the browser (AI calls, the billing ledger, the channel log, improvements, marketplace and provider activity) page
+on the server the same way; the summary endpoints no longer carry those rows.
 
 Transcripts (inbox conversation, test chat) load the newest 100 messages; older ones load by cursor when the reader
 scrolls to the top (LoadOnView sentinel, scroll position kept), and polls ask only for messages after the newest one

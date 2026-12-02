@@ -539,7 +539,7 @@ test("inbox views page by cursor in their own order; counts come apart; a cursor
   assert.equal((await call("GET", inboxUrl(`view=all&employeeId=${bea}&cursor=${first}`), undefined, memberOf(orgB))).statusCode, 404);
   assert.equal((await call("GET", `/workspaces/${ws}/inbox/counts`, undefined, memberOf(orgB))).statusCode, 404);
   const theirs = (await call("GET", `/workspaces/${wsB}/inbox?view=all&employeeId=${bea}`, undefined, memberOf(orgB))).json<InboxPage>();
-  assert.deepEqual(theirs, { data: [], nextCursor: null });
+  assert.deepEqual(theirs, { data: [], nextCursor: null, prevCursor: null });
 });
 
 test("a long conversation: the detail carries the newest 100 messages, earlier ones page by cursor", async () => {

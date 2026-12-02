@@ -1,6 +1,7 @@
 // Model routing and BYOAI: an organization's own provider credentials, a model policy per task (primary model,
 // fallbacks, cost and time limits, allowed providers), and usage records of every model call.
 import { z } from "zod";
+import { pagingQuery, type CursorPage } from "./paging.ts";
 
 /** Providers an organization can bring a key for. `openai_compatible` is any service speaking OpenAI's chat-completions API. */
 export const AI_PROVIDER_KINDS = [
@@ -171,5 +172,8 @@ export type AiUsageSummary = {
   totals: { calls: number; failures: number; fallbacks: number; inputTokens: number; outputTokens: number; costUsd: number; avgLatencyMs: number };
   byModel: AiUsageGroup[];
   byTask: { task: string; calls: number; costUsd: number }[];
-  recent: AiUsageRow[];
 };
+
+/** GET /ai/usage/calls: the period's model calls, newest first, one page at a time; ?outcome=failed keeps failures. */
+export const aiUsageCallsQuery = z.object({ days: z.coerce.number().int().min(1).max(365).default(30), outcome: z.enum(["all", "failed"]).default("all"), ...pagingQuery });
+export type AiUsageCallPage = CursorPage<AiUsageRow>;

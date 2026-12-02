@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { pagingQuery } from "@workforce/shared";
 import { z } from "zod";
 import { httpError } from "./auth.ts";
 
@@ -16,11 +17,11 @@ export type CursorPayload = { v: string; k: "date" | "text"; id: string; c: stri
 
 const payloadSchema = z.object({ v: z.string().max(500), k: z.enum(["date", "text"]), id: z.string().min(1).max(100), c: z.string().length(16) });
 
-/** Query-string fields every cursor list accepts: ?limit= rows (default 20, at most 100) and ?cursor= from the last page. */
-export const cursorQuery = {
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  cursor: z.string().min(1).max(1000).optional(),
-};
+/**
+ * Query-string fields every cursor list accepts: ?limit= rows (default 20, at most 100), ?cursor= (a page's nextCursor:
+ * the page after it), ?before= (a page's prevCursor: the page before it) or ?last=1 (the last page).
+ */
+export const cursorQuery = pagingQuery;
 
 /** A short fingerprint of everything that decides the list's rows and order; a cursor only works for the same one. */
 export const pagingContext = (...parts: (string | boolean | undefined)[]) =>
@@ -69,4 +70,43 @@ export function keysetPage<T extends { id: string }>(rows: T[], limit: number, v
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return { page, nextCursor: rows.length > limit && last ? encodeCursor({ value: valueOf(last), id: last.id }, context) : null };
+}
+
+/**
+ * One page of a list paged from either end. Forward (first page, ?cursor=) reads in the list's order; backward
+ * (?before=, ?last=1) reads in the reverse order and flips the rows back, so the last page costs the same as the first.
+ * Use `where` and `order` in the query (orderBy [{ field: order }, { id: order }], take: `take`), then `page(rows, ...)`.
+ */
+export function keysetQuery<F extends string>(
+  q: { limit: number; cursor?: string; before?: string; last?: "1" },
+  context: string,
+  kind: "date" | "text",
+  field: F,
+  listOrder: "desc" | "asc" = "desc",
+) {
+  if ([q.cursor, q.before, q.last].filter(Boolean).length > 1) throw httpError(400, "Send only one of cursor, before and last");
+  const backward = Boolean(q.before || q.last);
+  const token = q.cursor ?? q.before;
+  const position = kind === "date" ? decodeCursor(token, context, "date") : decodeCursor(token, context, "text");
+  const order = backward ? (listOrder === "desc" ? "asc" : "desc") : listOrder;
+  return {
+    where: keysetAfter(field, position, order),
+    /** Where reading starts (for raw SQL lists): rows strictly after it in `order`. */
+    position,
+    order,
+    take: q.limit + 1,
+    /** The page in the list's order, with the cursors of the pages after it and before it (null: none that way). */
+    page<T extends { id: string }>(rows: T[], valueOf: (row: T) => SortValue) {
+      const more = rows.length > q.limit;
+      const kept = rows.slice(0, q.limit);
+      const page = backward ? kept.reverse() : kept;
+      const cursorOf = (row: T | undefined) => (row ? encodeCursor({ value: valueOf(row), id: row.id }, context) : null);
+      // Forward: more rows mean a next page; a cursor means we came from a page before. Backward: the other way round.
+      return {
+        page,
+        nextCursor: (backward ? Boolean(q.before) : more) ? cursorOf(page.at(-1)) : null,
+        prevCursor: (backward ? more : Boolean(q.cursor)) ? cursorOf(page[0]) : null,
+      };
+    },
+  };
 }

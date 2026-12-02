@@ -1,5 +1,6 @@
 // Phase 16: plans and their limits, the usage ledger, billing and tenant analytics.
 import { z } from "zod";
+import { pagingQuery, type CursorPage } from "./paging.ts";
 import type { DurationStats } from "./inbox.ts";
 import type { ToolExecutionStatus } from "./tool.ts";
 import type { WorkflowExecutionStatus } from "./workflow.ts";
@@ -72,6 +73,11 @@ export const rangeQuerySchema = z
   .refine((r) => r.to > r.from, { path: ["to"], message: "The end must be after the start" })
   .refine((r) => r.to.getTime() - r.from.getTime() <= 366 * 86_400_000, { path: ["to"], message: "At most 366 days" });
 
+/** GET /billing/usage/events: the range's ledger entries, newest first, one page at a time; ?kind= keeps one kind. */
+export const usageEventsQuerySchema = z
+  .object({ from: day, to: day, kind: z.enum(USAGE_KINDS).optional(), ...pagingQuery })
+  .refine((r) => r.to > r.from, { path: ["to"], message: "The end must be after the start" });
+
 // ---- API responses (dates are ISO strings) ----
 
 export type LimitUsage = { key: LimitKey; label: string; used: number; limit: number };
@@ -112,9 +118,11 @@ export type UsageSummary = {
   amountUsd: number;
   /** Amount billed per UTC day of the range, oldest first, up to today. */
   daily: { date: string; amountUsd: number }[];
-  /** Newest ledger entries, each pointing at the row it came from. */
-  recent: { id: string; kind: UsageKind; quantity: number; amountUsd: number | null; sourceType: string; sourceId: string; workspaceId: string | null; occurredAt: string; detail: unknown }[];
 };
+
+/** A ledger entry, pointing at the row it came from. */
+export type UsageEventRecord = { id: string; kind: UsageKind; quantity: number; amountUsd: number | null; sourceType: string; sourceId: string; workspaceId: string | null; occurredAt: string; detail: unknown };
+export type UsageEventPage = CursorPage<UsageEventRecord>;
 
 export type AnalyticsReport = {
   from: string;

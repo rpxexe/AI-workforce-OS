@@ -22,6 +22,9 @@ export const listCustomersQuery = z.object({
   filter: z.enum(CUSTOMER_FILTERS).default("all"),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   cursor: z.string().min(1).max(1000).optional(),
+  // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
+  before: z.string().min(1).max(1000).optional(),
+  last: z.literal("1").optional(),
 });
 
 /** ?q= for the counts: the same search as the list, every filter counted at once. */
@@ -65,7 +68,7 @@ export type CustomerCounts = {
 };
 
 /** One page of the customer list; `nextCursor` asks for the page after it (null: the list ends here). Counts: GET …/customers/counts. */
-export type CustomerPage = { data: CustomerSummary[]; nextCursor: string | null };
+export type CustomerPage = { data: CustomerSummary[]; nextCursor: string | null; prevCursor: string | null };
 
 export type CustomerDetail = CustomerSummary & {
   memories: CustomerMemoryItem[];

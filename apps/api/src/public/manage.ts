@@ -27,7 +27,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { assertPublicBaseUrl } from "../ai.ts";
 import { guards, httpError, type Authenticate, type Member } from "../auth.ts";
-import { cursorQuery, decodeCursor, keysetAfter, keysetPage, pagingContext } from "../cursor.ts";
+import { cursorQuery, keysetQuery, pagingContext } from "../cursor.ts";
 import { keyInclude, newKey, statusOf, toApiKeyInfo } from "./keys.ts";
 import { newWebhookSecret, type WebhookService } from "./webhooks.ts";
 
@@ -69,16 +69,15 @@ export function developerRoutes(app: FastifyInstance, authenticate: Authenticate
   // Newest first, revoked ones included; cursor pages over the (organizationId, createdAt) index, no count.
   app.get("/developer/api-keys", async (req): Promise<ApiKeyPage> => {
     const { organizationId } = member(req);
-    const { limit, cursor } = pageQuery.parse(req.query);
-    const context = pagingContext(organizationId, "api-keys");
+    const k = keysetQuery(pageQuery.parse(req.query), pagingContext(organizationId, "api-keys"), "date", "createdAt");
     const rows = await prisma.apiKey.findMany({
-      where: { organizationId, ...keysetAfter("createdAt", decodeCursor(cursor, context, "date")) },
+      where: { organizationId, ...k.where },
       include: keyInclude,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.createdAt, context);
-    return { data: page.map(toApiKeyInfo), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return { data: page.map(toApiKeyInfo), nextCursor, prevCursor };
   });
 
   app.post("/developer/api-keys", async (req, reply): Promise<CreatedApiKey> => {
@@ -296,16 +295,16 @@ export function developerRoutes(app: FastifyInstance, authenticate: Authenticate
   app.get("/developer/webhooks/:id/deliveries", async (req): Promise<WebhookDeliveryPage> => {
     const auth = member(req);
     const endpoint = await findEndpoint(auth, idParams.parse(req.params).id);
-    const { status, event, limit, cursor } = deliveriesQuerySchema.parse(req.query);
+    const { status, event, ...paging } = deliveriesQuerySchema.parse(req.query);
     // A log: cursor pages over the (endpointId, createdAt) index and no count, so a page costs the same at any depth.
-    const context = pagingContext(endpoint.id, status, event);
+    const k = keysetQuery(paging, pagingContext(endpoint.id, status, event), "date", "createdAt");
     const rows = await prisma.webhookDelivery.findMany({
-      where: { endpointId: endpoint.id, ...(status && { status }), ...(event && { event }), ...keysetAfter("createdAt", decodeCursor(cursor, context, "date")) },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { endpointId: endpoint.id, ...(status && { status }), ...(event && { event }), ...k.where },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.createdAt, context);
-    return { data: page.map(toDelivery), nextCursor };
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return { data: page.map(toDelivery), nextCursor, prevCursor };
   });
 
   // Sends a delivery again (a failed one, or a succeeded one the receiver lost), with a fresh set of attempts. Same event id.
@@ -326,17 +325,17 @@ export function developerRoutes(app: FastifyInstance, authenticate: Authenticate
   // A log: cursor pages over the (organizationId, createdAt) index and no count.
   app.get("/developer/audit", async (req): Promise<DeveloperAuditPage> => {
     const { organizationId } = admin(req);
-    const { limit, cursor } = pageQuery.parse(req.query);
-    const context = pagingContext(organizationId, "developer-audit");
+    const k = keysetQuery(pageQuery.parse(req.query), pagingContext(organizationId, "developer-audit"), "date", "createdAt");
     const rows = await prisma.developerAuditLog.findMany({
-      where: { organizationId, ...keysetAfter("createdAt", decodeCursor(cursor, context, "date")) },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
+      where: { organizationId, ...k.where },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    const { page, nextCursor } = keysetPage(rows, limit, (r) => r.createdAt, context);
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
     return {
       data: page.map((r) => ({ id: r.id, actorId: r.actorId, action: r.action, targetId: r.targetId, detail: r.detail as Record<string, unknown>, createdAt: r.createdAt.toISOString() })),
       nextCursor,
+      prevCursor,
     };
   });
 }

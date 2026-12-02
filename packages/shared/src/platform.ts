@@ -30,7 +30,7 @@ export type PlatformOrganization = {
   lastActivityAt: string | null;
 };
 
-export type PlatformOrganizationPage = { data: PlatformOrganization[]; nextCursor: string | null };
+export type PlatformOrganizationPage = { data: PlatformOrganization[]; nextCursor: string | null; prevCursor: string | null };
 
 export type PlatformOrganizationSummary = {
   total: number;
@@ -63,7 +63,7 @@ export const PLATFORM_AUDIT_CATEGORIES = {
 } as const;
 export type PlatformAuditCategory = keyof typeof PLATFORM_AUDIT_CATEGORIES;
 
-export type PlatformAuditPage = { data: PlatformAuditEntry[]; nextCursor: string | null };
+export type PlatformAuditPage = { data: PlatformAuditEntry[]; nextCursor: string | null; prevCursor: string | null };
 
 export type PlatformOrganizationDetail = PlatformOrganization & {
   suspendedAt: string | null;

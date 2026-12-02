@@ -21,6 +21,7 @@ import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_PAGE: KnowledgeSourcePage = {
   nextCursor: null,
+  prevCursor: null,
   data: Array.from({ length: 6 }, (_, i) => ({
     id: `sample-${i}`,
     name: "Pricing and plans",
@@ -63,7 +64,7 @@ export default withWorkspace(function KnowledgePage({ workspace }) {
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
     total: summary.data && FILTERS[filter].count(summary.data),
-    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null),
+    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null), prevCursor: list.loading ? null : (list.data?.prevCursor ?? null),
     rows: list.loading ? 1 : (list.data?.data.length ?? 1),
   });
   const error = summary.error ?? list.error;

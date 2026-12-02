@@ -284,7 +284,7 @@ test("isolation: another organization or workspace cannot read, search, change o
     [outsider, wsB],
     [adminOf(orgA), wsA2],
   ] as const) {
-    assert.deepEqual((await call("GET", `${knowledge(ws)}/sources`, headers)).json(), { data: [], nextCursor: null });
+    assert.deepEqual((await call("GET", `${knowledge(ws)}/sources`, headers)).json(), { data: [], nextCursor: null, prevCursor: null });
     assert.equal((await call("GET", `${knowledge(ws)}/sources/summary`, headers)).json<KnowledgeSourceCounts>().sources, 0);
     assert.equal((await call("GET", `${knowledge(ws)}/sources/${sourceId}`, headers)).statusCode, 404);
     assert.equal((await call("GET", `${knowledge(ws)}/sources/${sourceId}/documents`, headers)).statusCode, 404);

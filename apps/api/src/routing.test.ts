@@ -15,7 +15,7 @@ import {
   type UsageRecord,
 } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, type AiCredential, type AiSettings, type AiUsageSummary, type ConversationDetail, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type AiCredential, type AiSettings, type AiUsageCallPage, type AiUsageSummary, type ConversationDetail, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { openCredentials } from "@workforce/providers";
 import { openKey, sealKey } from "./ai.ts";
 import { buildApp } from "./app.ts";
@@ -387,8 +387,17 @@ test("routing: test chat follows the chat policy, falls back to the platform, an
     ["anthropic", "claude-opus-5-5", 2, 1],
     ["fake", "fake-1", 2, 0],
   ]);
-  assert.equal(usage.recent.length, 4);
-  assert.ok(!("organizationId" in usage.recent[0]!));
+  const calls = (await call("GET", "/ai/usage/calls?days=7", memberOf(orgA))).json<AiUsageCallPage>();
+  assert.equal(calls.data.length, 4);
+  assert.ok(!("organizationId" in calls.data[0]!));
+  assert.equal((await call("GET", "/ai/usage/calls?days=7&outcome=failed", memberOf(orgA))).json<AiUsageCallPage>().data.length, 1, "failed calls only");
+  // Two a page: the last page holds the oldest two, and walking back from it reaches the newest.
+  const last = (await call("GET", "/ai/usage/calls?days=7&limit=2&last=1", memberOf(orgA))).json<AiUsageCallPage>();
+  assert.deepEqual(last.data.map((c) => c.id), calls.data.slice(2).map((c) => c.id));
+  assert.equal(last.nextCursor, null);
+  const newest = (await call("GET", `/ai/usage/calls?days=7&limit=2&before=${encodeURIComponent(last.prevCursor!)}`, memberOf(orgA))).json<AiUsageCallPage>();
+  assert.deepEqual(newest.data.map((c) => c.id), calls.data.slice(0, 2).map((c) => c.id));
+  assert.equal(newest.prevCursor, null);
   assert.equal((await call("GET", "/ai/usage", adminOf(orgB))).json<AiUsageSummary>().totals.calls, 0, "isolated");
 
   // A key a policy uses cannot be deleted.

@@ -16,18 +16,20 @@ import {
   updateConnectionSchema,
   type ModelTarget,
   type OverridableType,
-  type ProviderAuditEntry,
   type ProviderConnectionInfo,
   type ProviderMetric,
   type ProviderOverrides,
   type ProviderSettings,
   type ProviderType,
   type TestConnectionResult,
+  providerAuditQuery,
+  type ProviderAuditPage,
 } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { assertPublicBaseUrl } from "../ai.ts";
 import { guards, httpError, type Authenticate } from "../auth.ts";
+import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeParams, within } from "../employees.ts";
 import type { Counter } from "../shared.ts";
 import type { ConnectionRow, PlatformProviders, ProviderService } from "./service.ts";
@@ -324,10 +326,17 @@ export function providerRoutes(
 
   // ---- Audit and metrics ----
 
-  app.get("/providers/audit", async (req): Promise<ProviderAuditEntry[]> => {
+  app.get("/providers/audit", async (req): Promise<ProviderAuditPage> => {
     const auth = admin(req);
-    const rows = await prisma.providerAuditLog.findMany({ where: { organizationId: auth.organizationId }, orderBy: { createdAt: "desc" }, take: 100 });
-    return rows.map((r) => ({ ...r, detail: r.detail as Record<string, unknown>, createdAt: r.createdAt.toISOString() }));
+    const { from, to, ...paging } = providerAuditQuery.parse(req.query);
+    const k = keysetQuery(paging, pagingContext(auth.organizationId, "provider-audit", from?.toISOString(), to?.toISOString()), "date", "createdAt");
+    const rows = await prisma.providerAuditLog.findMany({
+      where: { AND: [{ organizationId: auth.organizationId, createdAt: { gte: from, lt: to } }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
+    });
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    return { data: page.map((r) => ({ ...r, detail: r.detail as Record<string, unknown>, createdAt: r.createdAt.toISOString() })), nextCursor, prevCursor };
   });
 
   app.get("/providers/metrics", async (req): Promise<{ days: number; providers: ProviderMetric[] }> => {

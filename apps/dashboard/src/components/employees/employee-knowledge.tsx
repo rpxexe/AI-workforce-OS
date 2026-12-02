@@ -34,7 +34,7 @@ export function EmployeeKnowledge({ workspaceId, employeeId, canEdit }: { worksp
   const [saving, setSaving] = useState(false);
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
-    nextCursor: all.loading ? null : (all.data?.nextCursor ?? null),
+    nextCursor: all.loading ? null : (all.data?.nextCursor ?? null), prevCursor: all.loading ? null : (all.data?.prevCursor ?? null),
     rows: all.loading ? 1 : (all.data?.data.length ?? 1),
   });
 

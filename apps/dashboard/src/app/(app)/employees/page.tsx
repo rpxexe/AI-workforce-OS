@@ -69,7 +69,7 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
     { keepPrevious: true },
   );
   // While a page loads, `old.data` is still the previous one: its cursor must not open yet another page.
-  const serverPager = paged.pager({ nextCursor: old.loading ? null : (old.data?.nextCursor ?? null), rows: old.loading ? 1 : (old.data?.data.length ?? 1) });
+  const serverPager = paged.pager({ nextCursor: old.loading ? null : (old.data?.nextCursor ?? null), prevCursor: old.loading ? null : (old.data?.prevCursor ?? null), rows: old.loading ? 1 : (old.data?.data.length ?? 1) });
 
   const { error, loading, reload } = archived ? old : current;
   const view = archived

@@ -149,7 +149,7 @@ export function WorkflowRuns({ workspaceId, workflow, isAdmin }: { workspaceId: 
   const data = list.data?.data;
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
   const pager = paged.pager({
-    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null),
+    nextCursor: list.loading ? null : (list.data?.nextCursor ?? null), prevCursor: list.loading ? null : (list.data?.prevCursor ?? null),
     rows: list.loading ? 1 : (data?.length ?? 1),
   });
   const [input, setInput] = useState("{\n}");

@@ -108,6 +108,9 @@ export const deliveriesQuerySchema = z.object({
   event: z.string().max(50).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   cursor: z.string().min(1).max(1000).optional(),
+  // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
+  before: z.string().min(1).max(1000).optional(),
+  last: z.literal("1").optional(),
 });
 
 export const webhookEndpointSchema = z.object({
@@ -148,7 +151,7 @@ export type ApiKeyInfo = {
 };
 
 /** One page of keys, newest first (revoked ones included); pass `nextCursor` back as ?cursor= for the next. */
-export type ApiKeyPage = { data: ApiKeyInfo[]; nextCursor: string | null };
+export type ApiKeyPage = { data: ApiKeyInfo[]; nextCursor: string | null; prevCursor: string | null };
 
 /** The only response that carries a key's secret. It is not stored and cannot be shown again. */
 export type CreatedApiKey = { key: ApiKeyInfo; secret: string };
@@ -191,7 +194,7 @@ export type WebhookDeliveryRecord = {
 };
 
 /** One page of deliveries, newest first; pass `nextCursor` back as ?cursor= (same ?status= and ?event=) for the next. */
-export type WebhookDeliveryPage = { data: WebhookDeliveryRecord[]; nextCursor: string | null };
+export type WebhookDeliveryPage = { data: WebhookDeliveryRecord[]; nextCursor: string | null; prevCursor: string | null };
 
 export type DeveloperAuditEntry = {
   id: string;
@@ -205,4 +208,4 @@ export type DeveloperAuditEntry = {
 };
 
 /** One page of the developer audit log, newest first; pass `nextCursor` back as ?cursor= for the next. */
-export type DeveloperAuditPage = { data: DeveloperAuditEntry[]; nextCursor: string | null };
+export type DeveloperAuditPage = { data: DeveloperAuditEntry[]; nextCursor: string | null; prevCursor: string | null };

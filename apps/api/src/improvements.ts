@@ -24,10 +24,12 @@ import {
   type SuggestionEvidence,
   type SuggestionStage,
   type TestComparison,
+  type ImprovementPage,
 } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import { keysetQuery, pagingContext } from "./cursor.ts";
 import { employeeParams, within } from "./employees.ts";
 import type { JobEvents } from "./jobs.ts";
 import { conversationCase, employeeNames, toRun } from "./quality.ts";
@@ -249,19 +251,21 @@ export function improvementRoutes(app: FastifyInstance, authenticate: Authentica
 
   // ---- Suggestions ----
 
-  app.get(`${ws}/improvements`, async (req): Promise<ImprovementSummary[]> => {
+  // Newest first, one page at a time; ?employeeId= and ?approval= narrow it.
+  app.get(`${ws}/improvements`, async (req): Promise<ImprovementPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = within(await inWorkspace(member(req), workspaceId));
-    const { employeeId } = improvementsQuerySchema.parse(req.query);
-    // shortcut: newest 100
+    const { employeeId, approval, ...paging } = improvementsQuerySchema.parse(req.query);
+    const k = keysetQuery(paging, pagingContext(scope.workspaceId, "improvements", employeeId, approval), "date", "createdAt");
     const rows = await prisma.improvementSuggestion.findMany({
-      where: { ...scope, ...(employeeId && { employeeId }) },
-      orderBy: { createdAt: "desc" },
-      take: 100,
+      where: { AND: [{ ...scope, ...(employeeId && { employeeId }), ...(approval && { approval }) }, k.where] },
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
       include: suggestionInclude,
     });
-    const nameOf = await employeeNames(scope, rows.map((r) => r.employeeId));
-    return rows.map((r) => toSummary(r, nameOf));
+    const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
+    const nameOf = await employeeNames(scope, page.map((r) => r.employeeId));
+    return { data: page.map((r) => toSummary(r, nameOf)), nextCursor, prevCursor };
   });
 
   // Looks for failure patterns now (the daily analysis does the same). Admins only: it spends model calls.

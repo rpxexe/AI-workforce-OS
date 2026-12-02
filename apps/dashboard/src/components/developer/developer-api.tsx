@@ -231,7 +231,7 @@ export function ApiKeys({ isAdmin }: { isAdmin: boolean }) {
   const paged = useCursorPaged("api-keys");
   const keys = useApiQuery<ApiKeyPage>(`/developer/api-keys?${paged.query}`, { keepPrevious: true });
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
-  const pager = paged.pager({ nextCursor: keys.loading ? null : (keys.data?.nextCursor ?? null), rows: keys.loading ? 1 : (keys.data?.data.length ?? 1) });
+  const pager = paged.pager({ nextCursor: keys.loading ? null : (keys.data?.nextCursor ?? null), prevCursor: keys.loading ? null : (keys.data?.prevCursor ?? null), rows: keys.loading ? 1 : (keys.data?.data.length ?? 1) });
   const [sheet, setSheet] = useState<KeySheet | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [name, setName] = useState("");
@@ -541,7 +541,7 @@ function DeveloperActivity() {
   const paged = useCursorPaged("developer-audit", 10);
   const audit = useApiQuery<DeveloperAuditPage>(`/developer/audit?${paged.query}`, { keepPrevious: true });
   // While a page loads, `data` is still the previous one: its cursor must not open yet another page.
-  const pager = paged.pager({ nextCursor: audit.loading ? null : (audit.data?.nextCursor ?? null), rows: audit.loading ? 1 : (audit.data?.data.length ?? 1) });
+  const pager = paged.pager({ nextCursor: audit.loading ? null : (audit.data?.nextCursor ?? null), prevCursor: audit.loading ? null : (audit.data?.prevCursor ?? null), rows: audit.loading ? 1 : (audit.data?.data.length ?? 1) });
   const summary = (d: Record<string, unknown>) =>
     ["name", "url", "keepOldForHours", "expireOldInHours"]
       .filter((k) => d[k] !== undefined && d[k] !== null)
@@ -604,7 +604,7 @@ function Deliveries({ endpoint, isAdmin }: { endpoint: WebhookEndpointInfo; isAd
   const paged = useCursorPaged(event, 10);
   const path = `/developer/webhooks/${endpoint.id}/deliveries?${paged.query}${event === "all" ? "" : `&event=${event}`}`;
   const loading = result?.path !== path;
-  const pager = paged.pager({ nextCursor: loading ? null : (result?.page.nextCursor ?? null), rows: loading ? 1 : (result?.page.data.length ?? 1) });
+  const pager = paged.pager({ nextCursor: loading ? null : (result?.page.nextCursor ?? null), prevCursor: loading ? null : (result?.page.prevCursor ?? null), rows: loading ? 1 : (result?.page.data.length ?? 1) });
   const load = useCallback(
     () =>
       api<WebhookDeliveryPage>(path).then(

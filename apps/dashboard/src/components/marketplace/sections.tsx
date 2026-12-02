@@ -6,7 +6,7 @@ import {
   MARKETPLACE_INDUSTRIES,
   type InstalledTemplate,
   type ListingSummary,
-  type MarketplaceAuditEntry,
+  type MarketplaceAuditPage,
   type MarketplaceCategory,
   type PublisherListing,
   type VersionStatus,
@@ -26,6 +26,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { LogPeriodSelect, useLogPeriod } from "@/components/log-period";
+import { TablePager, useCursorPaged } from "@/components/table-pager";
 import { useApiQuery } from "@/lib/api";
 
 const STATUS: Record<VersionStatus, { label: string; variant: "secondary" | "outline" | "destructive" }> = {
@@ -279,12 +281,23 @@ const detailText = (detail: Record<string, unknown>) =>
     .join(" · ");
 
 export function Activity() {
-  const { data, error, reload } = useApiQuery<MarketplaceAuditEntry[]>("/marketplace/audit");
-  if (error) return <ErrorState message={error.message} onRetry={reload} />;
+  const period = useLogPeriod();
+  const paged = useCursorPaged(period.period);
+  const { data, error, loading, reload } = useApiQuery<MarketplaceAuditPage>(`/marketplace/audit?${paged.query}${period.query}`, { keepPrevious: true });
+  const pager = paged.pager({
+    nextCursor: loading ? null : (data?.nextCursor ?? null),
+    prevCursor: loading ? null : (data?.prevCursor ?? null),
+    rows: loading ? 1 : (data?.data.length ?? 1),
+  });
+  if (error && !data) return <ErrorState message={error.message} onRetry={reload} />;
   if (!data) return <LoadingState />;
-  if (data.length === 0) return <EmptyState icon={History} title="No marketplace activity" description="Installs, upgrades, submissions, reviews and reports by your organization are logged here." />;
+  if (data.data.length === 0 && period.period === "all")
+    return <EmptyState icon={History} title="No marketplace activity" description="Installs, upgrades, submissions, reviews and reports by your organization are logged here." />;
   return (
     <Card>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-end gap-3">
+        <LogPeriodSelect period={period.period} onChange={period.choose} />
+      </CardHeader>
       <CardContent className="overflow-x-auto">
         <Table>
           <TableHeader>
@@ -296,7 +309,7 @@ export function Activity() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {data.map((a) => (
+            {data.data.map((a) => (
               <TableRow key={a.id}>
                 <TableCell className="text-sm text-muted-foreground">{timeAgo(a.createdAt)}</TableCell>
                 <TableCell>
@@ -308,6 +321,7 @@ export function Activity() {
             ))}
           </TableBody>
         </Table>
+        <TablePager {...pager} />
       </CardContent>
     </Card>
   );
