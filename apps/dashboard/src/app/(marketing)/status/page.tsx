@@ -82,7 +82,7 @@ async function StatusContent() {
                           <Dot state={c.state} /> {c.state === "operational" ? "Operational" : STATE_LABEL[c.state]}
                         </Badge>
                       </div>
-                      <StatusBars days={c.days} />
+                      <StatusBars name={c.name} days={c.days} />
                       <div className="flex justify-between text-xs text-muted-foreground">
                         <span className="sm:hidden">30 days ago</span>
                         <span className="hidden sm:inline">90 days ago</span>

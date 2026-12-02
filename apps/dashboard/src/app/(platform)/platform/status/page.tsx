@@ -148,6 +148,7 @@ function IncidentDialog({ onDone }: { onDone: () => void }) {
     if (!ok) return;
     setOpen(false);
     setTitle("");
+    setImpact("degraded");
     setComponents([]);
     setBody("");
     onDone();
@@ -237,8 +238,14 @@ function UpdateDialog({ incident, onDone, resolve = false }: { incident: StatusI
     onDone();
   };
 
+  // Opening re-reads the incident's current status, so an update never moves it back to a stale one.
+  const onOpenChange = (next: boolean) => {
+    if (next) setStatus(resolve ? "resolved" : incident.status);
+    setOpen(next);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         <Button size="sm" variant={resolve ? "default" : "outline"}>
           {resolve ? "Resolve" : "Post update"}
