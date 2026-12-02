@@ -12,15 +12,30 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 export function SmoothScroll({ children }: { children: React.ReactNode }) {
   useGSAP(() => {
     const mm = gsap.matchMedia();
-    // With reduced motion Lenis never starts: native scrolling and native anchor jumps.
+    // With reduced motion Lenis never starts: native scrolling and anchor jumps (sections carry scroll-mt-20 for the header).
     mm.add("(prefers-reduced-motion: no-preference)", () => {
-      // The offset keeps anchored sections clear of the sticky header (h-16).
-      const lenis = new Lenis({ anchors: { offset: -72 } });
+      const lenis = new Lenis();
       lenis.on("scroll", ScrollTrigger.update);
       const tick = (time: number) => lenis.raf(time * 1000);
       gsap.ticker.add(tick);
       gsap.ticker.lagSmoothing(0);
+      // Same-page hash links: Lenis's own `anchors` option does not cancel the click, so Next's Link would also jump.
+      // Capture phase runs before Link's handler; stopping it leaves one smooth scroll.
+      const onClick = (event: MouseEvent) => {
+        const link = (event.target as Element | null)?.closest?.("a[href*='#']");
+        if (!(link instanceof HTMLAnchorElement) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        const url = new URL(link.href);
+        if (url.origin !== location.origin || url.pathname !== location.pathname || !url.hash) return;
+        const target = document.getElementById(decodeURIComponent(url.hash.slice(1)));
+        if (!target) return;
+        event.preventDefault();
+        event.stopPropagation();
+        history.pushState(null, "", url.hash);
+        lenis.scrollTo(target, { offset: -72 }); // clear of the sticky header (h-16)
+      };
+      document.addEventListener("click", onClick, true);
       return () => {
+        document.removeEventListener("click", onClick, true);
         gsap.ticker.remove(tick);
         gsap.ticker.lagSmoothing(500, 33);
         lenis.destroy();

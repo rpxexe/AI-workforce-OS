@@ -40,7 +40,7 @@ Phase 20.5: Build Phase 20.5 (Tasks 12-13) of docs/superpowers/plans/2026-12-02-
 - Status tables have no `organizationId`. Public status output contains no error text, hostnames, keys or organization data.
 - After `schema.prisma` changes, run `pnpm db:migrate` then `pnpm db:generate`. Tests run against the local Docker Postgres only.
 - No invented proof: no customer logos, testimonials, user counts or uptime numbers that were not measured.
-- Respect `prefers-reduced-motion`: no Lenis, and animations jump to their end state.
+- Respect `prefers-reduced-motion`: no Lenis, and animations jump to their end state. Every anchored section (`id=...`) carries `scroll-mt-20` so native jumps clear the sticky header.
 - Branch from `main` as `feat/landing-page`. Commit after each task. End each phase with `pnpm typecheck`, `pnpm lint` and
   `pnpm test` passing.
 
