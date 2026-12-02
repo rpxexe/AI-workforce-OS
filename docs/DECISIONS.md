@@ -596,7 +596,10 @@ and keep their numbers; a log without a count gets a full last page labelled "La
 page N: that needs OFFSET, which this design left on purpose. Logs get filters instead (period, status, kind,
 outcome), so the rows people look for are near the top. The lists that used to load a fixed newest 100 or 200 and page
 in the browser (AI calls, the billing ledger, the channel log, improvements, marketplace and provider activity) page
-on the server the same way; the summary endpoints no longer carry those rows.
+on the server the same way; the summary endpoints no longer carry those rows. Each of those lists has an index ending in
+(time, id) that matches its filters (the channel log per employee, AI calls per outcome), so a page in either
+direction is an index-only range read with no sort; migrations 20261202100000-20261202101500 built them
+concurrently and dropped the indexes they replace.
 
 Transcripts (inbox conversation, test chat) load the newest 100 messages; older ones load by cursor when the reader
 scrolls to the top (LoadOnView sentinel, scroll position kept), and polls ask only for messages after the newest one
