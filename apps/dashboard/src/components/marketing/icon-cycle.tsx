@@ -10,6 +10,8 @@ gsap.registerPlugin(useGSAP);
 
 // The employee, then the channels it answers on (WhatsApp, web chat, email).
 const ICONS = [Bot, MessageCircle, MessagesSquare, Mail];
+// Solid: filled in the text colour, inner lines cut out in the chip's colour.
+const SOLID = "size-full fill-current stroke-muted [grid-area:1/1]";
 
 /**
  * The headline chip's icons, solid, stacked in one cell: the current one spins away as the next pops in, looping.
@@ -20,7 +22,7 @@ export function IconCycle() {
   const ref = useRef<HTMLSpanElement>(null);
   useGSAP(
     () => {
-      const icons = gsap.utils.toArray<SVGElement>("[data-icon]", ref.current);
+      const icons = gsap.utils.toArray<HTMLElement>("[data-icon]", ref.current);
       gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
         // Waiting icons sit shrunk to nothing, turned back a quarter.
         gsap.set(icons, { transformOrigin: "50% 50%" });
@@ -41,7 +43,12 @@ export function IconCycle() {
   return (
     <span ref={ref} aria-hidden className="grid size-[0.55em]">
       {ICONS.map((Icon, i) => (
-        <Icon key={i} data-icon strokeWidth={1.5} className={cn("size-full fill-current stroke-muted [grid-area:1/1]", i > 0 && "invisible")} />
+        <span key={i} data-icon className={cn("grid size-full [grid-area:1/1]", i > 0 && "invisible")}>
+          {/* The robot's antenna is a line: filled it becomes a triangle, so it stays a stroke in the text colour. */}
+          <Icon strokeWidth={1.5} className={cn(SOLID, Icon === Bot && "[&>path:first-of-type]:fill-none [&>path:first-of-type]:stroke-current")} />
+          {/* Mail draws its envelope after the flap, so filling hides the flap: draw the flap again on top. */}
+          {Icon === Mail && <Mail strokeWidth={1.5} className="size-full fill-none stroke-muted [grid-area:1/1] [&_rect]:hidden" />}
+        </span>
       ))}
     </span>
   );
