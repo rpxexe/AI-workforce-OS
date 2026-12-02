@@ -117,6 +117,34 @@ is testing them), but the copy has no numbers or claims that need proof.
   booking link). This needs no new dependency. If the variable is unset, the button becomes a `mailto:` link to
   `NEXT_PUBLIC_CONTACT_EMAIL`. Both variables go in `.env.example`.
 
+### Visual direction v2 (owner, 2026-12-02)
+
+The owner asked for the feel of cal.com, made our own. This replaces the Vercel grid look; the sections, copy rules and
+anti-goals above still hold. No logo strip and no customer stories until real ones exist.
+
+- **Surfaces:** no grid lines. Soft near-black background, large radii (`rounded-2xl`), thin borders, generous spacing.
+- **No accent colour (owner, 2026-12-02):** monochrome only: foreground, muted and border tokens. Status colours
+  (`success`/`warning`/`destructive`) appear only where they carry status meaning (badge, status page).
+- **Monospace theme (owner):** every marketing page is set in the app's mono font (Geist Mono, `font-mono`).
+- **Header (owner's cal.com reference):** a bordered, rounded (`rounded-2xl`) bar, sticky with a small top gap,
+  gaining a shadow once the page scrolls. Left: logo with a small monochrome waveform. Then dropdown triggers with
+  chevrons (Product, Features, Developers) and a Pricing link; the open trigger is highlighted. Right: Sign in,
+  Book a demo, Sign up (light button). Each dropdown is a large rounded panel: Product has a preview tile per channel
+  (a small mock of that channel's conversation, title, one line), Features lists the feature areas with icons,
+  Developers has tiles for the API and SDK, webhooks and the OpenAPI document. A footer strip in the panel reads
+  "Beta · Avoxbot is in early access" with "Get started →". Our own mocks, never photos or cal.com's content.
+- **Hero:** centred headline with inline chips between the words, one of them an animated voice waveform (the
+  signature element: Avoxbot is voice-first). Centred CTAs. Below, a large app-window frame (window dots, address
+  `app.avoxbot…/conversations`) holding a mock inbox: conversations from each channel on the left, a thread on the
+  right whose messages appear in turn. A soft accent glow sits behind the frame.
+- **Section labels:** monospace and numbered: `01 — Channels`, `02 — Product`, `03 — Developers`, `04 — Pricing`.
+- **Channels:** vertical step cards (one per channel, Tabs for keyboard access) that auto-advance every 6 s with a
+  Progress bar on the selected card; clicking a card selects it and pauses for that cycle. The mock card for the
+  selected channel shows on the right (on phones, under the cards). Replaces the scroll-pinned section.
+- **Developers:** pill tabs above a large framed code window.
+- **Footer:** the Avoxbot wordmark very large and faint across the bottom.
+- With reduced motion: no waveform motion, no auto-advance, messages all shown.
+
 ### Motion (GSAP + Lenis)
 
 - Add `gsap` (with `@gsap/react` for `useGSAP`) and `lenis` to `apps/dashboard`. Import them only from

@@ -182,6 +182,32 @@ Phase 20.5: Build Phase 20.5 (Tasks 12-13) of docs/superpowers/plans/2026-12-02-
 
 ---
 
+## Phase 20.2b: Visual direction v2 (restyle)
+
+Spec: "Visual direction v2". Restyles the 20.2 components; the copy, `planCards` and `DemoButton` stay.
+
+### Task 5b: Header, hero, channels, sections, footer
+
+**Files:**
+- Modify: `components/marketing/site-header.tsx`, `hero.tsx`, `channels.tsx`, `features.tsx`, `developers.tsx`,
+  `pricing.tsx`, `final-cta.tsx`, `site-footer.tsx`
+- Create: `components/marketing/waveform.tsx`, `app-frame.tsx`, `in-turn.tsx`, `channel-steps.tsx`, `section-label.tsx`, `header-shell.tsx`, `nav-menus.tsx` (cal.com-style dropdown panels)
+- Delete: `components/marketing/channels-pin.tsx`, `hero-cycle.tsx`
+
+**Interfaces:**
+- `SectionLabel({ n: number, children })` renders `0{n} — {children}` in mono.
+- `Waveform({ className? })`: a row of bars in `bg-foreground` (monochrome), animated with GSAP. Static with reduced motion.
+- `ChannelSteps()`: controlled Tabs (vertical), auto-advance every 6000 ms with Progress. A click resets the timer.
+  With reduced motion, no auto-advance.
+
+- [ ] **Step 1: Build the components** per the spec section. All markup comes from shadcn (Tabs, Card, Progress,
+  NavigationMenu, Button, Badge) and colour only from tokens.
+- [ ] **Step 2: Verify.** Run `pnpm typecheck && pnpm lint && pnpm --filter @workforce/dashboard build`, then take
+  screenshots at 1440 px and at 360 px (in an iframe; headless Edge has a minimum window width), with and without reduced motion.
+- [ ] **Step 3: Commit** with the message `feat(marketing): visual direction v2`.
+
+---
+
 ## Phase 20.3: Status backend
 
 ### Task 6: Shared status rules

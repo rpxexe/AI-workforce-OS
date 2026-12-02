@@ -1,10 +1,11 @@
 import { BookOpen, Brain, GitBranch, GitCommitVertical, Headset, ShieldCheck, Store, Wrench, type LucideIcon } from "lucide-react";
 import { FadeIn } from "@/components/marketing/fade-in";
+import { SectionLabel } from "@/components/marketing/section-label";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 // lg: 4 columns; wide cards span 2, ordered so every row fills (2+1+1, 1+2+1, 2+2).
-const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: boolean }[] = [
+export const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: boolean }[] = [
   {
     icon: GitCommitVertical,
     title: "Versioned employees",
@@ -27,19 +28,21 @@ const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: boolean 
 
 export function Features() {
   return (
-    <section id="product" className="scroll-mt-20 border-b">
-      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-20">
+    <section id="product" className="scroll-mt-20">
+      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-24">
         <FadeIn className="flex max-w-2xl flex-col gap-3">
-          <p data-reveal className="font-mono text-sm text-muted-foreground">Product</p>
-          <h2 data-reveal className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+          <SectionLabel n={2}>Product</SectionLabel>
+          <h2 data-reveal className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
             Everything an AI employee needs to do real work
           </h2>
         </FadeIn>
         <FadeIn className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {FEATURES.map((f) => (
-            <Card key={f.title} data-reveal className={cn("gap-3 transition-colors hover:bg-muted/40", f.wide && "lg:col-span-2")}>
+            <Card key={f.title} data-reveal className={cn("gap-3 rounded-2xl transition-colors hover:border-foreground/20 hover:bg-muted/40", f.wide && "lg:col-span-2")}>
               <CardHeader className="gap-3">
-                <f.icon className="size-5 text-muted-foreground" />
+                <span className="flex size-9 items-center justify-center rounded-xl border bg-muted">
+                  <f.icon className="size-4" />
+                </span>
                 <CardTitle>{f.title}</CardTitle>
                 <CardDescription className="text-pretty">{f.text}</CardDescription>
               </CardHeader>

@@ -1,56 +1,59 @@
+import { ArrowRight, MessageCircle } from "lucide-react";
 import Link from "next/link";
-import { ChannelCard } from "@/components/marketing/channel-card";
-import { CHANNELS } from "@/components/marketing/channel-list";
+import { AppFrame } from "@/components/marketing/app-frame";
 import { DemoButton } from "@/components/marketing/demo-button";
-import { HeroCycle } from "@/components/marketing/hero-cycle";
-import { Badge } from "@/components/ui/badge";
+import { Waveform } from "@/components/marketing/waveform";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
-/** Faint grid lines in the border colour, fading out towards the bottom. */
-export const GRID_BG =
-  "bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_80%_60%_at_50%_0%,black,transparent)]";
+/** A pill set inline in the headline, sized to the text. */
+function Chip({ children }: { children: React.ReactNode }) {
+  return (
+    <span aria-hidden className="mx-1 inline-flex h-[0.8em] -translate-y-[0.06em] items-center gap-2 rounded-full border bg-muted px-[0.35em] align-middle">
+      {children}
+    </span>
+  );
+}
 
 export function Hero() {
   return (
-    <section className="relative overflow-hidden border-b">
-      <div className={cn("pointer-events-none absolute inset-0", GRID_BG)} />
-      <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 py-20 sm:py-28 lg:grid-cols-[1.1fr_1fr] [&>*]:min-w-0">
-        <div className="flex flex-col items-start gap-6">
-          <Badge variant="outline" className="font-mono text-xs text-muted-foreground">
-            Voice · WhatsApp · Web chat · Email
-          </Badge>
-          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
-            AI employees that answer every channel
+    <section className="relative overflow-hidden">
+      <div className="mx-auto flex max-w-6xl flex-col items-center gap-14 px-4 pt-16 pb-20 sm:pt-24">
+        <div className="flex flex-col items-center gap-6 text-center">
+          <Link
+            href="/#channels"
+            className="flex items-center gap-2 rounded-full border bg-muted/50 py-1 pr-3 pl-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span className="rounded-full bg-foreground px-2 py-0.5 text-xs text-background">beta</span>
+            One employee for voice, WhatsApp, web chat and email
+            <ArrowRight className="size-3.5 shrink-0" />
+          </Link>
+          <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
+            AI employees
+            <Chip>
+              <Waveform className="h-[0.45em]" />
+            </Chip>
+            that answer
+            <Chip>
+              <MessageCircle className="size-[0.45em]" />
+            </Chip>
+            every channel
           </h1>
           <p className="max-w-xl text-lg text-muted-foreground text-pretty">
             Build an AI employee once. It takes calls, replies on WhatsApp, chats on your website and answers email. It
             remembers every customer and hands off to your team when it should.
           </p>
-          <div className="flex flex-wrap gap-3">
-            <Button size="lg" asChild>
-              <Link href="/sign-up">Sign up</Link>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button size="lg" className="rounded-full" asChild>
+              <Link href="/sign-up">
+                Sign up free <ArrowRight />
+              </Link>
             </Button>
-            <DemoButton size="lg" />
+            <DemoButton size="lg" className="rounded-full" />
           </div>
         </div>
-        <HeroCycle className="flex flex-col gap-4">
-          <div className="flex flex-wrap gap-2">
-            {CHANNELS.map((c, i) => (
-              <Badge key={c.id} data-chip variant="secondary" className={cn("gap-1.5", i > 0 && "opacity-40")}>
-                <c.icon className="size-3" /> {c.name}
-              </Badge>
-            ))}
-          </div>
-          {/* Slides share one grid cell, so the box keeps the height of the tallest. */}
-          <div className="grid">
-            {CHANNELS.map((c, i) => (
-              <div key={c.id} data-slide className={cn("[grid-area:1/1]", i > 0 && "invisible opacity-0")}>
-                <ChannelCard channel={c} />
-              </div>
-            ))}
-          </div>
-        </HeroCycle>
+        <div className="w-full max-w-5xl">
+          <AppFrame />
+        </div>
       </div>
     </section>
   );

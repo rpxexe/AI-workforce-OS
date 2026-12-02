@@ -14,7 +14,7 @@ export function ChannelCard({ channel, className }: { channel: (typeof CHANNELS)
         <span className="font-medium">{channel.name}</span>
         <span className="text-muted-foreground">· {channel.meta}</span>
         <Badge variant="outline" className="ml-auto gap-1.5 font-mono text-xs">
-          <span className="size-1.5 rounded-full bg-success" /> live
+          <span className="size-1.5 rounded-full bg-foreground" /> live
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 px-4">
