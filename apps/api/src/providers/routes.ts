@@ -29,6 +29,7 @@ import { z } from "zod";
 import { assertPublicBaseUrl } from "../ai.ts";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { employeeParams, within } from "../employees.ts";
+import type { Counter } from "../shared.ts";
 import type { ConnectionRow, PlatformProviders, ProviderService } from "./service.ts";
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -137,7 +138,7 @@ async function assertOverrides(organizationId: string, overrides: ProviderOverri
 export function providerRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { service: ProviderService; secret: string | null; platform: PlatformProviders & { llm: string }; publicUrl: string | null },
+  deps: { service: ProviderService; secret: string | null; platform: PlatformProviders & { llm: string }; publicUrl: string | null; count: Counter },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const needSecret = () => {
@@ -257,8 +258,8 @@ export function providerRoutes(
     return toConnection(updated, true, deps.publicUrl);
   });
 
-  // shortcut: in-process limits and deduplication; with several API processes each keeps its own (a shared store when that matters)
-  const testWindow = new Map<string, number[]>();
+  // The per-minute limit is shared by every API instance (deps.count).
+  // shortcut: deduplication is per instance, so a second press landing on another instance runs a second test; harmless (one extra provider call).
   const testing = new Map<string, Promise<TestConnectionResult>>();
   app.post("/providers/connections/:id/test", async (req): Promise<TestConnectionResult> => {
     const auth = admin(req);
@@ -267,10 +268,8 @@ export function providerRoutes(
     // A second press while a test runs gets the same answer, not a second call to the provider.
     const running = testing.get(id);
     if (running) return running;
-    const now = Date.now();
-    const recent = (testWindow.get(auth.organizationId) ?? []).filter((t) => t > now - 60_000);
-    if (recent.length >= TESTS_PER_MINUTE) throw httpError(429, `At most ${TESTS_PER_MINUTE} connection tests a minute; try again shortly`);
-    testWindow.set(auth.organizationId, [...recent, now]);
+    const { count } = await deps.count(`providertest:${auth.organizationId}`, 60_000);
+    if (count > TESTS_PER_MINUTE) throw httpError(429, `At most ${TESTS_PER_MINUTE} connection tests a minute; try again shortly`);
     const run = (async () => {
       const result = await testConnection(row.providerType as ProviderType, row.providerId, deps.service.conn(row));
       await prisma.providerConnection.update({

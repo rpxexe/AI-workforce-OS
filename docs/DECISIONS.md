@@ -625,3 +625,11 @@ column read uncached at each entry point (a primary-key read), so it applies on 
 first, which covers every channel at once. Custom limits live on `Organization` and go through the existing
 limiter. Deleting has one path whichever side starts it: the platform deletes in Clerk, and Clerk's webhook deletes the rows (the
 existing cascade); deletion is refused while a Stripe subscription is active, and audited in a table without a foreign key.
+- **State the API instances must share goes through Redis when `REDIS_URL` is set** (`apps/api/src/shared.ts`): dashboard
+  live events (pub/sub, a channel per workspace subscribed only while an instance has a dashboard on it), rate-limit
+  counters (API keys, Test Connection: `INCR` on a key per fixed window, expiring with it), and widget presence and model
+  cooldowns (kept in memory on every instance, changes broadcast over pub/sub so reads stay synchronous). Without it
+  everything stays in process, so one instance needs no Redis; test apps never use it. Redis stores nothing long-lived,
+  so a small free plan is enough and persistence can stay off. If Redis is down, events are lost (the dashboard reloads
+  counts when its stream reconnects) and requests are let through uncounted rather than refused. Channel rate limits
+  already count Postgres rows, and message ordering across instances is Inngest's concurrency key, so neither uses Redis.

@@ -35,6 +35,7 @@ import { isPrivateAddress, safeFetch } from "@workforce/tools";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import type { Broadcast } from "./shared.ts";
 
 // ---- Keys at rest (Phase 14: @workforce/providers seals every connection) ----
 
@@ -149,7 +150,7 @@ const byoTarget = (connection: ConnectionRow, model: string, secret: string, max
 };
 
 /** The router the whole API uses. `ai.provider(route)` hands out providers bound to a route. */
-export function modelRouter(platform: Platform, secret: string | null, log: FastifyBaseLogger, create?: ProviderFactory) {
+export function modelRouter(platform: Platform, secret: string | null, log: FastifyBaseLogger, create?: ProviderFactory, broadcast?: Broadcast) {
   const record = ({ route, ...usage }: UsageRecord) => {
     prisma.aiUsage
       .create({
@@ -167,7 +168,11 @@ export function modelRouter(platform: Platform, secret: string | null, log: Fast
       // An organization that does not exist (yet) or a database hiccup loses a usage row, never the reply.
       .catch((err: unknown) => log.warn({ err, route }, "Recording AI usage failed"));
   };
-  return createRouter({ plan: (route) => planFor(route, platform, secret, create), record });
+  // Cooldowns are copied to every API instance, so a model one instance saw struggling is tried last everywhere.
+  const cooling = new Map<string, number>();
+  const send = broadcast?.<{ key: string; until: number | null }>("cooldown", ({ key, until }) => (until === null ? cooling.delete(key) : cooling.set(key, until)));
+  const cooldowns = send && { get: (key: string) => cooling.get(key), set: (key: string, until: number) => send({ key, until }), delete: (key: string) => send({ key, until: null }) };
+  return createRouter({ plan: (route) => planFor(route, platform, secret, create), record, ...(cooldowns && { cooldowns }) });
 }
 
 // ---- Routes ----

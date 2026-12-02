@@ -53,7 +53,8 @@ import { toolRoutes } from "./tools.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
-import { agentPresence, liveBus, liveRoutes, type LiveBus } from "./live.ts";
+import { agentPresence, liveRoutes, type LiveBus } from "./live.ts";
+import { localShared, redisShared } from "./shared.ts";
 
 /** Advance-then-sleep rounds one workflow/run.due job runs before leaving the rest to the sweep (Inngest caps steps per run). */
 const WORKFLOW_ROUNDS = 300;
@@ -94,7 +95,7 @@ export async function buildApp(
      * definitions. Defaults to Inngest when INNGEST_EVENT_KEY or INNGEST_DEV is set (never for test apps).
      */
     jobs?: "inngest" | "inline" | ((definitions: JobDefinitions, schedules: Schedule[]) => Jobs);
-    /** The live event bus behind GET /workspaces/:workspaceId/events; tests pass one to see what was published. */
+    /** The live event bus behind GET /workspaces/:workspaceId/events (default: shared.ts, Redis when REDIS_URL is set); tests pass one to see what was published. */
     live?: LiveBus;
     /** The workflow runner: how often it looks for due runs, and how often a Voice Call step checks its call. Tests that give this get a runner. */
     workflows?: { intervalMs?: number; callPollMs?: number };
@@ -274,8 +275,12 @@ export async function buildApp(
     userFetch: options.providerFetch?.user,
     log: app.log,
   });
+  // What every API instance must agree on (shared.ts): through Redis when REDIS_URL is set, never for test apps.
+  const shared = !options.authenticate && process.env.REDIS_URL ? redisShared(process.env.REDIS_URL, app.log) : localShared();
+  if (process.env.REDIS_URL && backend === "inline")
+    app.log.warn("REDIS_URL is set but background jobs run in process: with several API instances, a customer's messages are ordered only per instance. Use Inngest.");
   // Every model call in the API goes through the router: the tenant's policy, fallback, usage records.
-  const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider);
+  const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider, shared.broadcast);
   aiRoutes(app, authenticate, platform, credentialsKey);
   const getEmbedder = () => (embedder ??= embeddingProviderFromEnv());
   const knowledgeActions = knowledgeRoutes(app, authenticate, getEmbedder, (documentId) => send("knowledge/document.uploaded", { documentId }), providers, planLimits);
@@ -302,8 +307,8 @@ export async function buildApp(
     planLimits,
   });
   // Live notifications for people in the dashboard (live.ts), and who answers each conversation in the widget.
-  const live = options.live ?? liveBus();
-  const presence = agentPresence();
+  const live = options.live ?? shared.live;
+  const presence = agentPresence(shared.broadcast);
   liveRoutes(app, authenticate, live);
 
   /** Tells the dashboard, emails the escalation contact (test mode without Resend: logged only) and schedules the reminder. */
@@ -403,6 +408,7 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     secret: credentialsKey,
     platform: { ...providers.platform, llm: platform.kind },
     publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null),
+    count: shared.count,
   });
   webChatRoutes(app, channels, presence);
   inboxRoutes(app, authenticate, ai, channels, { live, presence });
@@ -439,7 +445,7 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions });
+  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count });
   const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 
@@ -642,6 +648,7 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     await webhookRound;
     await sweep;
     await stopRunner();
+    await shared.close();
     await prisma.$disconnect();
   });
   return app;

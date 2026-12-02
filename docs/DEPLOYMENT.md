@@ -12,7 +12,7 @@ cheapest). Pick one.
 | PostgreSQL 17 | The **pgvector** extension | Knowledge search uses vectors. |
 | Inngest | Inngest Cloud account | Durable background jobs (memory learning, WhatsApp/email answers, workflow sleeps). |
 | Clerk | A **production** instance | Sign-in. Needs your own domain. |
-| Redis | Not needed | Nothing in the code uses it yet. |
+| Redis | Optional; needed for 2+ API instances | `REDIS_URL`: live dashboard events, API key and Test Connection rate limits, widget presence and model cooldowns shared across instances (`apps/api/src/shared.ts`). Nothing is stored for long: a 30 MB free plan is plenty. Without it, all of this stays in the one API process. |
 
 Requirements: Node **22.18 or newer** (the API runs TypeScript directly), pnpm **10.32.1**.
 
@@ -149,6 +149,7 @@ Names are in `.env.example`. Production values:
 
 | Feature | Variables |
 |---|---|
+| Several API instances | `REDIS_URL` (a real Redis; `rediss://` for TLS). Never `redis://localhost` on a host that has no Redis: live notifications would be lost |
 | Phone calls | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` or `TELNYX_*`; `DEEPGRAM_API_KEY`; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`; `VOICE_NUMBER` |
 | WhatsApp (Meta) | `META_WHATSAPP_ACCESS_TOKEN`, `META_APP_SECRET`, `META_WHATSAPP_VERIFY_TOKEN` |
 | Email | `RESEND_API_KEY`, `RESEND_FROM`, `RESEND_WEBHOOK_SECRET` |
@@ -191,6 +192,7 @@ Organizations' own phone, WhatsApp and Resend connections show their webhook URL
 
 ## Scaling later
 
-Run one API instance until you need more. With two or more, some limits are kept per process (Test Connection rate
-limit in `apps/api/src/providers/routes.ts`, model cooldowns in `packages/ai-provider/src/router.ts`); move them to
-Redis first.
+Run one API instance until you need more. Before running two or more, set `REDIS_URL` (shared live events, rate
+limits, presence and model cooldowns) and use Inngest (a customer's messages are answered in order only through
+Inngest; the in-process fallback orders them per instance, and the API logs a warning). Still per instance: Test
+Connection deduplication (a double click may test twice), routing latency averages, and the suspension cache.
