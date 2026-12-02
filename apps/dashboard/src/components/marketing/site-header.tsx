@@ -23,7 +23,7 @@ export const SECTIONS = [
   { href: "/#channels", label: "Channels" },
   { href: "/#product", label: "Features" },
   { href: "/#developers", label: "Developers" },
-  { href: "/#pricing", label: "Pricing" },
+  { href: "/pricing", label: "Pricing" },
 ];
 
 const MENUS = [
@@ -41,7 +41,7 @@ export function SiteHeader() {
         <Logo className="h-6" />
         <Waveform className="h-4 opacity-70" />
       </Link>
-      <NavigationMenu className="hidden lg:flex" viewport={false}>
+      <NavigationMenu className="hidden lg:flex [&_[data-slot=navigation-menu-viewport]]:mt-3 [&_[data-slot=navigation-menu-viewport]]:rounded-2xl [&_[data-slot=navigation-menu-viewport]]:shadow-xl">
         <NavigationMenuList className="gap-0.5">
           {MENUS.map(({ label, Panel }) => (
             <NavigationMenuItem key={label} value={label}>
@@ -53,7 +53,7 @@ export function SiteHeader() {
           ))}
           <NavigationMenuItem>
             <NavigationMenuLink asChild className={cn(navigationMenuTriggerStyle(), TRIGGER)}>
-              <Link href="/#pricing">Pricing</Link>
+              <Link href="/pricing">Pricing</Link>
             </NavigationMenuLink>
           </NavigationMenuItem>
         </NavigationMenuList>

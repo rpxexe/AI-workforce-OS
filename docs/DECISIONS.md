@@ -480,7 +480,37 @@ someone still has to publish. Upgrading replaces the package's texts (role, inst
 and escalation; edits made to those texts after installing are in the earlier version (compare and republish if needed).
 The audit log is per organization and never shows a publisher who installed its listing.
 
+## The landing page lives in the dashboard app; the status page is our own (Phase 20)
+
+The landing page is a `(marketing)` route group in `apps/dashboard`, not a separate `apps/web`: one deploy, the same shadcn
+components, theme and Clerk sign-up. The dashboard home moved to `/dashboard`. Clerk is provided only by the signed-in layouts and
+the proxy skips Clerk on marketing paths for visitors without Clerk cookies: Clerk's script and its development-instance handshake
+redirects cost the landing page more than anything else (Lighthouse performance 37 -> 66 locally).
+
+The status page is ours (checks every minute, 90-day bars, incidents from `/platform`), not a hosted service. Known limits:
+it runs inside the API, so when the API or the database is down no round is recorded (components drift to "unknown", never a false
+green; `/status` itself may fail) and the footer badge reads "Status unavailable". A hosted watcher can be added later without
+changing this design. Providers count as up below HTTP 500, because the narrow keys providers recommend (Resend "sending access",
+scoped Deepgram or ElevenLabs keys) answer 401/403 on every read endpoint; a revoked key therefore does not show publicly (the
+platform Health page covers provider failures). `/status` renders per request rather than with `"use cache"`: a build-time snapshot
+of live status would be wrong, and the build would need the API; the API caches the page for 30 s.
+
+Design: the owner asked for vercel.com, then cal.com's feel made our own: a cal.com-style header with dropdown panels, the
+dashboard's Geist, monochrome (status colours only where they mean status), a voice waveform as the signature element. Following the
+impeccable skill's craft floor: no eyebrows or section numbers above headings, no identical fade-in on every section, no invented
+proof (logos, testimonials, numbers).
+
 ## Traps already hit
+
+- **Next's proxy matcher skips only listed static extensions.** `.txt` and `.xml` are not among them, so `/robots.txt` and
+  `/sitemap.xml` went through Clerk; a route group's share image is served as `/opengraph-image-<hash>` and was redirected to
+  sign-in. All are public in `lib/public-paths.ts`.
+- **Filling lucide icons.** Shapes paint in document order: Mail's envelope rect comes after its flap, so a filled Mail is a white
+  box (the flap is drawn again on top); lines such as the Bot's antenna turn into triangles when filled.
+- **`fromTo` in a GSAP timeline renders immediately.** A looping timeline whose last step is `fromTo(slide0, …)` hid slide 0 when the
+  timeline was built; use `.to` with start states set once, or `immediateRender: false`.
+- **`pnpm db:migrate --name x`** appends the flag to `prisma generate`, so `migrate dev` waits for a name forever and holds the
+  advisory lock; run `npx prisma migrate dev --name x` in `packages/database`.
 
 - **`tsx watch` does not start under `pnpm --parallel` on Windows.** Fixed by using `node --watch`.
 - **`pnpm add` inside a package crashes when the path has a lower-case drive letter** (`d:\`), which

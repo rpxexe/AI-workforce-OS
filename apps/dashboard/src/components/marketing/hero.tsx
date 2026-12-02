@@ -31,7 +31,7 @@ export function Hero() {
             AI employees
             {/* A dense, low waveform across the whole pill. */}
             <Chip flush>
-              <Waveform dense className="h-full w-full justify-between px-[0.08em] [&>span]:w-[0.035em]" />
+              <Waveform dense className="h-full w-full justify-between px-[0.08em] [&>span]:w-[0.07em]" />
             </Chip>
             that answer
             <Chip>

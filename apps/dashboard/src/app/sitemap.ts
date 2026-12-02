@@ -6,6 +6,7 @@ const SITE = (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").repla
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: `${SITE}/`, changeFrequency: "weekly", priority: 1 },
+    { url: `${SITE}/pricing`, changeFrequency: "monthly", priority: 0.8 },
     { url: `${SITE}/status`, changeFrequency: "always", priority: 0.5 },
   ];
 }
