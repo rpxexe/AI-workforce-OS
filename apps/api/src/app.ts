@@ -204,8 +204,11 @@ export async function buildApp(
         return false;
       },
     );
+    // Only the database decides the status: without Redis the API still answers (events are lost, limits let requests
+    // through), so a Redis outage must not make the host restart it. The field says whether Redis is reachable.
+    const redis = await shared.ping();
     if (!db) reply.code(503);
-    return { status: db ? "ok" : "degraded", db };
+    return { status: db ? "ok" : "degraded", db, redis };
   });
 
   // Realtime channel for the dashboard. For now it only proves the transport: it echoes.

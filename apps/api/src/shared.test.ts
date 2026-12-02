@@ -13,6 +13,7 @@ test("the in-process counter counts per key within a window", async () => {
   assert.equal((await count("b", 60_000)).count, 1);
   const { resetMs } = await count("a", 60_000);
   assert.ok(resetMs > 0 && resetMs <= 60_000);
+  assert.equal(await localShared().ping(), "off");
 });
 
 test("two API instances share live events, counters and broadcasts through Redis", { skip: !url && "REDIS_URL not set", timeout: 10_000 }, async () => {
@@ -49,6 +50,8 @@ test("two API instances share live events, counters and broadcasts through Redis
     assert.deepEqual(elsewhere, [], "another workspace hears nothing");
     assert.deepEqual(seenOnB, ["hello"]);
     assert.deepEqual(seenOnA, ["hello"], "the sender applies its own message once, not again from Redis");
+
+    assert.equal(await a.ping(), true);
 
     // One counter across both instances.
     assert.equal((await a.count(id, 60_000)).count, 1);

@@ -16,10 +16,10 @@ after(async () => {
   await app.close();
 });
 
-test("GET /health is public and reports the database", async () => {
+test("GET /health is public and reports the database, and Redis as off for an app without it", async () => {
   const res = await app.inject({ method: "GET", url: "/health" });
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.json<HealthResponse>(), { status: "ok", db: true });
+  assert.deepEqual(res.json<HealthResponse>(), { status: "ok", db: true, redis: "off" });
 });
 
 test("tenant routes reject callers who are signed out or have no organization", async () => {

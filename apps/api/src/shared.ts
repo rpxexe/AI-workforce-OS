@@ -18,7 +18,14 @@ export type Counter = (key: string, windowMs: number) => Promise<{ count: number
 /** Applies `msg` here and on every other instance; returns the function that sends one. */
 export type Broadcast = <T>(topic: string, apply: (msg: T) => void) => (msg: T) => void;
 
-export type Shared = { live: LiveBus; count: Counter; broadcast: Broadcast; close(): Promise<void> };
+export type Shared = {
+  live: LiveBus;
+  count: Counter;
+  broadcast: Broadcast;
+  /** Whether Redis answers a PING within a second (for /health); "off" without Redis. */
+  ping(): Promise<boolean | "off">;
+  close(): Promise<void>;
+};
 
 type Log = { error(obj: object, msg: string): void; warn(obj: object, msg: string): void };
 
@@ -51,6 +58,7 @@ export function localShared(): Shared {
       return { count, resetMs };
     },
     broadcast: (_topic, apply) => apply,
+    ping: async () => "off",
     close: async () => {},
   };
 }
@@ -117,8 +125,20 @@ export function redisShared(url: string, log: Log): Shared {
         pub.publish(SYNC + topic, JSON.stringify({ from: instance, msg })).catch(failed("publish"));
       };
     },
+    async ping() {
+      // While disconnected ioredis queues the command until it reconnects, so the timeout is what reports an outage.
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Redis PING timed out")), 1000).unref());
+      try {
+        return (await Promise.race([pub.ping(), timeout])) === "PONG";
+      } catch {
+        return false;
+      }
+    },
     async close() {
-      await Promise.allSettled([pub.quit(), sub.quit()]);
+      // QUIT waits for a reply, which never comes while Redis is unreachable; past a second, drop the connections.
+      const quit = Promise.allSettled([pub.quit(), sub.quit()]);
+      const late = await Promise.race([quit.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), 1000).unref())]);
+      if (late) for (const conn of [pub, sub]) conn.disconnect();
     },
   };
 }
