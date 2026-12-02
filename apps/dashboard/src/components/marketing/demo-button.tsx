@@ -20,7 +20,7 @@ export function DemoButton({ variant = "outline", size, className }: Pick<React.
           Book a demo
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex h-[85svh] font-mono max-w-[calc(100%-2rem)] flex-col gap-4 sm:max-w-3xl">
+      <DialogContent className="flex h-[85svh] max-w-[calc(100%-2rem)] flex-col gap-4 sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarDays className="size-4" /> Book a demo

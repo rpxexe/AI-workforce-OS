@@ -73,7 +73,7 @@ export function SiteHeader() {
             <Menu />
           </Button>
         </SheetTrigger>
-        <SheetContent side="right" className="w-72 font-mono">
+        <SheetContent side="right" className="w-72">
           <SheetHeader>
             <SheetTitle>
               <Logo className="h-5" />

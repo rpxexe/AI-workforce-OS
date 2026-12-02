@@ -12,7 +12,7 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 export function SmoothScroll({ children }: { children: React.ReactNode }) {
   useGSAP(() => {
     const mm = gsap.matchMedia();
-    // With reduced motion Lenis never starts: native scrolling and anchor jumps (sections carry scroll-mt-20 for the header).
+    // With reduced motion Lenis never starts: native scrolling and anchor jumps (sections carry scroll-mt-24 for the header).
     mm.add("(prefers-reduced-motion: no-preference)", () => {
       const lenis = new Lenis();
       lenis.on("scroll", ScrollTrigger.update);
@@ -31,7 +31,7 @@ export function SmoothScroll({ children }: { children: React.ReactNode }) {
         event.preventDefault();
         event.stopPropagation();
         history.pushState(null, "", url.hash);
-        lenis.scrollTo(target, { offset: -72 }); // clear of the sticky header (h-16)
+        lenis.scrollTo(target, { offset: -96 }); // clear of the sticky header bar (pt-3 + h-16) with a little air
       };
       document.addEventListener("click", onClick, true);
       return () => {

@@ -125,7 +125,7 @@ anti-goals above still hold. No logo strip and no customer stories until real on
 - **Surfaces:** no grid lines. Soft near-black background, large radii (`rounded-2xl`), thin borders, generous spacing.
 - **No accent colour (owner, 2026-12-02):** monochrome only: foreground, muted and border tokens. Status colours
   (`success`/`warning`/`destructive`) appear only where they carry status meaning (badge, status page).
-- **Monospace theme (owner):** every marketing page is set in the app's mono font (Geist Mono, `font-mono`).
+- **Type (owner, 2026-12-02, replaces the monospace theme):** the dashboard's Geist for everything; Geist Mono only for code and data (code windows, the mock address bar).
 - **Header (owner's cal.com reference):** a bordered, rounded (`rounded-2xl`) bar, sticky with a small top gap,
   gaining a shadow once the page scrolls. Left: logo with a small monochrome waveform. Then dropdown triggers with
   chevrons (Product, Features, Developers) and a Pricing link; the open trigger is highlighted. Right: Sign in,
@@ -137,7 +137,7 @@ anti-goals above still hold. No logo strip and no customer stories until real on
   signature element: Avoxbot is voice-first). Centred CTAs. Below, a large app-window frame (window dots, address
   `app.avoxbot…/conversations`) holding a mock inbox: conversations from each channel on the left, a thread on the
   right whose messages appear in turn. A soft accent glow sits behind the frame.
-- **Section labels:** monospace and numbered: `01 — Channels`, `02 — Product`, `03 — Developers`, `04 — Pricing`.
+- **No eyebrows or section numbers** above headings (impeccable craft floor); headings carry the section.
 - **Channels:** vertical step cards (one per channel, Tabs for keyboard access) that auto-advance every 6 s with a
   Progress bar on the selected card; clicking a card selects it and pauses for that cycle. The mock card for the
   selected channel shows on the right (on phones, under the cards). Replaces the scroll-pinned section.

@@ -1,6 +1,4 @@
 import { ArrowUpRight, Braces, KeyRound, Webhook } from "lucide-react";
-import { FadeIn } from "@/components/marketing/fade-in";
-import { SectionLabel } from "@/components/marketing/section-label";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -48,17 +46,16 @@ const POINTS = [
 export function Developers() {
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
   return (
-    <section id="developers" className="scroll-mt-20">
+    <section id="developers" className="scroll-mt-24">
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-24 lg:grid-cols-2 [&>*]:min-w-0">
-        <FadeIn className="flex flex-col items-start gap-6">
-          <SectionLabel n={3}>Developers</SectionLabel>
-          <h2 data-reveal className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
+        <div className="flex flex-col items-start gap-6">
+          <h2 className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
             Put your AI employees inside your own product
           </h2>
-          <p data-reveal className="text-muted-foreground text-pretty">
+          <p className="text-muted-foreground text-pretty">
             Send messages, stream replies, read conversations and customers, and react to events from your own code.
           </p>
-          <ul data-reveal className="flex flex-col gap-3 text-sm">
+          <ul className="flex flex-col gap-3 text-sm">
             {POINTS.map((p) => (
               <li key={p.text} className="flex items-center gap-3">
                 <p.icon className="size-4 text-muted-foreground" />
@@ -66,14 +63,14 @@ export function Developers() {
               </li>
             ))}
           </ul>
-          <Button data-reveal variant="outline" className="rounded-full" asChild>
+          <Button variant="outline" className="rounded-full" asChild>
             <a href={`${apiUrl}/v1/openapi.json`} target="_blank" rel="noreferrer">
               OpenAPI document <ArrowUpRight />
             </a>
           </Button>
-        </FadeIn>
-        <FadeIn>
-          <Tabs defaultValue={SNIPPETS[0]!.id} data-reveal>
+        </div>
+        <div>
+          <Tabs defaultValue={SNIPPETS[0]!.id}>
             <TabsList className="rounded-full">
               {SNIPPETS.map((s) => (
                 <TabsTrigger key={s.id} value={s.id} className="rounded-full">
@@ -100,7 +97,7 @@ export function Developers() {
               </TabsContent>
             ))}
           </Tabs>
-        </FadeIn>
+        </div>
       </div>
     </section>
   );

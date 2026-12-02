@@ -6,8 +6,8 @@ import { SmoothScroll } from "@/components/marketing/smooth-scroll";
 export default function MarketingLayout({ children }: LayoutProps<"/">) {
   return (
     <SmoothScroll>
-      {/* Monospace theme (owner's choice): every marketing page is set in Geist Mono. */}
-      <div className="flex flex-1 flex-col font-mono">
+      {/* Same type as the dashboard (Geist); selection themed from the palette. */}
+      <div className="flex flex-1 flex-col selection:bg-foreground selection:text-background">
         <SiteHeader />
         <main className="flex-1">{children}</main>
         <SiteFooter />

@@ -1,6 +1,4 @@
 import { BookOpen, Brain, GitBranch, GitCommitVertical, Headset, ShieldCheck, Store, Wrench, type LucideIcon } from "lucide-react";
-import { FadeIn } from "@/components/marketing/fade-in";
-import { SectionLabel } from "@/components/marketing/section-label";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -28,27 +26,26 @@ export const FEATURES: { icon: LucideIcon; title: string; text: string; wide?: b
 
 export function Features() {
   return (
-    <section id="product" className="scroll-mt-20">
+    <section id="product" className="scroll-mt-24">
       <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-24">
-        <FadeIn className="flex max-w-2xl flex-col gap-3">
-          <SectionLabel n={2}>Product</SectionLabel>
-          <h2 data-reveal className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
+        <div className="flex max-w-2xl flex-col gap-3">
+          <h2 className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl">
             Everything an AI employee needs to do real work
           </h2>
-        </FadeIn>
-        <FadeIn className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {FEATURES.map((f) => (
-            <Card key={f.title} data-reveal className={cn("gap-3 rounded-2xl transition-colors hover:border-foreground/20 hover:bg-muted/40", f.wide && "lg:col-span-2")}>
-              <CardHeader className="gap-3">
-                <span className="flex size-9 items-center justify-center rounded-xl border bg-muted">
-                  <f.icon className="size-4" />
-                </span>
-                <CardTitle>{f.title}</CardTitle>
+            <Card key={f.title} className={cn("gap-3 rounded-2xl", f.wide && "lg:col-span-2")}>
+              <CardHeader className="gap-2">
+                <CardTitle className="flex items-center gap-2.5">
+                  <f.icon className="size-4 shrink-0 text-muted-foreground" />
+                  {f.title}
+                </CardTitle>
                 <CardDescription className="text-pretty">{f.text}</CardDescription>
               </CardHeader>
             </Card>
           ))}
-        </FadeIn>
+        </div>
       </div>
     </section>
   );

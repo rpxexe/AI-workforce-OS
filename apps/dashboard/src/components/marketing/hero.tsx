@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 /** A pill set inline in the headline, sized to the text. */
 function Chip({ children }: { children: React.ReactNode }) {
   return (
-    <span aria-hidden className="mx-1 inline-flex h-[0.8em] -translate-y-[0.06em] items-center gap-2 rounded-full border bg-muted px-[0.35em] align-middle">
+    <span aria-hidden className="mx-[0.2em] inline-flex h-[0.8em] -translate-y-[0.06em] items-center gap-2 rounded-full border bg-muted px-[0.35em] align-middle">
       {children}
     </span>
   );
@@ -19,14 +19,6 @@ export function Hero() {
     <section className="relative overflow-hidden">
       <div className="mx-auto flex max-w-6xl flex-col items-center gap-14 px-4 pt-16 pb-20 sm:pt-24">
         <div className="flex flex-col items-center gap-6 text-center">
-          <Link
-            href="/#channels"
-            className="flex items-center gap-2 rounded-full border bg-muted/50 py-1 pr-3 pl-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <span className="rounded-full bg-foreground px-2 py-0.5 text-xs text-background">beta</span>
-            One employee for voice, WhatsApp, web chat and email
-            <ArrowRight className="size-3.5 shrink-0" />
-          </Link>
           <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
             AI employees
             <Chip>
