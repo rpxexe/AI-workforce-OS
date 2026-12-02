@@ -808,7 +808,9 @@ model ChannelMessage {
   updatedAt         DateTime             @updatedAt
 
   @@unique([channel, direction, providerMessageId])
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id])
+  // The channel log is always one employee's: page it without reading the rest of the workspace.
+  @@index([organizationId, workspaceId, employeeId, createdAt, id], map: "ChannelMessage_org_ws_employee_createdAt_id_idx")
   @@index([conversationId])
 }
 
@@ -1117,7 +1119,7 @@ model ImprovementSuggestion {
 
   // One suggestion per failure pattern: a version and an evaluator.
   @@unique([baseVersionId, evaluatorId])
-  @@index([organizationId, workspaceId, createdAt])
+  @@index([organizationId, workspaceId, createdAt, id], map: "ImprovementSuggestion_org_ws_createdAt_id_idx")
 }
 
 // A candidate version served to a share of customers next to the published one (A/B), until a person
@@ -1209,7 +1211,7 @@ model ProviderAuditLog {
   detail         Json         @default("{}")
   createdAt      DateTime     @default(now())
 
-  @@index([organizationId, createdAt])
+  @@index([organizationId, createdAt, id])
 }
 
 // Which models a task may use in an organization, in order, and the limits on them. No row: the platform's provider.
@@ -1258,7 +1260,9 @@ model AiUsage {
   createdAt      DateTime     @default(now())
 
   @@index([organizationId, createdAt])
-  @@index([organizationId, providerType, createdAt])
+  @@index([organizationId, providerType, createdAt, id])
+  // The Failed filter on AI calls: failures only, newest first, without reading every successful call.
+  @@index([organizationId, providerType, success, createdAt, id])
 }
 
 // ---- Phase 16: usage ledger and billing ----
@@ -1297,8 +1301,8 @@ model UsageEvent {
   occurredAt     DateTime
   createdAt      DateTime     @default(now())
 
-  @@index([organizationId, occurredAt])
-  @@index([organizationId, kind, occurredAt])
+  @@index([organizationId, occurredAt, id])
+  @@index([organizationId, kind, occurredAt, id])
   // Workspace-scoped usage totals (reports, dashboard).
   @@index([organizationId, workspaceId, occurredAt])
 }
@@ -1583,7 +1587,7 @@ model MarketplaceAuditLog {
   detail         Json         @default("{}")
   createdAt      DateTime     @default(now())
 
-  @@index([organizationId, createdAt])
+  @@index([organizationId, createdAt, id])
   @@index([listingId, createdAt])
 }
 
