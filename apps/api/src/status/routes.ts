@@ -57,7 +57,7 @@ export async function statusPage(now = new Date()): Promise<StatusPage> {
   const ids = STATUS_COMPONENTS.map((c) => c.id as string);
   const [recent, monitored, days, incidents] = await Promise.all([
     prisma.statusCheck.findMany({ where: { component: { in: ids }, checkedAt: { gte: new Date(now.getTime() - 10 * 60_000) } } }),
-    prisma.statusCheck.findMany({ where: { component: { in: ids } }, distinct: ["component"], select: { component: true } }),
+    prisma.statusCheck.groupBy({ by: ["component"], where: { component: { in: ids } } }),
     prisma.statusDay.findMany({ where: { component: { in: ids }, day: { gte: firstDay } } }),
     prisma.statusIncident.findMany({
       where: { OR: [{ resolvedAt: null }, { resolvedAt: { gte: firstDay } }] },
@@ -65,8 +65,9 @@ export async function statusPage(now = new Date()): Promise<StatusPage> {
       orderBy: { startedAt: "desc" },
     }),
   ]);
-  const listed = new Set(monitored.map((m) => m.component));
   const open = incidents.filter((i) => !i.resolvedAt);
+  // Monitored components, plus any an open incident names: an incident never hides behind a missing check.
+  const listed = new Set([...monitored.map((m) => m.component), ...open.flatMap((i) => i.components)]);
 
   const components = STATUS_COMPONENTS.filter((c) => listed.has(c.id)).map((c) => {
     const impacts = open.filter((i) => i.components.includes(c.id)).map((i) => i.impact as IncidentImpact);
@@ -164,11 +165,12 @@ export function statusRoutes(app: FastifyInstance, { cacheMs }: { cacheMs: numbe
     const actor = await platformAdmin(req);
     const { id } = idParams.parse(req.params);
     const { status, body } = updateSchema.parse(req.body);
-    await load(id);
+    const current = await load(id);
     const row = await prisma.$transaction(async (tx) => {
       const updated = await tx.statusIncident.update({
         where: { id },
-        data: { status, resolvedAt: status === "resolved" ? new Date() : null, updates: { create: { status, body, adminId: actor.adminId } } },
+        // A second "resolved" update keeps the first resolution time.
+        data: { status, resolvedAt: status === "resolved" ? (current.resolvedAt ?? new Date()) : null, updates: { create: { status, body, adminId: actor.adminId } } },
         include: { updates: true },
       });
       await platformAudit(tx, { actorId: actor.adminId, action: "status_incident_updated", ip: req.ip, detail: { incidentId: id, status } });

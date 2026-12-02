@@ -61,7 +61,7 @@ test("runChecks: raw checks older than 48 hours are pruned", async () => {
 });
 
 test("probesFromEnv: components whose provider is not configured are not monitored", () => {
-  const deps = { prisma, ping: async () => "off" as const, redis: false, apiUrl: "http://localhost:4000", jobs: false };
+  const deps = { prisma, ping: async () => "off" as const, redis: false, jobs: false };
   const bare = probesFromEnv({}, deps).map((p) => p.id);
   assert.deepEqual(bare, ["api", "database", "webchat"]);
   const full = probesFromEnv(
@@ -69,4 +69,25 @@ test("probesFromEnv: components whose provider is not configured are not monitor
     { ...deps, ping: async () => true, redis: true, jobs: true },
   ).map((p) => p.id);
   assert.deepEqual(full, ["api", "database", "redis", "jobs", "ai", "voice", "whatsapp", "webchat", "email"]);
+});
+
+test("probesFromEnv: the web chat probe reads PUBLIC_URL (empty falls back, trailing slash dropped) and needs a 2xx", async () => {
+  const seen: string[] = [];
+  const fakeFetch = (status: number) => (async (url: string | URL | Request) => (seen.push(String(url)), new Response("", { status }))) as typeof fetch;
+  const deps = { prisma, ping: async () => "off" as const, redis: false, jobs: false };
+  const webchat = (env: NodeJS.ProcessEnv, status = 200) => probesFromEnv(env, { ...deps, fetch: fakeFetch(status) }).find((p) => p.id === "webchat")!;
+  await webchat({ PUBLIC_URL: "" }).run(AbortSignal.timeout(1000));
+  await webchat({ PUBLIC_URL: "https://api.example.com/" }).run(AbortSignal.timeout(1000));
+  await webchat({ API_PORT: "4123" }).run(AbortSignal.timeout(1000));
+  assert.deepEqual(seen, ["http://localhost:4000/widget.js", "https://api.example.com/widget.js", "http://localhost:4123/widget.js"]);
+  await assert.rejects(webchat({}, 404).run(AbortSignal.timeout(1000)));
+});
+
+test("probesFromEnv: a provider that answers 4xx is reachable (a narrow key's scope); 5xx is down", async () => {
+  const fakeFetch = (status: number) => (async () => new Response("", { status })) as typeof fetch;
+  const email = (status: number) =>
+    probesFromEnv({ RESEND_API_KEY: "re_x" }, { prisma, ping: async () => "off" as const, redis: false, jobs: false, fetch: fakeFetch(status) }).find((p) => p.id === "email")!;
+  await email(401).run(AbortSignal.timeout(1000));
+  await email(200).run(AbortSignal.timeout(1000));
+  await assert.rejects(email(503).run(AbortSignal.timeout(1000)));
 });

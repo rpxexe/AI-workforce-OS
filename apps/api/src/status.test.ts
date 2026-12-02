@@ -132,3 +132,24 @@ test("incident admin: create, update, edit and resolve; the component follows; e
     ],
   );
 });
+
+test("an open incident always shows: its component is listed and the overall state follows it", async () => {
+  const created = await app.inject({
+    method: "POST",
+    url: "/platform/status/incidents",
+    headers,
+    payload: { title: "WhatsApp delays", impact: "major_outage", components: ["whatsapp"], body: "Messages are delayed." },
+  });
+  const incident = created.json<StatusIncident>();
+  incidentIds.push(incident.id);
+  const page = (await app.inject({ method: "GET", url: "/status" })).json<StatusPage>();
+  assert.equal(page.components.find((c) => c.id === "whatsapp")?.state, "major_outage");
+  assert.equal(page.status, "major_outage");
+  assert.equal((await app.inject({ method: "GET", url: "/status/summary" })).json<StatusSummary>().status, "major_outage");
+
+  // Resolving twice keeps the first resolution time.
+  const first = await app.inject({ method: "POST", url: `/platform/status/incidents/${incident.id}/updates`, headers, payload: { status: "resolved", body: "Fixed." } });
+  await new Promise((r) => setTimeout(r, 20));
+  const again = await app.inject({ method: "POST", url: `/platform/status/incidents/${incident.id}/updates`, headers, payload: { status: "resolved", body: "Still fixed." } });
+  assert.equal(again.json<StatusIncident>().resolvedAt, first.json<StatusIncident>().resolvedAt);
+});

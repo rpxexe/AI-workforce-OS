@@ -1,5 +1,5 @@
 // Phase 20: the status page's checks. One probe per monitored component, run every minute (Inngest schedule or timer).
-import type { prisma as Prisma } from "@workforce/database";
+import type { Prisma as PrismaTypes, prisma as Prisma } from "@workforce/database";
 import type { ComponentId } from "@workforce/shared";
 
 export type Probe = { id: ComponentId; run: (signal: AbortSignal) => Promise<void> };
@@ -9,12 +9,22 @@ type Log = { warn: (obj: object, msg: string) => void };
 const KEEP_MS = 48 * 3600_000;
 const HEARTBEAT_MAX_MS = 3 * 60_000;
 
-/** A GET that must answer 2xx; anything else throws (the status code only, never the body). */
-async function reach(fetcher: typeof fetch, url: string, headers: Record<string, string>, signal: AbortSignal) {
+/**
+ * A GET to a provider. Any answer below 500 means the provider is up: a 401/403 is our key's scope (Resend "sending
+ * access", scoped Deepgram or ElevenLabs keys), not an outage. 5xx, timeouts and network errors throw (status only).
+ */
+async function reach(fetcher: typeof fetch, url: string, headers: Record<string, string>, signal: AbortSignal, { strict = false } = {}) {
   const res = await fetcher(url, { headers, signal, redirect: "manual" });
   await res.body?.cancel();
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (strict ? !res.ok : res.status >= 500) throw new Error(`HTTP ${res.status}`);
 }
+
+/** Runs `query` with a server-side time limit, so a slow database cannot pile up probes holding pool connections. */
+const bounded = <T>(db: Db, query: (tx: PrismaTypes.TransactionClient) => Promise<T>) =>
+  db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL statement_timeout = 4000`;
+    return query(tx);
+  });
 
 /**
  * The probes for what this deployment runs. A component whose provider is not configured is left out (not monitored),
@@ -22,9 +32,11 @@ async function reach(fetcher: typeof fetch, url: string, headers: Record<string,
  */
 export function probesFromEnv(
   env: NodeJS.ProcessEnv,
-  deps: { prisma: Db; ping: () => Promise<boolean | "off">; redis: boolean; apiUrl: string; jobs: boolean; fetch?: typeof fetch },
+  deps: { prisma: Db; ping: () => Promise<boolean | "off">; redis: boolean; jobs: boolean; fetch?: typeof fetch },
 ): Probe[] {
   const f = deps.fetch ?? fetch;
+  // The API's own address for the widget probe: PUBLIC_URL may be empty (.env.example ships it that way) or end in "/".
+  const apiUrl = (env.PUBLIC_URL || `http://localhost:${env.API_PORT || 4000}`).replace(/\/+$/, "");
   const all = (...gets: (((s: AbortSignal) => Promise<void>) | false)[]) => {
     const live = gets.filter((g) => g !== false);
     return live.length ? async (s: AbortSignal) => void (await Promise.all(live.map((g) => g(s)))) : null;
@@ -58,7 +70,7 @@ export function probesFromEnv(
   const probes: (Probe | null)[] = [
     // The checks run inside the API process, so running at all means the API is up.
     { id: "api", run: async () => {} },
-    { id: "database", run: async () => void (await deps.prisma.$queryRaw`SELECT 1`) },
+    { id: "database", run: async () => void (await bounded(deps.prisma, (tx) => tx.$queryRaw`SELECT 1`)) },
     // Only a deployment with Redis (REDIS_URL) monitors it.
     deps.redis
       ? {
@@ -72,7 +84,7 @@ export function probesFromEnv(
       ? {
           id: "jobs",
           run: async () => {
-            const beat = await deps.prisma.statusHeartbeat.findUnique({ where: { name: "workflow-sweep" } });
+            const beat = await bounded(deps.prisma, (tx) => tx.statusHeartbeat.findUnique({ where: { name: "workflow-sweep" } }));
             if (!beat || Date.now() - beat.at.getTime() > HEARTBEAT_MAX_MS) throw new Error("No recent workflow-sweep");
           },
         }
@@ -80,7 +92,8 @@ export function probesFromEnv(
     ai && { id: "ai", run: ai },
     voice && { id: "voice", run: voice },
     whatsapp && { id: "whatsapp", run: whatsapp },
-    { id: "webchat", run: (s) => reach(f, `${deps.apiUrl}/widget.js`, {}, s) },
+    // Our own endpoint: anything but 2xx is a problem.
+    { id: "webchat", run: (s) => reach(f, `${apiUrl}/widget.js`, {}, s, { strict: true }) },
     email && { id: "email", run: email },
   ];
   return probes.filter((p): p is Probe => !!p);

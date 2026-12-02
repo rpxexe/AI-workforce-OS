@@ -603,7 +603,6 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
       prisma,
       ping: () => shared.ping(),
       redis: !!process.env.REDIS_URL,
-      apiUrl: process.env.PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`,
       jobs: queued(),
     });
     await runChecks(probes, now, { prisma, log: app.log });
@@ -670,9 +669,10 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
         webhookRound = webhookRound.then(() => webhooks.tick()).catch((err: unknown) => app.log.error({ err }, "Webhook round failed"));
       }, WEBHOOK_TICK_MS);
 
-  // Status checks without Inngest: every process ticks each minute; claimMinute lets only one of them check.
+  // Status checks: every process ticks each minute, with Inngest too, so the page (and its "Background jobs" check) keeps
+  // working when Inngest stops. claimMinute lets only one process check each minute, the schedule included.
   let statusRound: Promise<unknown> = Promise.resolve();
-  const statusTimer = options.authenticate || queued()
+  const statusTimer = options.authenticate
     ? undefined
     : setInterval(() => {
         statusRound = statusRound.then(statusTick).catch((err: unknown) => app.log.error({ err }, "Status checks failed"));
