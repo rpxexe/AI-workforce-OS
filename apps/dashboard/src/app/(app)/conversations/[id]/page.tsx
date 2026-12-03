@@ -552,7 +552,8 @@ export default withWorkspace(function ConversationPage({ workspace }) {
     // Every earlier message is loaded (or there were none).
     const complete = thread?.id !== data.id || thread.older === null;
     const mine = data.assignedTo !== null && data.assignedTo === me;
-    const name = data.customer?.name ?? data.customer?.externalId ?? data.title;
+    // As in the list: the customer, or the AI employee when there is none (test chat, API, seeded data).
+    const name = data.customer?.name ?? data.customer?.externalId ?? data.employee.name;
     const ChannelIcon = channelIcon(data.channel);
     const who = (e: Extract<Entry, { kind: "message" }>) =>
       e.role === "USER" ? (data.customer?.name ?? "Customer") : e.role === "AGENT" ? nameOf(e.authorId) : `${data.employee.name} (AI)`;
@@ -578,7 +579,8 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                     {CHANNEL_LABELS[data.channel] ?? data.channel}
                   </Badge>
                   <ConversationStatusBadge status={data.status} />
-                  <span>{data.employee.name}</span>
+                  {/* With no customer the employee is the name above, so the subline shows the title instead. */}
+                  <span className="truncate">{data.customer ? data.employee.name : data.title}</span>
                   {data.customer?.name && <span>· {data.customer.externalId}</span>}
                   {withPeople && <span>· {nameOf(data.assignedTo)}</span>}
                 </div>
@@ -752,11 +754,12 @@ export default withWorkspace(function ConversationPage({ workspace }) {
     );
   };
 
+  // Skullet only draws the skeleton while the first load runs. The loaded conversation is rendered outside it: its
+  // wrappers and fading layers around a live, scrolling thread kept the messages from scrolling.
+  if (data) return view(data);
   return (
-    // Fills the inbox pane, so the thread and side column get its height and the reply bar stays in view.
-    <Skullet data={data} sample={SAMPLE} id="conversation-pane" label="Loading conversation"
-      className="skullet-fill flex min-h-0 flex-1 flex-col"
-    >
+    // Fills the inbox pane, so the skeleton has the shape of the thread, reply bar and side column.
+    <Skullet data={data} sample={SAMPLE} id="conversation-pane" label="Loading conversation" className="skullet-fill flex min-h-0 flex-1 flex-col">
       {view}
     </Skullet>
   );

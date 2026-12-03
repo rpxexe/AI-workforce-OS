@@ -336,12 +336,14 @@ const Row = memo(function Row({
   assignee: string | null;
 }) {
   const now = useNow(30_000);
-  const name = c.customer?.name ?? c.customer?.externalId ?? c.title;
+  // The customer; a conversation with no customer (test chat, API) goes by its AI employee, and the title moves to the tooltip.
+  const name = c.customer?.name ?? c.customer?.externalId ?? c.employee.name;
   // The open conversation counts as read: opening it marks it read on the server.
   const unread = c.unread && !active;
   const online = onlineUntil !== null && Date.parse(onlineUntil) > now;
   const recent = !online && c.status !== "RESOLVED" && now - Date.parse(c.updatedAt) < RECENT_MS;
   const details = [
+    !c.customer && c.title,
     CONVERSATION_STATUS_LABELS[c.status],
     `${CHANNEL_LABELS[c.channel] ?? c.channel} · ${c.employee.name}`,
     assignee && `Assigned: ${assignee}`,
@@ -372,7 +374,7 @@ const Row = memo(function Row({
         <span className="flex items-center gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-xs", unread ? "text-foreground" : "text-muted-foreground")}>
             {c.lastMessage
-              ? `${c.lastMessage.role === "USER" ? "" : c.lastMessage.role === "AGENT" ? "Agent: " : `${c.employee.name}: `}${c.lastMessage.content}`
+              ? `${c.lastMessage.role === "AGENT" ? "Agent: " : ""}${c.lastMessage.content}`
               : "No messages yet"}
           </span>
           {/* The status colour; a ring when a web chat visitor is online now. Hover for the details. */}
