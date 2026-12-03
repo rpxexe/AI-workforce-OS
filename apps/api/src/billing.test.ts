@@ -199,7 +199,7 @@ test("limits on the Free plan: employees, conversations, messages, tool calls, s
   const executor = createToolExecutor(toolRegistry, { planLimits: billing.check });
   const outcome = await executor.execute(
     { id: "c1", name: "send_email", input: { to: "a@example.com", subject: "s", body: "b" } },
-    { organizationId: orgA, workspaceId: wsA, employeeId: ava, conversationId: existing.id, timezone: "UTC" },
+    { organizationId: orgA, workspaceId: wsA, employeeId: ava, conversationId: existing.id, channel: "web_chat", timezone: "UTC" },
     AbortSignal.timeout(5000),
   );
   assert.equal(outcome.status, "DENIED");

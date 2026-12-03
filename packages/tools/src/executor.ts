@@ -11,7 +11,7 @@ import { prisma, type Prisma } from "@workforce/database";
 import type { ToolExecutionStatus, UsageLimiter } from "@workforce/shared";
 import { safeFetch } from "./net.ts";
 import type { ToolRegistry } from "./registry.ts";
-import { ToolError, type Mailer } from "./types.ts";
+import { ToolError, type Mailer, type ToolServices } from "./types.ts";
 
 /** Already authorized by the caller: the executor trusts these ids and filters on them. */
 export type ToolScope = {
@@ -20,6 +20,8 @@ export type ToolScope = {
   employeeId: string;
   conversationId: string;
   customerId?: string;
+  channel: string;
+  callId?: string;
   timezone: string;
   /** The tools offered for this turn (a channel may allow fewer than are granted); others are denied. Omit to allow every granted tool. */
   allowedTools?: readonly string[];
@@ -50,6 +52,7 @@ export function createToolExecutor(
   options: {
     fetch?: typeof fetch;
     mailer?: Mailer;
+    services?: ToolServices;
     onError?: (err: unknown, tool: string) => void;
     /** Plan limits (Phase 16): a tool call over the plan's limit is DENIED, and DENIED calls are not billed. */
     planLimits?: UsageLimiter;
@@ -122,7 +125,7 @@ export function createToolExecutor(
         const callSignal = AbortSignal.any([timeout, signal]);
         try {
           const output = await abortable(
-            tool.execute(input.data, { ...scope, executionId, config: config.data, signal: callSignal, fetch: fetchForTools, mailer: options.mailer }),
+            tool.execute(input.data, { ...scope, executionId, config: config.data, signal: callSignal, fetch: fetchForTools, mailer: options.mailer, services: options.services }),
             callSignal,
           );
           const checked = tool.output.safeParse(output);

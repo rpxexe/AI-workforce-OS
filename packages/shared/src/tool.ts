@@ -1,7 +1,27 @@
 // The tools AI employees can use, and the settings an admin gives each one.
 import { z } from "zod";
 
-export const TOOL_NAMES = ["calendar_book_meeting", "send_email", "http_request", "send_webhook"] as const;
+export const TOOL_NAMES = [
+  "calendar_book_meeting",
+  "send_email",
+  "http_request",
+  "send_webhook",
+  "run_workflow",
+  "calendar_check_availability",
+  "calendar_reschedule",
+  "calendar_cancel",
+  "lookup_customer",
+  "update_customer",
+  "create_note",
+  "create_task",
+  "capture_lead",
+  "send_sms",
+  "send_whatsapp",
+  "schedule_callback",
+  "end_call",
+] as const;
+/** The tools a workflow Tool step may run: the ones that make sense without a live conversation. */
+export const WORKFLOW_TOOL_NAMES = ["calendar_book_meeting", "send_email", "http_request", "send_webhook"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** A public domain name: no IP addresses, no "localhost", no single-label hosts. */
@@ -9,6 +29,8 @@ const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2
 
 /** The longest meeting reminder lead time: a week, in minutes. */
 export const MEETING_REMINDER_MAX = 10_080;
+
+const HTTPS_URL = z.url({ protocol: /^https$/, hostname: DOMAIN, error: "Enter an https:// URL on a public domain" });
 
 /** What an admin configures when granting a tool. The employee (and the model) cannot change it. */
 export const toolConfigSchemas = {
@@ -24,8 +46,46 @@ export const toolConfigSchemas = {
       .max(20),
   }),
   send_webhook: z.object({
-    url: z.url({ protocol: /^https$/, hostname: DOMAIN, error: "Enter an https:// URL on a public domain" }),
+    url: HTTPS_URL,
   }),
+  run_workflow: z.object({ workflowIds: z.array(z.string()).min(1, "Choose at least one workflow").max(20) }),
+  calendar_check_availability: z.object({}),
+  calendar_reschedule: z.object({}),
+  calendar_cancel: z.object({}),
+  lookup_customer: z.object({}),
+  update_customer: z.object({}),
+  create_note: z.object({}),
+  create_task: z.object({}),
+  capture_lead: z.object({
+    fields: z
+      .array(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "Use snake_case names such as budget"))
+      .min(1, "Add at least one field")
+      .max(15)
+      .default(["name", "phone", "email", "need", "budget", "timeline"]),
+    webhookUrl: HTTPS_URL.optional(),
+  }),
+  send_sms: z.object({
+    phoneNumberId: z.string().min(1),
+    dlt: z
+      .object({
+        entityId: z.string().min(1),
+        senderId: z.string().regex(/^[A-Za-z]{6}$/, "The sender id is 6 letters"),
+        templates: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              templateId: z.string().min(1),
+              text: z.string().refine((t) => t.includes("{#var#}"), "The template text must contain {#var#}"),
+            }),
+          )
+          .min(1)
+          .max(20),
+      })
+      .optional(),
+  }),
+  send_whatsapp: z.object({}),
+  schedule_callback: z.object({ phoneNumberId: z.string().optional() }),
+  end_call: z.object({}),
 } satisfies Record<ToolName, z.ZodType>;
 
 export const setEmployeeToolsSchema = z.object({

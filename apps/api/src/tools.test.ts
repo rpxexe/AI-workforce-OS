@@ -87,6 +87,7 @@ const scope = (employeeId = ava): ToolScope => ({
   workspaceId: wsA,
   employeeId,
   conversationId: "conversation-test",
+  channel: "web_chat",
   timezone: TZ,
 });
 const executor = createToolExecutor(toolRegistry, { fetch: fakeFetch });

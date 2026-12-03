@@ -264,6 +264,7 @@ export const handlers: Handlers = {
               ...run.scope,
               employeeId: version.employeeId,
               conversationId: run.executionId,
+              channel: "workflow",
               timezone: configOf(version).workingHours.timezone,
               executionId: id,
             },

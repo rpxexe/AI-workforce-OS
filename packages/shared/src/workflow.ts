@@ -1,7 +1,7 @@
 // Workflows (the visual journey builder). The definition is plain data: the dashboard draws it
 // with React Flow and the engine in @workforce/workflows runs it. Neither owns the format.
 import { z } from "zod";
-import { TOOL_NAMES } from "./tool.ts";
+import { WORKFLOW_TOOL_NAMES } from "./tool.ts";
 
 export const NODE_TYPES = [
   "trigger",
@@ -79,7 +79,7 @@ export const nodeConfigSchemas = {
   tool: z.object({
     /** Whose grant (and admin settings) the tool runs with. */
     employeeId,
-    tool: z.enum(TOOL_NAMES, "Choose a tool"),
+    tool: z.enum(WORKFLOW_TOOL_NAMES, "Choose a tool"),
     /** The tool's arguments. A value that is exactly one {{...}} keeps its type (numbers stay numbers). */
     input: z.record(z.string(), z.unknown()).default({}),
   }),

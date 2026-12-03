@@ -61,6 +61,8 @@ export type TurnInput = {
   tools?: { executor: ToolExecutor; specs: ToolSpec[] };
   /** test | voice | web_chat | whatsapp | email | workflow: sets the reply style, and is stored on new conversations. */
   channel: string;
+  /** The voice call this turn belongs to; tools such as end_call need it. */
+  callId?: string;
   userMessage: string;
   timeoutMs: number;
   /** Aborts when the caller goes away. */
@@ -438,6 +440,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
             employeeId,
             conversationId: id,
             customerId: customer?.id,
+            channel: input.channel,
+            callId: input.callId,
             timezone: input.employee.workingHours.timezone,
             allowedTools: tools.specs.map((s) => s.name),
           },

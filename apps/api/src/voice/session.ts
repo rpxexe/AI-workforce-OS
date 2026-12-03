@@ -329,6 +329,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         : undefined,
       tools,
       channel: "voice",
+      callId: call.id,
       userMessage: userText,
       timeoutMs: deps.timeoutMs,
       signal: current.abort.signal,
