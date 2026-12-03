@@ -11,6 +11,7 @@ export { createToolExecutor, type ToolExecutor, type ToolOutcome, type ToolScope
 export { isPrivateAddress, publicLookup, resolver, safeFetch } from "./net.ts";
 export { createToolRegistry, type ToolRegistry } from "./registry.ts";
 export { localTime, reminderAt, zonedTime } from "./tools/calendar.ts";
+export { customerPhone } from "./recipient.ts";
 export { defineTool, ToolError, type AnyTool, type Mailer, type RetryPolicy, type ToolContext, type ToolDefinition, type ToolServices } from "./types.ts";
 
 /** Every tool the platform offers. */

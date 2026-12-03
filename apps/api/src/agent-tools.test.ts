@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { createToolExecutor, createToolRegistry, defineTool, type ToolScope } from "@workforce/tools";
+import { createToolExecutor, createToolRegistry, customerPhone, defineTool, type ToolContext, type ToolScope } from "@workforce/tools";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
@@ -69,4 +69,45 @@ test("send_sms DLT sender id is 6 capital letters", () => {
     toolConfigSchemas.send_sms.safeParse({ phoneNumberId: "p1", dlt: { entityId: "e", senderId, templates: [{ name: "n", templateId: "t", text: "Hi {#var#}" }] } }).success;
   assert.equal(dlt("abcdef"), false);
   assert.equal(dlt("ABCDEF"), true);
+});
+
+async function recipientCtx(externalId: string | null, phone: string | null, conversationId: string): Promise<ToolContext<unknown>> {
+  const customer = externalId
+    ? await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId, profile: phone ? { create: { phone } } : undefined } })
+    : null;
+  return {
+    organizationId: org,
+    workspaceId: ws,
+    employeeId: employee,
+    conversationId,
+    customerId: customer?.id,
+    channel: "voice",
+    timezone: "Asia/Kolkata",
+    executionId: "e1",
+    config: {},
+    signal: AbortSignal.timeout(5000),
+    fetch,
+  };
+}
+
+test("verified caller id wins over profile phone", async () => {
+  const ctx = await recipientCtx("+919800000010", "9800000011", "conv-r1");
+  assert.deepEqual(await customerPhone(ctx, "send_sms"), { to: "+919800000010", verified: true });
+});
+
+test("web chat uses profile phone", async () => {
+  const ctx = await recipientCtx("visitor-r2", "98000 00012", "conv-r2");
+  assert.deepEqual(await customerPhone(ctx, "send_sms"), { to: "+919800000012", verified: false });
+});
+
+test("a second different profile number is refused", async () => {
+  const ctx = await recipientCtx("visitor-r3", "+919800000002", "conv-r3");
+  await prisma.toolExecution.create({
+    data: { id: "te-r3", organizationId: org, workspaceId: ws, employeeId: employee, conversationId: "conv-r3", tool: "send_sms", status: "SUCCEEDED", input: {}, output: { to: "+919800000001" }, attempts: 1, durationMs: 1 },
+  });
+  await assert.rejects(customerPhone(ctx, "send_sms"), /already used …0001/);
+});
+
+test("no customer → refused", async () => {
+  await assert.rejects(customerPhone(await recipientCtx(null, null, "conv-r4"), "send_sms"));
 });
