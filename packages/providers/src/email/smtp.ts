@@ -73,7 +73,7 @@ export function smtpEmail(o: {
     kind: "email",
     name: "smtp",
 
-    async send({ address, to, text, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
+    async send({ address, to, text, html, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
       const transport = await connect();
       const name = fromName?.replace(/["<>\r\n]/g, "").trim();
       const { result, attempts } = await withRetries(retry, async () => {
@@ -83,6 +83,7 @@ export function smtpEmail(o: {
             to,
             subject: subject || "(no subject)",
             text,
+            ...(html && { html }),
             ...(replyTo && { replyTo }),
             ...(inReplyTo && { inReplyTo, references: inReplyTo }),
           })

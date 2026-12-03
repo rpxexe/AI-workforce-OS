@@ -544,6 +544,20 @@ test("channel capability restrictions: tools per channel, identity required, all
   const demo = await app.inject({ method: "GET", url: `/chat/${web.address}/demo` });
   assert.equal(demo.statusCode, 200);
   assert.match(demo.payload, new RegExp(`data-key="${web.address}"`));
+
+  // Customize: the look is validated, read publicly by the widget, and previewed unsaved on the demo page.
+  assert.equal((await setChannel("web_chat", { config: { appearance: { color: "red" } } })).statusCode, 400);
+  assert.equal((await setChannel("web_chat", { config: { appearance: { suggestions: ["a", "b", "c", "d", "e"] } } })).statusCode, 400);
+  assert.equal((await setChannel("web_chat", { config: { appearance: { color: "#1F6B4A", position: "top-left", icon: "bot" } } })).statusCode, 200);
+  const look = await app.inject({ method: "GET", url: `/chat/${web.address}/config` });
+  assert.equal(look.statusCode, 200);
+  assert.deepEqual(look.json<{ appearance: object }>().appearance, { color: "#1f6b4a", position: "top-left", icon: "bot" });
+  assert.equal((await app.inject({ method: "GET", url: `/chat/${web.address}/config`, headers: { origin: "https://evil.example" } })).statusCode, 403);
+  const preview = await app.inject({ method: "GET", url: `/chat/${web.address}/demo?look=${encodeURIComponent('{"theme":"dark"}')}` });
+  assert.equal(preview.statusCode, 200);
+  assert.match(preview.payload, /data-look="\{&#34;theme&#34;:&#34;dark&#34;\}"/);
+  assert.equal((await app.inject({ method: "GET", url: `/chat/${web.address}/demo?look=not-json` })).statusCode, 400);
+  await setChannel("web_chat", { config: {} });
 });
 
 test("not answering: a paused employee, a turned-off channel, a customer over the rate limit", async () => {

@@ -4,6 +4,7 @@
 //   memory/exchange.saved         learn customer memory from a saved exchange
 //   channel/message.received      answer a WhatsApp or email message (one at a time per customer)
 //   workflow/run.due              advance a workflow run; sleeps until its next step is due
+//   handoff/email.send            email the escalation contact that a conversation was handed to people (retried)
 //   workflow-sweep (cron, 1 min)  hands due workflow runs to workflow/run.due (lost events, crashed runners)
 //   evaluation/requested          grade a conversation with the workspace's evaluators (the evaluation worker)
 //   evaluation/dataset.run        replay a regression dataset against an employee version and grade each case
@@ -13,6 +14,7 @@
 //   improvement/analyze           finds failure patterns in a workspace and writes improvement suggestions (never changes an employee)
 //   improvement-analysis (cron, daily 06:00) queues improvement/analyze for workspaces with recent failures
 //   status-check (cron, 1 min)   the public status page's checks (claimMinute lets one process run each minute)
+//   meeting-reminders (cron, 1 min) emails attendees whose meeting reminder is due (claimed per meeting)
 //
 // One set of handlers, two backends. Inngest (durable: retries, sleeps and per-customer ordering that
 // survive restarts and span API processes) when INNGEST_EVENT_KEY or INNGEST_DEV is set; otherwise
@@ -29,6 +31,8 @@ export type JobEvents = {
   "channel/message.received": { messageId: string; queueKey: string };
   "workflow/run.due": { executionId: string };
   /** Re-alerts people when nobody has taken a handed-off conversation by `dueAt`. */
+  /** The handover email to the escalation contact (retried; the reason is read from the Handoff row). */
+  "handoff/email.send": { handoffId: string; employeeName: string; contactEmail: string };
   "handoff/reminder.due": {
     handoffId: string;
     organizationId: string;

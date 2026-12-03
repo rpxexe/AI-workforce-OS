@@ -118,6 +118,7 @@ test("the queue serves one function per job, the workflow sweep, the evaluation 
     "channel/message.received",
     "evaluation/dataset.run",
     "evaluation/requested",
+    "handoff/email.send",
     "handoff/reminder.due",
     "improvement/analyze",
     "insights/analyze",
@@ -134,6 +135,7 @@ test("the queue serves one function per job, the workflow sweep, the evaluation 
     ["usage-meter", "*/5 * * * *"],
     ["webhook-sweep", "* * * * *"],
     ["status-check", "* * * * *"],
+    ["meeting-reminders", "* * * * *"],
   ]);
 });
 
@@ -212,6 +214,18 @@ test("memory: learning from an exchange is a job that carries ids, not the conve
   assert.equal(fact.value, "Priya");
 });
 
+test("handover email: a job that reads the reason from the Handoff row, and does nothing once the handoff is gone", async () => {
+  const conversation = await prisma.conversation.create({
+    data: { organizationId: org, workspaceId: ws, employeeId: ava, createdBy: "test", channel: "web_chat", title: "Refund" },
+  });
+  const handoff = await prisma.handoff.create({
+    data: { organizationId: org, workspaceId: ws, conversationId: conversation.id, employeeId: ava, trigger: "customer_request", reason: "Wants a refund" },
+  });
+  // Test mode (no email provider): the job completes without throwing, so Inngest marks it done.
+  await runJob("handoff/email.send", { handoffId: handoff.id, employeeName: "Ava", contactEmail: "team@example.com" });
+  await runJob("handoff/email.send", { handoffId: "gone", employeeName: "Ava", contactEmail: "team@example.com" });
+});
+
 test("insights: a quiet conversation is analyzed by its job, which carries ids only", async () => {
   const conversation = await prisma.conversation.create({
     data: {
@@ -277,7 +291,27 @@ test("channels: a WhatsApp message is answered by its job, once", async () => {
   assert.equal(waSent, 1);
 });
 
-test("with Inngest itself, /api/inngest serves the sixteen functions (nine jobs, seven schedules)", async () => {
+test("meeting reminders: a due reminder is claimed and sent once; past meetings and ones without an email are skipped", async () => {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const base = { organizationId: org, workspaceId: ws, employeeId: ava, title: "Site visit", timezone: "UTC" };
+  const [due, later, past] = await Promise.all([
+    prisma.calendarEvent.create({ data: { ...base, startsAt: at(30), endsAt: at(60), attendeeEmail: "priya@example.com", reminderAt: at(-1) } }),
+    prisma.calendarEvent.create({ data: { ...base, startsAt: at(300), endsAt: at(330), attendeeEmail: "sam@example.com", reminderAt: at(240) } }),
+    prisma.calendarEvent.create({ data: { ...base, startsAt: at(-30), endsAt: at(-1), attendeeEmail: "old@example.com", reminderAt: at(-90) } }),
+  ]);
+  const sweep = schedules.find((s) => s.id === "meeting-reminders");
+  const steps: Steps = { run: (_id, fn) => fn(), sleepUntil: async () => {} };
+  await sweep?.handler(steps);
+  const sentAt = async (id: string) => (await prisma.calendarEvent.findUniqueOrThrow({ where: { id } })).reminderSentAt;
+  const first = await sentAt(due.id);
+  assert.ok(first, "the due reminder was claimed");
+  assert.equal(await sentAt(later.id), null, "not due yet");
+  assert.equal(await sentAt(past.id), null, "the meeting already started");
+  await sweep?.handler(steps);
+  assert.deepEqual(await sentAt(due.id), first, "not sent a second time");
+});
+
+test("with Inngest itself, /api/inngest serves the eighteen functions (ten jobs, eight schedules)", async () => {
   // Dev mode needs no keys and no network to describe itself.
   process.env.INNGEST_DEV = "1";
   const real = await buildApp({ authenticate: headerAuth, provider: model, embedder, logger: false, whatsapp: [], jobs: "inngest" });
@@ -285,7 +319,7 @@ test("with Inngest itself, /api/inngest serves the sixteen functions (nine jobs,
     const res = await real.inject({ method: "GET", url: "/api/inngest" });
     assert.equal(res.statusCode, 200, res.payload);
     const body = res.json<{ function_count?: number; mode?: string }>();
-    assert.equal(body.function_count, 16);
+    assert.equal(body.function_count, 18);
     assert.equal(body.mode, "dev");
   } finally {
     delete process.env.INNGEST_DEV;

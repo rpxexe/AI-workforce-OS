@@ -36,6 +36,13 @@ export function zonedTime(date: string, time: string, timeZone: string) {
 
 const slot = z.object({ start: z.string(), end: z.string() });
 
+/** When to remind the attendee, or null: no email, reminders off, or the reminder time already passed. */
+export function reminderAt(startsAt: Date, email: string | undefined, minutes: number, now = Date.now()) {
+  if (!email || minutes <= 0) return null;
+  const at = startsAt.getTime() - minutes * 60_000;
+  return at > now ? new Date(at) : null;
+}
+
 export const calendarTool = defineTool({
   name: "calendar_book_meeting",
   title: "Calendar: book meetings",
@@ -94,6 +101,8 @@ export const calendarTool = defineTool({
         attendeeName: input.attendeeName,
         attendeeEmail: input.attendeeEmail,
         notes: input.notes,
+        // The attendee gets a reminder email before the meeting (sent by the meeting-reminders sweep), if there is time.
+        reminderAt: reminderAt(startsAt, input.attendeeEmail, ctx.config.reminderMinutes),
       },
     });
     return {

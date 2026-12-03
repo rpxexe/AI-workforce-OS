@@ -15,14 +15,16 @@ import {
   type WhatsAppProviderName,
   WHATSAPP_PROVIDER_LABELS,
   WHATSAPP_PROVIDERS,
+  type WidgetAppearance,
 } from "@workforce/shared";
-import { Check, Copy, ExternalLink } from "lucide-react";
+import { Check, Copy, ExternalLink, Palette } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -31,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiRequestError, useApi, useApiQuery } from "@/lib/api";
+import { cleanAppearance, WidgetCustomize } from "./widget-customize";
 
 /** What each WhatsApp provider needs in the server's .env. */
 const ENV_NEEDED: Record<WhatsAppProviderName, string> = {
@@ -52,6 +55,9 @@ type Draft = {
   greeting: string;
   origins: string;
   requireIdentity: boolean;
+  appearance: WidgetAppearance;
+  /** Starter questions as typed, one per line. */
+  starters: string;
   provider: WhatsAppProviderName;
   phoneNumberId: string;
   number: string;
@@ -70,6 +76,8 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     greeting: text("greeting") || DEFAULT_CHAT_GREETING,
     origins: Array.isArray(config.allowedOrigins) ? (config.allowedOrigins as string[]).join("\n") : "",
     requireIdentity: config.requireIdentity === true,
+    appearance: (config.appearance ?? {}) as WidgetAppearance,
+    starters: ((config.appearance as WidgetAppearance | undefined)?.suggestions ?? []).join("\n"),
     provider: (text("provider") || "meta") as WhatsAppProviderName,
     phoneNumberId: text("phoneNumberId"),
     number: text("number"),
@@ -81,7 +89,12 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
 
 const configOf = (kind: MessagingChannel, d: Draft) =>
   kind === "web_chat"
-    ? { greeting: d.greeting.trim(), allowedOrigins: d.origins.split(/[\s,]+/).filter(Boolean), requireIdentity: d.requireIdentity }
+    ? {
+        greeting: d.greeting.trim(),
+        allowedOrigins: d.origins.split(/[\s,]+/).filter(Boolean),
+        requireIdentity: d.requireIdentity,
+        appearance: cleanAppearance(d.appearance, d.starters),
+      }
     : kind === "whatsapp"
       ? {
           ...(d.provider === "meta"
@@ -97,12 +110,15 @@ export function EmployeeChannels({
   employeeId,
   canEdit,
   live,
+  name,
 }: {
   workspaceId: string;
   employeeId: string;
   canEdit: boolean;
   /** Published and active: only then does it answer. */
   live: boolean;
+  /** The employee's name, the widget's default title. */
+  name: string;
 }) {
   const path = `/workspaces/${workspaceId}/employees/${employeeId}/channels`;
   const channels = useApiQuery<ChannelsResponse>(path);
@@ -154,6 +170,7 @@ export function EmployeeChannels({
                 whatsappProviders={data.whatsappProviders}
                 messagingConnections={(providers.data?.connections ?? []).filter((c) => c.providerType === "messaging")}
                 email={{ provider: data.emailProvider, webhookUrl: data.emailWebhookUrl }}
+                name={name}
                 onSaved={saved}
               />
             </TabsContent>
@@ -212,8 +229,10 @@ function ChannelForm({
   whatsappProviders,
   messagingConnections,
   email,
+  name,
   onSaved,
 }: {
+  name: string;
   kind: MessagingChannel;
   path: string;
   channel: EmployeeChannelInfo | undefined;
@@ -231,6 +250,8 @@ function ChannelForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  /** The look when the Customize window opened, to put back on Cancel; null while closed. */
+  const [customizing, setCustomizing] = useState<Pick<Draft, "appearance" | "starters"> | null>(null);
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const disabled = !canEdit || busy;
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
@@ -435,6 +456,58 @@ function ChannelForm({
           </Field>
         )}
       </div>
+
+      {kind === "web_chat" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-sm">Look and feel</span>
+            <span className="text-xs text-muted-foreground">Colors, button corner and icon, intro animation, title and starter questions.</span>
+          </div>
+          <Dialog
+            open={customizing !== null}
+            onOpenChange={(o) => {
+              // Closing without saving puts the look back as it was when the window opened.
+              if (!o && customizing) update(customizing);
+              setCustomizing(o ? { appearance: draft.appearance, starters: draft.starters } : null);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button type="button" variant="outline" size="sm">
+                <Palette aria-hidden />
+                Customize
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="flex max-h-[92svh] max-w-[calc(100%-2rem)] flex-col gap-4 overflow-y-auto sm:max-w-5xl">
+              <DialogHeader>
+                <DialogTitle>Customize the chat widget</DialogTitle>
+                <DialogDescription>Changes show in the preview at once. Visitors see them after you save.</DialogDescription>
+              </DialogHeader>
+              <WidgetCustomize
+                value={draft.appearance}
+                starters={draft.starters}
+                onChange={(appearance) => update({ appearance })}
+                onStarters={(starters) => update({ starters })}
+                disabled={disabled}
+                previewUrl={channel?.previewUrl ?? null}
+                name={name}
+              />
+              {errors.appearance && <p className="text-xs text-destructive">{errors.appearance}</p>}
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    Cancel
+                  </Button>
+                </DialogClose>
+                {canEdit && (
+                  <Button type="button" onClick={save} disabled={busy}>
+                    {busy ? "Saving" : channel ? "Save" : "Add web chat"}
+                  </Button>
+                )}
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3">
         <SwitchRow id={id("enabled")} label="Answer on this channel" checked={draft.enabled} disabled={disabled} onChange={(enabled) => update({ enabled })} />

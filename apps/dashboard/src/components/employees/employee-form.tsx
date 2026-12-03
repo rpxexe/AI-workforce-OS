@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ReminderPicker } from "@/components/reminder-picker";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -551,20 +552,24 @@ export function EmployeeForm({
 
             <Field
               id="reminderMinutes"
-              label="Remind if nobody takes it after (minutes)"
-              hint="Alerts the team again, and emails the contact, when a handed-off conversation is still waiting. 0 turns reminders off."
+              label="Remind the team if nobody takes it after"
+              hint="Alerts the team again, and emails the contact, when a handed-off conversation is still waiting. Up to 240 minutes."
               error={issues["escalation.reminderMinutes"]}
-              className="sm:max-w-sm"
             >
-              <Input
+              <ReminderPicker
                 id="reminderMinutes"
-                type="number"
-                min={0}
-                max={240}
+                label="Handover reminder"
                 value={form.escalation.reminderMinutes}
-                onChange={(e) => setEscalation({ reminderMinutes: Number(e.target.value) || 0 })}
-                className="w-24"
-                {...invalid("reminderMinutes", issues["escalation.reminderMinutes"])}
+                onChange={(reminderMinutes) => setEscalation({ reminderMinutes })}
+                presets={[
+                  [0, "Off"],
+                  [5, "5 min"],
+                  [15, "15 min"],
+                  [30, "30 min"],
+                  [60, "1 hour"],
+                ]}
+                max={240}
+                invalid={issues["escalation.reminderMinutes"] !== undefined}
               />
             </Field>
 

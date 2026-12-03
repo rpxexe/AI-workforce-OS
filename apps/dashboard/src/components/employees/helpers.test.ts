@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchesSearch, openConversations, resolveTab, summarizeEmployees } from "./helpers.ts";
+import { hoursSummary, matchesSearch, openConversations, resolveTab, summarizeEmployees } from "./helpers.ts";
 
 test("resolveTab falls back to overview for a missing or unknown tab", () => {
   assert.equal(resolveTab(null), "overview");
@@ -31,4 +31,16 @@ test("summarizeEmployees counts drafts independently of status", () => {
 test("openConversations adds ai_active, reopened, human_active and waiting only", () => {
   assert.equal(openConversations({ ai_active: 3, reopened: 5, human_active: 2, waiting: 1, resolved: 9 }), 11);
   assert.equal(openConversations({}), 0);
+});
+
+test("hoursSummary groups days in a row with the same hours", () => {
+  const day = (d: string, enabled: boolean, start = "09:00", end = "17:00") => ({ day: d as "mon", enabled, start, end });
+  const week = [day("mon", true), day("tue", true), day("wed", true), day("thu", true), day("fri", true), day("sat", true, "10:00", "14:00"), day("sun", false)];
+  assert.deepEqual(hoursSummary(week), [
+    { days: "Mon–Fri", hours: "09:00–17:00", open: true },
+    { days: "Sat", hours: "10:00–14:00", open: true },
+    { days: "Sun", hours: "Closed", open: false },
+  ]);
+  // Closed days group too, whatever hours they still carry.
+  assert.deepEqual(hoursSummary([day("sat", false, "08:00"), day("sun", false)]), [{ days: "Sat–Sun", hours: "Closed", open: false }]);
 });

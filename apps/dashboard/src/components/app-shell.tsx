@@ -4,6 +4,7 @@ import { OrganizationList, OrganizationSwitcher, useAuth } from "@clerk/nextjs";
 import {
   BookOpen,
   Bot,
+  CalendarDays,
   ChartColumn,
   Check,
   ChevronsUpDown,
@@ -63,6 +64,7 @@ import {
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveNotifications, useWaitingCount } from "@/lib/live";
+import { cn } from "@/lib/utils";
 import { WorkspaceProvider, useWorkspaces } from "@/lib/workspace";
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
@@ -82,6 +84,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/employees", label: "Employees", icon: Bot },
       { href: "/conversations", label: "Conversations", icon: MessagesSquare },
       { href: "/customers", label: "Customers", icon: Users },
+      { href: "/calendar", label: "Calendar", icon: CalendarDays },
       { href: "/knowledge", label: "Knowledge", icon: BookOpen },
       { href: "/workflows", label: "Workflows", icon: Workflow },
       { href: "/marketplace", label: "Marketplace", icon: Store },
@@ -101,6 +104,9 @@ const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings
 const BILLING: NavItem = { href: "/billing", label: "Billing", icon: CreditCard };
 const NAV = [...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
+
+/** Pages that go edge to edge, without the shell's padding and width limit. */
+const FULL_BLEED = ["/conversations"];
 
 const isActive = (pathname: string, href: string) => (href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(href));
 
@@ -269,6 +275,7 @@ const GO_KEYS: Record<string, string> = {
   "/employees": "e",
   "/conversations": "c",
   "/customers": "u",
+  "/calendar": "l",
   "/knowledge": "k",
   "/workflows": "w",
   "/marketplace": "p",
@@ -319,8 +326,9 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
             {/* The page's scroll area. The gutter stays reserved when a page is short (a skeleton), so content doesn't
                 jump sideways when it loads. */}
             <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-              {/* A page marked data-full-bleed (the inbox) goes edge to edge, and on desktop fills the height left under any banner. */}
-              <div className="mx-auto w-full max-w-6xl p-4 md:p-6 has-[[data-full-bleed]]:max-w-none has-[[data-full-bleed]]:p-0 lg:has-[[data-full-bleed]]:flex lg:has-[[data-full-bleed]]:h-full lg:has-[[data-full-bleed]]:flex-col">
+              {/* The inbox goes edge to edge, and on desktop fills the height left under any banner. Decided by the URL, not
+                  by a marker in the page: Next keeps a page you left in the DOM (hidden), so a marker would outlive it. */}
+              <div className={cn("mx-auto w-full", FULL_BLEED.some((p) => pathname.startsWith(p)) ? "lg:flex lg:h-full lg:flex-col" : "max-w-6xl p-4 md:p-6")}>
                 {orgId && <SuspendedBanner />}
                 {isLoaded && !orgId ? <ChooseOrganization /> : <WorkspaceGate>{children}</WorkspaceGate>}
               </div>

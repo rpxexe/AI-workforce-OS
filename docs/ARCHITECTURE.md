@@ -74,7 +74,7 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
 - `ToolExecution`: the audit log, one row per tool call the model made: `status` (SUCCEEDED, FAILED,
   DENIED, INVALID), `input` as the model wrote it, `output` or `error`, `attempts`, `durationMs`,
   `conversationId`, `customerId`. `id` doubles as the idempotency key.
-- `CalendarEvent`: the built-in calendar (per workspace) the booking tool writes to.
+- `CalendarEvent`: the built-in calendar (per workspace) the booking tool writes to. `reminderAt` (start minus the calendar tool grant's `reminderMinutes`, default 60; set only with an attendee email) is emailed by the `meeting-reminders` schedule, which claims `reminderSentAt` first.
 - `ConversationMessage.tools`: on replies, the tool calls made while writing them.
 - `PhoneNumber`: a provider number (E.164, unique) answered by an employee, with its greeting.
 - `Call`: one phone call: direction, status (QUEUED, RINGING, IN_PROGRESS, COMPLETED, BUSY, NO_ANSWER,
@@ -213,6 +213,7 @@ GET   /workspaces/:workspaceId/tools            member; the tool catalog
 GET   .../employees/:id/tools                   member; tools granted to the employee
 PUT   .../employees/:id/tools                   admin; body { tools: [{ name, config }] }; replaces the set
 GET   /workspaces/:workspaceId/tool-executions  member; audit log, newest 100; ?employeeId= ?conversationId=
+GET   /workspaces/:workspaceId/calendar         member; meetings starting in ?from=&to= (ISO, at most 62 days), earliest first; the Calendar page and the dashboard card
 GET   /workspaces/:workspaceId/phone-numbers    member
 POST  /workspaces/:workspaceId/phone-numbers    admin; body { number, employeeId, greeting? }; the first configured provider owning it takes it and points it here
 POST  .../phone-numbers/:numberId/reconnect     admin; re-points it (new PUBLIC_URL)
@@ -250,7 +251,8 @@ POST  /channels/whatsapp/:provider/webhook      public; meta | twilio | telnyx; 
                                                 Ed25519); 200 at once (Twilio: empty TwiML), answered in the background
 POST  /hooks/email/:channelId/:token            public; { from, subject, text, messageId, inReplyTo? }; 202
 GET   /widget.js                                public; the web chat widget
-GET   /chat/:key/demo                           public; a page showing the widget
+GET   /chat/:key/demo                           public; a page showing the widget; ?look=<appearance JSON> = the dashboard's Customize preview (&intro=1 replays the intro)
+GET   /chat/:key/config                         public, origin-checked; { name, greeting, appearance }: the widget's Customize look, read on page load
 POST  /chat/:key/session                        public, origin-checked; { visitorId? } or { customer, customerHash }; token, greeting, history
 POST  /chat/:key/messages                       public, origin-checked, Bearer session token; { message }; SSE reply (ChatStreamEvent)
 GET   /chat/:key/messages?after=                public, Bearer session token; { status, messages }: agents' messages since `after`

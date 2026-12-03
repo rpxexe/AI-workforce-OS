@@ -18,7 +18,7 @@ export default function ConversationsLayout({ children }: { children: ReactNode 
   const open = useSelectedLayoutSegment() !== null;
   return (
     // Desktop: like the landing page's app window, filling what the shell leaves under its header (and any banner), with no gap.
-    <div data-full-bleed className="flex flex-col lg:min-h-0 lg:flex-1">
+    <div className="flex flex-col lg:min-h-0 lg:flex-1">
       <Card className="gap-0 overflow-hidden rounded-none border-0 py-0 shadow-none lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
         <List />
         <div className={cn("min-h-0 min-w-0 flex-col lg:flex lg:border-l", open ? "flex" : "hidden")}>{children}</div>

@@ -28,14 +28,14 @@ export function sendGridEmail(o: { apiKey: string; fetch?: typeof fetch; api?: s
     kind: "email",
     name: "sendgrid",
 
-    async send({ address, to, text, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
+    async send({ address, to, text, html, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
       const name = fromName?.replace(/["<>\r\n]/g, "").trim();
       const body = JSON.stringify({
         personalizations: [{ to: [{ email: to }] }],
         from: { email: address, ...(name && { name }) },
         ...(replyTo && { reply_to: { email: replyTo } }),
         subject: subject || "(no subject)",
-        content: [{ type: "text/plain", value: text }],
+        content: [{ type: "text/plain", value: text }, ...(html ? [{ type: "text/html", value: html }] : [])],
         ...(inReplyTo && { headers: { "In-Reply-To": inReplyTo, References: inReplyTo } }),
       });
       const { result, attempts } = await withRetries(retry, async () => {

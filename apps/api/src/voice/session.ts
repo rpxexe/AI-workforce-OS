@@ -356,7 +356,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
           await prisma.call.update({ where: { id: call.id }, data: { conversationId } });
         }
         logTurn(userText, replyText, null, Date.now() - turnStarted);
-      } else {
+      } else if (result.type === "error") {
         log.error({ err: result.cause, kind: result.kind, callId }, "Voice turn failed");
         logTurn(userText, null, result.message, Date.now() - turnStarted);
         speaker.push(` ${LINES.apology}`);

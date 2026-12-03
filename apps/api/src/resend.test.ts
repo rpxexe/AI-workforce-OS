@@ -54,7 +54,7 @@ const lastSaid = (req?: CompletionRequest) => {
 };
 
 // Resend's API: sends, and received emails by id.
-type Sent = { headers: Headers; body: { from: string; to: string[]; subject: string; text: string; reply_to?: string; headers?: Record<string, string> } };
+type Sent = { headers: Headers; body: { from: string; to: string[]; subject: string; text: string; html?: string; reply_to?: string; headers?: Record<string, string> } };
 let sent: Sent[] = [];
 let sendReplies: { status: number; body: object }[] = [];
 const received: Record<string, object> = {};
@@ -267,7 +267,9 @@ test("a workflow Message step sends through Resend with the step's idempotency k
   await until(async () => (await prisma.workflowExecution.findUniqueOrThrow({ where: { id } })).status === "COMPLETED", "the run");
   assert.equal(sent.length, 1);
   assert.equal(sent[0]?.body.from, SENDER);
-  assert.equal(sent[0]?.body.text, "Hi Sam");
+  // In the customer email template: the message first, then the signature; an HTML version beside it.
+  assert.match(String(sent[0]?.body.text), /^Hi Sam\n\n/);
+  assert.match(String(sent[0]?.body.html), /<p style="[^"]*">Hi Sam<\/p>/);
   assert.equal(sent[0]?.headers.get("idempotency-key"), `${id}:mail:1`);
   const step = await prisma.workflowStepExecution.findFirstOrThrow({ where: { executionId: id, nodeId: "mail" } });
   assert.equal((step.output as { testMode: boolean }).testMode, false);

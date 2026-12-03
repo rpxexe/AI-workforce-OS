@@ -35,7 +35,8 @@ export type ToolContext<Config> = {
  */
 export interface Mailer {
   send(
-    email: { to: string; subject: string; text: string; idempotencyKey: string },
+    /** `html`: a designed version; without it the sender wraps `text` in the customer email template. */
+    email: { to: string; subject: string; text: string; html?: string; idempotencyKey: string },
     scope?: { organizationId: string; workspaceId?: string; employeeId?: string; workflowId?: string },
   ): Promise<{ messageId: string; testMode?: boolean }>;
 }

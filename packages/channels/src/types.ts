@@ -39,6 +39,8 @@ export type OutboundMessage = {
   address: string;
   to: string;
   text: string;
+  /** Email only: the HTML version; `text` stays as the plain-text part. */
+  html?: string;
   /** Email only. */
   subject?: string;
   inReplyTo?: string;
