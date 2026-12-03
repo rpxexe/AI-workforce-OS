@@ -220,6 +220,8 @@ export function useApiQuery<T>(path: string | null, { keepPrevious = false }: { 
     // After a failed refresh, the cached copy stays; `error` is then only set when there is nothing to show.
     error: query.data === undefined ? (query.error ?? undefined) : undefined,
     loading: path !== null && query.isFetching,
+    /** With keepPrevious: `data` is still the previous path's while the new one loads. */
+    stale: query.isPlaceholderData,
     reload: useCallback(() => {
       if (path !== null) void refetch();
     }, [path, refetch]),

@@ -1,8 +1,9 @@
 import { CONVERSATION_STATUS_LABELS, type ConversationStatus } from "@workforce/shared";
+import { Bot, ClipboardCheck, Code, FlaskConical, Mail, MessageCircle, MessagesSquare, Phone, Workflow, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const DOTS: Record<ConversationStatus, string> = {
+export const STATUS_DOTS: Record<ConversationStatus, string> = {
   AI_ACTIVE: "bg-info",
   WAITING_FOR_HUMAN: "bg-warning",
   HUMAN_ACTIVE: "bg-success",
@@ -14,7 +15,7 @@ const DOTS: Record<ConversationStatus, string> = {
 export function ConversationStatusBadge({ status }: { status: ConversationStatus }) {
   return (
     <Badge variant="outline" className="gap-1.5 font-normal">
-      <span className={cn("size-1.5 rounded-full", DOTS[status])} aria-hidden />
+      <span className={cn("size-1.5 rounded-full", STATUS_DOTS[status])} aria-hidden />
       {CONVERSATION_STATUS_LABELS[status]}
     </Badge>
   );
@@ -30,6 +31,24 @@ export const CHANNEL_LABELS: Record<string, string> = {
   workflow: "Workflow",
   evaluation: "Regression test",
 };
+
+/** One icon per channel, as the landing page's inbox shows them. */
+export const CHANNEL_ICONS: Record<string, LucideIcon> = {
+  test: FlaskConical,
+  api: Code,
+  web_chat: MessagesSquare,
+  whatsapp: MessageCircle,
+  email: Mail,
+  voice: Phone,
+  workflow: Workflow,
+  evaluation: ClipboardCheck,
+};
+
+export const channelIcon = (channel: string) => CHANNEL_ICONS[channel] ?? Bot;
+
+/** "Priya Shah" -> "PS"; "priya@example.com" -> "P". */
+export const initials = (name: string) =>
+  (name.includes("@") ? name[0]! : name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2)).toUpperCase();
 
 /** "45 s", "12 min", "3 h 5 min", "2 d 4 h". */
 export function formatDuration(ms: number | null) {

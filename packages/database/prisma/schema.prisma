@@ -188,6 +188,7 @@ model Conversation {
   suggestions CopilotSuggestion[]
   evaluations Evaluation[]
   insight     ConversationInsight?
+  reads       ConversationRead[]
   createdBy String // Clerk user id, or "voice" for conversations started by a phone call
   createdAt DateTime              @default(now())
   updatedAt DateTime              @updatedAt
@@ -200,6 +201,8 @@ model Conversation {
   @@index([organizationId, workspaceId, updatedAt])
   // The insights sweep: conversations that went quiet in the last 3 days, across every organization.
   @@index([updatedAt])
+  // Inbox search: substring match on the title, ignoring case (pg_trgm).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Conversation_title_trgm_idx")
 }
 
 // Conversation intelligence stored per conversation (the analyzer output the insights overview counts).
@@ -386,6 +389,8 @@ model Customer {
 
   @@unique([workspaceId, externalId])
   @@index([organizationId, workspaceId, lastSeenAt])
+  // Inbox search: substring match on the email, phone or visitor id, ignoring case (pg_trgm).
+  @@index([externalId(ops: raw("gin_trgm_ops"))], type: Gin, map: "Customer_externalId_trgm_idx")
 }
 
 // The customer's identity card, kept in step with their identity memories so a customer list
@@ -398,6 +403,9 @@ model CustomerProfile {
   phone      String?
   company    String?
   updatedAt  DateTime @updatedAt
+
+  // Inbox search: substring match on the name, ignoring case (pg_trgm).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "CustomerProfile_name_trgm_idx")
 }
 
 // One remembered fact, extracted from conversations and validated before it is stored. A key
@@ -835,6 +843,19 @@ model Handoff {
 
   @@index([organizationId, workspaceId, requestedAt])
   @@index([conversationId, endedAt])
+}
+
+// When each person last opened a conversation in the inbox. A conversation with a customer message or a
+// handoff newer than that (and not resolved) shows as unread to them, like an email inbox.
+model ConversationRead {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String // Clerk user id
+  organizationId String
+  workspaceId    String
+  readAt         DateTime
+
+  @@id([conversationId, userId])
 }
 
 // What the AI Copilot suggested to a human agent. Kept apart from the conversation's messages: a

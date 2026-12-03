@@ -102,6 +102,8 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
 - `Handoff`: one hand-over to people: `trigger` (`HANDOFF_TRIGGERS`), `reason`, `assignedTo`, `requestedAt`,
   `acceptedAt` (a person took over), `firstResponseAt`, `endedAt`, `outcome` (resolved | returned_to_ai). At most one
   open (no `endedAt`) per conversation. Its timestamps are the handoff analytics.
+- `ConversationRead`: when one person (`userId`) last opened one conversation (`readAt`); key (conversationId, userId).
+  The inbox's `unread` compares it with the last customer message and the open handoff.
 - `CopilotSuggestion`: what the Copilot suggested to an agent (`reply`, `summary`, `nextAction`, `memory`, `citations`,
   usage), apart from the conversation's messages; `usedInMessageId` and `edited` when an agent sent it.
 - `Evaluator`: a grader definition per workspace (`key` for the 8 built-in ones), `enabled`, `currentVersionId`.
@@ -252,13 +254,14 @@ GET   /chat/:key/demo                           public; a page showing the widge
 POST  /chat/:key/session                        public, origin-checked; { visitorId? } or { customer, customerHash }; token, greeting, history
 POST  /chat/:key/messages                       public, origin-checked, Bearer session token; { message }; SSE reply (ChatStreamEvent)
 GET   /chat/:key/messages?after=                public, Bearer session token; { status, messages }: agents' messages since `after`
-GET   /workspaces/:workspaceId/inbox            member; ?view=queue|mine|waiting|human_active|ai_active|reopened|resolved|all [&employeeId=]; InboxPage { data, nextCursor } (queue oldest first, other views newest first by updatedAt then id), cursor pages (?limit=1-100 (20) &cursor=; nextCursor null ends; a cursor from another list or filter is a 400)
+GET   /workspaces/:workspaceId/inbox            member; ?view=queue|mine|waiting|human_active|ai_active|reopened|resolved|all [&employeeId=]; InboxPage { data, nextCursor } (queue oldest first, other views newest first by updatedAt then id), cursor pages (?limit=1-100 (20) &cursor=; nextCursor null ends; a cursor from another list or filter is a 400); ?q= searches customer name, customer id (email, phone) and title, ignoring case (a cursor stays tied to its search); ?ids=a,b (up to 100) returns only those still in the view, no paging; each item has `unread` (for the caller) and `customerOnlineUntil` (web chat)
 GET   /workspaces/:workspaceId/inbox/counts     member; InboxCounts, one count per view [?employeeId=] (tabs, the live queue badge, employee tiles)
 GET   /workspaces/:workspaceId/conversations/:conversationId            member; messages, handoffs, Copilot suggestions, canReply; transcript as MessageWindow { messages (newest 100, oldest first), olderCursor, newestCursor, caughtUp }; ?after=<newestCursor> returns only newer messages (at most 100, caughtUp false when more wait)
 GET   .../conversations/:conversationId/messages[/new]  member; MessagePage of older messages (?cursor=) / NewMessages { data, cursor, more } after ?after=
 PATCH .../conversations/:conversationId         member; { action: take_over | assign (userId|null) | return_to_ai | resolve | reopen }; 409 if it moved
 POST  .../conversations/:conversationId/messages  member; { text, suggestionId? }; takes over, sends on the channel (502 if that fails), then stores
 POST  .../conversations/:conversationId/copilot   member; a CopilotSuggestion
+POST  .../conversations/:conversationId/read      member; marks it read for the caller (ConversationRead); 204
 GET   /workspaces/:workspaceId/handoffs/analytics member; ?days= (default 30); aggregated in SQL (percentile_disc = stats()' nearest rank)
 GET   /workspaces/:workspaceId/insights        member; ?days= (default 30); InsightsOverview (Phase 15; the conversation detail carries `insight`);
                                                 rows come from the insights job; the read first (re)analyzes up to 500 still missing/stale

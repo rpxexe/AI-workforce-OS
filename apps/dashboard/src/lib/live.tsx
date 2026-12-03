@@ -6,7 +6,7 @@
 import { useAuth } from "@clerk/nextjs";
 import type { InboxCounts, LiveEvent } from "@workforce/shared";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { API_URL, useApiQuery } from "@/lib/api";
 import { useMembers } from "@/lib/members";
@@ -16,10 +16,31 @@ const DESKTOP_ASKED = "workforce:desktop-alerts-asked";
 /** Counts are refreshed by events; this is only the fallback when the stream is down. */
 const COUNTS_FALLBACK_MS = 60_000;
 
-const LiveContext = createContext<{ waiting: number }>({ waiting: 0 });
+/** What pages hear: the stream's events, and `reconnected` when it comes back after a drop (catch up on what was missed). */
+export type LiveSignal = LiveEvent | { type: "reconnected" };
+type Listener = (signal: LiveSignal) => void;
+
+const LiveContext = createContext<{ waiting: number; connected: boolean; listen: (listener: Listener) => () => void }>({
+  waiting: 0,
+  connected: false,
+  listen: () => () => {},
+});
 
 /** How many conversations wait for a person, unassigned (the Conversations badge). */
 export const useWaitingCount = () => useContext(LiveContext).waiting;
+
+/** Whether the live stream is up: pages poll slowly while it is, and quickly while it is not. */
+export const useLiveConnected = () => useContext(LiveContext).connected;
+
+/** Calls `handler` for every live event (and `reconnected`), over the tab's one stream. The latest handler is used. */
+export function useLiveEvents(handler: Listener) {
+  const { listen } = useContext(LiveContext);
+  const latest = useRef(handler);
+  useEffect(() => {
+    latest.current = handler;
+  });
+  useEffect(() => listen((signal) => latest.current(signal)), [listen]);
+}
 
 /** A short two-note chime made with Web Audio, so there is no sound file to ship. */
 function chime() {
@@ -44,9 +65,10 @@ function chime() {
 }
 
 /** Reads the event stream until it ends; throws when it cannot connect. */
-async function readEvents(url: string, token: string | null, signal: AbortSignal, onEvent: (e: LiveEvent) => void) {
+async function readEvents(url: string, token: string | null, signal: AbortSignal, onOpen: () => void, onEvent: (e: LiveEvent) => void) {
   const res = await fetch(url, { headers: token ? { authorization: `Bearer ${token}` } : {}, signal });
   if (!res.ok || !res.body) throw new Error(`Live events refused (${res.status})`);
+  onOpen();
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
@@ -69,6 +91,16 @@ export function LiveNotifications({ children }: { children: ReactNode }) {
 
   const counts = useApiQuery<InboxCounts>(workspaceId ? `/workspaces/${workspaceId}/inbox/counts` : null);
   const waiting = counts.data?.queue ?? 0;
+  const [connected, setConnected] = useState(false);
+  // Pages listening to the stream (the inbox, an open conversation).
+  const listeners = useRef(new Set<Listener>());
+  const listen = useCallback((listener: Listener) => {
+    listeners.current.add(listener);
+    return () => void listeners.current.delete(listener);
+  }, []);
+  const tell = useCallback((signal: LiveSignal) => {
+    for (const listener of listeners.current) listener(signal);
+  }, []);
 
   // The handler reads the latest values without reconnecting the stream on every render.
   const latest = useRef({ userId, nameOf, pathname, router, reload: counts.reload });
@@ -97,6 +129,7 @@ export function LiveNotifications({ children }: { children: ReactNode }) {
   const handle = useCallback(
     (event: LiveEvent) => {
       const { userId, nameOf, reload } = latest.current;
+      tell(event);
       switch (event.type) {
         case "handoff":
           reload();
@@ -120,7 +153,7 @@ export function LiveNotifications({ children }: { children: ReactNode }) {
           break;
       }
     },
-    [alert],
+    [alert, tell],
   );
 
   // One stream per tab; reconnects with a growing delay (1 s up to 30 s) after it drops.
@@ -128,24 +161,35 @@ export function LiveNotifications({ children }: { children: ReactNode }) {
     if (!workspaceId) return;
     const controller = new AbortController();
     let delay = 1000;
+    let dropped = false;
     void (async () => {
       while (!controller.signal.aborted) {
         try {
-          await readEvents(`${API_URL}/workspaces/${workspaceId}/events`, await getToken(), controller.signal, (e) => {
-            delay = 1000;
-            handle(e);
-          });
+          await readEvents(
+            `${API_URL}/workspaces/${workspaceId}/events`,
+            await getToken(),
+            controller.signal,
+            () => {
+              delay = 1000;
+              setConnected(true);
+              // Back after a drop: pages fetch what they missed.
+              if (dropped) tell({ type: "reconnected" });
+            },
+            handle,
+          );
         } catch {
           // Dropped or refused: wait and try again.
         }
         if (controller.signal.aborted) return;
+        dropped = true;
+        setConnected(false);
         await new Promise((r) => setTimeout(r, delay));
         delay = Math.min(delay * 2, 30_000);
         latest.current.reload(); // catch up on what happened while disconnected
       }
     })();
     return () => controller.abort();
-  }, [workspaceId, getToken, handle]);
+  }, [workspaceId, getToken, handle, tell]);
 
   useEffect(() => {
     const timer = setInterval(() => latest.current.reload(), COUNTS_FALLBACK_MS);
@@ -174,5 +218,5 @@ export function LiveNotifications({ children }: { children: ReactNode }) {
     });
   }, [workspaceId]);
 
-  return <LiveContext.Provider value={{ waiting }}>{children}</LiveContext.Provider>;
+  return <LiveContext.Provider value={{ waiting, connected, listen }}>{children}</LiveContext.Provider>;
 }

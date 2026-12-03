@@ -213,8 +213,23 @@ problem re-discovered.
   not get; a failed send is a 502 and the agent can retry.
 - **Copilot suggestions are their own table**, never conversation messages; the agent's message records which suggestion
   it came from and whether it was edited.
-- **Polling, not push**, for the inbox (5 s), an open conversation and test chat (4 s) and the widget while people have
-  the chat (4 s): the `/ws` socket is still an echo, and polling needs no new infrastructure.
+- **The inbox is pushed, over the existing event stream** (`GET /workspaces/:id/events`, server-sent events through
+  Redis), not WebSockets: data only flows to the dashboard, and replies are ordinary requests. Every saved message
+  (`runTurn`'s `onSaved`, a finished call, an agent's reply) and every inbox action sends `conversation_updated` with
+  only the id; the list and an open conversation fetch what changed. Polling stays as a backup: every 60 s while the
+  stream is up, 5 s (list) and 4 s (conversation) while it is down, plus one catch-up after it reconnects. Test chat and
+  the widget still poll (4 s / 2.5 s).
+- **The inbox list is one ordered set of rows**, like a chat app's local copy: the first page (refetched on events) and
+  the rows loaded by scrolling, once each, sorted the way the server sorts the view. A scrolled row named by an event is
+  refetched with `?ids=`. There is no cap: only the rows on screen are drawn (`@tanstack/react-virtual`), and search
+  (`?q=`: customer name, customer id such as email or phone, or title) finds older ones without scrolling. The substring
+  match is served by pg_trgm GIN indexes on those three columns, built CONCURRENTLY (one per migration file).
+- **Unread is per person** (`ConversationRead`: when each person last opened a conversation), like email: a customer
+  message or a handoff after that, in a conversation not resolved, is unread. Opening a conversation (and reading new
+  messages while it is open in a visible tab) marks it read.
+- **"Online" exists only for web chat**: the widget's requests mark the visitor online for 30 s, announced on arrival and
+  every 20 s while they stay; going offline sends nothing (the dashboard drops the dot when `until` passes). WhatsApp's
+  API gives businesses no presence, and email has none, so those rows show recent activity instead.
 - **Live call transfer replaces the call's markup with `<Dial>`** through the providers' update-call API, to one
   transfer number per employee (`escalation.transferNumber`: a person or a team line), not per agent: agents have no
   phone numbers in our data, and a team line lets the phone system ring whoever is free. If no one answers, the call

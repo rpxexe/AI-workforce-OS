@@ -21,12 +21,14 @@ import {
   type InboxConversation,
   type InboxCounts,
   type InboxPage,
+  type LiveEvent,
   type MessagePage,
   type NewMessages,
   type Workspace,
 } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { stats } from "./inbox.ts";
+import { liveBus } from "./live.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const APP_SECRET = "meta-app-secret";
@@ -39,6 +41,8 @@ let ws: string;
 let wsB: string;
 let ava: string;
 let web: EmployeeChannelInfo;
+/** The app's live event bus, so tests see what it announces. */
+const bus = liveBus();
 
 // ---- Fakes ----
 
@@ -115,7 +119,7 @@ const until = async (ok: () => Promise<boolean>, what: string) => {
 };
 
 before(async () => {
-  app = await buildApp({ authenticate: headerAuth, provider: model, memory: () => memory, logger: false, whatsapp: [whatsapp] });
+  app = await buildApp({ authenticate: headerAuth, provider: model, memory: () => memory, logger: false, whatsapp: [whatsapp], live: bus });
   await app.ready();
   const workspaceOf = async (org: string) => (await call("GET", "/workspaces", undefined, adminOf(org))).json<Workspace[]>()[0]?.id ?? "";
   ws = await workspaceOf(orgA);
@@ -636,4 +640,97 @@ test("polling with ?after= catches up a gap larger than one window, in order, an
     assert.equal((await call("GET", url, undefined, memberOf(orgA))).statusCode, 400, url);
   assert.equal((await call("GET", `${conv(conversation.id)}/messages/new`, undefined, memberOf(orgA))).statusCode, 400, "after is required");
   assert.equal((await call("GET", `${conv(conversation.id)}/messages/new?after=${cursor}`, undefined, memberOf(orgB))).statusCode, 404);
+});
+
+test("realtime inbox: every saved message and action is announced; unread is per person; ?ids= refreshes named rows", async () => {
+  const events: LiveEvent[] = [];
+  const stop = bus.subscribe(ws, (e) => events.push(e));
+  const updated = (id: string) => events.filter((e) => e.type === "conversation_updated" && e.conversationId === id).length;
+  const row = async (id: string, view = "all", headers = memberOf(orgA)) =>
+    (await call("GET", `/workspaces/${ws}/inbox?view=${view}&ids=${id}`, undefined, headers)).json<InboxPage>().data[0];
+  try {
+    // The AI's turn (here a handoff) is announced, and the new handoff is unread for everyone.
+    const first = await say("Can I talk to a human?");
+    assert.ok(first.type === "done");
+    const id = first.conversation.id;
+    await until(async () => updated(id) >= 1, "the turn's event");
+    assert.equal((await row(id))?.unread, true);
+    assert.equal((await row(id, "all", adminOf(orgA)))?.unread, true);
+
+    // Opening it clears it for that person only.
+    assert.equal((await call("POST", `${conv(id)}/read`, undefined, memberOf(orgA))).statusCode, 204);
+    assert.equal((await row(id))?.unread, false);
+    assert.equal((await row(id, "all", adminOf(orgA)))?.unread, true);
+
+    // A held customer message is announced and makes it unread again.
+    const before = updated(id);
+    assert.equal((await say("Still there?", id)).type, "held");
+    await until(async () => updated(id) > before, "the held message's event");
+    assert.equal((await row(id))?.unread, true);
+
+    // An agent's reply and an action are announced too.
+    const beforeReply = updated(id);
+    assert.equal((await reply(id, { text: "Yes, Sam here." })).statusCode, 200);
+    assert.equal(updated(id), beforeReply + 1);
+    assert.equal((await act(id, { action: "resolve" })).statusCode, 200);
+    assert.equal(updated(id), beforeReply + 2);
+
+    // ?ids= returns a row only while it is in the view; resolved conversations are never unread.
+    assert.equal(await row(id, "queue"), undefined);
+    const resolved = await row(id, "resolved");
+    assert.deepEqual([resolved?.id, resolved?.unread], [id, false]);
+    // Another workspace's conversation is not returned by id.
+    assert.deepEqual((await call("GET", `/workspaces/${wsB}/inbox?view=all&ids=${id}`, undefined, memberOf(orgB))).json<InboxPage>().data, []);
+    assert.equal((await call("POST", `/workspaces/${wsB}/conversations/${id}/read`, undefined, memberOf(orgB))).statusCode, 404);
+  } finally {
+    stop();
+  }
+});
+
+test("web chat presence: the widget's requests mark the visitor online until a time, announced once and then renewed", async () => {
+  const events: LiveEvent[] = [];
+  const stop = bus.subscribe(ws, (e) => events.push(e));
+  try {
+    const chat = (path: string, payload: object, headers: Headers = {}) =>
+      app.inject({ method: "POST", url: `/chat/${web.address}/${path}`, headers: { "content-type": "application/json", ...headers }, payload });
+    const session = (await chat("session", {})).json<{ token: string }>();
+    const auth = { authorization: `Bearer ${session.token}` };
+    const asked = parse((await chat("messages", { message: "I need to speak to a person" }, auth)).payload).at(-1);
+    assert.ok(asked?.type === "done");
+    const id = asked.conversation.id;
+    const poll = () => app.inject({ method: "GET", url: `/chat/${web.address}/messages?after=${encodeURIComponent(asked.messages[1].createdAt)}`, headers: auth });
+    assert.equal((await poll()).statusCode, 200);
+    assert.equal((await poll()).statusCode, 200);
+    const announced = events.filter((e) => e.type === "customer_presence" && e.conversationId === id);
+    // Polls every few seconds do not each send an event.
+    assert.equal(announced.length, 1);
+    const item = (await call("GET", `/workspaces/${ws}/inbox?view=all&ids=${id}`, undefined, memberOf(orgA))).json<InboxPage>().data[0];
+    assert.ok(item?.customerOnlineUntil && Date.parse(item.customerOnlineUntil) > Date.now());
+    assert.equal(item.customerOnlineUntil, announced[0]?.type === "customer_presence" ? announced[0].until : null);
+  } finally {
+    stop();
+  }
+});
+
+test("inbox search: by title or customer id, ignoring case, within the view and the workspace only", async () => {
+  const token = `zebra${Date.now()}`;
+  const first = await say(`Question about ${token} please`);
+  assert.ok(first.type === "done");
+  const search = async (q: string, ws_ = ws, headers = memberOf(orgA)) =>
+    (await call("GET", `/workspaces/${ws_}/inbox?view=all&q=${encodeURIComponent(q)}`, undefined, headers)).json<InboxPage>().data.map((c) => c.id);
+  assert.deepEqual(await search(token.toUpperCase()), [first.conversation.id]);
+  assert.deepEqual(await search(`${token}-nothing`), []);
+  assert.deepEqual(await search(token, wsB, memberOf(orgB)), []);
+
+  // A web chat visitor is found by their id.
+  const chat = (path: string, payload: object, headers: Headers = {}) =>
+    app.inject({ method: "POST", url: `/chat/${web.address}/${path}`, headers: { "content-type": "application/json", ...headers }, payload });
+  const session = (await chat("session", {})).json<{ token: string; visitorId: string }>();
+  const asked = parse((await chat("messages", { message: "Hello" }, { authorization: `Bearer ${session.token}` })).payload).at(-1);
+  assert.ok(asked?.type === "done");
+  assert.deepEqual(await search(session.visitorId.slice(0, 13)), [asked.conversation.id]);
+  // A cursor from a search only continues that search.
+  const page = (await call("GET", `/workspaces/${ws}/inbox?view=all&limit=1`, undefined, memberOf(orgA))).json<InboxPage>();
+  if (page.nextCursor)
+    assert.equal((await call("GET", `/workspaces/${ws}/inbox?view=all&limit=1&q=${token}&cursor=${page.nextCursor}`, undefined, memberOf(orgA))).statusCode, 400);
 });

@@ -108,15 +108,18 @@ test("a handoff, customers writing while people have it, and assignments reach t
   // Waiting in the queue: a customer message is announced to everyone (no assignee).
   events = [];
   assert.equal((await say("Hello? Anyone there?", id)).type, "held");
-  assert.deepEqual(events, [{ type: "customer_message", conversationId: id, assignedTo: null, preview: "Hello? Anyone there?" }]);
+  assert.deepEqual(events, [
+    { type: "customer_message", conversationId: id, assignedTo: null, preview: "Hello? Anyone there?" },
+    { type: "conversation_updated", conversationId: id },
+  ]);
 
   // Taken over: counts change, and later messages name the assignee.
   events = [];
   assert.equal((await call("PATCH", conv(id), { action: "take_over" }, memberOf(org))).statusCode, 200);
-  assert.deepEqual(events, [{ type: "inbox_changed" }]);
+  assert.deepEqual(events, [{ type: "inbox_changed" }, { type: "conversation_updated", conversationId: id }]);
   events = [];
   await say("Thanks!", id);
-  assert.deepEqual(events.map((e) => e.type === "customer_message" && e.assignedTo), ["user_member"]);
+  assert.deepEqual(events.filter((e) => e.type === "customer_message").map((e) => e.assignedTo), ["user_member"]);
 
   // Once someone has taken it, the reminder stays quiet.
   events = [];
@@ -129,7 +132,7 @@ test("a handoff, customers writing while people have it, and assignments reach t
   assert.deepEqual(events.at(-1), { type: "assigned", conversationId: id, assignedTo: "user_other", by: "user_member" });
   events = [];
   assert.equal((await call("PATCH", conv(id), { action: "assign", userId: "user_member" }, memberOf(org))).statusCode, 200);
-  assert.deepEqual(events, [{ type: "inbox_changed" }]);
+  assert.deepEqual(events, [{ type: "inbox_changed" }, { type: "conversation_updated", conversationId: id }]);
 });
 
 test("the event stream and typing are for members of the workspace only", async () => {

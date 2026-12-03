@@ -12,14 +12,17 @@ import {
 import { ArrowLeft, ArrowUp, Bot, Phone, PhoneForwarded, type LucideIcon, CornerDownLeft, Hand, RotateCcw, Sparkles, UserRoundCheck, CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useUser } from "@clerk/nextjs";
 import { Checkpoint, MessageSources, MessageTools, Suggestions, useToolExecutions } from "@/components/chat/message-parts";
 import { ConversationInsightCard } from "@/components/inbox/conversation-insight";
 import { LoadOnView } from "@/components/load-on-view";
-import { CHANNEL_LABELS, ConversationStatusBadge, formatDuration, timeAgo } from "@/components/inbox/meta";
+import { channelIcon, CHANNEL_LABELS, ConversationStatusBadge, formatDuration, initials, timeAgo } from "@/components/inbox/meta";
 import { ErrorState } from "@/components/states";
 import { Skeleton as Skullet } from "skullet/react";
+import { LogoMark } from "@/components/logo";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConversationQuality } from "@/components/quality/conversation-quality";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,17 +43,28 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApi, useApiQuery } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { useMembers } from "@/lib/members";
 import { catchUp, mergeMessages } from "@/lib/messages";
+import { useLiveConnected, useLiveEvents } from "@/lib/live";
 import { withWorkspace } from "@/lib/workspace";
 import { toast } from "sonner";
 
-/** How often an open conversation looks for the customer's new messages. */
+/** How often an open conversation looks for new messages while the live stream is down, and while it is up (a backup). */
 const REFRESH_MS = 4000;
+const BACKUP_POLL_MS = 60_000;
 const UNASSIGNED = "__queue";
 /** At most one typing ping every few seconds; the API counts a ping as typing for 6 s. */
 const TYPING_PING_MS = 3000;
 const NO_MESSAGES: ConversationMessage[] = [];
+/** Markdown on the AI's primary-colour bubble: links and inline code in its own colour; code blocks and tables on a normal surface. */
+const ON_PRIMARY = cn(
+  "[&_[data-streamdown=link]]:text-primary-foreground",
+  "[&_[data-streamdown=inline-code]]:bg-primary-foreground/15 [&_[data-streamdown=inline-code]]:text-primary-foreground",
+  "[&_[data-streamdown=blockquote]]:border-primary-foreground/40 [&_[data-streamdown=blockquote]]:text-primary-foreground/80",
+  "[&_[data-streamdown=code-block]]:bg-background [&_[data-streamdown=code-block]]:text-foreground",
+  "[&_[data-streamdown=table]]:bg-background [&_[data-streamdown=table]]:text-foreground",
+);
 
 /** The success toast for each conversation action. */
 const ACTION_DONE: Record<ConversationAction["action"], string> = {
@@ -172,7 +186,8 @@ function Copilot({ suggestions, busy, onSuggest, onUse }: {
 }) {
   const latest = suggestions[0];
   return (
-    <Card className="h-fit">
+    // Flat inside the side column, like the landing page's customer panel.
+    <Card className="h-fit gap-4 border-0 bg-transparent py-0 shadow-none *:data-[slot^=card-]:px-0">
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2">
           <Sparkles className="size-4" aria-hidden />
@@ -254,13 +269,43 @@ function Copilot({ suggestions, busy, onSuggest, onUse }: {
   );
 }
 
-export default withWorkspace(function ConversationPage({ workspace }) {
-  const { id } = useParams<{ id: string }>();
+type ComposerHandle = { fill: (text: string, suggestionId: string) => void };
+
+/**
+ * The reply box: one line until the text wraps, then text on top and buttons under it. It keeps the draft itself, so a
+ * keystroke redraws only this box, not the thread. The Copilot drafts into it; a person reads and sends.
+ */
+function Composer({
+  ref,
+  path,
+  channel,
+  status,
+  busy,
+  latestSuggestion,
+  onSend,
+  onSuggest,
+}: {
+  ref: Ref<ComposerHandle>;
+  path: string;
+  channel: string;
+  status: InboxConversation["status"];
+  busy: string | undefined;
+  latestSuggestion: CopilotSuggestion | undefined;
+  onSend: (text: string, suggestionId: string | undefined, name: string) => Promise<boolean>;
+  onSuggest: () => Promise<CopilotSuggestion | undefined>;
+}) {
   const api = useApi();
-  const path = `/workspaces/${workspace.id}/conversations/${id}`;
-  const { data, error, reload, setData } = useApiQuery<InboxConversation>(path);
-  const { me, list: members, nameOf } = useMembers();
   const [draft, setDraft] = useState("");
+  const [suggestionId, setSuggestionId] = useState<string>();
+  const [tall, setTall] = useState(false);
+  /** One line until the text wraps or has a line break; back to one line when emptied. */
+  const fit = (text: string) => {
+    if (text === "") return setTall(false);
+    const box = document.getElementById("agent-message");
+    // One line is under 48px at any text size; the box grows with its text (field-sizing: content).
+    if (!tall && (text.includes("\n") || (box !== null && box.scrollHeight > 48))) setTall(true);
+  };
+
   // The customer sees your first name and "typing" in the web chat widget.
   const myName = useUser().user?.firstName ?? "";
   const lastTypingPing = useRef(0);
@@ -270,7 +315,124 @@ export default withWorkspace(function ConversationPage({ workspace }) {
     lastTypingPing.current = now;
     api(`${path}/typing`, { method: "POST", body: { name: myName }, toast: false }).catch(() => {});
   };
-  const [suggestionId, setSuggestionId] = useState<string>();
+
+  // Fills the box rather than sending: a person reads and edits a Copilot reply first.
+  const fill = (text: string, id: string | undefined) => {
+    setDraft(text);
+    setSuggestionId(id);
+    // Measured once the box holds the new text.
+    requestAnimationFrame(() => fit(text));
+    document.getElementById("agent-message")?.focus();
+  };
+  useImperativeHandle(ref, () => ({ fill }));
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    if (await onSend(text, suggestionId, myName)) {
+      setDraft("");
+      setSuggestionId(undefined);
+      setTall(false);
+    }
+  };
+
+  const copilotButton = (
+    <InputGroupButton
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={busy !== undefined}
+      onClick={async () => {
+        const s = await onSuggest();
+        if (s) fill(s.reply, s.id);
+      }}
+    >
+      {busy === "copilot" ? <Spinner /> : <Sparkles aria-hidden />}
+      Copilot
+    </InputGroupButton>
+  );
+  const sendButton = (
+    <InputGroupButton
+      type="submit"
+      size="icon-sm"
+      variant="default"
+      className="ml-auto rounded-full"
+      disabled={busy !== undefined || draft.trim() === ""}
+      aria-label="Send"
+    >
+      {busy === "send" ? <Spinner /> : <ArrowUp aria-hidden />}
+    </InputGroupButton>
+  );
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Suggestions
+        items={latestSuggestion && latestSuggestion.usedInMessageId === null && draft !== latestSuggestion.reply ? [latestSuggestion.reply] : []}
+        disabled={busy !== undefined}
+        onPick={(reply) => fill(reply, latestSuggestion?.id)}
+      />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <InputGroup className="rounded-2xl">
+          <InputGroupTextarea
+            id="agent-message"
+            aria-label="Your reply"
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              // The box already holds the new text, so it can be measured now.
+              fit(e.target.value);
+              if (e.target.value.trim()) typing();
+            }}
+            onKeyDown={(e) => {
+              // Enter sends; Shift+Enter adds a line. Not while an IME is composing.
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+            placeholder={`Reply on ${CHANNEL_LABELS[channel] ?? channel}`}
+            maxLength={4000}
+            rows={1}
+            className={cn("max-h-48 overflow-y-auto", tall ? "min-h-12 px-4 pt-3" : "min-h-0 px-2 py-2.5")}
+          />
+          {/* Short: one line, Copilot | text | send. Once it wraps: text on top, growing then scrolling, tools under it.
+              The textarea stays the first child either way, so it keeps focus when the layout switches. */}
+          {!tall ? (
+            <>
+              <InputGroupAddon align="inline-start">{copilotButton}</InputGroupAddon>
+              <InputGroupAddon align="inline-end">{sendButton}</InputGroupAddon>
+            </>
+          ) : (
+            <InputGroupAddon align="block-end">
+              {copilotButton}
+              {sendButton}
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+      </form>
+      <p className="text-xs text-muted-foreground">
+        {status === "HUMAN_ACTIVE"
+          ? "The AI is silent until someone returns the conversation to it."
+          : "Sending takes the conversation over: the AI stops answering until it is returned to it."}
+        {suggestionId && " Started from the Copilot's suggestion."}
+      </p>
+    </div>
+  );
+}
+
+export default withWorkspace(function ConversationPage({ workspace }) {
+  const { id } = useParams<{ id: string }>();
+  const api = useApi();
+  const path = `/workspaces/${workspace.id}/conversations/${id}`;
+  const { data, error, reload, setData } = useApiQuery<InboxConversation>(path);
+  const { me, list: members, nameOf } = useMembers();
+  // The reply box keeps its own draft (so typing redraws only the box); the Copilot fills it through this handle.
+  const composer = useRef<ComposerHandle>(null);
   const [busy, setBusy] = useState<string>();
   const [panel, setPanel] = useState("copilot");
   // The transcript as loaded: the first window, earlier pages (scrolling to the top), and what polls and replies
@@ -310,27 +472,43 @@ export default withWorkspace(function ConversationPage({ workspace }) {
   useEffect(() => {
     latest.current = { thread, data };
   });
-  useEffect(() => {
-    let polling = false;
-    const timer = setInterval(async () => {
-      const { thread: t } = latest.current;
-      if (polling || !t || t.id !== latest.current.data?.id) return;
-      polling = true;
-      try {
-        const d = await api<InboxConversation>(`${path}?after=${encodeURIComponent(t.newest)}`);
-        const rest = d.caughtUp ? { messages: [], cursor: d.newestCursor } : await catchUp(api, path, d.newestCursor);
-        setThread((x) => (x?.id === d.id ? { ...x, messages: mergeMessages(x.messages, [...d.messages, ...rest.messages]), newest: rest.cursor } : x));
-        const shownNow = latest.current.data;
-        if (shownNow?.id === d.id)
-          setData({ ...d, messages: shownNow.messages, olderCursor: shownNow.olderCursor, newestCursor: shownNow.newestCursor, caughtUp: true });
-      } catch {
-        // The next poll tries again.
-      } finally {
-        polling = false;
-      }
-    }, REFRESH_MS);
-    return () => clearInterval(timer);
+  const polling = useRef(false);
+  const poll = useCallback(async () => {
+    const { thread: t } = latest.current;
+    if (polling.current || !t || t.id !== latest.current.data?.id) return;
+    polling.current = true;
+    try {
+      const d = await api<InboxConversation>(`${path}?after=${encodeURIComponent(t.newest)}`);
+      const rest = d.caughtUp ? { messages: [], cursor: d.newestCursor } : await catchUp(api, path, d.newestCursor);
+      setThread((x) => (x?.id === d.id ? { ...x, messages: mergeMessages(x.messages, [...d.messages, ...rest.messages]), newest: rest.cursor } : x));
+      const shownNow = latest.current.data;
+      if (shownNow?.id === d.id)
+        setData({ ...d, messages: shownNow.messages, olderCursor: shownNow.olderCursor, newestCursor: shownNow.newestCursor, caughtUp: true });
+    } catch {
+      // The next event or backup poll tries again.
+    } finally {
+      polling.current = false;
+    }
   }, [api, path, setData]);
+
+  // Opening the conversation, and reading what arrives while it is open (in a visible tab), marks it read for you.
+  const markRead = useCallback(() => {
+    if (!document.hidden) api(`${path}/read`, { method: "POST", toast: false }).catch(() => {});
+  }, [api, path]);
+  useEffect(markRead, [markRead]);
+
+  // Live: a change to this conversation (or the stream coming back) fetches what is new. The timer is only a backup.
+  useLiveEvents((signal) => {
+    if ((signal.type === "conversation_updated" && signal.conversationId === id) || signal.type === "reconnected") {
+      void poll();
+      markRead();
+    }
+  });
+  const connected = useLiveConnected();
+  useEffect(() => {
+    const timer = setInterval(() => void poll(), connected ? BACKUP_POLL_MS : REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [poll, connected]);
 
   if (error && !data) return <ErrorState message={error.message} onRetry={reload} />;
   const view = (data: InboxConversation) => {
@@ -351,25 +529,18 @@ export default withWorkspace(function ConversationPage({ workspace }) {
       return run(action.action, () => api<InboxConversation>(path, { method: "PATCH", body: action, toast }));
     };
 
-    const send = async () => {
-      const text = draft.trim();
-      if (!text || busy) return;
-      // No success toast: the reply appears in the thread. A failure still toasts and keeps the draft.
-      const ok = await run("send", () => api<InboxConversation>(`${path}/messages`, { method: "POST", body: { text, suggestionId, name: myName } }));
-      if (ok) {
-        setDraft("");
-        setSuggestionId(undefined);
-      }
-    };
+    // No success toast: the reply appears in the thread. A failure still toasts, and the box keeps the draft.
+    const send = (text: string, suggestionId: string | undefined, name: string) =>
+      run("send", () => api<InboxConversation>(`${path}/messages`, { method: "POST", body: { text, suggestionId, name } }));
 
-    const suggest = async () => {
+    /** Asks the Copilot; returns its suggestion, or nothing when it failed. */
+    const suggest = async (): Promise<CopilotSuggestion | undefined> => {
       setBusy("copilot");
       try {
-        const suggestion = await api<CopilotSuggestion>(`${path}/copilot`, {
-          method: "POST",
-          toast: { loading: "Asking the Copilot…", success: "Suggestion ready" },
-        });
+        // No loading or success toast: the Copilot buttons spin and the reply fills the box. A failure still toasts.
+        const suggestion = await api<CopilotSuggestion>(`${path}/copilot`, { method: "POST" });
         setData({ ...data, suggestions: [suggestion, ...data.suggestions] });
+        return suggestion;
       } catch {
         // The toast in useApi shows why it failed.
       } finally {
@@ -380,40 +551,49 @@ export default withWorkspace(function ConversationPage({ workspace }) {
     const withPeople = data.status === "WAITING_FOR_HUMAN" || data.status === "HUMAN_ACTIVE";
     // Every earlier message is loaded (or there were none).
     const complete = thread?.id !== data.id || thread.older === null;
-    const latestSuggestion = data.suggestions[0];
     const mine = data.assignedTo !== null && data.assignedTo === me;
+    const name = data.customer?.name ?? data.customer?.externalId ?? data.title;
+    const ChannelIcon = channelIcon(data.channel);
     const who = (e: Extract<Entry, { kind: "message" }>) =>
       e.role === "USER" ? (data.customer?.name ?? "Customer") : e.role === "AGENT" ? nameOf(e.authorId) : `${data.employee.name} (AI)`;
 
     return (
-      // Desktop: fill the window under the app header (3.5rem) and its padding (3rem), so only the panels scroll.
-      <div className="flex flex-col gap-4 lg:h-[calc(100dvh-6.5rem)]">
-        <div className="flex shrink-0 flex-col gap-4">
-          <Link href="/conversations" className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      // The inbox layout gives this pane its height on desktop; only the thread and the side column scroll.
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 flex-col gap-3 border-b px-4 py-3">
+          <Link href="/conversations" className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground lg:hidden">
             <ArrowLeft className="size-4" aria-hidden />
             Conversations
           </Link>
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="truncate text-xl font-semibold tracking-tight">{data.customer?.name ?? data.customer?.externalId ?? data.title}</h1>
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-                <ConversationStatusBadge status={data.status} />
-                <span>{CHANNEL_LABELS[data.channel] ?? data.channel}</span>
-                <span>· {data.employee.name}</span>
-                {data.customer?.name && <span>· {data.customer.externalId}</span>}
-                {withPeople && <span>· {nameOf(data.assignedTo)}</span>}
-              </p>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <Avatar>
+                <AvatarFallback className="bg-muted-foreground/15 text-xs font-medium text-foreground">{initials(name)}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-semibold">{name}</h1>
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                  <Badge variant="outline" className="gap-1 font-normal">
+                    <ChannelIcon aria-hidden />
+                    {CHANNEL_LABELS[data.channel] ?? data.channel}
+                  </Badge>
+                  <ConversationStatusBadge status={data.status} />
+                  <span>{data.employee.name}</span>
+                  {data.customer?.name && <span>· {data.customer.externalId}</span>}
+                  {withPeople && <span>· {nameOf(data.assignedTo)}</span>}
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               {data.status === "RESOLVED" ? (
-                <Button variant="outline" onClick={() => act({ action: "reopen" })} disabled={busy !== undefined}>
+                <Button size="sm" variant="outline" onClick={() => act({ action: "reopen" })} disabled={busy !== undefined}>
                   <RotateCcw aria-hidden />
                   Reopen
                 </Button>
               ) : (
                 <>
                   {!(data.status === "HUMAN_ACTIVE" && mine) && (
-                    <Button onClick={() => act({ action: "take_over" })} disabled={busy !== undefined}>
+                    <Button size="sm" onClick={() => act({ action: "take_over" })} disabled={busy !== undefined}>
                       <Hand aria-hidden />
                       Take over
                     </Button>
@@ -423,7 +603,7 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                     onValueChange={(v) => act({ action: "assign", userId: v === UNASSIGNED ? null : v })}
                     disabled={busy !== undefined}
                   >
-                    <SelectTrigger aria-label="Assigned agent" className="w-44">
+                    <SelectTrigger size="sm" aria-label="Assigned agent" className="w-fit max-w-44">
                       <UserRoundCheck aria-hidden />
                       <SelectValue />
                     </SelectTrigger>
@@ -440,12 +620,12 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                     </SelectContent>
                   </Select>
                   {withPeople && (
-                    <Button variant="outline" onClick={() => act({ action: "return_to_ai" })} disabled={busy !== undefined}>
+                    <Button size="sm" variant="outline" onClick={() => act({ action: "return_to_ai" })} disabled={busy !== undefined}>
                       <Bot aria-hidden />
                       Return to AI
                     </Button>
                   )}
-                  <Button variant="outline" onClick={() => act({ action: "resolve" })} disabled={busy !== undefined}>
+                  <Button size="sm" variant="outline" onClick={() => act({ action: "resolve" })} disabled={busy !== undefined}>
                     <CircleCheck aria-hidden />
                     Resolve
                   </Button>
@@ -455,8 +635,9 @@ export default withWorkspace(function ConversationPage({ workspace }) {
           </div>
         </div>
 
-        <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_24rem]">
-          <Card className="h-[70vh] min-h-96 gap-0 overflow-hidden py-0 lg:h-auto lg:min-h-0">
+        {/* xl: thread and side column side by side, each scrolling; narrower: the column follows the thread and the pane scrolls. */}
+        <div className="grid min-h-0 flex-1 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_18rem] 2xl:grid-cols-[minmax(0,1fr)_21rem] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden">
+          <div className="flex h-[70vh] min-h-96 flex-col overflow-hidden xl:h-auto xl:min-h-0">
             <MessageScrollerProvider autoScroll>
               <MessageScroller className="min-h-0 flex-1">
                 {/* Earlier pages are prepended; the viewport keeps what you were reading in place. */}
@@ -473,21 +654,27 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                         ) : (
                           // Inbox view: the customer on the left, our side (the AI and the team) on the right.
                           <Message align={e.role === "USER" ? "start" : "end"}>
-                            <MessageContent className="gap-2">
-                              <MessageHeader className="px-1 font-normal">
+                            <MessageContent className="gap-1.5">
+                              <MessageHeader className="px-1 text-xs font-normal text-muted-foreground">
                                 {who(e)} · {timeAgo(e.at)}
                               </MessageHeader>
                               <MessageTools tools={e.tools} executions={executions} />
                               <Bubble
                                 align={e.role === "USER" ? "start" : "end"}
-                                variant={e.role === "USER" ? "muted" : e.role === "AGENT" ? "default" : "outline"}
+                                // As on the landing page: the customer in grey, the AI employee in the primary colour, a person on the team tinted.
+                                variant={e.role === "USER" ? "muted" : e.role === "AGENT" ? "tinted" : "default"}
                               >
                                 {e.role === "ASSISTANT" ? (
-                                  <BubbleContent>
-                                    <Markdown>{e.content}</Markdown>
+                                  <BubbleContent className={cn("flex items-start gap-2 rounded-2xl rounded-br-sm px-3.5", ON_PRIMARY)}>
+                                    <LogoMark className="mt-1 size-3.5 shrink-0" />
+                                    <div className="min-w-0">
+                                      <Markdown>{e.content}</Markdown>
+                                    </div>
                                   </BubbleContent>
                                 ) : (
-                                  <BubbleContent className="whitespace-pre-wrap">{e.content}</BubbleContent>
+                                  <BubbleContent className={cn("rounded-2xl px-3.5 whitespace-pre-wrap", e.role === "USER" ? "rounded-bl-sm" : "rounded-br-sm")}>
+                                    {e.content}
+                                  </BubbleContent>
                                 )}
                               </Bubble>
                               <MessageSources sources={e.sources} />
@@ -503,7 +690,7 @@ export default withWorkspace(function ConversationPage({ workspace }) {
               </MessageScroller>
             </MessageScrollerProvider>
 
-            <div className="shrink-0 border-t p-3">
+            <div className="shrink-0 px-3 pb-3">
               {!data.canReply ? (
                 <p className="text-sm text-muted-foreground">
                   {data.channel === "voice"
@@ -511,91 +698,51 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                     : "There is no customer to write to in this conversation."}
                 </p>
               ) : (
-                <div className="flex flex-col gap-2">
-                  <Suggestions
-                    items={latestSuggestion && latestSuggestion.usedInMessageId === null && draft !== latestSuggestion.reply ? [latestSuggestion.reply] : []}
-                    disabled={busy !== undefined}
-                    onPick={(reply) => {
-                      // Fills the box rather than sending: a person reads and edits a Copilot reply first.
-                      setDraft(reply);
-                      setSuggestionId(latestSuggestion?.id);
-                      document.getElementById("agent-message")?.focus();
-                    }}
-                  />
-                  <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void send();
-                  }}
-                >
-                  <InputGroup>
-                    <InputGroupTextarea
-                      id="agent-message"
-                      aria-label="Your reply"
-                      value={draft}
-                      onChange={(e) => {
-                        setDraft(e.target.value);
-                        if (e.target.value.trim()) typing();
-                      }}
-                      onKeyDown={(e) => {
-                        // Enter sends; Shift+Enter adds a line. Not while an IME is composing.
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          e.currentTarget.form?.requestSubmit();
-                        }
-                      }}
-                      placeholder={`Reply on ${CHANNEL_LABELS[data.channel] ?? data.channel}`}
-                      maxLength={4000}
-                      rows={1}
-                      className="max-h-40 min-h-10 px-3 py-2.5"
-                    />
-                    <InputGroupAddon align="inline-end" className="self-end">
-                      <InputGroupButton
-                        type="submit"
-                        size="icon-sm"
-                        variant="default"
-                        className="ml-auto rounded-full"
-                        disabled={busy !== undefined || draft.trim() === ""}
-                        aria-label="Send"
-                      >
-                        {busy === "send" ? <Spinner /> : <ArrowUp aria-hidden />}
-                      </InputGroupButton>
-                    </InputGroupAddon>
-                  </InputGroup>
-                </form>
-                  <p className="text-xs text-muted-foreground">
-                    {data.status === "HUMAN_ACTIVE"
-                      ? `The AI is silent until someone returns the conversation to it.`
-                      : "Sending takes the conversation over: the AI stops answering until it is returned to it."}
-                    {suggestionId && " Started from the Copilot's suggestion."}
-                  </p>
-                </div>
+                <Composer
+                  ref={composer}
+                  path={path}
+                  channel={data.channel}
+                  status={data.status}
+                  busy={busy}
+                  latestSuggestion={data.suggestions[0]}
+                  onSend={send}
+                  onSuggest={suggest}
+                />
               )}
             </div>
-          </Card>
+          </div>
 
-          <Tabs value={panel} onValueChange={setPanel} className="lg:min-h-0">
+          <Tabs value={panel} onValueChange={setPanel} className="gap-4 border-t p-4 xl:min-h-0 xl:border-t-0 xl:border-l">
+            {/* The customer, as the landing page's side panel shows them. */}
+            <div className="flex items-center gap-3">
+              <Avatar size="lg">
+                <AvatarFallback className="bg-muted-foreground/15 text-xs font-medium text-foreground">{initials(name)}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{data.customer?.name ?? data.customer?.externalId ?? "No customer"}</p>
+                <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                  <ChannelIcon className="size-3 shrink-0" aria-hidden />
+                  {data.customer?.name ? data.customer.externalId : (CHANNEL_LABELS[data.channel] ?? data.channel)}
+                </p>
+              </div>
+            </div>
             <TabsList className="w-full">
               <TabsTrigger value="copilot">Copilot</TabsTrigger>
               <TabsTrigger value="insights">Insights</TabsTrigger>
               <TabsTrigger value="quality">Quality</TabsTrigger>
             </TabsList>
-            <TabsContent value="copilot" className="lg:min-h-0 lg:overflow-y-auto">
+            <TabsContent value="copilot" className="xl:min-h-0 xl:overflow-y-auto">
               <Copilot
                 suggestions={data.suggestions}
                 busy={busy === "copilot"}
                 onSuggest={suggest}
-                onUse={(s) => {
-                  setDraft(s.reply);
-                  setSuggestionId(s.id);
-                  document.getElementById("agent-message")?.focus();
-                }}
+                onUse={(s) => composer.current?.fill(s.reply, s.id)}
               />
             </TabsContent>
-            <TabsContent value="insights" className="lg:min-h-0 lg:overflow-y-auto">
+            <TabsContent value="insights" className="xl:min-h-0 xl:overflow-y-auto">
               <ConversationInsightCard insight={data.insight} />
             </TabsContent>
-            <TabsContent value="quality" className="lg:min-h-0 lg:overflow-y-auto">
+            <TabsContent value="quality" className="xl:min-h-0 xl:overflow-y-auto">
               {/* Fetches by conversation id: only for the real conversation, never the sample. */}
               {data !== SAMPLE && <ConversationQuality workspaceId={workspace.id} conversationId={data.id} title={data.title} />}
             </TabsContent>
@@ -606,7 +753,10 @@ export default withWorkspace(function ConversationPage({ workspace }) {
   };
 
   return (
-    <Skullet data={data} sample={SAMPLE} id="conversation-detail" label="Loading conversation">
+    // Fills the inbox pane, so the thread and side column get its height and the reply bar stays in view.
+    <Skullet data={data} sample={SAMPLE} id="conversation-pane" label="Loading conversation"
+      className="skullet-fill flex min-h-0 flex-1 flex-col"
+    >
       {view}
     </Skullet>
   );

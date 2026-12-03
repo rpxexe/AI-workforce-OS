@@ -319,7 +319,8 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
             {/* The page's scroll area. The gutter stays reserved when a page is short (a skeleton), so content doesn't
                 jump sideways when it loads. */}
             <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-              <div className="mx-auto w-full max-w-6xl p-4 md:p-6">
+              {/* A page marked data-full-bleed (the inbox) goes edge to edge, and on desktop fills the height left under any banner. */}
+              <div className="mx-auto w-full max-w-6xl p-4 md:p-6 has-[[data-full-bleed]]:max-w-none has-[[data-full-bleed]]:p-0 lg:has-[[data-full-bleed]]:flex lg:has-[[data-full-bleed]]:h-full lg:has-[[data-full-bleed]]:flex-col">
                 {orgId && <SuspendedBanner />}
                 {isLoaded && !orgId ? <ChooseOrganization /> : <WorkspaceGate>{children}</WorkspaceGate>}
               </div>

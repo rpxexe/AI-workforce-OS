@@ -29,7 +29,7 @@ import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
-import type { HandoffNotice, HeldNotice } from "@workforce/agent-runtime";
+import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
 import { httpError } from "../auth.ts";
 import type { EmployeeActions, Scope } from "../employees.ts";
 import { resolveConversation } from "../inbox.ts";
@@ -65,6 +65,7 @@ type Deps = {
     timeoutMs: number;
     onHandoff?: (notice: HandoffNotice) => void;
     onHeld?: (notice: HeldNotice) => void;
+    onSaved?: (notice: SavedNotice) => void;
     planLimits?: UsageLimiter;
   };
   engine: Pick<WorkflowEngine, "start">;
@@ -180,6 +181,7 @@ function handlers({ ai, engine, employees, knowledge }: Deps): Handlers {
       signal,
       onHandoff: ai.onHandoff,
       onHeld: ai.onHeld,
+      onSaved: ai.onSaved,
       planLimits: ai.planLimits,
     });
     return (async function* (): AsyncGenerator<StreamEvent> {

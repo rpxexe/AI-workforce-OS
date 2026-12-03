@@ -247,6 +247,28 @@
   flex-direction: column;
   gap: inherit;
 }
+/* `skullet-fill` on a Skeleton: its wrappers (reveal > pane > loading > ghost or snapshot) fill the height it is given
+   (the inbox pane), so the skeleton and the content get the same shape. Child selectors only: a nested Skeleton keeps its own.
+   The attribute names are checked by src/lib/skullet-attrs.test.ts. */
+.skullet-fill > [skullet-pane],
+.skullet-fill > [skullet-pane] > [skullet-loading],
+.skullet-fill > [skullet-pane] > [skullet-loading] > :is([skullet-ghost], [skullet-snapshot]) {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* A new conversation in the inbox opens from zero height, as on the landing page. Used on a grid with one row. */
+@keyframes row-arrive {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
 @keyframes drift {
   0% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(6%, -4%, 0) scale(1.08); }

@@ -45,6 +45,40 @@ export function agentPresence(broadcast: Broadcast = localShared().broadcast) {
   };
 }
 
+/** How long a web chat visitor counts as online after the widget last asked for messages or sent one. */
+const ONLINE_MS = 30_000;
+/** While the visitor stays, the dashboard is told again this often: before the last "until" it was given runs out. */
+const ONLINE_RENEW_MS = 20_000;
+
+export type CustomerPresence = ReturnType<typeof customerPresence>;
+
+/**
+ * Which web chat visitors have the widget open, as "online until" times. The widget's requests mark them seen; the
+ * dashboard is told when one comes online and every ONLINE_RENEW_MS while they stay, so between those nothing is sent.
+ * Going offline sends nothing: the dashboard drops the dot when "until" passes.
+ */
+export function customerPresence(bus: LiveBus, broadcast: Broadcast = localShared().broadcast) {
+  const visitors = new Map<string, { until: number; announced: number }>();
+  const send = broadcast<{ conversationId: string; until: number; announced: number }>("customer-presence", (msg) => {
+    visitors.set(msg.conversationId, { until: msg.until, announced: msg.announced });
+  });
+  return {
+    seen(workspaceId: string, conversationId: string, now = Date.now()) {
+      const known = visitors.get(conversationId);
+      if (known && now - known.announced < ONLINE_RENEW_MS) return;
+      for (const [id, v] of visitors) if (v.until < now) visitors.delete(id);
+      const until = now + ONLINE_MS;
+      send({ conversationId, until, announced: now });
+      bus.publish(workspaceId, { type: "customer_presence", conversationId, until: new Date(until).toISOString() });
+    },
+    /** Until when the visitor counts as online, or null when they are not. */
+    until(conversationId: string, now = Date.now()): string | null {
+      const known = visitors.get(conversationId);
+      return known && known.until > now ? new Date(known.until).toISOString() : null;
+    },
+  };
+}
+
 export function liveRoutes(app: FastifyInstance, authenticate: Authenticate, bus: LiveBus) {
   const { member, inWorkspace } = guards(authenticate);
 
