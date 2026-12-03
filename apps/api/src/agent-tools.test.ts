@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, nodeConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { createToolExecutor, createToolRegistry, defineTool, type ToolScope } from "@workforce/tools";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
@@ -62,4 +62,11 @@ test("tools receive the channel and call id from the scope", async () => {
   const out = await createToolExecutor(createToolRegistry([probe])).execute({ id: "x", name: "end_call", input: {} }, scope, AbortSignal.timeout(5000));
   assert.equal(out.status, "SUCCEEDED");
   assert.deepEqual(JSON.parse(out.result.content), { channel: "voice", callId: "c1" });
+});
+
+test("send_sms DLT sender id is 6 capital letters", () => {
+  const dlt = (senderId: string) =>
+    toolConfigSchemas.send_sms.safeParse({ phoneNumberId: "p1", dlt: { entityId: "e", senderId, templates: [{ name: "n", templateId: "t", text: "Hi {#var#}" }] } }).success;
+  assert.equal(dlt("abcdef"), false);
+  assert.equal(dlt("ABCDEF"), true);
 });

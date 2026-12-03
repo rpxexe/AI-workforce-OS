@@ -69,7 +69,7 @@ export const toolConfigSchemas = {
     dlt: z
       .object({
         entityId: z.string().min(1),
-        senderId: z.string().regex(/^[A-Za-z]{6}$/, "The sender id is 6 letters"),
+        senderId: z.string().regex(/^[A-Z]{6}$/, "Use the 6 capital letters of your DLT sender ID"),
         templates: z
           .array(
             z.object({
