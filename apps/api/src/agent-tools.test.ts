@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { createToolExecutor, createToolRegistry, customerPhone, defineTool, type ToolContext, type ToolScope } from "@workforce/tools";
+import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
@@ -110,4 +110,85 @@ test("a second different profile number is refused", async () => {
 
 test("no customer → refused", async () => {
   await assert.rejects(customerPhone(await recipientCtx(null, null, "conv-r4"), "send_sms"), /no identified customer/);
+});
+
+// Calendar availability, reschedule, cancel.
+const IST = "Asia/Kolkata";
+const hours = defaultEmployeeConfig(IST).workingHours;
+const futureWeekday = () => {
+  const d = new Date(Date.now() + 14 * 86_400_000);
+  while ([0, 6].includes(new Date(d.toLocaleDateString("sv-SE", { timeZone: IST }) + "T00:00:00Z").getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toLocaleDateString("sv-SE", { timeZone: IST });
+};
+async function calendarRun(name: string, input: unknown, customerId: string | undefined, key: string) {
+  for (const [tool, p] of [["calendar_check_availability", "calendar:read"], ["calendar_reschedule", "calendar:write"], ["calendar_cancel", "calendar:write"], ["calendar_book_meeting", "calendar:write"]] as const)
+    await prisma.toolPermission.upsert({
+      where: { employeeId_tool: { employeeId: employee, tool } },
+      update: {},
+      create: { employeeId: employee, tool, permissions: [p], config: tool === "calendar_book_meeting" ? { reminderMinutes: 60 } : {}, grantedBy: "test" },
+    });
+  const out = await createToolExecutor(toolRegistry).execute(
+    { id: key, name, input },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId, channel: "web_chat", timezone: IST, workingHours: hours },
+    AbortSignal.timeout(5000),
+  );
+  return { ok: out.status === "SUCCEEDED", body: JSON.parse(out.result.content) as Record<string, unknown> };
+}
+const mkEvent = async (customerId: string, date: string, time: string, extra = {}) => {
+  const startsAt = zonedTime(date, time, IST) as Date;
+  return prisma.calendarEvent.create({
+    data: { organizationId: org, workspaceId: ws, employeeId: employee, customerId, title: "Demo", startsAt, endsAt: new Date(startsAt.getTime() + 30 * 60_000), timezone: IST, ...extra },
+  });
+};
+const mkCustomer = (externalId: string) => prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId } });
+
+test("availability lists free slots inside working hours and skips busy ones", async () => {
+  const c = await mkCustomer("cal-a");
+  const date = futureWeekday();
+  await mkEvent(c.id, date, "10:00");
+  const { ok, body } = await calendarRun("calendar_check_availability", { date, durationMinutes: 30 }, c.id, "av1");
+  assert.ok(ok);
+  assert.deepEqual(body.busy, [{ start: "10:00", end: "10:30" }]);
+  assert.deepEqual(body.free, [{ start: "09:00", end: "10:00" }, { start: "10:30", end: "17:00" }]);
+  const sunday = new Date(date + "T00:00:00Z");
+  sunday.setUTCDate(sunday.getUTCDate() + ((7 - sunday.getUTCDay()) % 7));
+  const closed = await calendarRun("calendar_check_availability", { date: sunday.toISOString().slice(0, 10) }, c.id, "av2");
+  assert.deepEqual(closed.body.free, []);
+});
+
+test("reschedule moves the customer's own event and recomputes reminderAt", async () => {
+  const c = await mkCustomer("cal-b");
+  const date = futureWeekday();
+  const ev = await mkEvent(c.id, date, "11:00", { attendeeEmail: "a@example.com", reminderAt: new Date(zonedTime(date, "10:00", IST)!) });
+  const { ok, body } = await calendarRun("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "14:00" }, c.id, "rs1");
+  assert.ok(ok);
+  assert.equal(body.status, "rescheduled");
+  const after = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } });
+  assert.equal(after.startsAt.toISOString(), zonedTime(date, "14:00", IST)!.toISOString());
+  assert.equal(after.reminderAt?.toISOString(), zonedTime(date, "13:00", IST)!.toISOString());
+});
+
+test("reschedule/cancel of another customer's event says not found and changes nothing", async () => {
+  const owner = await mkCustomer("cal-c1");
+  const other = await mkCustomer("cal-c2");
+  const date = futureWeekday();
+  const ev = await mkEvent(owner.id, date, "15:00");
+  for (const [name, input] of [["calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "16:00" }], ["calendar_cancel", { date, time: "15:00" }], ["calendar_cancel", { eventId: ev.id }]] as const) {
+    const r = await calendarRun(name, input, other.id, `x-${name}-${Math.random()}`);
+    assert.equal(r.ok, false);
+    assert.match(String(r.body.error), /No booking of this customer/);
+  }
+  const after = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } });
+  assert.equal(after.canceledAt, null);
+  assert.equal(after.startsAt.toISOString(), ev.startsAt.toISOString());
+});
+
+test("a canceled event no longer blocks booking that slot", async () => {
+  const c = await mkCustomer("cal-d");
+  const date = futureWeekday();
+  const ev = await mkEvent(c.id, date, "12:00");
+  const book = () => calendarRun("calendar_book_meeting", { title: "New", date, time: "12:00" }, c.id, `bk-${Math.random()}`);
+  assert.equal((await book()).body.status, "conflict");
+  assert.ok((await calendarRun("calendar_cancel", { eventId: ev.id }, c.id, "cn1")).ok);
+  assert.equal((await book()).body.status, "booked");
 });

@@ -34,7 +34,40 @@ export function zonedTime(date: string, time: string, timeZone: string) {
   return localTime(at, timeZone) === `${date} ${time}` ? at : null;
 }
 
-const slot = z.object({ start: z.string(), end: z.string() });
+export const slot = z.object({ start: z.string(), end: z.string() });
+
+const DAY_INDEX = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** Working-hours gaps on `date` (local) that no busy interval touches and that are at least `minutes` long, as HH:MM pairs. */
+export function workingSlots(
+  date: string,
+  hours: { timezone: string; days: { day: string; enabled: boolean; start: string; end: string }[] },
+  busy: { startsAt: Date; endsAt: Date }[],
+  minutes: number,
+) {
+  const noon = zonedTime(date, "12:00", hours.timezone);
+  if (!noon) return [];
+  const dayName = DAY_INDEX[new Date(`${date}T00:00:00Z`).getUTCDay()];
+  const day = hours.days.find((d) => d.day === dayName);
+  if (!day?.enabled) return [];
+  const open = zonedTime(date, day.start, hours.timezone);
+  const close = zonedTime(date, day.end, hours.timezone);
+  if (!open || !close) return [];
+  const free: { start: string; end: string }[] = [];
+  const hm = (at: Date) => localTime(at, hours.timezone).slice(11);
+  let cursor = open.getTime();
+  const gap = (to: number) => {
+    if (to - cursor >= minutes * 60_000) free.push({ start: hm(new Date(cursor)), end: hm(new Date(to)) });
+  };
+  for (const b of [...busy].sort((x, y) => x.startsAt.getTime() - y.startsAt.getTime())) {
+    if (b.endsAt.getTime() <= cursor) continue;
+    if (b.startsAt.getTime() >= close.getTime()) break;
+    gap(b.startsAt.getTime());
+    cursor = Math.max(cursor, b.endsAt.getTime());
+  }
+  gap(close.getTime());
+  return free;
+}
 
 /** When to remind the attendee, or null: no email, reminders off, or the reminder time already passed. */
 export function reminderAt(startsAt: Date, email: string | undefined, minutes: number, now = Date.now()) {
@@ -76,7 +109,7 @@ export const calendarTool = defineTool({
 
     // shortcut: two bookings for the same slot at the same instant can both pass this check; add an exclusion constraint when a real calendar is not used instead
     const busy = await prisma.calendarEvent.findMany({
-      where: { workspaceId: ctx.workspaceId, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+      where: { workspaceId: ctx.workspaceId, canceledAt: null, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
       orderBy: { startsAt: "asc" },
       select: { startsAt: true, endsAt: true },
     });

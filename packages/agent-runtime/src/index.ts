@@ -443,6 +443,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
             channel: input.channel,
             callId: input.callId,
             timezone: input.employee.workingHours.timezone,
+            workingHours: input.employee.workingHours,
             allowedTools: tools.specs.map((s) => s.name),
           },
           signal,

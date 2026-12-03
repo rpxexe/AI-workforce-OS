@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ToolCall, ToolResult } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
-import type { ToolExecutionStatus, UsageLimiter } from "@workforce/shared";
+import type { ToolExecutionStatus, UsageLimiter, WorkingHours } from "@workforce/shared";
 import { safeFetch } from "./net.ts";
 import type { ToolRegistry } from "./registry.ts";
 import { ToolError, type Mailer, type ToolServices } from "./types.ts";
@@ -23,6 +23,8 @@ export type ToolScope = {
   channel: string;
   callId?: string;
   timezone: string;
+  /** The employee's working hours, for tools that look for free time. */
+  workingHours?: WorkingHours;
   /** The tools offered for this turn (a channel may allow fewer than are granted); others are denied. Omit to allow every granted tool. */
   allowedTools?: readonly string[];
   /** The audit row id, also the webhook idempotency key. Workflows pass a stable one so a step run twice is recognised. */

@@ -44,6 +44,8 @@ export function calendarRoutes(app: FastifyInstance, authenticate: Authenticate)
         employee: { id: r.employeeId, name: nameOf(r.employeeId) },
         customer: (r.customerId && customerOf.get(r.customerId)) || null,
         conversationId: r.conversationId,
+        canceledAt: r.canceledAt?.toISOString() ?? null,
+        callbackPhone: r.callbackPhone,
       })),
     };
   });

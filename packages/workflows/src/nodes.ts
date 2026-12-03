@@ -266,6 +266,7 @@ export const handlers: Handlers = {
               conversationId: run.executionId,
               channel: "workflow",
               timezone: configOf(version).workingHours.timezone,
+              workingHours: configOf(version).workingHours,
               executionId: id,
             },
             AbortSignal.timeout(5 * 60_000),

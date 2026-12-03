@@ -615,6 +615,8 @@ const SAMPLE_MEETINGS: CalendarEventInfo[] = Array.from({ length: 3 }, (_, i) =>
   employee: { id: "sample", name: "Assistant" },
   customer: null,
   conversationId: null,
+  canceledAt: null,
+  callbackPhone: null,
 }));
 
 /** The next meetings under a heading per day, the first highlighted; the rest are one link away. */

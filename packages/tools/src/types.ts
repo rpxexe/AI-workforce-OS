@@ -1,4 +1,4 @@
-import type { ToolName } from "@workforce/shared";
+import type { ToolName, WorkingHours } from "@workforce/shared";
 import type { z } from "zod";
 
 export type RetryPolicy = {
@@ -21,6 +21,8 @@ export type ToolContext<Config> = {
   callId?: string;
   /** The employee's time zone (from its working hours), for anything said in local time. */
   timezone: string;
+  /** The employee's working hours; absent when the caller has no employee config. */
+  workingHours?: WorkingHours;
   /** Same on every retry of one call: use it as an idempotency key. */
   executionId: string;
   /** What the admin configured when granting the tool. */
