@@ -1,4 +1,4 @@
-import { ROLLOUT_INCLUDE, servedVersion } from "@workforce/agent-runtime";
+import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
 import type { MemoryService } from "@workforce/memory";
@@ -52,6 +52,8 @@ type Ai = {
   tools: ToolExecutor;
   timeoutMs: number;
   planLimits?: UsageLimiter;
+  /** Told when a finished call's transcript is saved, so open inboxes show it. */
+  onSaved?: (notice: SavedNotice) => void;
 };
 
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
@@ -209,6 +211,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         if (err instanceof AlreadySaved) return null;
         throw err;
       });
+    if (saved) ai.onSaved?.({ organizationId: saved.organizationId, workspaceId: saved.workspaceId, employeeId: saved.employeeId, conversationId: saved.id });
     if (!saved || !call.customerId) return;
     const said = (speaker: "CUSTOMER" | "EMPLOYEE") =>
       report.turns

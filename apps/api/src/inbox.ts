@@ -4,7 +4,7 @@
 // Agents are organization members, not only admins: answering customers is their job. The AI stops
 // answering a conversation in WAITING_FOR_HUMAN or HUMAN_ACTIVE (runTurn checks); only returning it
 // to the AI (or resolving and reopening it) lets it answer again.
-import type { LiveBus, Presence } from "./live.ts";
+import type { CustomerPresence, LiveBus, Presence } from "./live.ts";
 import { ANALYZER_VERSION, analyzeConversation, errorMessage, regionOf, startHandoff, suggest, toSuggestion } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider } from "@workforce/ai-provider";
 import { Prisma, prisma } from "@workforce/database";
@@ -67,6 +67,19 @@ const viewWhere = (view: InboxView, userId: string): Prisma.ConversationWhereInp
     resolved: { status: "RESOLVED" },
     all: {},
   })[view] as Prisma.ConversationWhereInput;
+
+/** The inbox search: the customer's name or id (email, phone, visitor) or the conversation's title, ignoring case. */
+// Served by pg_trgm GIN indexes on Conversation.title, Customer.externalId and CustomerProfile.name.
+const searchWhere = (q: string): Prisma.ConversationWhereInput => {
+  const has = { contains: q, mode: "insensitive" } as const;
+  return {
+    OR: [
+      { title: has },
+      { customer: { is: { customer: { externalId: has } } } },
+      { customer: { is: { customer: { profile: { is: { name: has } } } } } },
+    ],
+  };
+};
 
 const versionSelect = { name: true, language: true, workingHours: true } as const;
 const listInclude = {
@@ -207,6 +220,27 @@ export function stats(values: number[]): DurationStats {
   return { count: sorted.length, average: Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length), median: at(0.5), p90: at(0.9) };
 }
 
+/**
+ * Which of these conversations are unread for this person: not resolved, with a customer message or an open handoff newer
+ * than when they last opened it (or never opened). The rows are already scoped to the caller's workspace.
+ */
+async function unreadFor(userId: string, rows: { id: string; status: ConversationStatus; handoffs: { requestedAt: Date }[] }[]) {
+  const open = rows.filter((r) => r.status !== "RESOLVED");
+  if (open.length === 0) return new Set<string>();
+  const ids = open.map((r) => r.id);
+  const [reads, customer] = await Promise.all([
+    prisma.conversationRead.findMany({ where: { userId, conversationId: { in: ids } }, select: { conversationId: true, readAt: true } }),
+    prisma.conversationMessage.groupBy({ by: ["conversationId"], where: { conversationId: { in: ids }, role: "USER" }, _max: { createdAt: true } }),
+  ]);
+  const readAt = new Map(reads.map((r) => [r.conversationId, r.readAt.getTime()]));
+  const lastCustomer = new Map(customer.map((c) => [c.conversationId, c._max.createdAt?.getTime() ?? 0]));
+  return new Set(
+    open
+      .filter((r) => Math.max(lastCustomer.get(r.id) ?? 0, r.handoffs[0]?.requestedAt.getTime() ?? 0) > (readAt.get(r.id) ?? 0))
+      .map((r) => r.id),
+  );
+}
+
 /** Resolves a conversation from any open state and ends its open handoff; false when it was already resolved. */
 export async function resolveConversation(where: { id: string; organizationId: string; workspaceId: string }, now = new Date()) {
   return prisma.$transaction(async (tx) => {
@@ -225,7 +259,7 @@ export function inboxRoutes(
   authenticate: Authenticate,
   ai: Ai,
   channels: ChannelService,
-  { live, presence }: { live: LiveBus; presence: Presence },
+  { live, presence, visitors }: { live: LiveBus; presence: Presence; visitors?: CustomerPresence },
 ) {
   const { member, inWorkspace } = guards(authenticate);
   const conversationPath = "/workspaces/:workspaceId/conversations/:conversationId";
@@ -261,27 +295,30 @@ export function inboxRoutes(
     };
   };
 
-  // One page of a view. No counting here: the tabs' counts come from /inbox/counts.
+  // One page of a view, or (?ids=) just those conversations if they are still in it. No counting here: /inbox/counts.
   app.get("/workspaces/:workspaceId/inbox", async (req): Promise<InboxPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
-    const { view, employeeId, ...paging } = inboxQuerySchema.parse(req.query);
+    const { view, employeeId, ids, q, ...paging } = inboxQuerySchema.parse(req.query);
     // The queue serves whoever has waited longest first.
     const listOrder = view === "queue" ? "asc" : "desc";
     // A cursor only continues the list it came from: same workspace, view (for "mine", the same person) and employee.
-    const context = pagingContext(scope.workspaceId, view, view === "mine" ? scope.userId : undefined, employeeId);
+    const context = pagingContext(scope.workspaceId, view, view === "mine" ? scope.userId : undefined, employeeId, q);
     const k = keysetQuery(paging, context, "date", "updatedAt", listOrder);
     const rows = await prisma.conversation.findMany({
-      where: { AND: [{ ...within(scope), ...REAL, ...(employeeId && { employeeId }) }, viewWhere(view, scope.userId), k.where] },
+      where: {
+        AND: [{ ...within(scope), ...REAL, ...(employeeId && { employeeId }) }, viewWhere(view, scope.userId), q ? searchWhere(q) : {}, ids ? { id: { in: ids } } : k.where],
+      },
       orderBy: [{ updatedAt: k.order }, { id: k.order }],
-      take: k.take,
+      ...(!ids && { take: k.take }),
       include: {
         ...listInclude,
         messages: { orderBy: { createdAt: "desc" }, take: 1, select: { role: true, content: true, createdAt: true } },
         handoffs: { where: { endedAt: null }, orderBy: { requestedAt: "desc" }, take: 1, select: { trigger: true, reason: true, requestedAt: true } },
       },
     });
-    const { page, nextCursor, prevCursor } = k.page(rows, (c) => c.updatedAt);
+    const { page, nextCursor, prevCursor } = ids ? { page: rows, nextCursor: null, prevCursor: null } : k.page(rows, (c) => c.updatedAt);
+    const unread = await unreadFor(scope.userId, page);
     const data = page.map((c): InboxItem => {
       const last = c.messages[0];
       const open = c.handoffs[0];
@@ -289,9 +326,23 @@ export function inboxRoutes(
         ...base(c),
         lastMessage: last ? { role: last.role, content: last.content.slice(0, 200), createdAt: last.createdAt.toISOString() } : null,
         handoff: open ? { trigger: open.trigger as HandoffTrigger, reason: open.reason, requestedAt: open.requestedAt.toISOString() } : null,
+        unread: unread.has(c.id),
+        customerOnlineUntil: c.channel === "web_chat" ? (visitors?.until(c.id) ?? null) : null,
       };
     });
     return { data, nextCursor, prevCursor };
+  });
+
+  // The agent opened the conversation (or is reading it as messages arrive): it is no longer unread for them.
+  app.post(`${conversationPath}/read`, async (req, reply) => {
+    const { scope, conversation } = await scoped(req);
+    const readAt = new Date();
+    await prisma.conversationRead.upsert({
+      where: { conversationId_userId: { conversationId: conversation.id, userId: scope.userId } },
+      create: { ...within(scope), conversationId: conversation.id, userId: scope.userId, readAt },
+      update: { readAt },
+    });
+    return reply.code(204).send();
   });
 
   // How many conversations each view holds, for the tabs and the queue badge.
@@ -392,6 +443,7 @@ export function inboxRoutes(
     // Live notifications: fresh inbox counts for everyone, and an alert for whoever was just given it.
     if (body.action === "resolve" || body.action === "return_to_ai") presence.forget(conversation.id);
     live.publish(scope.workspaceId, { type: "inbox_changed" });
+    live.publish(scope.workspaceId, { type: "conversation_updated", conversationId: conversation.id });
     if (body.action === "assign" && body.userId && body.userId !== scope.userId)
       live.publish(scope.workspaceId, { type: "assigned", conversationId: conversation.id, assignedTo: body.userId, by: scope.userId });
     return detail(conversation.id);
@@ -441,6 +493,7 @@ export function inboxRoutes(
     });
     presence.touch(conversation.id, name ?? "", false);
     live.publish(scope.workspaceId, { type: "inbox_changed" });
+    live.publish(scope.workspaceId, { type: "conversation_updated", conversationId: conversation.id });
     return detail(conversation.id);
   });
 

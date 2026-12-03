@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { runTurn, type HandoffNotice, type HeldNotice } from "@workforce/agent-runtime";
+import { runTurn, type HandoffNotice, type HeldNotice, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import type { MemoryService } from "@workforce/memory";
@@ -50,6 +50,7 @@ export function conversationRoutes(
     timeoutMs: number;
     onHandoff?: (notice: HandoffNotice) => void;
     onHeld?: (notice: HeldNotice) => void;
+    onSaved?: (notice: SavedNotice) => void;
     planLimits?: UsageLimiter;
   },
 ) {
@@ -169,6 +170,7 @@ export function conversationRoutes(
       signal: gone.signal,
       onHandoff: ai.onHandoff,
       onHeld: ai.onHeld,
+      onSaved: ai.onSaved,
       planLimits: ai.planLimits,
     });
     const events = async function* () {

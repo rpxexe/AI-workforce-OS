@@ -17,7 +17,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { httpError } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
-import type { Presence } from "../live.ts";
+import type { CustomerPresence, Presence } from "../live.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
 const WIDGET = readFileSync(new URL("./widget.js", import.meta.url), "utf8");
@@ -51,7 +51,8 @@ const readSession = (secret: string, channelId: string, header: string | undefin
 const frame = (event: ChatStreamEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function webChatRoutes(app: FastifyInstance, service: ChannelService, presence: Presence) {
+/** `visitors`: the widget's requests mark its visitor online, for the dot in the inbox. */
+export function webChatRoutes(app: FastifyInstance, service: ChannelService, presence: Presence, visitors?: CustomerPresence) {
   /** The enabled web chat channel with this key, if the page asking is allowed to show it. */
   const channelFor = async (req: FastifyRequest) => {
     const { key } = keyParams.parse(req.params);
@@ -139,6 +140,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
     const { after } = z.object({ after: z.iso.datetime() }).parse(req.query);
     const conversationId = await service.findConversation(channel, session.u);
     if (!conversationId) return { status: "AI_ACTIVE", messages: [], agent: null };
+    visitors?.seen(channel.workspaceId, conversationId);
     const [conversation, messages] = await Promise.all([
       prisma.conversation.findUnique({ where: { id: conversationId }, select: { status: true } }),
       prisma.conversationMessage.findMany({
@@ -177,6 +179,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       throw httpError(429, "You are sending messages too quickly. Wait a minute and try again.");
     }
     const conversationId = await service.findConversation(channel, session.u);
+    if (conversationId) visitors?.seen(channel.workspaceId, conversationId);
     let input: ReturnType<ChannelService["turnInput"]>;
     try {
       input = service.turnInput(channel, live, session.u, conversationId);

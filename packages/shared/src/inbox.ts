@@ -55,6 +55,15 @@ export const inboxQuerySchema = z.object({
   // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
   before: z.string().min(1).max(1000).optional(),
   last: z.literal("1").optional(),
+  /** Search: customer name, customer id (email, phone) or title, ignoring case. */
+  q: z.string().trim().min(1).max(100).optional(),
+  /** Comma-separated: only these conversations, if they are still in the view (no paging). Refreshes rows a live event named. */
+  ids: z
+    .string()
+    .max(4000)
+    .transform((v) => v.split(",").filter(Boolean))
+    .pipe(z.array(z.string().min(1).max(100)).min(1).max(100))
+    .optional(),
 });
 
 /** ?employeeId= for the counts: every view counted at once. */
@@ -109,6 +118,10 @@ export type InboxItem = {
   /** The open handoff, if the conversation is with people. */
   handoff: Pick<HandoffRecord, "trigger" | "reason" | "requestedAt"> | null;
   updatedAt: string;
+  /** Not resolved, and the customer wrote or it was handed off since the caller last opened it. */
+  unread: boolean;
+  /** Web chat: the visitor has the widget open until about this time (renewed while they stay); null otherwise. */
+  customerOnlineUntil: string | null;
 };
 
 /** One page of a view (the queue oldest first, the others newest first); nextCursor null ends it. Counts: GET …/inbox/counts. */
@@ -131,7 +144,7 @@ export type CopilotSuggestion = {
   createdAt: string;
 };
 
-export type InboxConversation = Omit<InboxItem, "lastMessage" | "handoff"> & MessageWindow & {
+export type InboxConversation = Omit<InboxItem, "lastMessage" | "handoff" | "unread" | "customerOnlineUntil"> & MessageWindow & {
   handoffs: HandoffRecord[];
   /** Newest first. */
   suggestions: CopilotSuggestion[];
@@ -196,13 +209,17 @@ export type HandoffAnalytics = {
 
 /**
  * What the dashboard's live stream (GET /workspaces/:workspaceId/events) sends. `handoff` with `reminder`
- * repeats an unanswered handoff after the employee's reminder time; `inbox_changed` asks for fresh counts.
+ * repeats an unanswered handoff after the employee's reminder time; `inbox_changed` asks for fresh counts;
+ * `conversation_updated` says a conversation has new messages or changed state (fetch it to see what);
+ * `customer_presence` says a web chat visitor has the widget open until `until`.
  */
 export type LiveEvent =
   | { type: "handoff"; conversationId: string; employeeName: string; reason: string; reminder: boolean; waitingMinutes: number }
   | { type: "customer_message"; conversationId: string; assignedTo: string | null; preview: string }
   | { type: "assigned"; conversationId: string; assignedTo: string; by: string }
-  | { type: "inbox_changed" };
+  | { type: "inbox_changed" }
+  | { type: "conversation_updated"; conversationId: string }
+  | { type: "customer_presence"; conversationId: string; until: string };
 
 /** An agent typing a reply; the name is shown to the customer in the web chat widget. */
 export const agentTypingSchema = z.object({ name: z.string().trim().max(80) });

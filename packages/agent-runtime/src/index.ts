@@ -68,6 +68,8 @@ export type TurnInput = {
   onHandoff?: (notice: HandoffNotice) => void;
   /** Called (not awaited) when a customer writes while people have the conversation, so they can be told. */
   onHeld?: (notice: HeldNotice) => void;
+  /** Called (not awaited) after anything of the turn is saved (the exchange, or a held message), so open inboxes refresh. */
+  onSaved?: (notice: SavedNotice) => void;
   /** Plan limits (Phase 16): checked before the model is called; a refusal ends the turn with a `limit` error and saves nothing. */
   planLimits?: UsageLimiter;
 };
@@ -86,6 +88,18 @@ export type HandoffNotice = {
   contactEmail: string;
   /** Minutes after which to remind people when nobody has taken the conversation; 0 means never. */
   reminderMinutes: number;
+};
+
+/** Told when a turn saved messages to a conversation. */
+export type SavedNotice = { organizationId: string; workspaceId: string; employeeId: string; conversationId: string };
+
+/** A failed notification must not lose what was saved. */
+const notify = <T>(callback: ((notice: T) => void) | undefined, notice: T) => {
+  try {
+    callback?.(notice);
+  } catch {
+    // Ignored on purpose.
+  }
 };
 
 /** Told when a customer writes while people have the conversation. */
@@ -199,11 +213,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
     });
     const [message] = saved.messages;
     if (!message) throw new Error("Saved message is missing");
-    try {
-      input.onHeld?.({ ...tenant, conversationId: id, assignedTo: saved.assignedTo, message: userMessage });
-    } catch {
-      // A failed notification must not lose the message.
-    }
+    notify(input.onHeld, { ...tenant, conversationId: id, assignedTo: saved.assignedTo, message: userMessage });
+    notify(input.onSaved, { ...tenant, conversationId: id });
     return { type: "held", conversation: toSummary(saved), message: toMessage(message) };
   };
 
@@ -317,6 +328,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       } catch {
         // A failed notification must not lose the reply.
       }
+    notify(input.onSaved, { ...tenant, conversationId: saved.id });
     yield {
       type: "done",
       conversation: toSummary(saved),

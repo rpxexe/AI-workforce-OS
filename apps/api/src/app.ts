@@ -38,7 +38,7 @@ import { stripeClient, stripeFromEnv, type StripeConfig } from "./billing/stripe
 import { employeeRoutes } from "./employees.ts";
 import { improvementRoutes } from "./improvements.ts";
 import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
-import type { HandoffNotice, HeldNotice } from "@workforce/agent-runtime";
+import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
 import { inlineJobs, inngestJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
 import { deleteExpiredPlatformAuth, platformAuthRoutes, platformKeysFromEnv, type PlatformKeys } from "./platform/auth.ts";
@@ -55,7 +55,7 @@ import { toolRoutes } from "./tools.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
-import { agentPresence, liveRoutes, type LiveBus } from "./live.ts";
+import { agentPresence, customerPresence, liveRoutes, type LiveBus } from "./live.ts";
 import { localShared, redisShared } from "./shared.ts";
 
 /** Advance-then-sleep rounds one workflow/run.due job runs before leaving the rest to the sweep (Inngest caps steps per run). */
@@ -317,6 +317,7 @@ export async function buildApp(
   // Live notifications for people in the dashboard (live.ts), and who answers each conversation in the widget.
   const live = options.live ?? shared.live;
   const presence = agentPresence(shared.broadcast);
+  const visitors = customerPresence(live, shared.broadcast);
   liveRoutes(app, authenticate, live);
 
   /** Tells the dashboard, emails the escalation contact (test mode without Resend: logged only) and schedules the reminder. */
@@ -383,6 +384,8 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     /** A customer wrote while people have the conversation: tell the dashboard (the assignee gets an alert). */
     onHeld: (n: HeldNotice) =>
       live.publish(n.workspaceId, { type: "customer_message", conversationId: n.conversationId, assignedTo: n.assignedTo, preview: n.message.slice(0, 140) }),
+    /** Anything saved to a conversation (customer, AI, a finished call): open inboxes fetch it. */
+    onSaved: (n: SavedNotice) => live.publish(n.workspaceId, { type: "conversation_updated", conversationId: n.conversationId }),
     planLimits,
   };
   conversationRoutes(app, authenticate, ai);
@@ -418,8 +421,8 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null),
     count: shared.count,
   });
-  webChatRoutes(app, channels, presence);
-  inboxRoutes(app, authenticate, ai, channels, { live, presence });
+  webChatRoutes(app, channels, presence, visitors);
+  inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
   const evaluation: EvaluationDeps = { provider: ai.provider, embedder: getEmbedder, timeoutMs: ai.timeoutMs };
