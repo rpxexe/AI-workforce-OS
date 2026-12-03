@@ -109,5 +109,5 @@ test("a second different profile number is refused", async () => {
 });
 
 test("no customer → refused", async () => {
-  await assert.rejects(customerPhone(await recipientCtx(null, null, "conv-r4"), "send_sms"));
+  await assert.rejects(customerPhone(await recipientCtx(null, null, "conv-r4"), "send_sms"), /no identified customer/);
 });

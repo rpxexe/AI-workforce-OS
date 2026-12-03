@@ -7,12 +7,12 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 const PHONE_TOOLS = ["send_sms", "send_whatsapp", "schedule_callback"];
 
 export async function customerPhone(ctx: ToolContext<unknown>, tool: string): Promise<{ to: string; verified: boolean }> {
-  if (!ctx.customerId) throw new ToolError("No customer is attached to this conversation");
+  if (!ctx.customerId) throw new ToolError("This conversation has no identified customer");
   const customer = await prisma.customer.findFirst({
     where: { id: ctx.customerId, organizationId: ctx.organizationId, workspaceId: ctx.workspaceId },
     select: { externalId: true, profile: { select: { phone: true } } },
   });
-  if (!customer) throw new ToolError("No customer is attached to this conversation");
+  if (!customer) throw new ToolError("This conversation has no identified customer");
   if (E164.test(customer.externalId)) return { to: customer.externalId, verified: true };
 
   // shortcut: only 10-digit Indian mobiles get +91 guessed; anything else must already be E.164
@@ -21,7 +21,7 @@ export async function customerPhone(ctx: ToolContext<unknown>, tool: string): Pr
   if (!E164.test(to)) throw new ToolError("Ask the customer for their phone number and save it with update_customer first");
 
   const used = await prisma.toolExecution.findMany({
-    where: { organizationId: ctx.organizationId, conversationId: ctx.conversationId, tool: { in: PHONE_TOOLS }, status: "SUCCEEDED" },
+    where: { organizationId: ctx.organizationId, workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, tool: { in: PHONE_TOOLS }, status: "SUCCEEDED" },
     select: { output: true },
   });
   for (const { output } of used) {
