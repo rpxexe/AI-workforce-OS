@@ -201,7 +201,7 @@ function handlers({ ai, engine, employees, knowledge }: Deps): Handlers {
         } else if (event.type === "held") {
           const conversationId = event.conversation.id;
           yield { type: "done", conversationId, status: "held", handoff: false, message: toMessage({ ...event.message, conversationId }), reply: null };
-        } else {
+        } else if (event.type === "error") {
           req.log.error({ err: event.cause, kind: event.kind }, "API turn failed");
           yield { type: "error", error: { type: event.kind === "limit" ? "limit_reached" : event.kind === "suspended" ? "organization_suspended" : "server_error", message: event.message } };
         }

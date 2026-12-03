@@ -23,6 +23,7 @@ import {
   type HandoffTrigger,
   type MessageSource,
   type MessageTool,
+  type ToolExecutionStatus,
   type TurnHandoff,
   type UsageLimiter,
 } from "@workforce/shared";
@@ -115,6 +116,8 @@ export type HeldNotice = {
 
 export type TurnEvent =
   | { type: "text"; text: string }
+  /** A tool call starting ("running") and how it ended; the web chat widget shows it while it works. */
+  | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus }
   /** `handoff`: this turn handed the conversation to people; the reply ends with the handoff message. */
   | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff }
   /** People have the conversation: the message was saved and the AI did not answer. */
@@ -426,6 +429,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
           results.push({ callId: call.id, content: JSON.stringify({ error: `Unknown tool: ${call.name}` }), isError: true });
           continue;
         }
+        yield { type: "tool", tool: call.name, status: "running" };
         const outcome = await tools.executor.execute(
           call,
           {
@@ -440,6 +444,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
           signal,
         );
         toolsUsed.push({ executionId: outcome.executionId, tool: call.name, status: outcome.status });
+        yield { type: "tool", tool: call.name, status: outcome.status };
         results.push(outcome.result);
         // The model still answers (and explains the failure); people take over after this reply.
         if (outcome.status === "FAILED" && escalation.enabled && escalation.onToolFailure)

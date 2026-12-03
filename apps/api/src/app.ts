@@ -17,7 +17,7 @@ import { sttFromEnv } from "@workforce/stt";
 import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce/telephony";
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
-import { HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HealthResponse } from "@workforce/shared";
+import { HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
 import { createWorkflowEngine, StepError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
@@ -29,6 +29,7 @@ import { channelRoutes } from "./channels/routes.ts";
 import { channelService, whatsappProviderOf } from "./channels/service.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
+import { calendarRoutes } from "./calendar.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
 import { billingRoutes } from "./billing/routes.ts";
@@ -50,7 +51,8 @@ import { webhookService } from "./public/webhooks.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
 import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
-import { qualityRoutes } from "./quality.ts";
+import { employeeNames, qualityRoutes } from "./quality.ts";
+import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
 import { toolRoutes } from "./tools.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
@@ -241,6 +243,7 @@ export async function buildApp(
   workspaceRoutes(app, authenticate);
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
+  calendarRoutes(app, authenticate);
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
@@ -296,17 +299,75 @@ export async function buildApp(
    * The send_email tool's, Message steps' and handoff emails' sender: the provider that serves the request's scope, from
    * its From address (RESEND_FROM for the platform's Resend). Test mode when none is configured: nothing is delivered.
    */
+  const CHANNEL_LABELS: Record<string, string> = { web_chat: "Web chat", whatsapp: "WhatsApp", email: "Email", voice: "Phone call", test: "Test chat", api: "API", workflow: "Workflow" };
+  /** What the handover email shows about the conversation: the customer, the channel, their last message. */
+  const handoffDetails = async (conversationId: string) => {
+    const c = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        channel: true,
+        customer: { select: { customer: { select: { externalId: true, profile: { select: { name: true } } } } } },
+        messages: { where: { role: "USER" }, orderBy: { createdAt: "desc" }, take: 1, select: { content: true } },
+      },
+    });
+    const customer = c?.customer?.customer;
+    return {
+      customerName: customer ? (customer.profile?.name ?? (customer.externalId.startsWith("visitor:") ? "Website visitor" : customer.externalId)) : null,
+      channel: c ? (CHANNEL_LABELS[c.channel] ?? c.channel) : null,
+      lastMessage: c?.messages[0]?.content ?? null,
+    };
+  };
+  /** An email with no design of its own (an employee writing to a customer) in the customer template: organization, signature. */
+  /** Who a customer email is from: the organization's name, and the employee's when there is one. */
+  const senderNames = async (scope?: { organizationId: string; workspaceId?: string; employeeId?: string }) => {
+    const [organization, employeeName] = await Promise.all([
+      scope ? prisma.organization.findUnique({ where: { id: scope.organizationId }, select: { name: true } }) : null,
+      scope?.employeeId && scope.workspaceId
+        ? employeeNames({ organizationId: scope.organizationId, workspaceId: scope.workspaceId }, [scope.employeeId]).then((nameOf) => nameOf(scope.employeeId!))
+        : undefined,
+    ]);
+    return { organizationName: organization?.name ?? "Our team", employeeName };
+  };
+  const customerDesign = async (subject: string, body: string, scope?: { organizationId: string; workspaceId?: string; employeeId?: string }) =>
+    customerEmail({ subject, body, ...(await senderNames(scope)) });
   const mailer: Mailer = {
-    async send({ to, subject, text, idempotencyKey }, scope) {
+    async send({ to, subject, text, html, idempotencyKey }, scope) {
       const resolved = scope ? await providers.email(scope) : resend ? { sender: resend, from: emailFrom ?? null, provider: "resend" } : null;
       if (!resolved?.from) return { messageId: idempotencyKey, testMode: true };
+      const designed = html ? { text, html } : await customerDesign(subject, text, scope);
       try {
-        const { providerMessageId } = await resolved.sender.send({ address: resolved.from, to, subject, text, idempotencyKey });
+        const { providerMessageId } = await resolved.sender.send({ address: resolved.from, to, subject, text: designed.text, html: designed.html, idempotencyKey });
         return { messageId: providerMessageId, testMode: false };
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : "The email could not be sent");
       }
     },
+  };
+  /**
+   * Emails attendees whose meeting reminder is due (set by the calendar tool from its reminder setting). Each one is
+   * claimed before sending, so two processes never send it twice; a failed send is logged, not retried.
+   */
+  const sendMeetingReminders = async () => {
+    const now = new Date();
+    const due = await prisma.calendarEvent.findMany({
+      where: { reminderAt: { lte: now }, reminderSentAt: null, startsAt: { gt: now } },
+      orderBy: { reminderAt: "asc" },
+      take: 50,
+    });
+    let sent = 0;
+    for (const e of due) {
+      const claimed = await prisma.calendarEvent.updateMany({ where: { id: e.id, reminderSentAt: null }, data: { reminderSentAt: new Date() } });
+      if (claimed.count === 0 || !e.attendeeEmail) continue;
+      const scope = { organizationId: e.organizationId, workspaceId: e.workspaceId, employeeId: e.employeeId };
+      try {
+        const email = meetingReminderEmail({ ...e, ...(await senderNames(scope)) });
+        await mailer.send({ to: e.attendeeEmail, ...email, idempotencyKey: `meeting-reminder:${e.id}` }, scope);
+        sent++;
+      } catch (err) {
+        app.log.error({ err, eventId: e.id }, "Meeting reminder failed");
+      }
+    }
+    return sent;
   };
   const tools = createToolExecutor(toolRegistry, {
     fetch: options.toolFetch,
@@ -344,20 +405,10 @@ export async function buildApp(
         dueAt: new Date(Date.now() + n.reminderMinutes * 60_000).toISOString(),
       }).catch((err: unknown) => app.log.error({ err, conversationId: n.conversationId }, "Handoff reminder could not be scheduled"));
     if (!n.contactEmail) return;
-    const email = {
-      to: n.contactEmail,
-      subject: `${n.employeeName} handed a conversation to your team`,
-      text: `${n.employeeName} handed a conversation to your team.
-
-Why: ${HANDOFF_TRIGGER_LABELS[n.trigger]}. ${n.reason}
-
-Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
-      idempotencyKey: `handoff:${n.handoffId}`,
-    };
-    mailer
-      .send(email, { organizationId: n.organizationId, workspaceId: n.workspaceId, employeeId: n.employeeId })
-      .then(({ testMode }) => testMode && app.log.info({ to: email.to, subject: email.subject }, "Handoff email (test mode, not sent)"))
-      .catch((err: unknown) => app.log.error({ err, conversationId: n.conversationId }, "Handoff email failed"));
+    // A job, so a provider outage is retried instead of losing the email.
+    send("handoff/email.send", { handoffId: n.handoffId, employeeName: n.employeeName, contactEmail: n.contactEmail }).catch((err: unknown) =>
+      app.log.error({ err, conversationId: n.conversationId }, "Handoff email could not be queued"),
+    );
   };
   const learn = options.memory ?? memoryService;
   const timeoutMs = options.aiTimeoutMs ?? Number(process.env.AI_TIMEOUT_MS || 60_000);
@@ -495,6 +546,29 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
       retries: 1, // only a message still RECEIVED is answered, so a retry after a crash does not answer twice
       handler: ({ messageId }) => channels.answerRecorded(messageId),
     },
+    "handoff/email.send": {
+      retries: 3,
+      async handler(e, step) {
+        await step.run("email", async () => {
+          const h = await prisma.handoff.findUnique({ where: { id: e.handoffId } });
+          if (!h) return null; // the conversation was deleted meanwhile
+          const email = {
+            to: e.contactEmail,
+            ...handoffEmail({
+              employeeName: e.employeeName,
+              why: handoffWhy(HANDOFF_TRIGGER_LABELS[h.trigger as HandoffTrigger] ?? h.trigger, h.reason),
+              inboxUrl: `${dashboardOrigin}/conversations/${h.conversationId}`,
+              ...(await handoffDetails(h.conversationId)),
+            }),
+            // The provider sends once per key, so a retry after a send that did go through does not repeat it.
+            idempotencyKey: `handoff:${h.id}`,
+          };
+          const { testMode } = await mailer.send(email, { organizationId: h.organizationId, workspaceId: h.workspaceId, employeeId: h.employeeId });
+          if (testMode) app.log.info({ to: email.to, subject: email.subject }, "Handoff email (test mode, not sent)");
+          return { testMode: testMode ?? false };
+        });
+      },
+    },
     "handoff/reminder.due": {
       retries: 1,
       async handler(r, step) {
@@ -513,12 +587,18 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
           waitingMinutes: r.minutes,
         });
         if (!r.contactEmail) return;
-        await step.run("email", () =>
+        const contact = r.contactEmail;
+        await step.run("email", async () =>
           mailer.send(
             {
-              to: r.contactEmail,
-              subject: `Still waiting: a conversation ${r.employeeName} handed to your team`,
-              text: `Nobody has taken this conversation for ${r.minutes} minutes.\n\nOpen it in the inbox: ${dashboardOrigin}/conversations/${r.conversationId}`,
+              to: contact,
+              ...handoffEmail({
+                employeeName: r.employeeName,
+                why: `It was handed to your team ${r.minutes} minutes ago and nobody has taken it yet.`,
+                inboxUrl: `${dashboardOrigin}/conversations/${r.conversationId}`,
+                waitingMinutes: r.minutes,
+                ...(await handoffDetails(r.conversationId)),
+              }),
               idempotencyKey: `handoff-reminder:${r.handoffId}`,
             },
             { organizationId: r.organizationId, workspaceId: r.workspaceId, employeeId: r.employeeId },
@@ -635,6 +715,8 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
     // The public status page: one round of checks a minute.
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
+    // Meeting reminders to attendees, a minute after they fall due at most.
+    { id: "meeting-reminders", cron: "* * * * *", handler: (step) => step.run("send", sendMeetingReminders) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -642,6 +724,18 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
       : backend === "inngest"
         ? inngestJobs(app, definitions, schedules)
         : inlineJobs(definitions, app.log);
+
+  // Dev mode sends every job to the local Inngest dev server; without it nothing runs and nothing says so.
+  if (durable && process.env.INNGEST_DEV && !process.env.INNGEST_EVENT_KEY) {
+    const dev = /^https?:\/\//.test(process.env.INNGEST_DEV) ? process.env.INNGEST_DEV : (process.env.INNGEST_BASE_URL ?? "http://localhost:8288");
+    app.addHook("onReady", () => {
+      void fetch(dev, { signal: AbortSignal.timeout(2000) }).catch(() =>
+        app.log.warn(
+          `INNGEST_DEV is set but no Inngest dev server answers at ${dev}. Background jobs (handover emails and reminders, meeting reminders, workflow runs, WhatsApp and email replies) will not run until it does: start it with "pnpm inngest:dev", or remove INNGEST_DEV to run jobs in this process.`,
+        ),
+      );
+    });
+  }
 
   // Without a queue, workflows run on the in-process runner (see DECISIONS.md). Tests run it only when
   // they ask for it, so test files running side by side never run each other's workflows.
@@ -661,6 +755,10 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
           .then(meterAll)
           .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"));
       }, 5 * 60_000)
+    : undefined;
+  // Meeting reminders without Inngest: every minute in process (claimed per meeting, so several processes are safe).
+  const reminderTimer = sweeping
+    ? setInterval(() => void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed")), 60_000)
     : undefined;
 
   // Webhooks without Inngest: every API process scans for events and sends due deliveries; both are claimed or deduplicated
@@ -683,6 +781,7 @@ Open it in the inbox: ${dashboardOrigin}/conversations/${n.conversationId}`,
 
   app.addHook("onClose", async () => {
     clearInterval(timer);
+    clearInterval(reminderTimer);
     clearInterval(webhookTimer);
     clearInterval(statusTimer);
     await statusRound;

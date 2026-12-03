@@ -56,7 +56,7 @@ export function sesEmail(o: {
     kind: "email",
     name: "ses",
 
-    async send({ address, to, text, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
+    async send({ address, to, text, html, subject, inReplyTo, replyTo, fromName }: OutboundMessage) {
       const name = fromName?.replace(/["<>\r\n]/g, "").trim();
       const body = JSON.stringify({
         FromEmailAddress: fromHeader(address, name),
@@ -65,7 +65,7 @@ export function sesEmail(o: {
         Content: {
           Simple: {
             Subject: { Data: subject || "(no subject)" },
-            Body: { Text: { Data: text } },
+            Body: { Text: { Data: text }, ...(html && { Html: { Data: html } }) },
             ...(inReplyTo && { Headers: [{ Name: "In-Reply-To", Value: inReplyTo }, { Name: "References", Value: inReplyTo }] }),
           },
         },

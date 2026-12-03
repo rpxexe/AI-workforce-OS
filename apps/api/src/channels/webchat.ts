@@ -7,12 +7,12 @@
 // Visitors without a verified identity are anonymous ("visitor:<uuid>", kept in the browser), so a
 // website can never claim someone else's phone number and read what the employee knows about them.
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { runTurn } from "@workforce/agent-runtime";
 import { prisma } from "@workforce/database";
 import { identifyCustomer } from "@workforce/memory";
-import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCustomerId, type ChatStreamEvent } from "@workforce/shared";
+import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCustomerId, widgetAppearanceSchema, type ChatStreamEvent } from "@workforce/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { httpError } from "../auth.ts";
@@ -20,7 +20,15 @@ import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import type { CustomerPresence, Presence } from "../live.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
-const WIDGET = readFileSync(new URL("./widget.js", import.meta.url), "utf8");
+const WIDGET_FILE = new URL("./widget.js", import.meta.url);
+let widget = { tag: "", body: "" };
+/** The widget script, read again when the file changes: `node --watch` restarts only for imported modules, not this file. */
+const widgetScript = () => {
+  const { mtimeMs, size } = statSync(WIDGET_FILE);
+  const tag = `"${mtimeMs.toString(36)}-${size.toString(36)}"`;
+  if (tag !== widget.tag) widget = { tag, body: readFileSync(WIDGET_FILE, "utf8") };
+  return widget;
+};
 const SESSION_HOURS = 12;
 const keyParams = z.object({ key: z.string().min(1).max(100) });
 
@@ -48,7 +56,8 @@ const readSession = (secret: string, channelId: string, header: string | undefin
   return session.c === channelId && session.e > Date.now() ? session : null;
 };
 
-const frame = (event: ChatStreamEvent) => `data: ${JSON.stringify(event)}\n\n`;
+/** The widget also gets tool progress (TurnEvent "tool"), which the other chat streams leave out. */
+const frame = (event: ChatStreamEvent | { type: "tool"; tool: string; status: string }) => `data: ${JSON.stringify(event)}\n\n`;
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** `visitors`: the widget's requests mark its visitor online, for the dot in the inbox. */
@@ -69,13 +78,42 @@ export function webChatRoutes(app: FastifyInstance, service: ChannelService, pre
     return { channel, config };
   };
 
-  app.get("/widget.js", async (_req, reply) =>
-    reply.type("application/javascript; charset=utf-8").header("cache-control", "public, max-age=300").send(WIDGET),
-  );
+  // Revalidated on each page load (a 304 when unchanged), so a new widget reaches websites at once.
+  app.get("/widget.js", async (req, reply) => {
+    const { tag, body } = widgetScript();
+    reply.header("cache-control", "public, no-cache").header("etag", tag);
+    if (req.headers["if-none-match"] === tag) return reply.code(304).send();
+    return reply.type("application/javascript; charset=utf-8").send(body);
+  });
+
+  // The widget's look, read on page load before any session (which only starts when the visitor opens the chat).
+  app.get("/chat/:key/config", async (req, reply) => {
+    const { channel, config } = await channelFor(req);
+    const live = await liveEmployee(channel.employeeId);
+    reply.header("cache-control", "public, max-age=60");
+    return { name: live?.version.name ?? null, greeting: config.greeting, appearance: config.appearance };
+  });
 
   // A page on the API that shows the widget, for trying the channel without a website.
+  // ?look=<appearance JSON>: the dashboard's Customize preview (unsaved settings, a plain backdrop); &intro=1 replays the intro.
   app.get("/chat/:key/demo", async (req, reply) => {
     const { channel } = await channelFor(req);
+    const query = z.object({ look: z.string().max(4000).optional(), intro: z.literal("1").optional() }).parse(req.query);
+    if (query.look !== undefined) {
+      let raw: unknown = null;
+      try {
+        raw = JSON.parse(query.look || "{}");
+      } catch {
+        // falls through to the 400 below
+      }
+      const look = widgetAppearanceSchema.safeParse(raw);
+      if (!look.success) throw httpError(400, "Invalid preview settings");
+      return reply.type("text/html; charset=utf-8").send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Widget preview</title>
+<style>html,body{margin:0;height:100%}body{background:repeating-linear-gradient(135deg,#e5e5e5 0 1px,#fafafa 1px 14px)}
+@media (prefers-color-scheme:dark){body{background:repeating-linear-gradient(135deg,#262626 0 1px,#0a0a0a 1px 14px)}}</style></head><body>
+<script src="/widget.js" data-key="${escapeHtml(channel.address)}" data-look="${escapeHtml(JSON.stringify(look.data))}" data-intro="${query.intro ? "replay" : "off"}" data-open="${query.intro ? "false" : "true"}" async></script></body></html>`);
+    }
     const live = await liveEmployee(channel.employeeId);
     const name = escapeHtml(live?.version.name ?? "this employee");
     return reply.type("text/html; charset=utf-8").send(`<!doctype html>
@@ -197,6 +235,8 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       for await (const event of runTurn({ ...input, userMessage: message, signal: gone.signal })) {
         if (event.type === "text") {
           text += event.text;
+          yield frame(event);
+        } else if (event.type === "tool") {
           yield frame(event);
         } else if (event.type === "held") {
           ended = true;

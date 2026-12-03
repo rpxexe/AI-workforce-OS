@@ -32,6 +32,35 @@ export const DEFAULT_CHAT_GREETING = "Hi! How can I help you today?";
 
 const ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
 
+/** Chat button icons; the SVGs are in apps/api/src/channels/widget.js and the dashboard's widget-customize.tsx. */
+export const WIDGET_ICONS = ["chat", "bubble", "chats", "help", "headset", "bot"] as const;
+/** "right" / "left" are the bottom corners. */
+export const WIDGET_POSITIONS = ["right", "left", "top-right", "top-left"] as const;
+const hex = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "Use a #rrggbb color").optional();
+
+/** How the web chat widget looks. Read publicly by the widget, so nothing secret. Unset = the widget's default. */
+export const widgetAppearanceSchema = z.object({
+  theme: z.enum(["auto", "light", "dark"]).optional(),
+  /** Accent: chat button, send button, focus ring. */
+  color: hex,
+  /** Panel background and text, and the visitor's message bubble; unset follows the theme. */
+  background: hex,
+  text: hex,
+  bubble: hex,
+  /** Unread badge on the chat button; unset = red. */
+  badge: hex,
+  /** First visit of a session: the button arrives as an "Ask <title>" pill, then folds into the icon. */
+  intro: z.boolean().optional(),
+  introText: z.string().trim().max(40).optional(),
+  position: z.enum(WIDGET_POSITIONS).optional(),
+  icon: z.enum(WIDGET_ICONS).optional(),
+  /** Header title; unset = the employee's name. */
+  title: z.string().trim().max(60).optional(),
+  /** Starter questions under the greeting. */
+  suggestions: z.array(z.string().trim().min(1).max(120)).max(4).optional(),
+});
+export type WidgetAppearance = z.infer<typeof widgetAppearanceSchema>;
+
 /** The settings of each channel, validated when an admin saves them. */
 export const channelConfigSchemas = {
   web_chat: z.object({
@@ -43,6 +72,7 @@ export const channelConfigSchemas = {
       .default([]),
     /** Only visitors the website vouches for (customer + hash) may chat. */
     requireIdentity: z.boolean().default(false),
+    appearance: widgetAppearanceSchema.default({}),
   }),
   // Settings saved before providers existed have no `provider`: they are Meta's.
   // `connectionId` (Phase 14): the organization's messaging connection carrying the number; absent = the platform's account.

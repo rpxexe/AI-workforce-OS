@@ -6,6 +6,7 @@ import type { AIProvider, CompletionRequest, ToolCall } from "@workforce/ai-prov
 import { prisma } from "@workforce/database";
 import {
   defaultEmployeeConfig,
+  type CalendarEventInfo,
   type ChatStreamEvent,
   type EmployeeDetail,
   type ToolExecutionRecord,
@@ -174,6 +175,19 @@ test('"Book me a meeting tomorrow at 3 PM": select the calendar tool, validate, 
   assert.deepEqual([audit?.tool, audit?.status, audit?.attempts, audit?.employeeId], ["calendar_book_meeting", "SUCCEEDED", 1, ava]);
   assert.deepEqual(audit?.input, { title: "Meeting with customer", date, time: "15:00" });
   assert.equal((audit?.output as { status: string }).status, "booked");
+
+  // The Calendar page lists it for members of this workspace only, by start time.
+  const range = (from: Date, days: number) =>
+    `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(new Date(from.getTime() + days * 86_400_000).toISOString())}`;
+  const around = range(new Date(event.startsAt.getTime() - 86_400_000), 2);
+  const listed = (await get(`/workspaces/${wsA}/calendar?${around}`, memberOf(orgA))).json<{ data: CalendarEventInfo[] }>().data;
+  assert.deepEqual(
+    listed.map((e) => [e.id, e.employee.id, e.conversationId, e.timezone]),
+    [[event.id, ava, done.conversation.id, TZ]],
+  );
+  assert.equal((await get(`/workspaces/${wsA}/calendar?${range(new Date(event.endsAt.getTime() + 86_400_000), 2)}`, memberOf(orgA))).json<{ data: unknown[] }>().data.length, 0);
+  assert.equal((await get(`/workspaces/${wsA}/calendar?${around}`, memberOf(orgB))).statusCode, 404);
+  assert.equal((await get(`/workspaces/${wsA}/calendar?${range(new Date(), 90)}`, memberOf(orgA))).statusCode, 400);
 });
 
 test("invalid arguments are refused with the reason, and the model can correct them", async () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { LANGUAGES, defaultEmployeeConfig, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import {
   Archive,
   ArrowLeft,
@@ -25,6 +25,7 @@ import { EmployeePhone } from "@/components/employees/employee-phone";
 import { EmployeeReleases } from "@/components/employees/employee-releases";
 import { EmployeeTools } from "@/components/employees/employee-tools";
 import { EmployeeOverview } from "@/components/employees/employee-overview";
+import { EmployeeSetup } from "@/components/employees/employee-setup";
 import { EMPLOYEE_TABS, resolveTab } from "@/components/employees/helpers.ts";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
 import { ProviderOverridesForm } from "@/components/providers/provider-overrides";
@@ -87,24 +88,6 @@ function Section({
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
-  );
-}
-
-/** Long free text, or a quiet note when the field was left empty. */
-function Prose({ text, empty }: { text: string; empty: string }) {
-  return text ? (
-    <p className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
-  ) : (
-    <p className="text-sm text-muted-foreground">{empty}</p>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm">{children}</dd>
-    </div>
   );
 }
 
@@ -290,77 +273,11 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             {real && <EmployeeOverview workspaceId={workspace.id} employee={data} />}
           </TabsContent>
 
-          <TabsContent value="setup" className="mt-4 grid gap-4 lg:grid-cols-2">
-            <Section title="Identity">
-              <dl className="grid gap-4 sm:grid-cols-2">
-                <Fact label="Name">{latest.name}</Fact>
-                <Fact label="Language">{LANGUAGES[latest.language]}</Fact>
-                <div className="sm:col-span-2">
-                  <Fact label="Description">{latest.description || <span className="text-muted-foreground">None</span>}</Fact>
-                </div>
-                <Fact label="Escalation">
-                  {latest.escalation.enabled ? (
-                    <span className="flex flex-col">
-                      <span>Hands off to the inbox, notifying {latest.escalation.contactEmail}</span>
-                      <span className="text-muted-foreground">
-                        {[
-                          latest.escalation.onCustomerRequest && "when the customer asks",
-                          latest.escalation.onLowConfidence && "on low confidence",
-                          latest.escalation.onPolicyRisk && "on policy risk",
-                          latest.escalation.onToolFailure && "when a tool fails",
-                          latest.escalation.afterFailedAttempts > 0 &&
-                            `after ${latest.escalation.afterFailedAttempts} failed attempts`,
-                          latest.escalation.highValueKey && `for ${latest.escalation.highValueKey} of ${latest.escalation.highValueMinimum} or more`,
-                          latest.escalation.transferNumber && `calls transferred to ${latest.escalation.transferNumber}`,
-                          latest.escalation.rules.length > 0 &&
-                            `on ${latest.escalation.rules.length} condition${latest.escalation.rules.length > 1 ? "s" : ""}`,
-                        ]
-                          .filter(Boolean)
-                          .join(", ") || "No triggers set"}
-                      </span>
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">Off</span>
-                  )}
-                </Fact>
-              </dl>
-            </Section>
-
-            <Section title="Role">
-              <div className="flex flex-col gap-4">
-                <p className="text-sm font-medium">{latest.role}</p>
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs text-muted-foreground">System instructions</span>
-                  {latest.systemInstructions ? (
-                    <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
-                      {latest.systemInstructions}
-                    </pre>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">No instructions written yet.</p>
-                  )}
-                </div>
-              </div>
-            </Section>
-
-            <Section title="Personality">
-              <Prose text={latest.personality} empty="No personality described yet." />
-            </Section>
-
-            <Section title="Goals">
-              {latest.goals.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No goals set yet.</p>
-              ) : (
-                <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm">
-                  {latest.goals.map((goal, i) => (
-                    <li key={i}>{goal}</li>
-                  ))}
-                </ol>
-              )}
-            </Section>
-
-            <Section title="Providers" description="The AI model, speech and email accounts this employee uses instead of the organization's defaults.">
-              {real && <ProviderOverridesForm path={`${path}/providers`} canEdit={isAdmin && !archived} />}
-            </Section>
+          <TabsContent value="setup" className="mt-4">
+            <EmployeeSetup
+              version={latest}
+              providers={real && <ProviderOverridesForm path={`${path}/providers`} canEdit={isAdmin && !archived} />}
+            />
           </TabsContent>
 
           <TabsContent value="knowledge" className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -394,6 +311,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                 <EmployeeChannels
                   workspaceId={workspace.id}
                   employeeId={id}
+                  name={latest.name}
                   canEdit={isAdmin && !archived}
                   live={data.status === "ACTIVE" && data.publishedVersion !== null}
                 />

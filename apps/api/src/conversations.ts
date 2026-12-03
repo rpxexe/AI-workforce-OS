@@ -175,6 +175,8 @@ export function conversationRoutes(
     });
     const events = async function* () {
       for await (const event of turn) {
+        // Tool progress is for the web chat widget; the test chat shows tools on the saved reply.
+        if (event.type === "tool") continue;
         if (event.type !== "error") yield frame(event);
         else {
           req.log.error({ err: event.cause, kind: event.kind }, "AI turn failed");

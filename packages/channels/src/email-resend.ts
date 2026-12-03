@@ -118,7 +118,7 @@ export function resendEmail(options: {
     kind: "email",
     name: "resend",
 
-    async send({ address, to, text, subject, inReplyTo, replyTo, fromName, idempotencyKey }: OutboundMessage) {
+    async send({ address, to, text, html, subject, inReplyTo, replyTo, fromName, idempotencyKey }: OutboundMessage) {
       // With an idempotency key Resend sends once however often it is asked (24 hours), so network errors and 5xx can be retried too.
       const keyed = idempotencyKey !== undefined && idempotencyKey.length <= 256;
       const name = fromName?.replace(/["<>\r\n]/g, "").trim();
@@ -133,6 +133,7 @@ export function resendEmail(options: {
               to: [to],
               subject: subject || "(no subject)",
               text,
+              ...(html && { html }),
               ...(replyTo && { reply_to: replyTo }),
               ...(inReplyTo && { headers: { "In-Reply-To": inReplyTo, References: inReplyTo } }),
             }),

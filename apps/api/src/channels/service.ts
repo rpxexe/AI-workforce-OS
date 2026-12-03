@@ -348,7 +348,7 @@ export function channelService(deps: {
       } else if (event.type === "done") {
         await send(channel, inbound.from, replyText, { ...reply, conversationId: event.conversation.id });
         return updateMessage(log, rowId, { status: "ANSWERED", conversationId: event.conversation.id });
-      } else {
+      } else if (event.type === "error") {
         log.error({ err: event.cause, kind: event.kind, channel: channel.kind }, "Channel turn failed");
         await send(channel, inbound.from, LINES.apology, { ...reply, conversationId });
         return updateMessage(log, rowId, { status: "FAILED", error: event.message });

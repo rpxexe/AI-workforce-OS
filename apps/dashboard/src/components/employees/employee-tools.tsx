@@ -1,6 +1,6 @@
 "use client";
 
-import { toolConfigSchemas, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
+import { MEETING_REMINDER_MAX, toolConfigSchemas, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,16 +9,20 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ReminderPicker } from "@/components/reminder-picker";
 import { useApi, useApiQuery } from "@/lib/api";
 
-type Draft = Record<ToolName, { on: boolean; hosts: string; url: string }>;
+type Draft = Record<ToolName, { on: boolean; hosts: string; url: string; reminderMinutes: number }>;
 
 const draftFrom = (catalog: ToolInfo[], granted: EmployeeTool[]) =>
   Object.fromEntries(
     catalog.map((tool) => {
       const grant = granted.find((g) => g.name === tool.name);
-      const config = (grant?.config ?? {}) as { allowedHosts?: string[]; url?: string };
-      return [tool.name, { on: grant !== undefined, hosts: (config.allowedHosts ?? []).join("\n"), url: config.url ?? "" }];
+      const config = (grant?.config ?? {}) as { allowedHosts?: string[]; url?: string; reminderMinutes?: number };
+      return [
+        tool.name,
+        { on: grant !== undefined, hosts: (config.allowedHosts ?? []).join("\n"), url: config.url ?? "", reminderMinutes: config.reminderMinutes ?? 60 },
+      ];
     }),
   ) as Draft;
 
@@ -27,7 +31,9 @@ const configOf = (name: ToolName, d: Draft[ToolName]) =>
     ? { allowedHosts: d.hosts.split(/[\s,]+/).filter(Boolean) }
     : name === "send_webhook"
       ? { url: d.url.trim() }
-      : {};
+      : name === "calendar_book_meeting"
+        ? { reminderMinutes: d.reminderMinutes }
+        : {};
 
 /** The tool catalog, with a switch on each to grant it to this employee, and each tool's settings. */
 export function EmployeeTools({ workspaceId, employeeId, canEdit }: { workspaceId: string; employeeId: string; canEdit: boolean }) {
@@ -140,6 +146,30 @@ function ToolsForm({
                     aria-describedby={fieldError ? "tool-http-error" : undefined}
                     className="font-mono text-sm sm:max-w-sm"
                   />
+                </div>
+              )}
+              {d.on && tool.name === "calendar_book_meeting" && (
+                <div className="flex flex-col gap-1.5 pl-0.5">
+                  <Label htmlFor="tool-calendar-reminder" className="text-xs">
+                    Remind the customer before the meeting
+                  </Label>
+                  <ReminderPicker
+                    id="tool-calendar-reminder"
+                    label="Meeting reminder"
+                    value={d.reminderMinutes}
+                    onChange={(reminderMinutes) => update(tool.name, { reminderMinutes })}
+                    presets={[
+                      [0, "Off"],
+                      [15, "15 min"],
+                      [60, "1 hour"],
+                      [180, "3 hours"],
+                      [1440, "1 day"],
+                    ]}
+                    max={MEETING_REMINDER_MAX}
+                    disabled={!canEdit || saving}
+                    invalid={fieldError !== undefined}
+                  />
+                  <p className="text-xs text-muted-foreground">Emailed to the attendee when the meeting was booked with their email address.</p>
                 </div>
               )}
               {d.on && tool.name === "send_webhook" && (

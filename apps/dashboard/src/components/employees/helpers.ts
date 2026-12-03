@@ -1,5 +1,5 @@
 // Plain functions with type-only imports, so Node can run helpers.test.ts directly.
-import type { EmployeeStatus, InboxView } from "@workforce/shared";
+import type { EmployeeConfig, EmployeeStatus, InboxView } from "@workforce/shared";
 
 export const EMPLOYEE_TABS = [
   { id: "overview", label: "Overview" },
@@ -33,4 +33,23 @@ export function summarizeEmployees(list: { status: EmployeeStatus; publishedVers
 export function openConversations(counts: Partial<Record<InboxView, number>>): number {
   // Reopened conversations are open and AI-answered too (AI_ANSWERS in @workforce/shared).
   return (counts.ai_active ?? 0) + (counts.reopened ?? 0) + (counts.human_active ?? 0) + (counts.waiting ?? 0);
+}
+
+type WorkDay = EmployeeConfig["workingHours"]["days"][number];
+/** "mon" -> "Mon". */
+const shortDay = (d: WorkDay) => d.day[0]!.toUpperCase() + d.day.slice(1);
+
+/** Days in a row with the same hours, as one line: "Mon–Fri 09:00–17:00", "Sat 10:00–14:00", "Sun Closed". */
+export function hoursSummary(days: WorkDay[]) {
+  const lines: { days: string; hours: string; open: boolean }[] = [];
+  let i = 0;
+  while (i < days.length) {
+    const d = days[i]!;
+    const same = (o: WorkDay) => o.enabled === d.enabled && (!d.enabled || (o.start === d.start && o.end === d.end));
+    let j = i;
+    while (j + 1 < days.length && same(days[j + 1]!)) j++;
+    lines.push({ days: j > i ? `${shortDay(d)}–${shortDay(days[j]!)}` : shortDay(d), hours: d.enabled ? `${d.start}–${d.end}` : "Closed", open: d.enabled });
+    i = j + 1;
+  }
+  return lines;
 }

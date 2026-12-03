@@ -514,9 +514,14 @@ model CalendarEvent {
   attendeeName   String?
   attendeeEmail  String?
   notes          String?
+  /** When to email the attendee a reminder (the calendar tool's reminder setting); null = no reminder. */
+  reminderAt     DateTime?
+  /** Set when the reminder is claimed for sending, so it goes once. */
+  reminderSentAt DateTime?
   createdAt      DateTime     @default(now())
 
   @@index([workspaceId, startsAt])
+  @@index([reminderAt])
 }
 
 // A phone number answered by an AI employee. Calls to it go to the employee's published version.
