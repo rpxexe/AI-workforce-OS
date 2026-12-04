@@ -65,7 +65,7 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
   for (const llm of ["groq", "mistral", "deepseek", "xai", "together", "fireworks", "huggingface"]) assert.ok(ids("llm").includes(llm), llm);
   assert.deepEqual(
     PROVIDER_CATALOG.filter((p) => p.status === "coming_soon").map((p) => p.id),
-    ["plivo", "vonage", "sip"],
+    ["vonage", "sip"],
   );
   // Live phone-call recognition is a capability: transcribe-only providers cannot take calls.
   assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai"]);

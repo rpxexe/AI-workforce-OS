@@ -10,7 +10,7 @@ import { configOf, ROLLOUT_INCLUDE, runTurn, servedVersion, startHandoff, type H
 import { AIProviderError, type AIProvider, type EmbeddingProvider, type Route } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { factWrites, identifyCustomer, type MemoryService } from "@workforce/memory";
-import { normalizeCustomerId, type Branch, type NodeConfig, type NodeType, type UsageLimiter } from "@workforce/shared";
+import { crmRecordOf, normalizeCustomerId, type Branch, type CrmSync, type CrmSyncResult, type NodeConfig, type NodeType, type UsageLimiter } from "@workforce/shared";
 import { ENDED_STATUSES } from "@workforce/telephony";
 import { toolRegistry, ToolError, type Mailer, type ToolExecutor } from "@workforce/tools";
 import { z } from "zod";
@@ -42,6 +42,8 @@ export type EngineDeps = {
   placeCall: (request: PlaceCallRequest) => Promise<{ callId: string }>;
   /** Sends Message steps' email; null means test mode (nothing is delivered). */
   mailer: Mailer | null;
+  /** CRM Update steps also write the person to the organization's CRM, when it has one connected. */
+  crm?: CrmSync;
   /** How often a waiting Voice Call step checks whether the call has ended. */
   callPollMs: number;
   /** Hears about failures that are bugs; the run only shows "the step failed unexpectedly". */
@@ -361,7 +363,15 @@ export const handlers: Handlers = {
     });
     const customerId = await identifyCustomer(run.scope, config.customer);
     await prisma.$transaction(factWrites(customerId, facts, null));
-    return { output: { customerId, updated: Object.fromEntries(facts.map((f) => [f.key, f.value])) } };
+    const updated = Object.fromEntries(facts.map((f) => [f.key, f.value]));
+    // Memory first: run again after a CRM failure, the writes above are upserts and the CRM finds the person it created.
+    let crm: CrmSyncResult = null;
+    try {
+      crm = (await run.deps.crm?.(run.scope, crmRecordOf(config.customer, updated, "workflow"))) ?? null;
+    } catch (err) {
+      throw new StepError(`Saved to customer memory, but the CRM refused: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { output: { customerId, updated, crm } };
   },
 
   async human_handoff(config, run) {

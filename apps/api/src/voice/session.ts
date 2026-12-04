@@ -46,6 +46,8 @@ export type SessionDeps = {
   /** Where the provider reaches us (no trailing slash): the transfer result webhook is built from it. */
   publicUrl: string;
   secret: string;
+  /** Streams that arrive with no webhook first (Exotel): finds or creates the call a start event names. */
+  admit?: (event: Extract<MediaEvent, { type: "start" }>) => Promise<{ callId: string; token: string }>;
   limits: VoiceLimits;
   log: FastifyBaseLogger;
 };
@@ -128,8 +130,9 @@ export function runCallSession(socket: WebSocket, deps: SessionDeps) {
 
 async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: WebSocket, deps: SessionDeps) {
   const { telephony, log } = deps;
-  const callId = event.parameters.callId ?? "";
-  if (!tokenValid(deps.secret, callId, event.parameters.token ?? "")) throw new Error("Invalid stream token");
+  const parameters = !event.parameters.callId && deps.admit ? await deps.admit(event) : event.parameters;
+  const callId = parameters.callId ?? "";
+  if (!tokenValid(deps.secret, callId, parameters.token ?? "")) throw new Error("Invalid stream token");
 
   const call = await prisma.call.findUnique({
     where: { id: callId },
@@ -179,8 +182,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const providerCallId = call.providerCallId ?? event.providerCallId;
   const offset = () => Date.now() - answeredAt.getTime();
 
-  const send = (message: string) => {
-    if (socket.readyState === socket.OPEN) socket.send(message);
+  const send = (messages: string | string[]) => {
+    for (const message of [messages].flat()) if (message && socket.readyState === socket.OPEN) socket.send(message);
   };
   const out = {
     audio: (chunk: Buffer) => send(telephony.audioMessage(event.streamId, chunk)),
@@ -242,6 +245,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
 
   const hangUp = () => {
+    if (telephony.hangsUpByClosingStream) return socket.close();
     if (!providerCallId) return;
     telephony.endCall(providerCallId).catch((err: unknown) => log.error({ err, callId }, "Hanging up failed"));
   };

@@ -73,6 +73,7 @@ export function EmployeeForm({
   note,
   cancelHref,
   onSubmit,
+  onEdit,
 }: {
   initial: EmployeeConfig;
   submitLabel: string;
@@ -80,6 +81,8 @@ export function EmployeeForm({
   note?: string;
   cancelHref: string;
   onSubmit: (config: EmployeeConfig) => Promise<void>;
+  /** Called on every change the admin makes, with the form as it now is (e.g. to warn before replacing it). */
+  onEdit?: (form: EmployeeConfig) => void;
 }) {
   const [form, setForm] = useState(initial);
   const [issues, setIssues] = useState<Issues>({});
@@ -92,8 +95,11 @@ export function EmployeeForm({
     return zones.includes(initial.workingHours.timezone) ? zones : [initial.workingHours.timezone, ...zones];
   }, [initial.workingHours.timezone]);
 
-  const set = <K extends keyof EmployeeConfig>(key: K, value: EmployeeConfig[K]) =>
-    setForm((f) => ({ ...f, [key]: value }));
+  const set = <K extends keyof EmployeeConfig>(key: K, value: EmployeeConfig[K]) => {
+    const next = { ...form, [key]: value };
+    setForm(next);
+    onEdit?.(next);
+  };
   const setEscalation = (patch: Partial<EmployeeConfig["escalation"]>) =>
     set("escalation", { ...form.escalation, ...patch });
   const setDay = (index: number, patch: Partial<EmployeeConfig["workingHours"]["days"][number]>) =>

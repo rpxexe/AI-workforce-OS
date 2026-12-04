@@ -10,3 +10,5 @@ export { awsS3, gcs, r2, s3Compatible, s3Storage } from "./storage/s3.ts";
 export { sendGridEmail } from "./email/sendgrid.ts";
 export { sesEmail } from "./email/ses.ts";
 export { smtpEmail } from "./email/smtp.ts";
+export { hubspotCrm } from "./crm/hubspot.ts";
+export { salesforceCrm, salesforceHost } from "./crm/salesforce.ts";

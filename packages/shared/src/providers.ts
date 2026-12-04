@@ -4,7 +4,7 @@ import { z } from "zod";
 import { dayRangeQuery, pagingQuery, type CursorPage } from "./paging.ts";
 import { modelInfoSchema } from "./ai.ts";
 
-export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage"] as const;
+export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage", "crm"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
@@ -15,6 +15,7 @@ export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
   messaging: "Messaging",
   email: "Email",
   storage: "Storage",
+  crm: "CRM",
 };
 
 /** Types an employee or a workflow can point at another connection than the organization's default. */
@@ -334,7 +335,36 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     notes:
       "OmniDimension's own agent runs the call (its speech, model and voice), so the employee's instructions, knowledge and tools do not apply during it. The transcript and summary come back to the conversation and customer memory after the call. Outbound only, no live transfer. Not yet tried against the real API.",
   },
-  soon("plivo", "telephony", "Plivo", "https://www.plivo.com/docs/voice/", "Plivo's audio stream uses its own message format; coming soon."),
+  {
+    id: "plivo",
+    type: "telephony",
+    name: "Plivo",
+    status: "supported",
+    capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream", "sms"],
+    credentialFields: [secret("authId", "Auth ID"), secret("authToken", "Auth token")],
+    configFields: [],
+    models: [],
+    docsUrl: "https://www.plivo.com/docs/voice/xml/audio-streaming",
+    notes:
+      "Adding a number creates a Plivo application pointing at us and attaches the number to it. Plivo no longer sends domestic Indian SMS over DLT. Not yet tried against the real API.",
+  },
+  {
+    id: "exotel",
+    type: "telephony",
+    name: "Exotel",
+    status: "supported",
+    capabilities: ["calls", "inbound", "outbound", "media_stream", "sms"],
+    credentialFields: [secret("apiKey", "API key"), secret("apiToken", "API token")],
+    configFields: [
+      text("accountSid", "Account SID", true),
+      text("appId", "App ID", false, { help: "The flow with the Voicebot applet that outbound calls run" }),
+      { key: "host", label: "Cluster", kind: "select", required: false, options: ["api.exotel.com", "api.in.exotel.com"], default: "api.exotel.com", help: "api.in.exotel.com for Mumbai accounts" },
+    ],
+    models: [],
+    docsUrl: "https://developer.exotel.com/docs/agentstream/stream-voicebot-applet",
+    notes:
+      "In Exotel, build a flow: a Voicebot applet with the stream URL shown on this connection, then a Hangup applet; attach your ExoPhone to it, and use its App ID here for outbound calls. Exotel has no transfer API, so handoffs end with a callback promise. Not yet tried against the real API.",
+  },
   soon("vonage", "telephony", "Vonage", "https://developer.vonage.com/en/voice/voice-api/overview", "Vonage streams 16 kHz linear PCM over its own WebSocket protocol; coming soon."),
   soon("sip", "telephony", "SIP / custom", "https://datatracker.ietf.org/doc/html/rfc3261", "Direct SIP trunks need a media server (RTP); coming soon."),
 
@@ -371,6 +401,34 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     configFields: [],
     models: [],
     docsUrl: "https://developers.telnyx.com/docs/messaging/whatsapp",
+  },
+
+  // ---- CRM ----
+  {
+    id: "hubspot",
+    type: "crm",
+    name: "HubSpot",
+    status: "supported",
+    capabilities: ["contacts", "notes"],
+    credentialFields: [secret("accessToken", "Access token", true, "A service key or private app token with the crm.objects.contacts.read and .write scopes")],
+    configFields: [],
+    models: [],
+    docsUrl: "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys",
+    notes:
+      "Contacts are found by email, else phone, and created when new; name, email, phone and company fill the contact's own properties, everything else goes on a note. Not yet tried against the real API.",
+  },
+  {
+    id: "salesforce",
+    type: "crm",
+    name: "Salesforce",
+    status: "supported",
+    capabilities: ["contacts", "leads", "tasks"],
+    credentialFields: [secret("clientId", "Consumer key"), secret("clientSecret", "Consumer secret")],
+    configFields: [text("domain", "My Domain", true, { placeholder: "acme.my.salesforce.com", help: "Your org's My Domain host; login.salesforce.com does not work" })],
+    models: [],
+    docsUrl: "https://help.salesforce.com/s/articleView?id=xcloud.connected_app_client_credentials_setup.htm&type=5",
+    notes:
+      "A connected app (or external client app) with the client credentials flow on and a run-as user. A Contact, else a Lead, is found by email or phone; new people become Leads. Everything else goes on a completed Task. Not yet tried against the real API.",
   },
 
   // ---- Email ----
@@ -655,3 +713,28 @@ export const localeOf = (language: string) => LOCALES[language] ?? (language.inc
 export const isoOf = (language: string) => language.split("-")[0]!;
 /** Hinglish: providers that can listen for several languages at once should; the others are told Hindi or guess. */
 export const isMixedLanguage = (language: string) => language === "hi-en";
+
+/** A person to put in the organization's CRM: identity fields fill the record, `details` go on a note. */
+export type CrmRecord = { email?: string; phone?: string; name?: string; company?: string; details: Record<string, string>; /** Where it came from: "workflow", "voice", "whatsapp"... */ source: string };
+/** What a CRM sync did; null when the organization has no CRM connected. */
+export type CrmSyncResult = { provider: string; id: string; created: boolean } | null;
+/** Pushes a person to the organization's default CRM connection. Throws `ProviderError` when the CRM refuses. */
+export type CrmSync = (scope: { organizationId: string; workspaceId: string }, record: CrmRecord) => Promise<CrmSyncResult>;
+
+/**
+ * A CRM record from what was captured: `customer` (an email or phone, may be empty) and fields by key. name, email,
+ * phone and company are identity; the rest are details. A field overrides `customer` of the same kind.
+ */
+export function crmRecordOf(customer: string, fields: Record<string, string>, source: string): CrmRecord {
+  const { name, email, phone, company, ...details } = fields;
+  const id = customer.trim();
+  const isEmail = id.includes("@");
+  return {
+    ...((email || (isEmail && id)) && { email: (email || id).toLowerCase() }),
+    ...((phone || (!isEmail && id)) && { phone: phone || id }),
+    ...(name && { name }),
+    ...(company && { company }),
+    details,
+    source,
+  };
+}

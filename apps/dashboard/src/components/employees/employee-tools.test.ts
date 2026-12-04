@@ -16,6 +16,12 @@ test("toConfig/fromConfig round-trip each tool's settings", () => {
       dlt: { entityId: "E1", senderId: "ABCDEF", templates: [{ name: "otp", templateId: "T1", text: "Code {#var#}" }] },
     },
     schedule_callback: { phoneNumberId: "p2" },
+    send_whatsapp: {
+      templates: [
+        { name: "booking_reminder", language: "en_US", text: "Hi {{1}}" },
+        { name: "follow_up", language: "en", text: "Still interested, {{1}}?", contentSid: `HX${"0".repeat(32)}` },
+      ],
+    },
     capture_lead: { fields: ["name", "budget"], webhookUrl: "https://hooks.example.com/lead" },
   } as const;
   for (const [name, config] of Object.entries(configs)) {

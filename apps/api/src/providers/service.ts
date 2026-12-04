@@ -18,7 +18,7 @@ import {
   type ObjectStorage,
   type Target,
 } from "@workforce/providers";
-import { providerOverridesSchema, type OverridableType, type ProviderOverrides, type ProviderType } from "@workforce/shared";
+import { providerOverridesSchema, type CrmSync, type OverridableType, type ProviderOverrides, type ProviderType } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
 import type { TelephonyProvider } from "@workforce/telephony";
 import { safeFetch } from "@workforce/tools";
@@ -238,6 +238,15 @@ export function providerService(deps: ProviderServiceDeps) {
 
     /** The organization's default connection of a type (telephony numbers, WhatsApp channels without one chosen). */
     defaultOf,
+
+    /** Pushes a person to the organization's default CRM (no overrides, no fallback, no platform account); null without one. */
+    crm: (async ({ organizationId }, record) => {
+      const row = await defaultOf(organizationId, "crm");
+      const entry = row && registryEntry("crm", row.providerId);
+      if (!row || !entry) return null;
+      const { id, created } = await entry.build(conn(row)).upsertContact(record);
+      return { provider: row.providerId, id, created };
+    }) satisfies CrmSync,
 
     /**
      * A telephony provider: the organization's connection, or (null id) the platform's account of that provider.

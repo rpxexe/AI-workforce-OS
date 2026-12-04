@@ -38,6 +38,7 @@ import { dashboardRoutes } from "./dashboard.ts";
 import { billingService } from "./billing/service.ts";
 import { stripeClient, stripeFromEnv, type StripeConfig } from "./billing/stripe.ts";
 import { employeeRoutes } from "./employees.ts";
+import { generatorRoutes } from "./generate.ts";
 import { improvementRoutes } from "./improvements.ts";
 import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
 import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
@@ -385,6 +386,7 @@ export async function buildApp(
       },
       sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
+      syncCrm: providers.crm,
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,
@@ -454,6 +456,7 @@ export async function buildApp(
     planLimits,
   };
   conversationRoutes(app, authenticate, ai);
+  generatorRoutes(app, authenticate, ai, shared.count);
   const voiceConfig: VoiceConfig = {
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.
@@ -510,6 +513,7 @@ export async function buildApp(
       }
     },
     mailer,
+    crm: providers.crm,
     callPollMs: options.workflows?.callPollMs ?? 15_000,
     onError: (err, context) => app.log.error({ err }, `${context} failed`),
     },

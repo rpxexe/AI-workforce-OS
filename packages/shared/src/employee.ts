@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { e164 } from "./voice.ts";
+import type { ChannelKind } from "./channel.ts";
+import type { ToolName } from "./tool.ts";
 
 export const EMPLOYEE_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
@@ -191,3 +193,58 @@ export type EmployeeDetail = {
   /** Newest first; never empty. */
   versions: EmployeeVersion[];
 };
+
+/** Body of POST /workspaces/:workspaceId/employees/generate: a plain-language description, plus answers to its follow-up questions. */
+export const generateEmployeeSchema = z.object({
+  description: z.string().trim().min(10, "Describe the employee in a sentence or two").max(4000),
+  answers: z
+    .array(z.object({ question: z.string().max(300), answer: z.string().trim().max(1000) }))
+    // Every round's answers are sent again, so earlier ones keep counting.
+    .max(15)
+    .default([]),
+  timezone: z.string().max(64).default("UTC"),
+  /**
+   * An update instead of a new draft: the form as it is now plus the draft's tools, knowledge and channels. The model
+   * changes only what the answers are about; everything else, the admin's edits included, stays. Checked like a draft.
+   */
+  base: z
+    .object({
+      config: z.record(z.string(), z.unknown()),
+      tools: z.array(z.object({ name: z.string().max(64), config: z.record(z.string(), z.unknown()).default({}) })).max(30).default([]),
+      knowledgeSourceIds: z.array(z.string().max(64)).max(100).default([]),
+      channels: z.array(z.string().max(32)).max(10).default([]),
+    })
+    .optional(),
+});
+export type GenerateEmployee = z.infer<typeof generateEmployeeSchema>;
+
+/** A draft from the generator. Nothing is saved until the admin creates it. */
+export type GeneratedEmployee = {
+  config: EmployeeConfig;
+  tools: { name: ToolName; config: Record<string, unknown> }[];
+  knowledgeSourceIds: string[];
+  /** Suggested only: channels need settings (origins, numbers, addresses) that cannot be guessed. */
+  channels: ChannelKind[];
+  /** At most 3 follow-up questions; their answers go back in `answers`. */
+  missing: string[];
+  /** Updates only: the fields the answers changed (config keys, "tools", "knowledgeSourceIds", "channels"). */
+  changed?: string[];
+};
+
+/** What the generator works through, in order; each step is reported as the model's answer reaches it. */
+export const GENERATE_STEPS = ["read", "identity", "instructions", "tools", "questions", "check"] as const;
+/** The steps of an update (`base` given): far fewer, since only the fields the answers touch are written. */
+export const UPDATE_STEPS = ["answers", "changes", "check"] as const;
+export type GenerateStep = (typeof GENERATE_STEPS)[number] | (typeof UPDATE_STEPS)[number];
+
+/**
+ * Events of POST .../employees/generate/stream (server-sent): steps as the model's answer reaches them, what it decided
+ * on the way (name, role, language, time zone, each tool), then the validated draft or an error.
+ */
+export type GenerateEvent =
+  | { type: "step"; step: GenerateStep; status: "active" | "done" }
+  | { type: "thought"; text: string }
+  | { type: "tool"; name: ToolName }
+  | { type: "done"; draft: GeneratedEmployee }
+  /** `stack`: the server's stack trace, only outside production (it shows server file paths). */
+  | { type: "error"; error: string; stack?: string };

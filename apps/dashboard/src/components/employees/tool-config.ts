@@ -8,6 +8,8 @@ export const DEFAULT_LEAD_FIELDS: readonly string[] = toolConfigSchemas.capture_
 export const unavailableWorkflowIds = (selected: string[], available: string[]) => selected.filter((id) => !available.includes(id));
 
 export type DltTemplate = { name: string; templateId: string; text: string };
+/** An approved WhatsApp template; `contentSid` only for Twilio. */
+export type WaTemplate = { name: string; language: string; text: string; contentSid: string };
 
 /** Every tool's settings in form shape; each tool reads only its own part. */
 export type ToolDraft = {
@@ -20,6 +22,7 @@ export type ToolDraft = {
   entityId: string;
   senderId: string;
   templates: DltTemplate[];
+  waTemplates: WaTemplate[];
   fields: string;
   webhookUrl: string;
 };
@@ -34,6 +37,7 @@ export const emptyToolDraft = (): ToolDraft => ({
   entityId: "",
   senderId: "",
   templates: [],
+  waTemplates: [],
   fields: "",
   webhookUrl: "",
 });
@@ -49,6 +53,7 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
     workflowIds?: string[];
     phoneNumberId?: string;
     dlt?: { entityId: string; senderId: string; templates: DltTemplate[] };
+    templates?: { name: string; language?: string; text: string; contentSid?: string }[];
     fields?: string[];
     webhookUrl?: string;
   };
@@ -65,6 +70,8 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
       return { ...d, phoneNumberId: c.phoneNumberId ?? "", entityId: c.dlt?.entityId ?? "", senderId: c.dlt?.senderId ?? "", templates: c.dlt?.templates ?? [] };
     case "schedule_callback":
       return { ...d, phoneNumberId: c.phoneNumberId ?? "" };
+    case "send_whatsapp":
+      return { ...d, waTemplates: (c.templates ?? []).map((t) => ({ name: t.name, language: t.language ?? "en", text: t.text, contentSid: t.contentSid ?? "" })) };
     case "capture_lead":
       return { ...d, fields: (c.fields ?? []).join("\n"), webhookUrl: c.webhookUrl ?? "" };
     default:
@@ -90,6 +97,11 @@ export function toConfig(name: ToolName, d: ToolDraft): Config {
     }
     case "schedule_callback":
       return d.phoneNumberId ? { phoneNumberId: d.phoneNumberId } : {};
+    case "send_whatsapp":
+      // An empty Content SID is left out rather than sent as "" (only Twilio needs one).
+      return {
+        templates: d.waTemplates.map((t) => ({ name: t.name.trim(), language: t.language.trim() || "en", text: t.text.trim(), ...(t.contentSid.trim() && { contentSid: t.contentSid.trim() }) })),
+      };
     case "capture_lead": {
       const webhookUrl = d.webhookUrl.trim();
       const fields = d.fields.split("\n").map((f) => f.trim()).filter(Boolean);

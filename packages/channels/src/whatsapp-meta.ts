@@ -6,6 +6,7 @@ import {
   ChannelError,
   errorText,
   readLimited,
+  templateComponents,
   withRetries,
   type DeliveryUpdate,
   type InboundMedia,
@@ -56,6 +57,10 @@ const MEANING: Record<number, string> = {
   131026: "the message could not be delivered; the number may not use WhatsApp",
   131047: "more than 24 hours have passed since the customer's last message, so WhatsApp only allows template messages",
   131056: "too many messages to this customer in a short time",
+  132000: "the number of values does not match the template's placeholders",
+  132001: "the template does not exist in this language or is not approved",
+  132015: "the template is paused for low quality",
+  132016: "the template is disabled",
 };
 
 /** The `X-Hub-Signature-256` header Meta sends: HMAC-SHA256 of the raw body with the app secret. */
@@ -194,14 +199,15 @@ export function metaWhatsApp(options: {
       return { messages, statuses };
     },
 
-    async send({ address, to, text }) {
+    async send({ address, to, text, template }) {
       const { result, attempts } = await withRetries(retry, async () => {
         const data = await graph(`${address}/messages`, {
           messaging_product: "whatsapp",
           recipient_type: "individual",
           to: to.replace(/^\+/, ""),
-          type: "text",
-          text: { preview_url: false, body: text },
+          ...(template
+            ? { type: "template", template: { name: template.name, language: { code: template.language }, components: templateComponents(template.variables) } }
+            : { type: "text", text: { preview_url: false, body: text } }),
         });
         const id = (data?.messages as { id?: string }[] | undefined)?.[0]?.id;
         if (!id) throw new ChannelError("WhatsApp accepted the message but returned no id");

@@ -5,7 +5,7 @@ import { AIProviderError, createProvider, VENDOR_BASE_URLS, type AIProvider } fr
 import { metaWhatsApp, resendEmail, telnyxWhatsApp, twilioWhatsApp, type WhatsAppProvider } from "@workforce/channels";
 import { kindOfStatus, PROVIDER_CATALOG, ProviderError, type ProviderMeta, type ProviderType, type TestConnectionResult } from "@workforce/shared";
 import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, openAITranscriber, type STTProvider } from "@workforce/stt";
-import { omnidimensionProvider, telnyxProvider, twilioProvider, type TelephonyProvider } from "@workforce/telephony";
+import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, type TelephonyProvider } from "@workforce/telephony";
 import {
   azureTTSProvider,
   cartesiaProvider,
@@ -21,7 +21,9 @@ import { smtpEmail } from "./email/smtp.ts";
 import { redact } from "./seal.ts";
 import { azureBlobStorage } from "./storage/azure-blob.ts";
 import { awsS3, gcs, r2, s3Compatible } from "./storage/s3.ts";
-import type { EmailSender, ObjectStorage } from "./types.ts";
+import { hubspotCrm } from "./crm/hubspot.ts";
+import { salesforceCrm } from "./crm/salesforce.ts";
+import type { CrmClient, EmailSender, ObjectStorage } from "./types.ts";
 
 /** A connection ready to build from: secrets opened, settings as saved, and the networks to use. */
 export type Conn = {
@@ -42,6 +44,7 @@ type Products = {
   messaging: (c: Conn, webhookUrl?: string) => WhatsAppProvider;
   email: (c: Conn) => EmailSender;
   storage: (c: Conn) => ObjectStorage;
+  crm: (c: Conn) => CrmClient;
 };
 
 /** What a test learned besides "it worked". Failures are thrown (ProviderError). */
@@ -260,6 +263,9 @@ const TTS: Record<string, Entry<"tts">> = {
 
 const signalwireApi = (c: Conn) => `https://${str(c, "space").replace(/\.signalwire\.com$/, "")}.signalwire.com/api/laml`;
 
+/** Exotel's cluster: only its two API hosts, so the vendor network is right for it. */
+const exotelHost = (c: Conn) => (str(c, "host") === "api.in.exotel.com" ? "api.in.exotel.com" : "api.exotel.com");
+
 const TELEPHONY: Record<string, Entry<"telephony">> = {
   twilio: {
     build: (c) => twilioProvider({ accountSid: c.credentials.accountSid ?? "", authToken: c.credentials.authToken ?? "" }, undefined, c.fetch),
@@ -287,6 +293,26 @@ const TELEPHONY: Record<string, Entry<"telephony">> = {
     test: async (c, signal) => {
       const project = c.credentials.projectId ?? "";
       await getJson(c.fetch, `${signalwireApi(c)}/2010-04-01/Accounts/${encodeURIComponent(project)}.json`, { authorization: basic(project, c.credentials.apiToken ?? "") }, signal);
+      return {};
+    },
+  },
+  plivo: {
+    build: (c) => plivoProvider({ authId: c.credentials.authId ?? "", authToken: c.credentials.authToken ?? "" }, undefined, c.fetch),
+    test: async (c, signal) => {
+      const id = c.credentials.authId ?? "";
+      await getJson(c.fetch, `https://api.plivo.com/v1/Account/${encodeURIComponent(id)}/`, { authorization: basic(id, c.credentials.authToken ?? "") }, signal);
+      return {};
+    },
+  },
+  exotel: {
+    build: (c) =>
+      exotelProvider(
+        { apiKey: c.credentials.apiKey ?? "", apiToken: c.credentials.apiToken ?? "", accountSid: str(c, "accountSid"), appId: str(c, "appId") || undefined, host: exotelHost(c) },
+        c.fetch,
+      ),
+    test: async (c, signal) => {
+      // No account lookup is documented; the balance proves the key, the token and the SID on this cluster.
+      await getJson(c.fetch, `https://${exotelHost(c)}/v1/Accounts/${encodeURIComponent(str(c, "accountSid"))}/Balance.json`, { authorization: basic(c.credentials.apiKey ?? "", c.credentials.apiToken ?? "") }, signal);
       return {};
     },
   },
@@ -387,6 +413,15 @@ const STORAGE_BUILD: Record<string, Products["storage"]> = {
 };
 const STORAGE: Record<string, Entry<"storage">> = Object.fromEntries(Object.entries(STORAGE_BUILD).map(([id, build]) => [id, { build, test: checked(build) }]));
 
+const CRM: Record<string, Entry<"crm">> = {
+  hubspot: { build: (c) => hubspotCrm({ accessToken: c.credentials.accessToken ?? "", fetch: c.fetch }), test: checked((c) => CRM.hubspot!.build(c)) },
+  salesforce: {
+    // The host is checked to be *.my.salesforce.com, so the vendor network is right for it.
+    build: (c) => salesforceCrm({ domain: str(c, "domain"), clientId: c.credentials.clientId ?? "", clientSecret: c.credentials.clientSecret ?? "", fetch: c.fetch }),
+    test: checked((c) => CRM.salesforce!.build(c)),
+  },
+};
+
 export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
   llm: Object.fromEntries(LLM_KINDS.map((kind) => [kind, { build: llmBuild(kind), test: llmTest(kind) }])),
   stt: STT,
@@ -395,6 +430,7 @@ export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
   messaging: MESSAGING,
   email: EMAIL,
   storage: STORAGE,
+  crm: CRM,
 };
 
 /** The registry entry for a supported provider: catalog metadata plus build and test. */

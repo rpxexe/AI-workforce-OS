@@ -231,6 +231,9 @@ const greeted = (phone: Awaited<ReturnType<typeof phoneCall>>) =>
   until(async () => (phone.playAll(), (await transcript(phone.callId)).length >= 1), "the greeting to finish");
 
 before(async () => {
+  // Numbers and call ids are unique across organizations: test organizations left by a run stopped before its cleanup
+  // would block this one. Only test organizations holding this file's numbers are removed (with their calls).
+  await prisma.organization.deleteMany({ where: { id: { startsWith: "org_test_" }, phoneNumbers: { some: { number: { in: [NUMBER, "+15550002222"] } } } } });
   app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice });
   await app.ready();
   const workspaceOf = async (org: string) => (await call("GET", "/workspaces", undefined, adminOf(org))).json<Workspace[]>()[0]?.id ?? "";
