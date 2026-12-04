@@ -1,0 +1,94 @@
+// Plain functions with type-only imports, so Node can run employee-tools.test.ts directly.
+import type { ToolName } from "@workforce/shared";
+
+export type DltTemplate = { name: string; templateId: string; text: string };
+
+/** Every tool's settings in form shape; each tool reads only its own part. */
+export type ToolDraft = {
+  on: boolean;
+  hosts: string;
+  url: string;
+  reminderMinutes: number;
+  workflowIds: string[];
+  phoneNumberId: string;
+  entityId: string;
+  senderId: string;
+  templates: DltTemplate[];
+  fields: string;
+  webhookUrl: string;
+};
+
+export const emptyToolDraft = (): ToolDraft => ({
+  on: false,
+  hosts: "",
+  url: "",
+  reminderMinutes: 60,
+  workflowIds: [],
+  phoneNumberId: "",
+  entityId: "",
+  senderId: "",
+  templates: [],
+  fields: "",
+  webhookUrl: "",
+});
+
+type Config = Record<string, unknown>;
+
+export function fromConfig(name: ToolName, config: Config): ToolDraft {
+  const d = emptyToolDraft();
+  const c = config as {
+    allowedHosts?: string[];
+    url?: string;
+    reminderMinutes?: number;
+    workflowIds?: string[];
+    phoneNumberId?: string;
+    dlt?: { entityId: string; senderId: string; templates: DltTemplate[] };
+    fields?: string[];
+    webhookUrl?: string;
+  };
+  switch (name) {
+    case "http_request":
+      return { ...d, hosts: (c.allowedHosts ?? []).join("\n") };
+    case "send_webhook":
+      return { ...d, url: c.url ?? "" };
+    case "calendar_book_meeting":
+      return { ...d, reminderMinutes: c.reminderMinutes ?? 60 };
+    case "run_workflow":
+      return { ...d, workflowIds: c.workflowIds ?? [] };
+    case "send_sms":
+      return { ...d, phoneNumberId: c.phoneNumberId ?? "", entityId: c.dlt?.entityId ?? "", senderId: c.dlt?.senderId ?? "", templates: c.dlt?.templates ?? [] };
+    case "schedule_callback":
+      return { ...d, phoneNumberId: c.phoneNumberId ?? "" };
+    case "capture_lead":
+      return { ...d, fields: (c.fields ?? []).join("\n"), webhookUrl: c.webhookUrl ?? "" };
+    default:
+      return d;
+  }
+}
+
+export function toConfig(name: ToolName, d: ToolDraft): Config {
+  switch (name) {
+    case "http_request":
+      return { allowedHosts: d.hosts.split(/[\s,]+/).filter(Boolean) };
+    case "send_webhook":
+      return { url: d.url.trim() };
+    case "calendar_book_meeting":
+      return { reminderMinutes: d.reminderMinutes };
+    case "run_workflow":
+      return { workflowIds: d.workflowIds };
+    case "send_sms": {
+      const dlt = { entityId: d.entityId.trim(), senderId: d.senderId.trim(), templates: d.templates };
+      // DLT is optional: left empty, the key is omitted rather than sent half-filled.
+      const used = dlt.entityId !== "" || dlt.senderId !== "" || dlt.templates.length > 0;
+      return { phoneNumberId: d.phoneNumberId, ...(used && { dlt }) };
+    }
+    case "schedule_callback":
+      return d.phoneNumberId ? { phoneNumberId: d.phoneNumberId } : {};
+    case "capture_lead": {
+      const webhookUrl = d.webhookUrl.trim();
+      return { fields: d.fields.split("\n").map((f) => f.trim()).filter(Boolean), ...(webhookUrl && { webhookUrl }) };
+    }
+    default:
+      return {};
+  }
+}

@@ -1,0 +1,151 @@
+"use client";
+
+import type { PhoneNumberInfo, WorkflowPage } from "@workforce/shared";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { ErrorState, LoadingState } from "@/components/states";
+import { useApiQuery } from "@/lib/api";
+import type { ToolDraft } from "./tool-config.ts";
+
+type Props = { workspaceId: string; d: ToolDraft; update: (patch: Partial<ToolDraft>) => void; disabled: boolean; invalid: boolean };
+
+const ANY_NUMBER = "any";
+
+function PhoneNumberSelect({ workspaceId, value, onChange, disabled, optional, id }: { workspaceId: string; value: string; onChange: (v: string) => void; disabled: boolean; optional?: boolean; id: string }) {
+  const numbers = useApiQuery<PhoneNumberInfo[]>(`/workspaces/${workspaceId}/phone-numbers`);
+  if (numbers.error) return <ErrorState message={numbers.error.message} />;
+  if (!numbers.data) return <LoadingState rows={1} />;
+  if (numbers.data.length === 0 && !optional) return <p className="text-xs text-muted-foreground">Add a phone number on the Channels tab first.</p>;
+  return (
+    <Select value={value || (optional ? ANY_NUMBER : "")} onValueChange={(v) => onChange(v === ANY_NUMBER ? "" : v)} disabled={disabled}>
+      <SelectTrigger id={id} className="w-full sm:max-w-sm">
+        <SelectValue placeholder="Choose a number" />
+      </SelectTrigger>
+      <SelectContent>
+        {optional && <SelectItem value={ANY_NUMBER}>This employee&apos;s number</SelectItem>}
+        {numbers.data.map((n) => (
+          <SelectItem key={n.id} value={n.id}>
+            {n.number}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function WorkflowPicker({ workspaceId, d, update, disabled }: Props) {
+  // Only published (active) workflows can be run.
+  const workflows = useApiQuery<WorkflowPage>(`/workspaces/${workspaceId}/workflows?status=ACTIVE&limit=100`);
+  if (workflows.error) return <ErrorState message={workflows.error.message} />;
+  if (!workflows.data) return <LoadingState rows={2} />;
+  if (workflows.data.data.length === 0) return <p className="text-xs text-muted-foreground">No published workflows yet.</p>;
+  const toggle = (id: string, on: boolean) => update({ workflowIds: on ? [...d.workflowIds, id] : d.workflowIds.filter((w) => w !== id) });
+  return (
+    <ul className="flex flex-col gap-2">
+      {workflows.data.data.map((w) => (
+        <li key={w.id} className="flex items-center gap-2">
+          <Checkbox id={`tool-wf-${w.id}`} checked={d.workflowIds.includes(w.id)} onCheckedChange={(v) => toggle(w.id, v === true)} disabled={disabled} />
+          <Label htmlFor={`tool-wf-${w.id}`} className="font-normal">
+            {w.name}
+          </Label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SmsSettings({ workspaceId, d, update, disabled, invalid }: Props) {
+  const setTemplate = (i: number, patch: Partial<ToolDraft["templates"][number]>) => update({ templates: d.templates.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
+  return (
+    <>
+      <Label htmlFor="tool-sms-number" className="text-xs">
+        Send from
+      </Label>
+      <PhoneNumberSelect workspaceId={workspaceId} id="tool-sms-number" value={d.phoneNumberId} onChange={(phoneNumberId) => update({ phoneNumberId })} disabled={disabled} />
+      <Collapsible className="flex flex-col gap-2">
+        <CollapsibleTrigger asChild>
+          <Button variant="ghost" size="sm" className="self-start">
+            India (DLT)
+            <ChevronDown aria-hidden />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-2">
+          <Label htmlFor="tool-sms-entity" className="text-xs">
+            Entity ID
+          </Label>
+          <Input id="tool-sms-entity" value={d.entityId} onChange={(e) => update({ entityId: e.target.value })} disabled={disabled} aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+          <Label htmlFor="tool-sms-sender" className="text-xs">
+            Sender ID (6 capital letters)
+          </Label>
+          <Input id="tool-sms-sender" value={d.senderId} onChange={(e) => update({ senderId: e.target.value.toUpperCase() })} disabled={disabled} maxLength={6} aria-invalid={invalid} placeholder="ABCDEF" className="font-mono text-sm sm:max-w-sm" />
+          <p className="text-xs font-medium">Templates</p>
+          {d.templates.map((t, i) => (
+            <div key={i} className="flex flex-col gap-2 rounded-md border p-3 sm:max-w-sm">
+              <Input aria-label="Template name" placeholder="Name" value={t.name} onChange={(e) => setTemplate(i, { name: e.target.value })} disabled={disabled} />
+              <Input aria-label="Template ID" placeholder="Template ID" value={t.templateId} onChange={(e) => setTemplate(i, { templateId: e.target.value })} disabled={disabled} className="font-mono text-sm" />
+              <Textarea aria-label="Template text" placeholder="Your code is {#var#}" rows={2} value={t.text} onChange={(e) => setTemplate(i, { text: e.target.value })} disabled={disabled} />
+              <Button variant="ghost" size="sm" className="self-end" disabled={disabled} onClick={() => update({ templates: d.templates.filter((_, j) => j !== i) })}>
+                <Trash2 aria-hidden />
+                Remove
+              </Button>
+            </div>
+          ))}
+          <Button variant="outline" size="sm" className="self-start" disabled={disabled || d.templates.length >= 20} onClick={() => update({ templates: [...d.templates, { name: "", templateId: "", text: "" }] })}>
+            <Plus aria-hidden />
+            Add template
+          </Button>
+        </CollapsibleContent>
+      </Collapsible>
+    </>
+  );
+}
+
+/** The settings of the tools that have any, shown while the tool is on. */
+export function ToolSettings({ name, ...p }: Props & { name: string }) {
+  const { workspaceId, d, update, disabled, invalid } = p;
+  switch (name) {
+    case "run_workflow":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <Label className="text-xs">Workflows the employee may run</Label>
+          <WorkflowPicker {...p} />
+        </div>
+      );
+    case "send_sms":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <SmsSettings {...p} />
+        </div>
+      );
+    case "schedule_callback":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <Label htmlFor="tool-callback-number" className="text-xs">
+            Call back from
+          </Label>
+          <PhoneNumberSelect workspaceId={workspaceId} id="tool-callback-number" optional value={d.phoneNumberId} onChange={(phoneNumberId) => update({ phoneNumberId })} disabled={disabled} />
+        </div>
+      );
+    case "capture_lead":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <Label htmlFor="tool-lead-fields" className="text-xs">
+            Fields to capture, one per line
+          </Label>
+          <Textarea id="tool-lead-fields" value={d.fields} onChange={(e) => update({ fields: e.target.value })} disabled={disabled} rows={4} placeholder={"name\nphone\nbudget"} aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+          <Label htmlFor="tool-lead-webhook" className="text-xs">
+            Webhook URL (optional)
+          </Label>
+          <Input id="tool-lead-webhook" value={d.webhookUrl} onChange={(e) => update({ webhookUrl: e.target.value })} disabled={disabled} placeholder="https://hooks.example.com/leads" aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+        </div>
+      );
+    default:
+      return null;
+  }
+}

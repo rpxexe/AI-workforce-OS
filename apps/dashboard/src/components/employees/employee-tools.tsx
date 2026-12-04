@@ -11,29 +11,18 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { useApi, useApiQuery } from "@/lib/api";
+import { fromConfig, toConfig, type ToolDraft } from "./tool-config.ts";
+import { ToolSettings } from "./tool-settings.tsx";
 
-type Draft = Record<ToolName, { on: boolean; hosts: string; url: string; reminderMinutes: number }>;
+type Draft = Record<ToolName, ToolDraft>;
 
 const draftFrom = (catalog: ToolInfo[], granted: EmployeeTool[]) =>
   Object.fromEntries(
     catalog.map((tool) => {
       const grant = granted.find((g) => g.name === tool.name);
-      const config = (grant?.config ?? {}) as { allowedHosts?: string[]; url?: string; reminderMinutes?: number };
-      return [
-        tool.name,
-        { on: grant !== undefined, hosts: (config.allowedHosts ?? []).join("\n"), url: config.url ?? "", reminderMinutes: config.reminderMinutes ?? 60 },
-      ];
+      return [tool.name, { ...fromConfig(tool.name, grant?.config ?? {}), on: grant !== undefined }];
     }),
   ) as Draft;
-
-const configOf = (name: ToolName, d: Draft[ToolName]) =>
-  name === "http_request"
-    ? { allowedHosts: d.hosts.split(/[\s,]+/).filter(Boolean) }
-    : name === "send_webhook"
-      ? { url: d.url.trim() }
-      : name === "calendar_book_meeting"
-        ? { reminderMinutes: d.reminderMinutes }
-        : {};
 
 /** The tool catalog, with a switch on each to grant it to this employee, and each tool's settings. */
 export function EmployeeTools({ workspaceId, employeeId, canEdit }: { workspaceId: string; employeeId: string; canEdit: boolean }) {
@@ -47,6 +36,7 @@ export function EmployeeTools({ workspaceId, employeeId, canEdit }: { workspaceI
   if (!catalog.data || !granted.data) return <Skeleton className="h-24 w-full" />;
   return (
     <ToolsForm
+      workspaceId={workspaceId}
       // Re-keyed after each save so the form starts again from what was stored.
       key={version}
       path={grantsPath}
@@ -62,12 +52,14 @@ export function EmployeeTools({ workspaceId, employeeId, canEdit }: { workspaceI
 }
 
 function ToolsForm({
+  workspaceId,
   path,
   catalog,
   initial,
   canEdit,
   onSaved,
 }: {
+  workspaceId: string;
   path: string;
   catalog: ToolInfo[];
   initial: Draft;
@@ -80,10 +72,10 @@ function ToolsForm({
   const [saving, setSaving] = useState(false);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
 
-  const update = (name: ToolName, patch: Partial<Draft[ToolName]>) => setDraft((d) => ({ ...d, [name]: { ...d[name], ...patch } }));
+  const update = (name: ToolName, patch: Partial<ToolDraft>) => setDraft((d) => ({ ...d, [name]: { ...d[name], ...patch } }));
 
   const save = async () => {
-    const tools = catalog.filter((t) => draft[t.name].on).map((t) => ({ name: t.name, config: configOf(t.name, draft[t.name]) }));
+    const tools = catalog.filter((t) => draft[t.name].on).map((t) => ({ name: t.name, config: toConfig(t.name, draft[t.name]) }));
     // The same schemas the API validates with.
     const invalid = Object.fromEntries(
       tools.flatMap(({ name, config }) => {
@@ -188,6 +180,9 @@ function ToolsForm({
                     className="font-mono text-sm sm:max-w-sm"
                   />
                 </div>
+              )}
+              {d.on && (
+                <ToolSettings name={tool.name} workspaceId={workspaceId} d={d} update={(patch) => update(tool.name, patch)} disabled={!canEdit || saving} invalid={fieldError !== undefined} />
               )}
               {fieldError && (
                 <p id={tool.name === "http_request" ? "tool-http-error" : "tool-webhook-error"} className="text-xs text-destructive">

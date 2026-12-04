@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { toolConfigSchemas, TOOL_NAMES } from "@workforce/shared";
+import { emptyToolDraft, fromConfig, toConfig } from "./tool-config.ts";
+
+const draft = (patch: object) => ({ ...emptyToolDraft(), ...patch });
+
+test("toConfig/fromConfig round-trip each tool's settings", () => {
+  const configs = {
+    http_request: { allowedHosts: ["api.example.com", "b.example.com"] },
+    send_webhook: { url: "https://hooks.example.com/x" },
+    calendar_book_meeting: { reminderMinutes: 15 },
+    run_workflow: { workflowIds: ["w1", "w2"] },
+    send_sms: {
+      phoneNumberId: "p1",
+      dlt: { entityId: "E1", senderId: "ABCDEF", templates: [{ name: "otp", templateId: "T1", text: "Code {#var#}" }] },
+    },
+    schedule_callback: { phoneNumberId: "p2" },
+    capture_lead: { fields: ["name", "budget"], webhookUrl: "https://hooks.example.com/lead" },
+  } as const;
+  for (const [name, config] of Object.entries(configs)) {
+    const n = name as keyof typeof configs;
+    assert.deepEqual(toConfig(n, fromConfig(n, config)), config, name);
+    assert.ok(toolConfigSchemas[n].safeParse(toConfig(n, fromConfig(n, config))).success, name);
+  }
+  assert.deepEqual(toConfig("send_sms", fromConfig("send_sms", { phoneNumberId: "p1" })), { phoneNumberId: "p1" });
+  assert.deepEqual(toConfig("schedule_callback", fromConfig("schedule_callback", {})), {});
+  for (const n of TOOL_NAMES) assert.ok(toolConfigSchemas[n]);
+});
+
+test("capture_lead fields split on lines and trimmed", () => {
+  const config = toConfig("capture_lead", draft({ fields: " name \n\nbudget\r\n  need  \n", webhookUrl: "  " }));
+  assert.deepEqual(config, { fields: ["name", "budget", "need"] });
+});
