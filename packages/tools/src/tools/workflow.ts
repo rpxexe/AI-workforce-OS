@@ -10,7 +10,8 @@ export const runWorkflowTool = defineTool({
   description:
     "Start one of the workflows listed under \"Workflows you can start with run_workflow\" in your instructions. Pass its id and any details it needs as input. It runs in the background; the result is only the run id.",
   input: z.object({ workflowId: z.string().trim().min(1).max(100), input: z.record(z.string(), z.unknown()).default({}) }),
-  output: z.object({ executionId: z.string() }),
+  // `to` is the number handed to the workflow: customerPhone reads it for the one-number-per-conversation rule.
+  output: z.object({ executionId: z.string(), to: z.string().optional() }),
   config: toolConfigSchemas.run_workflow,
   permissions: ["workflow:run"],
   retry: { attempts: 1, backoffMs: 0 },
@@ -36,6 +37,7 @@ export const runWorkflowTool = defineTool({
       await customerPhone(ctx, "run_workflow").then(({ to }) => void (customer.phone = to), () => {});
     }
     // Expected engine refusals arrive as ToolError (app.ts); anything else is a bug the executor logs and hides from the model.
-    return ctx.services.startWorkflow(scope, workflowId, { input, customer, conversationId: ctx.conversationId }, `employee:${ctx.employeeId}`);
+    const started = await ctx.services.startWorkflow(scope, workflowId, { input, customer, conversationId: ctx.conversationId }, `employee:${ctx.employeeId}`);
+    return customer.phone ? { ...started, to: customer.phone } : started;
   },
 });

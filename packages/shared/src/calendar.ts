@@ -22,4 +22,6 @@ export type CalendarEventInfo = {
   conversationId: string | null;
   canceledAt: string | null;
   callbackPhone: string | null;
+  /** placed or failed once the sweep has handled a callback; null before. */
+  callbackStatus: string | null;
 };

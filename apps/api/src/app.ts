@@ -384,7 +384,7 @@ export async function buildApp(
         }
       },
       sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
-      sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId)),
+      sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,

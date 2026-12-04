@@ -504,7 +504,7 @@ test("send_whatsapp: sends to the verified number, logs a ChannelMessage, one nu
   const c = await waSetup("+14155550602");
   const out = await waRun("wa1", c.id, "conv-wa1");
   assert.equal(out.status, "SUCCEEDED", out.result.content);
-  assert.deepEqual(JSON.parse(out.result.content), { to: "+14155550602", sent: true });
+  assert.deepEqual(JSON.parse(out.result.content), { to: "+14155550602", verified: false, sent: true });
   assert.equal(waSent.at(-1)?.to, "+14155550602");
   assert.equal(waSent.at(-1)?.text, "Your table is booked");
   const rows = await prisma.channelMessage.findMany({ where: { organizationId: org, channel: "whatsapp", to: "+14155550602" } });
@@ -515,6 +515,18 @@ test("send_whatsapp: sends to the verified number, logs a ChannelMessage, one nu
   const second = await waRun("wa1b", c.id, "conv-wa1");
   assert.equal(second.status, "FAILED");
   assert.match(second.result.content, /already used …0602/);
+});
+
+test("send_whatsapp: a disabled channel is refused", async () => {
+  await prisma.employeeChannel.updateMany({ where: { organizationId: org, employeeId: employee, kind: "whatsapp" }, data: { enabled: false } });
+  try {
+    const c = await waSetup("+14155550607");
+    const out = await waRun("wa-off", c.id, "conv-wa-off");
+    assert.equal(out.status, "FAILED");
+    assert.match(out.result.content, /no WhatsApp channel/);
+  } finally {
+    await prisma.employeeChannel.updateMany({ where: { organizationId: org, employeeId: employee, kind: "whatsapp" }, data: { enabled: true } });
+  }
 });
 
 test("send_whatsapp: provider 24-hour error is passed through", async () => {
@@ -564,11 +576,33 @@ test("run_workflow: starts the workflow with input and customer", async () => {
   const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-wf1", profile: { create: { phone: "9876543210", email: "a@b.co", name: "Asha" } } } });
   const out = await wfRun("wf1", wf.id, { conversationId: conv.id, customerId: c.id });
   assert.equal(out.status, "SUCCEEDED", out.result.content);
-  assert.deepEqual(JSON.parse(out.result.content), { executionId: "exec-1" });
+  assert.deepEqual(JSON.parse(out.result.content), { executionId: "exec-1", to: "+919876543210" });
   const s = started.at(-1);
   assert.deepEqual(s?.scope, { organizationId: org, workspaceId: ws });
   assert.equal(s?.startedBy, `employee:${employee}`);
   assert.deepEqual(s?.input, { input: { reason: "refund" }, customer: { id: c.id, email: "a@b.co", name: "Asha", phone: "+919876543210" }, conversationId: conv.id });
+});
+
+test("run_workflow: the number it passed locks the conversation, a changed profile number is refused by send_sms", async () => {
+  const { wf, conv } = await wfSetup([]);
+  const n = await mkNumber("+14155550108");
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "send_sms" } },
+    update: { config: smsConfig(n.id) },
+    create: { employeeId: employee, tool: "send_sms", permissions: ["sms:send"], config: smsConfig(n.id), grantedBy: "test" },
+  });
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-wf-lock", profile: { create: { phone: "+14155550801" } } } });
+  const first = await wfRun("wf-lock", wf.id, { conversationId: conv.id, customerId: c.id });
+  assert.equal(first.status, "SUCCEEDED", first.result.content);
+  assert.equal(JSON.parse(first.result.content).to, "+14155550801");
+  await prisma.customerProfile.update({ where: { customerId: c.id }, data: { phone: "+14155550802" } });
+  const sms = await createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendWhatsApp: async () => {}, sendSms: smsSender(async () => fakeSms) } }).execute(
+    { id: "wf-lock-sms", name: "send_sms", input: { body: "hi" } },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: conv.id, customerId: c.id, channel: "web_chat", timezone: IST },
+    AbortSignal.timeout(5000),
+  );
+  assert.equal(sms.status, "FAILED");
+  assert.match(sms.result.content, /already used …0801/);
 });
 
 test("run_workflow: an unlisted workflow is refused", async () => {
@@ -703,7 +737,8 @@ test("the sweep places each due callback once", async () => {
   await placeDueCallbacks(place, console);
   const mine = placed.filter((p) => p.key === `callback:${e.id}`);
   assert.equal(mine.length, 1);
-  assert.match(mine[0]!.greeting, /pricing/);
+  assert.doesNotMatch(mine[0]!.greeting, /pricing/);
+  assert.match(mine[0]!.greeting, /calling you back/);
   assert.equal(await status(e.id), "placed");
   assert.equal((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: e.id } })).callbackCallId, "call-1");
 });

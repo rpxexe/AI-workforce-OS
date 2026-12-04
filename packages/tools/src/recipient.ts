@@ -4,7 +4,7 @@ import { prisma } from "@workforce/database";
 import { ToolError, type ToolContext } from "./types.ts";
 
 const E164 = /^\+[1-9]\d{6,14}$/;
-const PHONE_TOOLS = ["send_sms", "send_whatsapp", "schedule_callback"];
+const PHONE_TOOLS = ["send_sms", "send_whatsapp", "schedule_callback", "run_workflow"];
 
 export async function customerPhone(ctx: ToolContext<unknown>, tool: string): Promise<{ to: string; verified: boolean }> {
   if (!ctx.customerId) throw new ToolError("This conversation has no identified customer");

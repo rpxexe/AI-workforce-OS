@@ -4,7 +4,7 @@ import { TelephonyError, type TelephonyProvider } from "@workforce/telephony";
 import { ToolError, type ToolServices } from "@workforce/tools";
 
 export const smsSender =
-  (telephony: (name: string, connectionId: string | null) => Promise<TelephonyProvider>): ToolServices["sendSms"] =>
+  (telephony: (name: string, connectionId: string | null) => Promise<TelephonyProvider>, log: { error: (obj: unknown, msg: string) => void } = console): ToolServices["sendSms"] =>
   async (scope, { phoneNumberId, to, text, dlt }) => {
     const number = await prisma.phoneNumber.findFirst({ where: { id: phoneNumberId, organizationId: scope.organizationId, workspaceId: scope.workspaceId } });
     if (!number) throw new ToolError("The configured phone number was not found");
@@ -16,13 +16,15 @@ export const smsSender =
     }
     if (!provider.sendSms) throw new ToolError("This phone provider cannot send SMS");
     const record = { organizationId: scope.organizationId, workspaceId: scope.workspaceId, employeeId: number.employeeId, channel: "sms", direction: "OUTBOUND" as const, from: number.number, to, text };
+    let messageId: string;
     try {
-      const { messageId } = await provider.sendSms({ from: number.number, to, text, dlt: dlt && { entityId: dlt.entityId, templateId: dlt.templateId } });
-      await prisma.channelMessage.create({ data: { ...record, status: "SENT", providerMessageId: messageId || null } });
-      return { messageId };
+      ({ messageId } = await provider.sendSms({ from: number.number, to, text, dlt: dlt && { entityId: dlt.entityId, templateId: dlt.templateId } }));
     } catch (err) {
       const reason = err instanceof TelephonyError ? err.message : "unknown error";
       await prisma.channelMessage.create({ data: { ...record, status: "FAILED", error: reason } });
       throw new ToolError(`The SMS could not be sent: ${reason}`);
     }
+    // The text is out: a failed log write must not read as a failed send (the model would send it twice).
+    await prisma.channelMessage.create({ data: { ...record, status: "SENT", providerMessageId: messageId || null } }).catch((err) => log.error({ err, phoneNumberId }, "SMS sent but its log row could not be written"));
+    return { messageId };
   };

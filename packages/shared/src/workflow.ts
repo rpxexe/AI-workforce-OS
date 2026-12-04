@@ -222,12 +222,13 @@ export function validateWorkflow(definition: WorkflowDefinition): WorkflowIssue[
   return issues;
 }
 
+/** Fields that decide who is contacted. */
+const TARGET_FIELDS = [["voice_call", "to"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"], ["http_request", "url"], ["webhook", "url"]] as const;
+
 /**
  * {{steps.<id>...}} must name a step that runs before this one on every path (a dominator);
  * otherwise the value is missing when the step runs. {{trigger...}} is always there.
  */
-/** Fields that decide who is contacted. */
-const TARGET_FIELDS = [["voice_call", "to"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"]] as const;
 
 function referenceIssues(
   definition: WorkflowDefinition,

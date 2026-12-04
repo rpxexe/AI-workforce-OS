@@ -10,10 +10,11 @@ type Place = (
   body: { to: string; phoneNumberId?: string; greeting: string },
 ) => Promise<{ id: string }>;
 
-export async function placeDueCallbacks(place: Place, log: { error: (obj: unknown, msg: string) => void }, now = new Date()) {
+export async function placeDueCallbacks(place: Place, log: { error: (obj: unknown, msg: string) => void; warn?: (obj: unknown, msg: string) => void }, now = new Date()) {
   const open = { callbackPhone: { not: null }, callbackStatus: null, canceledAt: null };
   // Too late to be a callback any more (the process was down): missed, not placed hours late.
-  await prisma.calendarEvent.updateMany({ where: { ...open, startsAt: { lte: new Date(now.getTime() - WINDOW_MS) } }, data: { callbackStatus: "failed" } });
+  const missed = await prisma.calendarEvent.updateMany({ where: { ...open, startsAt: { lte: new Date(now.getTime() - WINDOW_MS) } }, data: { callbackStatus: "failed" } });
+  if (missed.count > 0) log.warn?.({ count: missed.count }, "Callbacks missed their window and were marked failed");
   const due = await prisma.calendarEvent.findMany({ where: { ...open, startsAt: { lte: now } }, orderBy: { startsAt: "asc" }, take: 50 });
   let placed = 0;
   for (const e of due) {
@@ -25,7 +26,7 @@ export async function placeDueCallbacks(place: Place, log: { error: (obj: unknow
       const call = await place(
         { organizationId: e.organizationId, workspaceId: e.workspaceId, createdBy: null, idempotencyKey: `callback:${e.id}` },
         e.employeeId,
-        { to: e.callbackPhone, ...(phoneNumberId && { phoneNumberId }), greeting: `Hi, this is {name}, calling back as you asked: ${e.notes ?? ""}`.slice(0, 300) },
+        { to: e.callbackPhone, ...(phoneNumberId && { phoneNumberId }), greeting: "Hi, this is {name}, calling you back as promised." },
       );
       await prisma.calendarEvent.update({ where: { id: e.id }, data: { callbackCallId: call.id } });
       placed++;
