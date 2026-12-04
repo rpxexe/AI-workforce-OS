@@ -55,6 +55,8 @@ export function CommandMenu({ pages }: { pages: CommandPage[] }) {
   useEffect(() => {
     let gAt = 0; // when G was pressed, for "G then a letter"
     const onKey = (e: KeyboardEvent) => {
+      // Browser autofill fires keydown events without a key.
+      if (typeof e.key !== "string") return;
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setOpen((o) => !o);

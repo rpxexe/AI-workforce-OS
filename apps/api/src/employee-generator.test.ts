@@ -1,10 +1,10 @@
 // The describe-the-employee generator. The first tests need no database; the route tests do (pnpm infra:up && pnpm db:migrate).
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "@workforce/agent-runtime";
+import { draftProgress, generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "@workforce/agent-runtime";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import type { GeneratedEmployee, Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type GeneratedEmployee, type GenerateEvent, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
@@ -200,6 +200,93 @@ test("validateDraft keeps an address the owner wrote", () => {
   assert.equal(draft.config.escalation.enabled, true);
 });
 
+test("generateEmployee never asks a question again: answered or skipped, in any wording; skipped ones reach the model", async () => {
+  let sent = "";
+  const provider: AIProvider = {
+    name: "fake",
+    model: "fake-1",
+    async *stream(req) {
+      const first = req.messages[0];
+      sent = first && "content" in first ? String(first.content) : "";
+      yield { type: "text", text: JSON.stringify({ name: "Riya", role: "Receptionist", missing: ["what are your HOURS", "Which city is the clinic in?", "Do you offer parking?"] }) };
+      yield { type: "done", inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  const draft = await generateEmployee({
+    provider,
+    request: { ...request, answers: [{ question: "What are your hours?", answer: "9 to 6" }, { question: "Which city is the clinic in?", answer: "" }] },
+    catalog,
+    timeoutMs: 1000,
+  });
+  assert.deepEqual(draft.missing, ["Do you offer parking?"]);
+  assert.match(sent, /Answers to your questions:\nQ: What are your hours\?\nA: 9 to 6/);
+  assert.match(sent, /chose not to answer[^\n]*\n- Which city is the clinic in\?/);
+});
+
+test("an update changes only the fields the model gave: the admin's edits stay, the merge is checked, progress has the short steps", async () => {
+  let system = "";
+  const provider: AIProvider = {
+    name: "fake",
+    model: "fake-1",
+    async *stream(req) {
+      system = req.system ?? "";
+      yield { type: "text", text: JSON.stringify({ escalation: { enabled: true, contactEmail: "desk@clinic.in", handoffMessage: "One moment." }, missing: [] }) };
+      yield { type: "done", inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  const config = { ...defaultEmployeeConfig("UTC"), name: "Riya", role: "Receptionist", systemInstructions: "My own edited instructions." };
+  const events: GenerateEvent[] = [];
+  const draft = await generateEmployee({
+    provider,
+    request: {
+      ...request,
+      answers: [{ question: "Which email gets handoff alerts?", answer: "desk@clinic.in" }],
+      base: { config, tools: [{ name: "calendar_book_meeting", config: {} }], knowledgeSourceIds: ["s1"], channels: [] },
+    },
+    catalog,
+    timeoutMs: 1000,
+    onEvent: (e) => events.push(e),
+  });
+  assert.match(system, /ONLY the fields/);
+  assert.deepEqual(draft.changed, ["escalation"]);
+  assert.equal(draft.config.systemInstructions, "My own edited instructions.");
+  assert.equal(draft.config.escalation.contactEmail, "desk@clinic.in");
+  assert.deepEqual(draft.tools.map((t) => t.name), ["calendar_book_meeting"]);
+  assert.deepEqual(draft.knowledgeSourceIds, ["s1"]);
+  assert.deepEqual(
+    events.filter((e) => e.type === "step").map((e) => `${e.step}:${e.status}`),
+    ["answers:active", "answers:done", "changes:active", "changes:done", "check:active", "check:done"],
+  );
+  assert.deepEqual(events.filter((e) => e.type === "thought").map((e) => e.text), ["Changing the handoff settings"]);
+});
+
+test("draftProgress reports steps in order and each decision once, from an answer arriving in pieces, in any key order", () => {
+  const events: GenerateEvent[] = [];
+  const progress = draftProgress(catalog, (e) => events.push(e));
+  const answer = JSON.stringify({
+    name: "Riya",
+    role: "Receptionist",
+    language: "hi-en",
+    workingHours: { timezone: "Asia/Kolkata", days: [] },
+    tools: [{ name: "calendar_book_meeting", config: {} }, { name: "made_up_tool" }, { name: "calendar_book_meeting" }],
+    systemInstructions: "You answer the phone.",
+    missing: ["Which number for emergencies?"],
+  });
+  for (let i = 0; i < answer.length; i += 7) progress.feed(answer.slice(i, i + 7));
+  progress.checking();
+  progress.finished();
+  const steps = events.filter((e) => e.type === "step").map((e) => `${e.step}:${e.status}`);
+  assert.deepEqual(steps, [
+    "read:active", "read:done", "identity:active",
+    "identity:done", "instructions:done", "tools:active", // tools came before the instructions: the skipped step is done
+    "tools:done", "questions:active",
+    "questions:done", "check:active",
+    "check:done",
+  ]);
+  assert.deepEqual(events.filter((e) => e.type === "thought").map((e) => e.text), ["Riya, Receptionist", "Customers speak Hindi + English (Hinglish)", "Working hours in Asia/Kolkata"]);
+  assert.deepEqual(events.filter((e) => e.type === "tool").map((e) => e.name), ["calendar_book_meeting"]);
+});
+
 // ---- The route, with the database ----
 
 let modelAnswer = '{"name":"Riya","role":"Receptionist"}';
@@ -273,4 +360,25 @@ test("rate limited per workspace", async () => {
   for (let i = 0; i < 10; i++) assert.equal((await generate(ws, adminOf(orgA))).statusCode, 200);
   assert.equal((await generate(ws, adminOf(orgA))).statusCode, 429);
   assert.equal((await generate(wsA2, adminOf(orgA))).statusCode, 200);
+});
+
+test("the streaming route sends progress then the validated draft; a bad answer ends with an error event", async () => {
+  const stream = (ws: string) => app.inject({ method: "POST", url: `/workspaces/${ws}/employees/generate/stream`, headers: adminOf(orgA), payload: { description: "A receptionist for my dental clinic" } });
+  const eventsOf = (body: string) => body.split("\n\n").filter((f) => f.startsWith("data: ")).map((f) => JSON.parse(f.slice(6)) as GenerateEvent);
+  modelAnswer = JSON.stringify({ name: "Riya", role: "Receptionist", tools: [{ name: "calendar_book_meeting", config: {} }] });
+  const res = await stream(wsA2);
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /text\/event-stream/);
+  const events = eventsOf(res.payload);
+  assert.deepEqual(events[0], { type: "step", step: "read", status: "active" });
+  assert.ok(events.some((e) => e.type === "tool" && e.name === "calendar_book_meeting"));
+  const last = events.at(-1);
+  assert.equal(last?.type, "done");
+  assert.equal(last?.type === "done" && last.draft.config.name, "Riya");
+  modelAnswer = "sorry";
+  const failed = eventsOf((await stream(wsA2)).payload).at(-1);
+  assert.equal(failed?.type, "error");
+  // Outside production the stack comes along, for the dashboard's stack trace.
+  assert.match(failed?.type === "error" ? (failed.stack ?? "") : "", /did not answer with a draft[\s\S]*generator\.ts/);
+  assert.equal((await app.inject({ method: "POST", url: `/workspaces/${wsA2}/employees/generate/stream`, headers: memberOf(orgA), payload: { description: "A receptionist for my dental clinic" } })).statusCode, 403);
 });

@@ -6,14 +6,18 @@ import {
   defaultEmployeeConfig,
   defaultEscalation,
   employeeConfigSchema,
+  GENERATE_STEPS,
   LANGUAGES,
   TOOL_NAMES,
   toolConfigJsonSchema,
   toolConfigSchemas,
+  UPDATE_STEPS,
   type ChannelKind,
   type EmployeeConfig,
   type GenerateEmployee,
+  type GenerateEvent,
   type GeneratedEmployee,
+  type GenerateStep,
   type ToolName,
 } from "@workforce/shared";
 
@@ -47,13 +51,19 @@ Answer with one JSON object and nothing else:
  "tools": [{"name": "a tool name from the list", "config": {settings matching that tool's schema}}],
  "knowledgeSourceIds": ["ids from the knowledge list that fit this employee"],
  "channels": ["any of: ${CHANNEL_KINDS.join(", ")}"],
- "missing": ["up to ${MAX_QUESTIONS} short questions to the owner about what you could not tell from the description"]}
+ "missing": ["up to ${MAX_QUESTIONS} questions to the owner about what you could not tell from the description"]}
 Rules:
 - Grant only tools the job needs. Never make up URLs, host names, email addresses or phone numbers: leave them out and ask for them in "missing".
 - Use only ids from the lists below.
 - Write in the owner's language for "missing"; set "language" to the language customers will speak.
+- Each question is one short sentence about one thing, at most 15 words, answerable in a few words; put your best guess in it
+  when you have one ("30-minute demo slots?"). Never combine two questions in one.
+- Ask only what you truly cannot decide and that matters; an empty "missing" list is normal. Never ask again, in any wording, a question the owner already answered or chose not to answer. Once the owner has answered questions, ask a new one only if something essential is still missing.
 
-Tools (name, title, what it does, settings schema):
+${catalogText(catalog)}`;
+
+/** What the workspace has, for the model to choose from. */
+const catalogText = (catalog: GeneratorCatalog) => `Tools (name, title, what it does, settings schema):
 ${catalog.tools.map((t) => `- ${t.name} | ${t.title} | ${t.description} | ${toolConfigJsonSchema(t.name)}`).join("\n")}
 
 Knowledge sources (id: name):
@@ -62,8 +72,39 @@ ${catalog.sources.map((s) => `- ${s.id}: ${s.name}`).join("\n") || "(none)"}
 Workflows for run_workflow (id: name):
 ${catalog.workflows.map((w) => `- ${w.id}: ${w.name}`).join("\n") || "(none)"}`;
 
-/** The owner's own words: a URL, host, email or number is kept only if it appears here. */
-const providedText = (request: GenerateEmployee) => [request.description, ...request.answers.map((a) => a.answer)].join("\n");
+/** The draft's fields an update may change; anything else in the model's answer is ignored. */
+const DRAFT_FIELDS = [
+  "name",
+  "description",
+  "role",
+  "personality",
+  "systemInstructions",
+  "goals",
+  "language",
+  "workingHours",
+  "escalation",
+  "tools",
+  "knowledgeSourceIds",
+  "channels",
+] as const;
+
+const updatePrompt = (catalog: GeneratorCatalog) => `You update a draft AI employee for a business from the owner's answers to your questions.
+You get the current draft as JSON; the owner may have edited it by hand. Answer with one JSON object and nothing else, holding ONLY the fields
+the answers change, with the same names and formats as the draft, plus "missing":
+{"<a field the answers change>": <its new value>, "missing": []}
+Rules:
+- Leave out every field the answers do not affect. Never rewrite a field only to improve it.
+- "tools", "knowledgeSourceIds" and "channels" are whole lists: give the complete new list if you change one.
+- Never make up URLs, host names, email addresses or phone numbers; use only what the owner wrote.
+- Use only ids from the lists below.
+- "missing": a new question only if something essential is still unknown; usually []. One short sentence about one thing, at most 15 words. Never ask again, in any wording, a question the
+  owner answered or chose not to answer. Write questions in the owner's language.
+
+${catalogText(catalog)}`;
+
+/** The owner's own words: a URL, host, email or number is kept only if it appears here (or in the form they edited). */
+const providedText = (request: GenerateEmployee) =>
+  [request.description, ...request.answers.map((a) => a.answer), request.base ? JSON.stringify(request.base.config) : ""].join("\n");
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const URL_RE = /https?:\/\/[^\s<>"'()]+/g;
@@ -118,31 +159,165 @@ function draftJson(text: string): Record<string, unknown> | undefined {
   return undefined;
 }
 
+/** A complete JSON string value of `key` in a partial answer, unescaped; undefined until its closing quote arrives. */
+function stringValue(text: string, key: string) {
+  const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text);
+  if (!m) return undefined;
+  try {
+    return JSON.parse(`"${m[1]}"`) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How an update names each field it changes. */
+const FIELD_LABELS: Record<(typeof DRAFT_FIELDS)[number], string> = {
+  name: "the name",
+  description: "the description",
+  role: "the role",
+  personality: "the personality",
+  systemInstructions: "the instructions",
+  goals: "the goals",
+  language: "the language",
+  workingHours: "the working hours",
+  escalation: "the handoff settings",
+  tools: "the tools",
+  knowledgeSourceIds: "the knowledge",
+  channels: "the channels",
+};
+
+/**
+ * Reports progress from the model's answer as it streams: a step becomes active when its first key appears (earlier
+ * steps are then done, whatever order the model wrote them in), and the name and role, language, time zone and each
+ * tool the workspace has are reported once, as soon as they are complete. Only what the answer really says is reported.
+ * An update (`updating`) has its own short steps and reports each field it changes.
+ */
+export function draftProgress(catalog: GeneratorCatalog, emit: (event: GenerateEvent) => void, updating = false) {
+  const order: readonly GenerateStep[] = updating ? UPDATE_STEPS : GENERATE_STEPS;
+  let text = "";
+  let at = -1;
+  const said = new Set<string>();
+  const tools = new Set<string>();
+  const names = new Set<string>(catalog.tools.map((t) => t.name));
+  const reach = (step: GenerateStep) => {
+    const to = order.indexOf(step);
+    if (to <= at) return;
+    // The current step and any the model skipped over are done.
+    for (let i = Math.max(at, 0); i < to; i++) emit({ type: "step", step: order[i]!, status: "done" });
+    emit({ type: "step", step, status: "active" });
+    at = to;
+  };
+  const once = (key: string, line: string | undefined) => {
+    if (!line || said.has(key)) return;
+    said.add(key);
+    emit({ type: "thought", text: line });
+  };
+  const toolsOf = (from: number) => {
+    for (const m of text.slice(from).matchAll(/"name"\s*:\s*"([a-z_]+)"/g)) {
+      const tool = m[1]!;
+      if (names.has(tool) && !tools.has(tool)) {
+        tools.add(tool);
+        emit({ type: "tool", name: tool as ToolName });
+      }
+    }
+  };
+  reach(updating ? "answers" : "read");
+  if (updating)
+    return {
+      feed(chunk: string) {
+        text += chunk;
+        reach("changes");
+        const toolsAt = text.search(/"tools"\s*:/);
+        for (const field of DRAFT_FIELDS) {
+          // A tool's "name" inside the tools list is not the employee's name.
+          const at = text.search(new RegExp(`"${field}"\\s*:`));
+          if (at >= 0 && !(field === "name" && toolsAt >= 0 && at > toolsAt)) once(field, `Changing ${FIELD_LABELS[field]}`);
+        }
+        if (toolsAt >= 0) toolsOf(toolsAt);
+      },
+      checking: () => reach("check"),
+      finished: () => {
+        if (at >= 0) emit({ type: "step", step: order[at]!, status: "done" });
+      },
+    };
+  return {
+    feed(chunk: string) {
+      text += chunk;
+      if (/"(name|role|description|personality)"\s*:/.test(text)) reach("identity");
+      const name = stringValue(text, "name");
+      const role = stringValue(text, "role");
+      if (name && role) once("who", `${name}, ${role}`);
+      const language = stringValue(text, "language");
+      if (language && language in LANGUAGES) once("language", `Customers speak ${LANGUAGES[language as keyof typeof LANGUAGES]}`);
+      const timezone = stringValue(text, "timezone");
+      if (timezone) once("timezone", `Working hours in ${timezone}`);
+      if (/"(systemInstructions|goals)"\s*:/.test(text)) reach("instructions");
+      const toolsAt = text.search(/"tools"\s*:/);
+      if (toolsAt >= 0) {
+        reach("tools");
+        toolsOf(toolsAt);
+      }
+      if (/"missing"\s*:/.test(text)) reach("questions");
+    },
+    /** The answer is complete: what is left is checking it against the workspace. */
+    checking: () => reach("check"),
+    finished: () => {
+      if (at >= 0) emit({ type: "step", step: order[at]!, status: "done" });
+    },
+  };
+}
+
 /** Writes a draft employee from the description. Throws AIProviderError when the model fails, GeneratorError on an unusable answer. */
 export async function generateEmployee(input: {
   provider: AIProvider;
   request: GenerateEmployee;
   catalog: GeneratorCatalog;
   timeoutMs: number;
+  /** Progress as the answer streams (the streaming route); the validated draft is the return value either way. */
+  onEvent?: (event: GenerateEvent) => void;
 }): Promise<GeneratedEmployee> {
   const { provider, request, catalog } = input;
-  const answers = request.answers.filter((a) => a.answer !== "");
-  const content = answers.length
-    ? `${request.description}\n\nAnswers to your questions:\n${answers.map((a) => `Q: ${a.question}\nA: ${a.answer}`).join("\n")}`
-    : request.description;
+  const { base } = request;
+  // The draft as the admin has it now, in the model's field names (the config's keys are the same).
+  const current: Record<string, unknown> | undefined = base && { ...base.config, tools: base.tools, knowledgeSourceIds: base.knowledgeSourceIds, channels: base.channels };
+  const progress = input.onEvent && draftProgress(catalog, input.onEvent, current !== undefined);
+  const answered = request.answers.filter((a) => a.answer !== "");
+  const skipped = request.answers.filter((a) => a.answer === "");
+  const content = [
+    request.description,
+    current && `Current draft:\n${JSON.stringify(current)}`,
+    answered.length > 0 && `Answers to your questions:\n${answered.map((a) => `Q: ${a.question}\nA: ${a.answer}`).join("\n")}`,
+    skipped.length > 0 && `Questions the owner chose not to answer (decide yourself or leave the setting out):\n${skipped.map((a) => `- ${a.question}`).join("\n")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   let text = "";
   for await (const event of provider.stream({
-    system: prompt(request, catalog),
+    system: current ? updatePrompt(catalog) : prompt(request, catalog),
     messages: [{ role: "user", content }],
     signal: AbortSignal.timeout(input.timeoutMs),
   })) {
-    if (event.type === "text") text += event.text;
+    if (event.type === "text") {
+      text += event.text;
+      progress?.feed(event.text);
+    }
   }
   if (!text.trim()) throw new AIProviderError("unavailable", "The provider returned an empty answer");
   const raw = draftJson(text);
   if (!raw) throw new GeneratorError("The model did not answer with a draft");
-  return validateDraft(raw, catalog, request.timezone, providedText(request));
+  progress?.checking();
+  // An update: only the draft fields the model gave change; the rest is the admin's current draft. Checked as a whole.
+  const changed = current ? DRAFT_FIELDS.filter((f) => f in raw) : undefined;
+  const merged = current ? { ...current, ...Object.fromEntries((changed ?? []).map((f) => [f, raw[f]])), missing: raw.missing } : raw;
+  const draft = validateDraft(merged, catalog, request.timezone, providedText(request));
+  progress?.finished();
+  // A question asked before, answered or skipped, is never asked again (ours included, e.g. a tool's settings).
+  const asked = new Set(request.answers.map((a) => sameQuestion(a.question)));
+  return { ...draft, missing: draft.missing.filter((q) => !asked.has(sameQuestion(q))), ...(changed && { changed }) };
 }
+
+/** Questions compared without case, punctuation or spacing. */
+const sameQuestion = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Keeps only what is valid and what the workspace has; anything made up is dropped and asked about instead. */
 export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone: string, provided = ""): GeneratedEmployee {

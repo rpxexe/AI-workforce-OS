@@ -1,11 +1,12 @@
 // Describe-the-employee: drafts an AI employee from an admin's plain-language description. Writes nothing;
 // the dashboard fills its create form with the draft and creates the employee through the usual routes.
+import { Readable } from "node:stream";
 import { errorMessage, generateEmployee, GeneratorError, type GeneratorCatalog } from "@workforce/agent-runtime";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { generateEmployeeSchema, type GeneratedEmployee } from "@workforce/shared";
+import { generateEmployeeSchema, type GeneratedEmployee, type GenerateEvent } from "@workforce/shared";
 import { toolRegistry } from "@workforce/tools";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import type { Ai } from "./channels/service.ts";
@@ -18,11 +19,18 @@ const HOUR_MS = 3_600_000;
 const CATALOG_LIMIT = 100;
 
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
+/** Stack traces go to the dashboard only in development: they show the server's file paths. */
+const SEND_STACKS = process.env.NODE_ENV !== "production";
+
+/** What the admin sees when the model fails: our own words for an unusable answer, the provider's otherwise. */
+const failure = (err: unknown) =>
+  err instanceof GeneratorError ? "The generator could not answer; try again or reword the description" : `The generator could not answer: ${errorMessage(err)}`;
 
 export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate, ai: Pick<Ai, "provider" | "timeoutMs">, count: Counter) {
   const { admin, inWorkspace } = guards(authenticate);
 
-  app.post("/workspaces/:workspaceId/employees/generate", async (req): Promise<GeneratedEmployee> => {
+  /** Everything before the model call, shared by both routes: who may ask, the model, the hourly limit, the catalog. */
+  const prepare = async (req: FastifyRequest) => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
     const request = generateEmployeeSchema.parse(req.body);
@@ -47,12 +55,50 @@ export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate
       sources,
       workflows,
     };
+    return { provider, request, catalog };
+  };
 
+  app.post("/workspaces/:workspaceId/employees/generate", async (req): Promise<GeneratedEmployee> => {
+    const { provider, request, catalog } = await prepare(req);
     try {
       return await generateEmployee({ provider, request, catalog, timeoutMs: ai.timeoutMs });
     } catch (err) {
       req.log.error(err, "Employee generator failed");
-      throw httpError(502, err instanceof GeneratorError ? "The generator could not answer; try again or reword the description" : `The generator could not answer: ${errorMessage(err)}`);
+      throw httpError(502, failure(err));
     }
+  });
+
+  // The same draft as server-sent events: steps and decisions as the model's answer reaches them, then the draft.
+  // Refusals (403, 429, 503, a bad body) come before the stream opens, as normal errors.
+  app.post("/workspaces/:workspaceId/employees/generate/stream", async (req, reply) => {
+    const { provider, request, catalog } = await prepare(req);
+    const frame = (event: GenerateEvent) => `data: ${JSON.stringify(event)}\n\n`;
+    async function* events() {
+      const queue: GenerateEvent[] = [];
+      let wake: (() => void) | null = null;
+      let finished = false;
+      const push = (event: GenerateEvent) => {
+        queue.push(event);
+        wake?.();
+      };
+      generateEmployee({ provider, request, catalog, timeoutMs: ai.timeoutMs, onEvent: push })
+        .then((draft) => push({ type: "done", draft }))
+        .catch((err: unknown) => {
+          req.log.error(err, "Employee generator failed");
+          const stack = SEND_STACKS && err instanceof Error ? err.stack : undefined;
+          push({ type: "error", error: failure(err), ...(stack && { stack }) });
+        })
+        .finally(() => {
+          finished = true;
+          wake?.();
+        });
+      for (;;) {
+        while (queue.length > 0) yield frame(queue.shift()!);
+        if (finished) return;
+        await new Promise<void>((resolve) => (wake = resolve));
+        wake = null;
+      }
+    }
+    return reply.header("content-type", "text/event-stream").header("cache-control", "no-cache").header("x-accel-buffering", "no").send(Readable.from(events()));
   });
 }

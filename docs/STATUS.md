@@ -52,6 +52,20 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
 
 - **Integrations for real.** WhatsApp: get a template approved, add it on the Tools card, send it to a number outside the 24-hour window (Meta, and Twilio with its Content SID). HubSpot: a service key with contacts read/write; capture a lead and check the contact and its note. Salesforce: a connected app with client credentials and a run-as user (Enterprise+ or Developer org); check the Lead and Task. Plivo: connect, add a number (an application is created), call it, place an outbound call, transfer; log one real webhook to confirm the V3 signature and that hang-up callbacks carry `BillDuration`. Exotel: build a flow (Voicebot applet with the stream URL from Settings, then Hangup), call the ExoPhone, check the audio both ways and that `media_format.encoding` is PCM; place an outbound call with the App ID; confirm the stream's `call_sid` equals the Calls/connect Sid. Stripe Tax: head office and a registration in Stripe, `STRIPE_TAX=1`, buy a plan with a taxable address. **Stripe Tax cannot register a business based in India for GST**: an Indian seller needs GST another way. Subscriptions bought before `STRIPE_TAX=1` do not get automatic tax. Google/Outlook calendar postponed by the owner (the built-in calendar stays).
 
+- **Describe card UX (2026-12-04, not tried in a browser).** The box types example descriptions built from the workspace (knowledge
+  source names, a phone number, WhatsApp, India time zone) and Tab takes the one shown; Generate streams real progress from the model's
+  answer (`POST .../employees/generate/stream`, `draftProgress`) into a Plan with Chain of Thought steps and a Task listing tools;
+  follow-up questions sit in the progress card's footer one at a time as AI Elements Confirmations (Answer or Skip; done ones fold
+  to a line; the draft updates by itself after the last one). The prompt asks for short, single-topic questions. `confirmation`
+  was changed to its own state type so the `ai` package is not a dependency. A failed run shows a Stack Trace line (shadcn's pattern on
+  `Trace`, `components/stack-trace.tsx`): the error as title, the frames when opened; the API sends `stack` only when
+  `NODE_ENV` is not production. "Update"
+  is a real update: the form as it is now and the draft's tools go as `base`, the model returns only the fields the answers change,
+  the server merges and checks them (`changed`), and the page applies only those fields to the form, so the admin's edits stay. Every question shown is sent
+  back each round, skipped ones as blanks, and the server drops any question asked before, so none repeats. AI Elements `plan`, `task`,
+  `chain-of-thought`, `shimmer` live in `components/ai-elements/` (adds `motion`, `@radix-ui/react-use-controllable-state`). Check
+  with `pnpm dev`: the typing, Tab, progress with a real model (steps follow the order keys arrive; a model that writes tools first
+  marks the skipped steps done), the inline questions, and reduced motion.
 - **Phase 22 for real.** Open Employees > New, describe an employee (e.g. a dental receptionist that books appointments in Hindi and English), press Generate with a real model, answer a question and regenerate, create it, and check the employee page shows the tools and knowledge. Watch how often the model's JSON fails (502) and whether the drafted instructions are good enough to publish after light edits.
 
 - **Phase 21 for real.** Production needs `prisma migrate deploy` for the `CalendarEvent` columns (`canceledAt`, `callbackPhone`, `callbackStatus`, `callbackCallId`).

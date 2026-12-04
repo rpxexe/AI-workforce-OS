@@ -1,8 +1,8 @@
 "use client";
 
-import { defaultEmployeeConfig, type EmployeeDetail, type GeneratedEmployee } from "@workforce/shared";
+import { defaultEmployeeConfig, type EmployeeConfig, type EmployeeDetail, type GeneratedEmployee } from "@workforce/shared";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { DescribeEmployee } from "@/components/employees/describe-employee";
 import { EmployeeForm } from "@/components/employees/employee-form";
@@ -35,13 +35,26 @@ export default withWorkspace(function NewEmployeePage({ workspace }) {
   const [formKey, setFormKey] = useState(0);
   // Bumped only after a create, so a draft arriving does not wipe the description and its questions.
   const [visit, setVisit] = useState(0);
+  // The form as the admin has it now (null: as the draft or the empty form filled it).
+  const latest = useRef<EmployeeConfig | null>(null);
 
   if (!isAdmin) return <ErrorState message="Only organization admins can create AI employees." />;
 
   const apply = (d: GeneratedEmployee) => {
+    latest.current = null;
     setDraft(d);
     setEdited(false);
     setFormKey((k) => k + 1);
+  };
+  /** An update: only the fields the answers changed replace what is in the form; the admin's other edits stay. */
+  const update = (d: GeneratedEmployee) => {
+    const form = latest.current ?? draft?.config ?? empty;
+    const keys = (d.changed ?? []).filter((k): k is keyof EmployeeConfig => k in form);
+    const config = { ...form, ...Object.fromEntries(keys.map((k) => [k, d.config[k]])) } as EmployeeConfig;
+    latest.current = config;
+    setDraft({ ...d, config });
+    // Only remount the form when something in it changed, so focus and scroll stay otherwise.
+    if (keys.length > 0) setFormKey((k) => k + 1);
   };
 
   return (
@@ -51,13 +64,17 @@ export default withWorkspace(function NewEmployeePage({ workspace }) {
         key={`describe-${visit}`}
         workspaceId={workspace.id}
         draft={draft}
-        onDraft={(d) => (edited ? setPending(d) : apply(d))}
+        currentConfig={() => latest.current ?? draft?.config ?? empty}
+        onDraft={(d) => (d.changed ? update(d) : edited ? setPending(d) : apply(d))}
         onChange={setDraft}
       />
       <EmployeeForm
         key={`form-${formKey}`}
         initial={draft?.config ?? empty}
-        onEdit={() => setEdited(true)}
+        onEdit={(form) => {
+          latest.current = form;
+          setEdited(true);
+        }}
         submitLabel="Create employee"
         cancelHref="/employees"
         onSubmit={async (config) => {

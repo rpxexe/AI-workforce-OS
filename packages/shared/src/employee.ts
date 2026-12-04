@@ -203,6 +203,18 @@ export const generateEmployeeSchema = z.object({
     .max(15)
     .default([]),
   timezone: z.string().max(64).default("UTC"),
+  /**
+   * An update instead of a new draft: the form as it is now plus the draft's tools, knowledge and channels. The model
+   * changes only what the answers are about; everything else, the admin's edits included, stays. Checked like a draft.
+   */
+  base: z
+    .object({
+      config: z.record(z.string(), z.unknown()),
+      tools: z.array(z.object({ name: z.string().max(64), config: z.record(z.string(), z.unknown()).default({}) })).max(30).default([]),
+      knowledgeSourceIds: z.array(z.string().max(64)).max(100).default([]),
+      channels: z.array(z.string().max(32)).max(10).default([]),
+    })
+    .optional(),
 });
 export type GenerateEmployee = z.infer<typeof generateEmployeeSchema>;
 
@@ -215,4 +227,24 @@ export type GeneratedEmployee = {
   channels: ChannelKind[];
   /** At most 3 follow-up questions; their answers go back in `answers`. */
   missing: string[];
+  /** Updates only: the fields the answers changed (config keys, "tools", "knowledgeSourceIds", "channels"). */
+  changed?: string[];
 };
+
+/** What the generator works through, in order; each step is reported as the model's answer reaches it. */
+export const GENERATE_STEPS = ["read", "identity", "instructions", "tools", "questions", "check"] as const;
+/** The steps of an update (`base` given): far fewer, since only the fields the answers touch are written. */
+export const UPDATE_STEPS = ["answers", "changes", "check"] as const;
+export type GenerateStep = (typeof GENERATE_STEPS)[number] | (typeof UPDATE_STEPS)[number];
+
+/**
+ * Events of POST .../employees/generate/stream (server-sent): steps as the model's answer reaches them, what it decided
+ * on the way (name, role, language, time zone, each tool), then the validated draft or an error.
+ */
+export type GenerateEvent =
+  | { type: "step"; step: GenerateStep; status: "active" | "done" }
+  | { type: "thought"; text: string }
+  | { type: "tool"; name: ToolName }
+  | { type: "done"; draft: GeneratedEmployee }
+  /** `stack`: the server's stack trace, only outside production (it shows server file paths). */
+  | { type: "error"; error: string; stack?: string };

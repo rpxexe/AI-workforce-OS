@@ -81,8 +81,8 @@ export function EmployeeForm({
   note?: string;
   cancelHref: string;
   onSubmit: (config: EmployeeConfig) => Promise<void>;
-  /** Called on every change the admin makes, e.g. so a page can warn before replacing the form. */
-  onEdit?: () => void;
+  /** Called on every change the admin makes, with the form as it now is (e.g. to warn before replacing it). */
+  onEdit?: (form: EmployeeConfig) => void;
 }) {
   const [form, setForm] = useState(initial);
   const [issues, setIssues] = useState<Issues>({});
@@ -96,8 +96,9 @@ export function EmployeeForm({
   }, [initial.workingHours.timezone]);
 
   const set = <K extends keyof EmployeeConfig>(key: K, value: EmployeeConfig[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
-    onEdit?.();
+    const next = { ...form, [key]: value };
+    setForm(next);
+    onEdit?.(next);
   };
   const setEscalation = (patch: Partial<EmployeeConfig["escalation"]>) =>
     set("escalation", { ...form.escalation, ...patch });

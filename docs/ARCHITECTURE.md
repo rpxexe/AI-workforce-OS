@@ -1095,6 +1095,16 @@ Request bodies are validated with the Zod schemas in `packages/shared/src/employ
 
 ## Dashboard
 
+- Describe-your-employee (`components/employees/describe-*.tsx`): examples from `describeExamples` (workspace knowledge, phone
+  number, WhatsApp, India time zone) typed into the placeholder, Tab accepts; `POST .../employees/generate/stream` sends
+  `GenerateEvent`s (steps as the model's partial JSON reaches each key, the name and role, language, time zone and each known
+  tool once, then the validated draft) shown with AI Elements Plan, Chain of Thought and Task; questions are optional inline
+  fields. Every question shown goes back in `answers` (skipped ones as ""); the generator tells the model which were skipped and
+  drops any question asked before (compared without case or punctuation), its own included. With `base` (the form now, the
+  draft's tools, knowledge and channels) the request is an update: its own prompt asks for only the fields the answers change,
+  those are merged onto `base` and validated as a whole, `changed` lists them, and the steps are `UPDATE_STEPS`. The new-employee
+  page applies only `changed` config fields over the form's current values (`EmployeeForm` `onEdit(form)`). The plain `POST .../employees/generate` stays for the API and tests.
+
 - `src/proxy.ts`: Clerk middleware; every route except `/sign-in` and `/sign-up` needs a session.
 - `src/app/layout.tsx`: `ClerkProvider` inside `<Suspense>` (required with `cacheComponents`).
 - `src/app/(auth)/`: sign-in and sign-up pages. `src/app/(app)/`: everything else, inside `AppShell`.
