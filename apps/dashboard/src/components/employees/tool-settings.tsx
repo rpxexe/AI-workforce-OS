@@ -1,7 +1,7 @@
 "use client";
 
 import type { PhoneNumberInfo, WorkflowPage } from "@workforce/shared";
-import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/states";
 import { useApiQuery } from "@/lib/api";
-import type { ToolDraft } from "./tool-config.ts";
+import { DEFAULT_LEAD_FIELDS, unavailableWorkflowIds, type ToolDraft } from "./tool-config.ts";
 
 type Props = { workspaceId: string; d: ToolDraft; update: (patch: Partial<ToolDraft>) => void; disabled: boolean; invalid: boolean };
 
@@ -44,16 +44,27 @@ function WorkflowPicker({ workspaceId, d, update, disabled }: Props) {
   const workflows = useApiQuery<WorkflowPage>(`/workspaces/${workspaceId}/workflows?status=ACTIVE&limit=100`);
   if (workflows.error) return <ErrorState message={workflows.error.message} />;
   if (!workflows.data) return <LoadingState rows={2} />;
-  if (workflows.data.data.length === 0) return <p className="text-xs text-muted-foreground">No published workflows yet.</p>;
+  const gone = unavailableWorkflowIds(d.workflowIds, workflows.data.data.map((w) => w.id));
   const toggle = (id: string, on: boolean) => update({ workflowIds: on ? [...d.workflowIds, id] : d.workflowIds.filter((w) => w !== id) });
   return (
     <ul className="flex flex-col gap-2">
+      {workflows.data.data.length === 0 && <li className="text-xs text-muted-foreground">No published workflows yet.</li>}
       {workflows.data.data.map((w) => (
         <li key={w.id} className="flex items-center gap-2">
           <Checkbox id={`tool-wf-${w.id}`} checked={d.workflowIds.includes(w.id)} onCheckedChange={(v) => toggle(w.id, v === true)} disabled={disabled} />
           <Label htmlFor={`tool-wf-${w.id}`} className="font-normal">
             {w.name}
           </Label>
+        </li>
+      ))}
+      {gone.map((id) => (
+        <li key={id} className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 truncate">
+            Unavailable workflow <span className="font-mono text-xs text-muted-foreground">{id}</span>
+          </span>
+          <Button variant="ghost" size="icon-sm" aria-label={`Remove unavailable workflow ${id}`} disabled={disabled} onClick={() => update({ workflowIds: d.workflowIds.filter((w) => w !== id) })}>
+            <X aria-hidden />
+          </Button>
         </li>
       ))}
     </ul>
@@ -138,7 +149,8 @@ export function ToolSettings({ name, ...p }: Props & { name: string }) {
           <Label htmlFor="tool-lead-fields" className="text-xs">
             Fields to capture, one per line
           </Label>
-          <Textarea id="tool-lead-fields" value={d.fields} onChange={(e) => update({ fields: e.target.value })} disabled={disabled} rows={4} placeholder={"name\nphone\nbudget"} aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+          <Textarea id="tool-lead-fields" value={d.fields} onChange={(e) => update({ fields: e.target.value })} disabled={disabled} rows={4} placeholder={DEFAULT_LEAD_FIELDS.join("\n")} aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+          <p className="text-xs text-muted-foreground">Leave empty to capture {DEFAULT_LEAD_FIELDS.join(", ")}.</p>
           <Label htmlFor="tool-lead-webhook" className="text-xs">
             Webhook URL (optional)
           </Label>

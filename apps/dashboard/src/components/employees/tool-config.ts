@@ -1,5 +1,11 @@
 // Plain functions with type-only imports, so Node can run employee-tools.test.ts directly.
-import type { ToolName } from "@workforce/shared";
+import { toolConfigSchemas, type ToolName } from "@workforce/shared";
+
+/** The field keys the schema applies when none are given. */
+export const DEFAULT_LEAD_FIELDS: readonly string[] = toolConfigSchemas.capture_lead.parse({}).fields;
+
+/** Stored workflow ids that are not in the list of choosable workflows. */
+export const unavailableWorkflowIds = (selected: string[], available: string[]) => selected.filter((id) => !available.includes(id));
 
 export type DltTemplate = { name: string; templateId: string; text: string };
 
@@ -86,7 +92,9 @@ export function toConfig(name: ToolName, d: ToolDraft): Config {
       return d.phoneNumberId ? { phoneNumberId: d.phoneNumberId } : {};
     case "capture_lead": {
       const webhookUrl = d.webhookUrl.trim();
-      return { fields: d.fields.split("\n").map((f) => f.trim()).filter(Boolean), ...(webhookUrl && { webhookUrl }) };
+      const fields = d.fields.split("\n").map((f) => f.trim()).filter(Boolean);
+      // Left empty, `fields` is omitted so the schema default applies.
+      return { ...(fields.length > 0 && { fields }), ...(webhookUrl && { webhookUrl }) };
     }
     default:
       return {};

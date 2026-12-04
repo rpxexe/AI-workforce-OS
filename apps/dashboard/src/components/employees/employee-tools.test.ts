@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toolConfigSchemas, TOOL_NAMES } from "@workforce/shared";
-import { emptyToolDraft, fromConfig, toConfig } from "./tool-config.ts";
+import { DEFAULT_LEAD_FIELDS, emptyToolDraft, fromConfig, toConfig, unavailableWorkflowIds } from "./tool-config.ts";
 
 const draft = (patch: object) => ({ ...emptyToolDraft(), ...patch });
 
@@ -31,4 +31,18 @@ test("toConfig/fromConfig round-trip each tool's settings", () => {
 test("capture_lead fields split on lines and trimmed", () => {
   const config = toConfig("capture_lead", draft({ fields: " name \n\nbudget\r\n  need  \n", webhookUrl: "  " }));
   assert.deepEqual(config, { fields: ["name", "budget", "need"] });
+});
+
+test("capture_lead with empty or blank fields omits them so the schema default applies", () => {
+  for (const fields of ["", "  \n \r\n"]) {
+    const config = toConfig("capture_lead", draft({ fields }));
+    assert.deepEqual(config, {});
+    assert.deepEqual(toolConfigSchemas.capture_lead.parse(config).fields, [...DEFAULT_LEAD_FIELDS]);
+  }
+});
+
+test("workflow ids missing from the available list are reported, not dropped", () => {
+  const d = draft({ workflowIds: ["a", "gone"] });
+  assert.deepEqual(unavailableWorkflowIds(d.workflowIds, ["a", "b"]), ["gone"]);
+  assert.deepEqual(toConfig("run_workflow", d), { workflowIds: ["a", "gone"] });
 });
