@@ -759,3 +759,24 @@ test("a workflow's run history pages newest first with cursors", async () => {
   const foreign = await inject("GET", `/workspaces/${wsB}/workflows/${id}/executions`, undefined, adminOf(orgB));
   assert.deepEqual(foreign.json(), { data: [], nextCursor: null, prevCursor: null });
 });
+
+test("editor warns on {{trigger.input.url}} in http_request.url, and publishing still works", async () => {
+  const http = line({ id: "fetch", type: "http_request", config: { method: "GET", url: "{{trigger.input.url}}" } });
+  const found = validateWorkflow(http).filter((i) => i.nodeId === "fetch");
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.severity, "warning");
+  assert.match(found[0]?.message ?? "", /trigger\.input\.url/);
+  const { id } = await createWorkflow(http);
+  await publish(id);
+});
+
+test("editor warns on {{trigger.input.x}} in voice_call.to, and publishing still works", async () => {
+  const call = line({ id: "dial", type: "voice_call", config: { employeeId: ava, to: "{{trigger.input.phone}}" } });
+  const found = validateWorkflow(call).filter((i) => i.nodeId === "dial");
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.severity, "warning");
+  assert.match(found[0]?.message ?? "", /trigger\.input\.phone/);
+  assert.deepEqual(validateWorkflow(line({ id: "dial", type: "voice_call", config: { employeeId: ava, to: "{{trigger.customer.phone}}" } })), []);
+  const { id } = await createWorkflow(call);
+  await publish(id);
+});

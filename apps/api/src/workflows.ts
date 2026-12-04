@@ -328,7 +328,7 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
     const workflow = await find(scope, id);
     const target = await prisma.workflowVersion.findUnique({ where: { workflowId_number: { workflowId: id, number: version } } });
     if (!target) throw httpError(404, "Version not found");
-    const issues = await issuesOf(scope, workflowDefinitionSchema.parse(target.definition));
+    const issues = (await issuesOf(scope, workflowDefinitionSchema.parse(target.definition))).filter((i) => i.severity !== "warning");
     if (issues.length > 0) {
       reply.code(400);
       return { error: "Fix these problems before publishing", issues: issues.map((i) => ({ path: i.nodeId ?? "", message: i.message })) };

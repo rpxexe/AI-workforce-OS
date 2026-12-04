@@ -21,7 +21,7 @@ let wsB: string;
 let ava: string;
 
 // The test's own markup; the real one is set only in the server's environment.
-const METER = { markup: 0.5, prices: { sttPerMinute: 0.01, ttsPer1kChars: 0.2, callPerMinute: 0.02, emailPerSend: 0.001 } };
+const METER = { markup: 0.5, prices: { sttPerMinute: 0.01, ttsPer1kChars: 0.2, callPerMinute: 0.02, emailPerSend: 0.001, smsPerSend: 0.003 } };
 const WEBHOOK_SECRET = "whsec_test";
 
 const fake: AIProvider = {
@@ -199,7 +199,7 @@ test("limits on the Free plan: employees, conversations, messages, tool calls, s
   const executor = createToolExecutor(toolRegistry, { planLimits: billing.check });
   const outcome = await executor.execute(
     { id: "c1", name: "send_email", input: { to: "a@example.com", subject: "s", body: "b" } },
-    { organizationId: orgA, workspaceId: wsA, employeeId: ava, conversationId: existing.id, timezone: "UTC" },
+    { organizationId: orgA, workspaceId: wsA, employeeId: ava, conversationId: existing.id, channel: "web_chat", timezone: "UTC" },
     AbortSignal.timeout(5000),
   );
   assert.equal(outcome.status, "DENIED");
@@ -360,4 +360,17 @@ test("analytics report: a date range, tenant-scoped, workspace filter checked", 
 
 test("Stripe form encoding", () => {
   assert.equal(formEncode({ a: 1, line_items: [{ price: "p", quantity: 1 }], m: { k: "v" }, skip: undefined }).toString(), "a=1&line_items%5B0%5D%5Bprice%5D=p&line_items%5B0%5D%5Bquantity%5D=1&m%5Bk%5D=v");
+});
+
+test("a sent SMS is metered once at the SMS price with markup; a failed one is not", async () => {
+  const scope = { organizationId: orgA, workspaceId: wsA, employeeId: ava, channel: "sms", direction: "OUTBOUND" as const, from: "+14155550777", to: "+14155550778", text: "hi" };
+  const [ok, failed] = await Promise.all([prisma.channelMessage.create({ data: { ...scope, status: "SENT" } }), prisma.channelMessage.create({ data: { ...scope, status: "FAILED" } })]);
+  const billing = billingService({ ...METER, enforced: false }, app.log);
+  await billing.meter(orgA, new Date(Date.now() - 3_600_000));
+  await billing.meter(orgA, new Date(Date.now() - 3_600_000));
+  const events = await prisma.usageEvent.findMany({ where: { organizationId: orgA, sourceType: "channel_message" } });
+  assert.deepEqual(events.map((e) => e.sourceId), [ok.id]);
+  assert.equal(events[0]!.costUsd, 0.003);
+  assert.ok(Math.abs(events[0]!.amountUsd! - 0.0045) < 1e-9);
+  assert.ok(failed.id);
 });

@@ -125,6 +125,19 @@ const TOOL_HINTS: Record<ToolName, string> = {
   send_email: "The AI sends an email to any address it chooses during a conversation.",
   http_request: "The AI calls web APIs on hosts the installer allows.",
   send_webhook: "The AI posts data to a URL the installer sets.",
+  run_workflow: "The AI starts workflows the installer chooses.",
+  calendar_check_availability: "The AI checks free meeting slots in the built-in calendar.",
+  calendar_reschedule: "The AI moves a meeting it booked.",
+  calendar_cancel: "The AI cancels a meeting it booked.",
+  lookup_customer: "The AI looks up the customer it is talking to.",
+  update_customer: "The AI updates the customer's details.",
+  create_note: "The AI adds a note to the customer's record.",
+  create_task: "The AI creates a follow-up task for your team.",
+  capture_lead: "The AI records lead details and can send them to a URL the installer sets.",
+  send_sms: "The AI sends an SMS from a number the installer chooses.",
+  send_whatsapp: "The AI sends a WhatsApp message to the customer.",
+  schedule_callback: "The AI schedules a call back to the customer.",
+  end_call: "The AI ends the phone call.",
 };
 
 function Toggles<T extends string>({ all, labels, hint, value, onChange }: { all: readonly T[]; labels: (t: T) => string; hint?: (t: T) => string; value: T[]; onChange: (v: T[]) => void }) {

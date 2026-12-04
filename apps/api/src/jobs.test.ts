@@ -136,6 +136,7 @@ test("the queue serves one function per job, the workflow sweep, the evaluation 
     ["webhook-sweep", "* * * * *"],
     ["status-check", "* * * * *"],
     ["meeting-reminders", "* * * * *"],
+    ["callback-sweep", "* * * * *"],
   ]);
 });
 
@@ -311,7 +312,7 @@ test("meeting reminders: a due reminder is claimed and sent once; past meetings 
   assert.deepEqual(await sentAt(due.id), first, "not sent a second time");
 });
 
-test("with Inngest itself, /api/inngest serves the eighteen functions (ten jobs, eight schedules)", async () => {
+test("with Inngest itself, /api/inngest serves the nineteen functions (ten jobs, nine schedules)", async () => {
   // Dev mode needs no keys and no network to describe itself.
   process.env.INNGEST_DEV = "1";
   const real = await buildApp({ authenticate: headerAuth, provider: model, embedder, logger: false, whatsapp: [], jobs: "inngest" });
@@ -319,7 +320,7 @@ test("with Inngest itself, /api/inngest serves the eighteen functions (ten jobs,
     const res = await real.inject({ method: "GET", url: "/api/inngest" });
     assert.equal(res.statusCode, 200, res.payload);
     const body = res.json<{ function_count?: number; mode?: string }>();
-    assert.equal(body.function_count, 18);
+    assert.equal(body.function_count, 19);
     assert.equal(body.mode, "dev");
   } finally {
     delete process.env.INNGEST_DEV;

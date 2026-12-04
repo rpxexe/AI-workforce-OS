@@ -241,7 +241,7 @@ before(async () => {
   ava = await create("Ava");
   draft = await create("Draft");
   assert.equal((await call("POST", `/workspaces/${ws}/employees/${ava}/publish`, { version: 1 })).statusCode, 200);
-  assert.equal((await call("PUT", `/workspaces/${ws}/employees/${ava}/tools`, { tools: [{ name: "calendar_book_meeting" }] })).statusCode, 200);
+  assert.equal((await call("PUT", `/workspaces/${ws}/employees/${ava}/tools`, { tools: [{ name: "calendar_book_meeting" }, { name: "end_call" }] })).statusCode, 200);
   const added = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: NUMBER, employeeId: ava });
   assert.equal(added.statusCode, 201, added.payload);
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: "+15550002222", employeeId: draft })).statusCode, 201);
@@ -615,6 +615,36 @@ test("OmniDimension: its agent places the call; the signed post-call webhook bri
   );
   const conversation = await prisma.customerConversation.findUniqueOrThrow({ where: { conversationId: row.conversationId } });
   assert.deepEqual([conversation.customerId, conversation.summary], [row.customerId, "Wants a demo on Friday."]);
+});
+
+test("end_call hangs up after the goodbye is spoken", async () => {
+  const phone = await phoneCall("CA-E1", await inbound("CA-E1"));
+  await greeted(phone);
+  script = [
+    () => ({ text: "Goodbye, take care.", calls: [{ id: "e1", name: "end_call", input: {} }] }),
+    () => ({ text: " Bye." }),
+  ];
+  caller?.({ type: "turn", text: "That is all, thanks." });
+  await until(() => phone.heard().includes("Bye."), "the goodbye");
+  assert.ok(!ended.includes("CA-E1"), "not hung up before the audio has played");
+  phone.playAll();
+  await until(() => ended.includes("CA-E1"), "the hang-up");
+  assert.equal(ended.filter((id) => id === "CA-E1").length, 1);
+  phone.hangUp();
+});
+
+test("end_call does not hang up on a caller who talks over the goodbye", async () => {
+  const phone = await phoneCall("CA-E2", await inbound("CA-E2"));
+  await greeted(phone);
+  script = [() => ({ text: "Goodbye, take care.", calls: [{ id: "e2", name: "end_call", input: {} }] }), () => ({ text: " Bye." })];
+  caller?.({ type: "turn", text: "That is all, thanks." });
+  await until(() => phone.heard().includes("Bye."), "the goodbye");
+  caller?.({ type: "partial", text: "wait" });
+  await until(() => phone.got.some((m) => m.event === "clear"), "a clear message");
+  phone.playAll();
+  await sleep(500); // long enough for a hang-up to have happened
+  assert.ok(!ended.includes("CA-E2"));
+  phone.hangUp();
 });
 
 test("live transfer: a handoff on a call puts the caller through to a person, with status, fallback and an audit row", async () => {

@@ -106,6 +106,12 @@ export function twilioProvider(
       return { providerCallId: call.sid };
     },
 
+    async sendSms({ from, to, text }) {
+      // Twilio has no DLT parameters: India's template is matched on Twilio's side by its text.
+      const sent = await request<{ sid?: string }>("/Messages.json", new URLSearchParams({ From: from, To: to, Body: text }));
+      return { messageId: sent.sid ?? "" };
+    },
+
     async endCall(providerCallId) {
       await request(`/Calls/${encodeURIComponent(providerCallId)}.json`, new URLSearchParams({ Status: "completed" }));
     },

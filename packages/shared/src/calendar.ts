@@ -20,4 +20,8 @@ export type CalendarEventInfo = {
   employee: { id: string; name: string };
   customer: { id: string; name: string } | null;
   conversationId: string | null;
+  canceledAt: string | null;
+  callbackPhone: string | null;
+  /** placed or failed once the sweep has handled a callback; null before. */
+  callbackStatus: string | null;
 };

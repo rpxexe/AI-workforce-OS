@@ -18,7 +18,7 @@ import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
 import { HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
-import { createWorkflowEngine, StepError } from "@workforce/workflows";
+import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import { aiRoutes, credentialsSecretFromEnv, modelRouter, previousSecretFromEnv, type Platform, type ProviderFactory } from "./ai.ts";
@@ -27,6 +27,7 @@ import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
 import { channelRoutes } from "./channels/routes.ts";
 import { channelService, whatsappProviderOf } from "./channels/service.ts";
+import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
@@ -53,7 +54,9 @@ import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
 import { employeeNames, qualityRoutes } from "./quality.ts";
 import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
+import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
+import { placeDueCallbacks } from "./callbacks.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -372,6 +375,17 @@ export async function buildApp(
   const tools = createToolExecutor(toolRegistry, {
     fetch: options.toolFetch,
     mailer,
+    services: {
+      startWorkflow: async (scope, workflowId, input, startedBy) => {
+        try {
+          return { executionId: (await engine.start(scope, workflowId, input, startedBy)).id };
+        } catch (err) {
+          throw err instanceof WorkflowStartError ? new ToolError(err.message) : err;
+        }
+      },
+      sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
+      sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
+    },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,
   });
@@ -449,6 +463,7 @@ export async function buildApp(
     providers,
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai);
+  const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
   const channels = channelService({
@@ -717,6 +732,8 @@ export async function buildApp(
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
     // Meeting reminders to attendees, a minute after they fall due at most.
     { id: "meeting-reminders", cron: "* * * * *", handler: (step) => step.run("send", sendMeetingReminders) },
+    // Calls the customer asked for with schedule_callback, when they fall due (claimed per callback).
+    { id: "callback-sweep", cron: "* * * * *", handler: (step) => step.run("place", placeCallbacks) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -758,7 +775,10 @@ export async function buildApp(
     : undefined;
   // Meeting reminders without Inngest: every minute in process (claimed per meeting, so several processes are safe).
   const reminderTimer = sweeping
-    ? setInterval(() => void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed")), 60_000)
+    ? setInterval(() => {
+        void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
+        void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
+      }, 60_000)
     : undefined;
 
   // Webhooks without Inngest: every API process scans for events and sends due deliveries; both are claimed or deduplicated

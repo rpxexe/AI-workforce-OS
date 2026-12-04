@@ -1,4 +1,4 @@
-import type { ToolName } from "@workforce/shared";
+import type { ToolName, WorkingHours } from "@workforce/shared";
 import type { z } from "zod";
 
 export type RetryPolicy = {
@@ -15,8 +15,14 @@ export type ToolContext<Config> = {
   employeeId: string;
   conversationId: string;
   customerId?: string;
+  /** The channel the turn runs on, e.g. "voice" or "web_chat". */
+  channel: string;
+  /** The voice call this turn belongs to, when it is one. */
+  callId?: string;
   /** The employee's time zone (from its working hours), for anything said in local time. */
   timezone: string;
+  /** The employee's working hours; absent when the caller has no employee config. */
+  workingHours?: WorkingHours;
   /** Same on every retry of one call: use it as an idempotency key. */
   executionId: string;
   /** What the admin configured when granting the tool. */
@@ -27,7 +33,20 @@ export type ToolContext<Config> = {
   fetch: typeof fetch;
   /** Sends email through the organization's or the server's provider; absent or `testMode` when none is configured. */
   mailer?: Mailer;
+  /** Platform actions that live outside this package (workflows, SMS, WhatsApp). */
+  services?: ToolServices;
 };
+
+type ServiceScope = { organizationId: string; workspaceId: string };
+
+export interface ToolServices {
+  startWorkflow(scope: ServiceScope, workflowId: string, input: Record<string, unknown>, startedBy: string): Promise<{ executionId: string }>;
+  sendSms(
+    scope: ServiceScope,
+    sms: { phoneNumberId: string; to: string; text: string; idempotencyKey: string; dlt?: { entityId: string; senderId: string; templateId: string } },
+  ): Promise<{ messageId: string }>;
+  sendWhatsApp(scope: ServiceScope & { employeeId: string }, message: { to: string; text: string; customerId: string; conversationId: string }): Promise<void>;
+}
 
 /**
  * Sends one email through the provider that serves `scope` (Phase 14: workflow, employee, organization default, platform).

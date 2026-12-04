@@ -112,6 +112,7 @@ export const employeeConfigSchema = z.object({
   escalation: escalationSchema,
 });
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
+export type WorkingHours = EmployeeConfig["workingHours"];
 
 export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
   name: "",

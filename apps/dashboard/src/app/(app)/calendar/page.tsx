@@ -2,7 +2,7 @@
 
 import type { CalendarEventInfo } from "@workforce/shared";
 import { addMonths, format, isSameDay, isSameMonth, startOfDay, startOfMonth } from "date-fns";
-import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, User } from "lucide-react";
+import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, PhoneCall, User } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ErrorState, PageHeader, StatTile } from "@/components/states";
@@ -31,10 +31,11 @@ export default withWorkspace(function CalendarPage({ workspace }) {
     `/workspaces/${workspace.id}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     { keepPrevious: true },
   );
-  const events = data?.data ?? [];
+  const all = data?.data ?? [];
+  const events = all.filter((e) => !e.canceledAt);
   const countOn = (d: Date) => events.filter((e) => isSameDay(new Date(e.startsAt), d)).length;
   const today = new Date();
-  const agenda = events.filter((e) => isSameDay(new Date(e.startsAt), day));
+  const agenda = all.filter((e) => isSameDay(new Date(e.startsAt), day));
   const upcoming = events.filter((e) => new Date(e.endsAt) > today).length;
   const go = (m: Date) => {
     setMonth(startOfMonth(m));
@@ -128,14 +129,25 @@ export default withWorkspace(function CalendarPage({ workspace }) {
 function Meeting({ e, past }: { e: CalendarEventInfo; past: boolean }) {
   const who = e.attendeeName ?? e.customer?.name;
   return (
-    <Item variant="outline" className={cn("items-start border-l-4 border-l-primary", past && "border-l-muted-foreground/40 opacity-70")}>
+    <Item variant="outline" className={cn("items-start border-l-4 border-l-primary", (past || e.canceledAt) && "border-l-muted-foreground/40 opacity-70", e.canceledAt && "text-muted-foreground")}>
       <ItemMedia className="flex-col items-start gap-0 font-mono text-sm tabular-nums">
         <span className="font-medium">{time(e.startsAt)}</span>
         <span className="text-xs text-muted-foreground">{time(e.endsAt)}</span>
       </ItemMedia>
       <ItemContent className="min-w-0 gap-1.5">
         <ItemTitle className="flex-wrap">
-          {e.title}
+          <span className={cn(e.canceledAt && "line-through")}>{e.title}</span>
+          {e.callbackPhone && <PhoneCall className="size-3.5 text-muted-foreground" aria-label="Callback" />}
+          {e.callbackStatus === "failed" && (
+            <Badge variant="destructive" className="font-normal">
+              Callback failed
+            </Badge>
+          )}
+          {e.canceledAt && (
+            <Badge variant="secondary" className="font-normal">
+              Canceled
+            </Badge>
+          )}
           <Badge variant="outline" className="font-normal">
             {minutes(e)} min
           </Badge>

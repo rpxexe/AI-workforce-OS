@@ -518,10 +518,18 @@ model CalendarEvent {
   reminderAt     DateTime?
   /** Set when the reminder is claimed for sending, so it goes once. */
   reminderSentAt DateTime?
+  /** Set when the customer (or the employee for them) cancels; canceled events no longer block the slot. */
+  canceledAt     DateTime?
+  /** Phone to call back at startsAt (schedule_callback); null for a normal meeting. */
+  callbackPhone  String?
+  /** null | placed | failed */
+  callbackStatus String?
+  callbackCallId String?
   createdAt      DateTime     @default(now())
 
   @@index([workspaceId, startsAt])
   @@index([reminderAt])
+  @@index([callbackStatus, startsAt])
 }
 
 // A phone number answered by an AI employee. Calls to it go to the employee's published version.

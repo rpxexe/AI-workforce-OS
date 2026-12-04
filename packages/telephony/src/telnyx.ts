@@ -96,6 +96,11 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
       return { providerCallId: call.sid ?? call.call_sid ?? null };
     },
 
+    async sendSms({ from, to, text }) {
+      const sent = await request<{ data?: { id?: string } }>("POST", "/v2/messages", { from, to, text });
+      return { messageId: sent.data?.id ?? "" };
+    },
+
     async endCall(providerCallId) {
       await request("POST", `${await calls()}/${encodeURIComponent(providerCallId)}`, new URLSearchParams({ Status: "completed" }));
     },

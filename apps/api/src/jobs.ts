@@ -15,6 +15,7 @@
 //   improvement-analysis (cron, daily 06:00) queues improvement/analyze for workspaces with recent failures
 //   status-check (cron, 1 min)   the public status page's checks (claimMinute lets one process run each minute)
 //   meeting-reminders (cron, 1 min) emails attendees whose meeting reminder is due (claimed per meeting)
+//   callback-sweep (cron, 1 min)  places the calls schedule_callback booked, once each (claimed per callback)
 //
 // One set of handlers, two backends. Inngest (durable: retries, sleeps and per-customer ordering that
 // survive restarts and span API processes) when INNGEST_EVENT_KEY or INNGEST_DEV is set; otherwise

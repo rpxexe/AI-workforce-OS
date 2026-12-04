@@ -70,6 +70,8 @@ export interface TelephonyProvider {
     context?: Record<string, string>;
   }): Promise<{ providerCallId: string | null }>; // null: learned from the first status callback
   endCall(providerCallId: string): Promise<void>;
+  /** Sends one text message. `dlt` is India's template registration: only providers that need it use it. */
+  sendSms?(o: { from: string; to: string; text: string; dlt?: { entityId: string; templateId: string } }): Promise<{ messageId: string }>;
   /**
    * Hands a live call to a person: the call's markup is replaced by a <Dial> to `to`, which ends our media
    * stream. When the dial ends (talked, no answer, busy...) the provider posts its result to `actionUrl`

@@ -1,7 +1,7 @@
 // Workflows (the visual journey builder). The definition is plain data: the dashboard draws it
 // with React Flow and the engine in @workforce/workflows runs it. Neither owns the format.
 import { z } from "zod";
-import { TOOL_NAMES } from "./tool.ts";
+import { WORKFLOW_TOOL_NAMES } from "./tool.ts";
 
 export const NODE_TYPES = [
   "trigger",
@@ -79,7 +79,7 @@ export const nodeConfigSchemas = {
   tool: z.object({
     /** Whose grant (and admin settings) the tool runs with. */
     employeeId,
-    tool: z.enum(TOOL_NAMES, "Choose a tool"),
+    tool: z.enum(WORKFLOW_TOOL_NAMES, "Choose a tool"),
     /** The tool's arguments. A value that is exactly one {{...}} keeps its type (numbers stay numbers). */
     input: z.record(z.string(), z.unknown()).default({}),
   }),
@@ -145,7 +145,8 @@ export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
 export type WorkflowNode = WorkflowDefinition["nodes"][number];
 export type WorkflowEdge = WorkflowDefinition["edges"][number];
 
-export type WorkflowIssue = { nodeId?: string; message: string };
+/** A "warning" is shown in the editor but never blocks publishing. */
+export type WorkflowIssue = { nodeId?: string; message: string; severity?: "warning" };
 
 /**
  * Checks a definition can run: one trigger, every node reachable from it, no loops, conditions
@@ -221,10 +222,14 @@ export function validateWorkflow(definition: WorkflowDefinition): WorkflowIssue[
   return issues;
 }
 
+/** Fields that decide who is contacted. */
+const TARGET_FIELDS = [["voice_call", "to"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"], ["http_request", "url"], ["webhook", "url"]] as const;
+
 /**
  * {{steps.<id>...}} must name a step that runs before this one on every path (a dominator);
  * otherwise the value is missing when the step runs. {{trigger...}} is always there.
  */
+
 function referenceIssues(
   definition: WorkflowDefinition,
   nodes: Map<string, WorkflowNode>,
@@ -259,6 +264,9 @@ function referenceIssues(
       for (const [tag, inner = ""] of text.matchAll(/\{\{(.*?)\}\}/g)) {
         const path = inner.trim();
         const [root, stepId] = path.split(".");
+        // run_workflow passes the model's own input as trigger.input; as a recipient it lets the AI pick who is contacted.
+        if (path.startsWith("trigger.input.") && TARGET_FIELDS.some(([type, field]) => node.type === type && String(node.config[field]).includes(tag)))
+          issues.push({ nodeId: node.id, severity: "warning", message: `${node.name}: ${tag} is chosen by the AI employee that starts this workflow; use {{trigger.customer.phone}} or {{trigger.customer.email}} to reach the customer` });
         const at = (message: string) => issues.push({ nodeId: node.id, message: `${node.name}: ${tag} ${message}` });
         if (!/^[\w.-]+$/.test(path) || (root !== "trigger" && root !== "steps"))
           at("is not a valid reference; use {{trigger.field}} or {{steps.<step id>.field}}");

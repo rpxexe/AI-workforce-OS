@@ -58,9 +58,11 @@ export type TurnInput = {
    */
   customer?: { id: string; memory: MemoryService; onError: (err: unknown) => void };
   /** The tools granted to the employee, described for the model. Omit when there are none. */
-  tools?: { executor: ToolExecutor; specs: ToolSpec[] };
+  tools?: { executor: ToolExecutor; specs: ToolSpec[]; workflows?: { id: string; name: string; description: string }[] };
   /** test | voice | web_chat | whatsapp | email | workflow: sets the reply style, and is stored on new conversations. */
   channel: string;
+  /** The voice call this turn belongs to; tools such as end_call need it. */
+  callId?: string;
   userMessage: string;
   timeoutMs: number;
   /** Aborts when the caller goes away. */
@@ -119,11 +121,22 @@ export type TurnEvent =
   /** A tool call starting ("running") and how it ended; the web chat widget shows it while it works. */
   | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus }
   /** `handoff`: this turn handed the conversation to people; the reply ends with the handoff message. */
-  | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff }
+  | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff; endCall?: true }
   /** People have the conversation: the message was saved and the AI did not answer. */
   | { type: "held"; conversation: ConversationSummary; message: ConversationMessage }
   /** `message` is safe to show; `cause` is for the server log. */
   | { type: "error"; kind: AIProviderErrorKind | "timeout" | "internal" | "limit" | "suspended"; message: string; cause?: unknown };
+
+/** The published, active workflows named in the employee's run_workflow grant, within its own workspace. */
+async function grantedWorkflows({ organizationId, workspaceId, employeeId }: { organizationId: string; workspaceId: string; employeeId: string }) {
+  const grant = await prisma.toolPermission.findFirst({ where: { employeeId, tool: "run_workflow", employee: { organizationId, workspaceId } }, select: { config: true } });
+  const ids = (grant?.config as { workflowIds?: string[] } | null)?.workflowIds ?? [];
+  return prisma.workflow.findMany({
+    where: { id: { in: ids }, organizationId, workspaceId, deletedAt: null, status: "ACTIVE" },
+    select: { id: true, name: true, description: true },
+    orderBy: { name: "asc" },
+  });
+}
 
 /** Model calls per turn. The last one is not offered tools, so it has to answer. */
 const MAX_STEPS = 6;
@@ -265,6 +278,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
     reply: string,
     handoff: HandoffRequest | null,
     meta: Omit<Prisma.ConversationMessageCreateWithoutConversationInput, "role" | "content" | "organizationId" | "workspaceId">,
+    endCall = false,
   ): AsyncGenerator<TurnEvent> {
     // The reply is stamped at least 1 ms after the question so the pair always sorts in order.
     const finishedAt = new Date(Math.max(Date.now(), startedAt.getTime() + 1));
@@ -337,6 +351,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       conversation: toSummary(saved),
       messages: [toMessage(user), toMessage(assistant)],
       ...(handoff && started && { handoff: { id: started.id, ...handoff } }),
+      ...(endCall && { endCall: true as const }),
     };
   }
 
@@ -370,8 +385,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       input.channel,
     );
     const transfer = transferTool(escalation);
+    // Tool descriptions are static, so the workflows this employee may start are listed here. Callers may pass them; otherwise they are loaded.
+    const workflows = tools?.specs.some((s) => s.name === "run_workflow") ? (tools.workflows ?? (await grantedWorkflows(input))) : [];
     const system = [
       context.system,
+      workflows.length > 0 &&
+        `Workflows you can start with run_workflow:\n${workflows.map((w) => `- ${w.id}: ${w.name}: ${w.description}`).join("\n")}`,
       history.some((m) => m.role === "AGENT") &&
         "Part of this conversation was handled by a human colleague; their messages appear as yours. Continue from where they left off and keep any commitments they made.",
       transfer?.guidance,
@@ -438,7 +457,10 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
             employeeId,
             conversationId: id,
             customerId: customer?.id,
+            channel: input.channel,
+            callId: input.callId,
             timezone: input.employee.workingHours.timezone,
+            workingHours: input.employee.workingHours,
             allowedTools: tools.specs.map((s) => s.name),
           },
           signal,
@@ -466,7 +488,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       latencyMs: Date.now() - startedAt.getTime(),
       sources,
       tools: toolsUsed,
-    });
+    }, toolsUsed.some((t) => t.tool === "end_call" && t.status === "SUCCEEDED"));
   } catch (err) {
     // The caller left: nobody is listening, and nothing was saved.
     if (input.signal?.aborted) return;

@@ -358,6 +358,7 @@ export function channelService(deps: {
 
   return {
     findConversation,
+    send,
     turnInput,
 
     /**
