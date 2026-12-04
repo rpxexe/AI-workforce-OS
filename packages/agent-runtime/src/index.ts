@@ -58,7 +58,7 @@ export type TurnInput = {
    */
   customer?: { id: string; memory: MemoryService; onError: (err: unknown) => void };
   /** The tools granted to the employee, described for the model. Omit when there are none. */
-  tools?: { executor: ToolExecutor; specs: ToolSpec[] };
+  tools?: { executor: ToolExecutor; specs: ToolSpec[]; workflows?: { id: string; name: string; description: string }[] };
   /** test | voice | web_chat | whatsapp | email | workflow: sets the reply style, and is stored on new conversations. */
   channel: string;
   /** The voice call this turn belongs to; tools such as end_call need it. */
@@ -126,6 +126,17 @@ export type TurnEvent =
   | { type: "held"; conversation: ConversationSummary; message: ConversationMessage }
   /** `message` is safe to show; `cause` is for the server log. */
   | { type: "error"; kind: AIProviderErrorKind | "timeout" | "internal" | "limit" | "suspended"; message: string; cause?: unknown };
+
+/** The published, active workflows named in the employee's run_workflow grant, within its own workspace. */
+async function grantedWorkflows({ organizationId, workspaceId, employeeId }: { organizationId: string; workspaceId: string; employeeId: string }) {
+  const grant = await prisma.toolPermission.findFirst({ where: { employeeId, tool: "run_workflow", employee: { organizationId, workspaceId } }, select: { config: true } });
+  const ids = (grant?.config as { workflowIds?: string[] } | null)?.workflowIds ?? [];
+  return prisma.workflow.findMany({
+    where: { id: { in: ids }, organizationId, workspaceId, deletedAt: null, status: "ACTIVE" },
+    select: { id: true, name: true, description: true },
+    orderBy: { name: "asc" },
+  });
+}
 
 /** Model calls per turn. The last one is not offered tools, so it has to answer. */
 const MAX_STEPS = 6;
@@ -372,8 +383,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       input.channel,
     );
     const transfer = transferTool(escalation);
+    // Tool descriptions are static, so the workflows this employee may start are listed here. Callers may pass them; otherwise they are loaded.
+    const workflows = tools?.specs.some((s) => s.name === "run_workflow") ? (tools.workflows ?? (await grantedWorkflows(input))) : [];
     const system = [
       context.system,
+      workflows.length > 0 &&
+        `Workflows you can start with run_workflow:\n${workflows.map((w) => `- ${w.id}: ${w.name}: ${w.description}`).join("\n")}`,
       history.some((m) => m.role === "AGENT") &&
         "Part of this conversation was handled by a human colleague; their messages appear as yours. Continue from where they left off and keep any commitments they made.",
       transfer?.guidance,

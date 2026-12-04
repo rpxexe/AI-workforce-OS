@@ -18,7 +18,7 @@ import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
 import { HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
-import { createWorkflowEngine, StepError } from "@workforce/workflows";
+import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import { aiRoutes, credentialsSecretFromEnv, modelRouter, previousSecretFromEnv, type Platform, type ProviderFactory } from "./ai.ts";
@@ -375,7 +375,13 @@ export async function buildApp(
     fetch: options.toolFetch,
     mailer,
     services: {
-      startWorkflow: () => Promise.reject(new ToolError("Workflows cannot be started from here")),
+      startWorkflow: async (scope, workflowId, input, startedBy) => {
+        try {
+          return { executionId: (await engine.start(scope, workflowId, input, startedBy)).id };
+        } catch (err) {
+          throw err instanceof WorkflowStartError ? new ToolError(err.message) : err;
+        }
+      },
       sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId)),
     },

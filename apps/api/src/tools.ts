@@ -83,6 +83,9 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate) {
         grantedBy: scope.userId,
       };
     });
+    const workflowIds = grants.flatMap((g) => (g.tool === "run_workflow" ? (g.config as { workflowIds: string[] }).workflowIds : []));
+    if (workflowIds.length > 0 && (await prisma.workflow.count({ where: { id: { in: workflowIds }, ...within(scope), deletedAt: null } })) !== new Set(workflowIds).size)
+      throw httpError(400, "Workflow not found");
     await prisma.$transaction([
       prisma.toolPermission.deleteMany({ where: { employeeId: id } }),
       prisma.toolPermission.createMany({ data: grants }),

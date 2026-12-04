@@ -145,7 +145,8 @@ export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
 export type WorkflowNode = WorkflowDefinition["nodes"][number];
 export type WorkflowEdge = WorkflowDefinition["edges"][number];
 
-export type WorkflowIssue = { nodeId?: string; message: string };
+/** A "warning" is shown in the editor but never blocks publishing. */
+export type WorkflowIssue = { nodeId?: string; message: string; severity?: "warning" };
 
 /**
  * Checks a definition can run: one trigger, every node reachable from it, no loops, conditions
@@ -225,6 +226,9 @@ export function validateWorkflow(definition: WorkflowDefinition): WorkflowIssue[
  * {{steps.<id>...}} must name a step that runs before this one on every path (a dominator);
  * otherwise the value is missing when the step runs. {{trigger...}} is always there.
  */
+/** Fields that decide who is contacted. */
+const TARGET_FIELDS = [["voice_call", "to"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"]] as const;
+
 function referenceIssues(
   definition: WorkflowDefinition,
   nodes: Map<string, WorkflowNode>,
@@ -259,6 +263,9 @@ function referenceIssues(
       for (const [tag, inner = ""] of text.matchAll(/\{\{(.*?)\}\}/g)) {
         const path = inner.trim();
         const [root, stepId] = path.split(".");
+        // run_workflow passes the model's own input as trigger.input; as a recipient it lets the AI pick who is contacted.
+        if (path.startsWith("trigger.input.") && TARGET_FIELDS.some(([type, field]) => node.type === type && String(node.config[field]).includes(tag)))
+          issues.push({ nodeId: node.id, severity: "warning", message: `${node.name}: ${tag} is chosen by the AI employee that starts this workflow; use {{trigger.customer.phone}} or {{trigger.customer.email}} to reach the customer` });
         const at = (message: string) => issues.push({ nodeId: node.id, message: `${node.name}: ${tag} ${message}` });
         if (!/^[\w.-]+$/.test(path) || (root !== "trigger" && root !== "steps"))
           at("is not a valid reference; use {{trigger.field}} or {{steps.<step id>.field}}");

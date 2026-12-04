@@ -130,6 +130,7 @@ function WorkflowEditor({
   const definition = draft ?? data.definition;
   const dirty = draft !== null || (name !== null && name !== data.name);
   const issues = draft ? validateWorkflow(draft) : data.issues;
+  const errors = issues.filter((i) => i.severity !== "warning").length;
   const issueNodeIds = new Set(issues.flatMap((i) => (i.nodeId ? [i.nodeId] : [])));
   const selected = definition.nodes.find((n) => n.id === selectedId);
   const readOnly = !isAdmin;
@@ -395,7 +396,7 @@ function WorkflowEditor({
                 <CardContent>
                   <p className="mb-2 flex items-center gap-2 text-sm font-medium">
                     Checks
-                    {issues.length === 0 ? <Badge variant="secondary">Ready to publish</Badge> : <Badge variant="destructive">{issues.length}</Badge>}
+                    {errors === 0 ? <Badge variant="secondary">Ready to publish</Badge> : <Badge variant="destructive">{errors}</Badge>}
                   </p>
                   {issues.length === 0 ? (
                     <p className="text-sm text-muted-foreground">Every step is connected and set up.</p>
@@ -409,7 +410,7 @@ function WorkflowEditor({
                             className="h-auto items-start justify-start gap-2 p-0 text-left font-normal whitespace-normal text-foreground"
                             onClick={() => issue.nodeId && setSelectedId(issue.nodeId)}
                           >
-                            <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                            <CircleAlert className={`mt-0.5 size-4 shrink-0 ${issue.severity === "warning" ? "text-warning" : "text-destructive"}`} aria-hidden />
                             {issue.message}
                           </Button>
                         </li>

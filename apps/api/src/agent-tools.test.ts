@@ -522,3 +522,84 @@ test("send_whatsapp: provider 24-hour error is passed through", async () => {
   const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "whatsapp", to: "+14155550604" } });
   assert.equal(row.status, "FAILED");
 });
+
+// run_workflow with a fake engine that records what it was asked to start.
+const started: { scope: unknown; workflowId: string; input: Record<string, unknown>; startedBy: string }[] = [];
+const wfRun = (key: string, workflowId: string, ctx: { conversationId: string; customerId?: string; channel?: string; callId?: string }, input: Record<string, unknown> = { reason: "refund" }) =>
+  createToolExecutor(toolRegistry, {
+    services: {
+      startWorkflow: async (scope, id, i, by) => {
+        started.push({ scope, workflowId: id, input: i, startedBy: by });
+        return { executionId: "exec-1" };
+      },
+      sendSms: async () => ({ messageId: "x" }),
+      sendWhatsApp: async () => {},
+    },
+  }).execute(
+    { id: key, name: "run_workflow", input: { workflowId, input } },
+    { organizationId: org, workspaceId: ws, employeeId: employee, channel: "web_chat", timezone: IST, ...ctx },
+    AbortSignal.timeout(5000),
+  );
+async function wfSetup(workflowIds: string[]) {
+  const wf = await prisma.workflow.create({ data: { organizationId: org, workspaceId: ws, name: "Refund", hookToken: "t", createdBy: "test" } });
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "run_workflow" } },
+    update: { config: { workflowIds: [...workflowIds, wf.id] } },
+    create: { employeeId: employee, tool: "run_workflow", permissions: ["workflow:run"], config: { workflowIds: [...workflowIds, wf.id] }, grantedBy: "test" },
+  });
+  const conv = await prisma.conversation.create({ data: { organizationId: org, workspaceId: ws, employeeId: employee, channel: "web_chat", title: "WF", createdBy: "test" } });
+  return { wf, conv };
+}
+
+test("run_workflow: starts the workflow with input and customer", async () => {
+  const { wf, conv } = await wfSetup([]);
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-wf1", profile: { create: { phone: "9876543210", email: "a@b.co", name: "Asha" } } } });
+  const out = await wfRun("wf1", wf.id, { conversationId: conv.id, customerId: c.id });
+  assert.equal(out.status, "SUCCEEDED", out.result.content);
+  assert.deepEqual(JSON.parse(out.result.content), { executionId: "exec-1" });
+  const s = started.at(-1);
+  assert.deepEqual(s?.scope, { organizationId: org, workspaceId: ws });
+  assert.equal(s?.startedBy, `employee:${employee}`);
+  assert.deepEqual(s?.input, { input: { reason: "refund" }, customer: { id: c.id, email: "a@b.co", name: "Asha", phone: "+919876543210" }, conversationId: conv.id });
+});
+
+test("run_workflow: an unlisted workflow is refused", async () => {
+  const { conv } = await wfSetup([]);
+  const other = await prisma.workflow.create({ data: { organizationId: org, workspaceId: ws, name: "Other", hookToken: "t", createdBy: "test" } });
+  const before = started.length;
+  const out = await wfRun("wf2", other.id, { conversationId: conv.id });
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /That workflow is not available/);
+  assert.equal(started.length, before);
+});
+
+test("run_workflow: refused inside a workflow conversation", async () => {
+  const { wf, conv } = await wfSetup([]);
+  const out = await wfRun("wf3", wf.id, { conversationId: conv.id, channel: "workflow" });
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /started by a workflow/);
+});
+
+test("run_workflow: refused on a call a workflow placed", async () => {
+  const { wf, conv } = await wfSetup([]);
+  const call = await prisma.call.create({
+    data: { organizationId: org, workspaceId: ws, employeeId: employee, employeeVersion: 1, workflowId: wf.id, conversationId: conv.id, direction: "OUTBOUND", status: "IN_PROGRESS", from: "+14155550700", to: "+14155550701", greeting: "Hi" },
+  });
+  const before = started.length;
+  const out = await wfRun("wf4", wf.id, { conversationId: conv.id, channel: "voice", callId: call.id });
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /started by a workflow/);
+  assert.equal(started.length, before);
+});
+
+test("run_workflow: granting another workspace's workflow is 400", async () => {
+  const other = (await prisma.workspace.create({ data: { organizationId: org, name: "Elsewhere" } })).id;
+  const foreign = await prisma.workflow.create({ data: { organizationId: org, workspaceId: other, name: "Foreign", hookToken: "t", createdBy: "test" } });
+  const put = (workflowIds: string[]) =>
+    app.inject({ method: "PUT", url: `/workspaces/${ws}/employees/${employee}/tools`, headers: adminOf(org), payload: { tools: [{ name: "run_workflow", config: { workflowIds } }] } });
+  const res = await put([foreign.id]);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.payload, /Workflow not found/);
+  const own = await prisma.workflow.create({ data: { organizationId: org, workspaceId: ws, name: "Own", hookToken: "t", createdBy: "test" } });
+  assert.equal((await put([own.id])).statusCode, 200);
+});
