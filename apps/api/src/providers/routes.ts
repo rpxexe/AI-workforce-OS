@@ -3,6 +3,7 @@
 // Secrets are write-only: responses carry hints (last 4 characters), never a value.
 import { prisma, Prisma } from "@workforce/database";
 import { hintOf, registryEntry, sealCredentials, testConnection } from "@workforce/providers";
+import { exotelToken } from "@workforce/telephony";
 import {
   ADMIN_ROLE,
   checkFields,
@@ -43,11 +44,19 @@ const workflowParams = z.object({ workspaceId: z.string().min(1), id: z.string()
 const TESTS_PER_MINUTE = 10;
 
 /** Where a connection's webhooks live: what the admin enters in the provider's console. */
-export function webhookUrlsOf(row: Pick<ConnectionRow, "id" | "providerType" | "providerId">, publicUrl: string | null): Record<string, string> | null {
+export function webhookUrlsOf(
+  row: Pick<ConnectionRow, "id" | "providerType" | "providerId">,
+  publicUrl: string | null,
+  /** Exotel only: the token its stream URL carries (Exotel signs nothing). */
+  streamToken?: string,
+): Record<string, string> | null {
   if (!publicUrl) return null;
   const base = publicUrl.replace(/\/+$/, "");
   // OmniDimension gets its (signed) status URL with each call; nothing to paste in its console.
   if (row.providerType === "telephony" && row.providerId === "omnidimension") return null;
+  // Exotel: the Voicebot applet's URL; outbound status URLs go with each call.
+  if (row.providerType === "telephony" && row.providerId === "exotel")
+    return streamToken ? { stream: `${base.replace(/^http/, "ws")}/voice/exotel/c/${row.id}/stream?token=${streamToken}` } : null;
   if (row.providerType === "telephony")
     return { voice: `${base}/voice/${row.providerId}/c/${row.id}/inbound`, status: `${base}/voice/${row.providerId}/c/${row.id}/status` };
   if (row.providerType === "messaging") {
@@ -58,7 +67,7 @@ export function webhookUrlsOf(row: Pick<ConnectionRow, "id" | "providerType" | "
   return null;
 }
 
-export const toConnection = (row: ConnectionRow, admin: boolean, publicUrl: string | null): ProviderConnectionInfo => ({
+export const toConnection = (row: ConnectionRow, admin: boolean, publicUrl: string | null, streamToken?: string): ProviderConnectionInfo => ({
   id: row.id,
   providerType: row.providerType as ProviderType,
   providerId: row.providerId,
@@ -71,7 +80,7 @@ export const toConnection = (row: ConnectionRow, admin: boolean, publicUrl: stri
   lastTestStatus: row.lastTestStatus as ProviderConnectionInfo["lastTestStatus"],
   lastTestError: row.lastTestError,
   rotatedAt: row.rotatedAt?.toISOString() ?? null,
-  webhookUrls: admin ? webhookUrlsOf(row, publicUrl) : null,
+  webhookUrls: admin ? webhookUrlsOf(row, publicUrl, streamToken) : null,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -143,6 +152,17 @@ export function providerRoutes(
   deps: { service: ProviderService; secret: string | null; platform: PlatformProviders & { llm: string }; publicUrl: string | null; count: Counter },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
+  /** A connection as the dashboard sees it; an admin also sees an Exotel connection's stream URL, whose token needs its API token. */
+  const info = (row: ConnectionRow, isAdmin: boolean) => {
+    let token: string | undefined;
+    if (isAdmin && row.providerType === "telephony" && row.providerId === "exotel")
+      try {
+        token = exotelToken(deps.service.conn(row).credentials.apiToken ?? "");
+      } catch {
+        // Unreadable credentials (the server secret changed): no URL until they are rotated.
+      }
+    return toConnection(row, isAdmin, deps.publicUrl, token);
+  };
   const needSecret = () => {
     if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set on the server (32+ random characters), so credentials cannot be stored");
     return deps.secret;
@@ -175,7 +195,7 @@ export function providerRoutes(
     platform.telephony = p.telephony.map((t) => t.name);
     platform.messaging = p.whatsapp.map((w) => `${w.name}_whatsapp`.replace("meta_whatsapp", "meta_whatsapp"));
     if (p.email) platform.email = ["resend"];
-    return { connections: rows.map((r) => toConnection(r, auth.role === ADMIN_ROLE, deps.publicUrl)), platform, canStoreKeys: deps.secret !== null };
+    return { connections: rows.map((r) => info(r, auth.role === ADMIN_ROLE)), platform, canStoreKeys: deps.secret !== null };
   });
 
   // ---- Connections ----
@@ -205,7 +225,7 @@ export function providerRoutes(
       });
       await audit(auth.organizationId, auth.userId, row, "create", { displayName: row.displayName });
       reply.code(201);
-      return toConnection(row, true, deps.publicUrl);
+      return info(row, true);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw httpError(409, `A connection named "${body.displayName}" already exists`);
       throw err;
@@ -228,7 +248,7 @@ export function providerRoutes(
         data: { displayName: body.displayName, ...(body.configuration && { configuration: body.configuration as Prisma.InputJsonValue }) },
       });
       await audit(auth.organizationId, auth.userId, row, "update", { fields: Object.keys(body) });
-      return toConnection(updated, true, deps.publicUrl);
+      return info(updated, true);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw httpError(409, `A connection named "${body.displayName}" already exists`);
       throw err;
@@ -257,7 +277,7 @@ export function providerRoutes(
       },
     });
     await audit(auth.organizationId, auth.userId, row, "rotate", { fields: Object.keys(credentials) });
-    return toConnection(updated, true, deps.publicUrl);
+    return info(updated, true);
   });
 
   // The per-minute limit is shared by every API instance (deps.count).
@@ -299,7 +319,7 @@ export function providerRoutes(
       prisma.providerConnection.update({ where: { id }, data: { isDefault: true } }),
     ]);
     await audit(auth.organizationId, auth.userId, row, "set_default");
-    return toConnection(updated, true, deps.publicUrl);
+    return info(updated, true);
   });
 
   // Disabled connections are skipped everywhere (overrides fall through to the next level) until enabled again.
@@ -310,7 +330,7 @@ export function providerRoutes(
     const row = await owned(auth.organizationId, id);
     const updated = await prisma.providerConnection.update({ where: { id }, data: { status, ...(status === "disabled" && { isDefault: false }) } });
     await audit(auth.organizationId, auth.userId, row, status === "disabled" ? "disable" : "enable");
-    return toConnection(updated, true, deps.publicUrl);
+    return info(updated, true);
   });
 
   app.delete("/providers/connections/:id", async (req, reply) => {

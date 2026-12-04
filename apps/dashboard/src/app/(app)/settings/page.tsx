@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Cpu,
   HardDrive,
+  Contact,
   KeyRound,
   Mail,
   MessageCircle,
@@ -173,6 +174,7 @@ const SECTIONS = [
   { id: "messaging", label: "Messaging", icon: MessageCircle },
   { id: "email", label: "Email", icon: Mail },
   { id: "storage", label: "Storage", icon: HardDrive },
+  { id: "crm", label: "CRM", icon: Contact },
   { id: "tools", label: "Employee tools", icon: Wrench },
   { id: "api-keys", label: "API Keys", icon: KeyRound },
   { id: "webhooks", label: "Webhooks", icon: Webhook },
@@ -190,6 +192,7 @@ const SECTION_OF: Record<ProviderType, SectionId> = {
   messaging: "messaging",
   email: "email",
   storage: "storage",
+  crm: "crm",
 };
 
 function SectionHeading({ title, description }: { title: string; description: string }) {
@@ -206,7 +209,7 @@ type ProvidersQuery = { data?: ProviderSettings; error?: { message: string }; re
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_PROVIDERS: ProviderSettings = {
   connections: [],
-  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"] },
+  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"], crm: [] },
   canStoreKeys: true,
 };
 
@@ -443,6 +446,16 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
         <>
           <SectionHeading title="Storage" description="Buckets the platform keeps files in." />
           {list("storage")}
+        </>
+      );
+    case "crm":
+      return (
+        <>
+          <SectionHeading
+            title="CRM"
+            description="The default connection receives the people employees capture as leads and the contacts workflow CRM Update steps write, besides customer memory."
+          />
+          {list("crm")}
         </>
       );
     case "tools":

@@ -7,7 +7,7 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { normalizeCustomerId } from "@workforce/shared";
 import { waMessageToInbound, type WaMessage } from "./whatsapp-meta.ts";
-import { ChannelError, errorText, readLimited, withRetries, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider } from "./types.ts";
+import { ChannelError, errorText, readLimited, templateComponents, withRetries, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider } from "./types.ts";
 
 type TelnyxError = { code?: string | number; title?: string; detail?: string };
 type TelnyxEvent = {
@@ -112,7 +112,7 @@ export function telnyxWhatsApp(options: {
       return { messages, statuses };
     },
 
-    async send({ address, to, text, idempotencyKey }) {
+    async send({ address, to, text, idempotencyKey, template }) {
       // With an idempotency key Telnyx sends once however often it is asked, so network errors and 5xx can be retried too.
       const keyed = idempotencyKey !== undefined && IDEMPOTENCY_KEY.test(idempotencyKey);
       const { result, attempts } = await withRetries(retry, async () => {
@@ -125,7 +125,9 @@ export function telnyxWhatsApp(options: {
               from: address,
               to,
               type: "WHATSAPP",
-              whatsapp_message: { type: "text", text: { body: text, preview_url: false } },
+              whatsapp_message: template
+                ? { type: "template", template: { name: template.name, language: { policy: "deterministic", code: template.language }, components: templateComponents(template.variables) } }
+                : { type: "text", text: { body: text, preview_url: false } },
               ...(options.webhookUrl && { webhook_url: options.webhookUrl }),
             }),
             signal: AbortSignal.timeout(15_000),

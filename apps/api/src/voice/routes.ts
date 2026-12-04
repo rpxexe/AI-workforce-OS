@@ -139,6 +139,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           streamUrl: `${publicUrl.replace(/^http/, "ws")}${path}/stream`,
           statusUrl: `${publicUrl}${path}/status`,
           inboundUrl: `${publicUrl}${path}/inbound`,
+          answerUrl: `${publicUrl}${path}/answer`,
           transferUrl: `${publicUrl}${path}/transfer`,
         };
       },
@@ -229,6 +230,53 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return employee?.status === "ACTIVE" && employee.publishedVersion ? servedVersion(employee.publishedVersion, employee.activeRollout, customer) : null;
   };
 
+  /**
+   * Takes an inbound call to one of our numbers: the Call row (once per provider call id, since providers retry), or
+   * what the caller should hear instead. The number must be on the account the call came in on.
+   */
+  const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: { id: string } }> => {
+    const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
+    // The number must be on the account that called: another organization's connection cannot ring it.
+    if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId) return { refused: "This number is not in service." };
+    if (await suspended(number.organizationId)) return { refused: "Sorry, this service is unavailable." };
+    const version = await liveVersion(number.employeeId, from);
+    if (!version) return { refused: "Sorry, no one is available to take your call right now. Please try again later." };
+    const speech = await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null });
+    if (!speech.stt?.open || !speech.tts) return { refused: "Sorry, this line is not set up to take calls yet. Please try again later." };
+    // Plan limits (Phase 16): no new calls once the period's voice minutes are used up; a call in progress finishes.
+    if (await ai.planLimits?.(number.organizationId, ["voiceMinutes"])) return { refused: "Sorry, this line cannot take calls right now. Please try again later." };
+
+    // The provider retries webhooks; one call row per call.
+    let call = await prisma.call.findUnique({ where: { providerCallId: sid } });
+    if (!call) {
+      const scope = { organizationId: number.organizationId, workspaceId: number.workspaceId };
+      const customerId = from ? await ai.memory(scope).identify(scope, from) : null;
+      call = await prisma.call.create({
+        data: {
+          ...scope,
+          employeeId: number.employeeId,
+          employeeVersion: version.number,
+          customerId,
+          direction: "INBOUND",
+          status: "RINGING",
+          from,
+          to,
+          provider: telephony.name,
+          connectionId,
+          providerCallId: sid,
+          greeting: fill(number.greeting, version.name),
+          participants: {
+            create: [
+              { role: "CUSTOMER", phoneNumber: from, customerId },
+              { role: "EMPLOYEE", phoneNumber: to, employeeId: number.employeeId },
+            ],
+          },
+        },
+      });
+    }
+    return { call };
+  };
+
   // ---- Provider webhooks and the media stream (public, signature-checked) ----
 
   void app.register(async (hooks) => {
@@ -256,49 +304,33 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     both("/inbound", async (req, reply) => {
       const { v, telephony, params, connectionId } = await verified(req);
       reply.type("text/xml");
-      const { CallSid: sid = "", From: from = "", To: to = "" } = params;
-      const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
-      // The number must be on the account that called: another organization's connection cannot ring it.
-      if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId)
-        return telephony.sayAndHangUp("This number is not in service.");
-      if (await suspended(number.organizationId)) return telephony.sayAndHangUp("Sorry, this service is unavailable.");
-      const version = await liveVersion(number.employeeId, from);
-      if (!version) return telephony.sayAndHangUp("Sorry, no one is available to take your call right now. Please try again later.");
-      const speech = await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null });
-      if (!speech.stt?.open || !speech.tts) return telephony.sayAndHangUp("Sorry, this line is not set up to take calls yet. Please try again later.");
-      // Plan limits (Phase 16): no new calls once the period's voice minutes are used up; a call in progress finishes.
-      if (await ai.planLimits?.(number.organizationId, ["voiceMinutes"]))
-        return telephony.sayAndHangUp("Sorry, this line cannot take calls right now. Please try again later.");
+      const { providerCallId, from, to } = telephony.inboundOf?.(params) ?? { providerCallId: params.CallSid ?? "", from: params.From ?? "", to: params.To ?? "" };
+      const admitted = await admit(telephony, connectionId, providerCallId, from, to);
+      if ("refused" in admitted) return telephony.sayAndHangUp(admitted.refused);
+      return telephony.connectToStream(v.urls(telephony, connectionId).streamUrl, { callId: admitted.call.id, token: streamToken(v.secret, admitted.call.id) });
+    });
 
-      // The provider retries webhooks; one call row per call.
-      let call = await prisma.call.findUnique({ where: { providerCallId: sid } });
-      if (!call) {
-        const scope = { organizationId: number.organizationId, workspaceId: number.workspaceId };
-        const customerId = from ? await ai.memory(scope).identify(scope, from) : null;
-        call = await prisma.call.create({
-          data: {
-            ...scope,
-            employeeId: number.employeeId,
-            employeeVersion: version.number,
-            customerId,
-            direction: "INBOUND",
-            status: "RINGING",
-            from,
-            to,
-            provider: telephony.name,
-            connectionId,
-            providerCallId: sid,
-            greeting: fill(number.greeting, version.name),
-            participants: {
-              create: [
-                { role: "CUSTOMER", phoneNumber: from, customerId },
-                { role: "EMPLOYEE", phoneNumber: to, employeeId: number.employeeId },
-              ],
-            },
-          },
-        });
-      }
+    // Providers that fetch an outbound call's markup when it is answered (Plivo): connects it to the stream.
+    both("/answer", async (req, reply) => {
+      const { v, telephony, params, connectionId } = await verified(req);
+      reply.type("text/xml");
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND" } });
+      if (!call || ENDED_STATUSES.includes(call.status)) return telephony.sayAndHangUp("Goodbye.");
+      const providerCallId = telephony.inboundOf?.(params).providerCallId;
+      if (!call.providerCallId && providerCallId) await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
       return telephony.connectToStream(v.urls(telephony, connectionId).streamUrl, { callId: call.id, token: streamToken(v.secret, call.id) });
+    });
+
+    // Providers whose transfer fetches markup from a URL (Plivo): the dial for a transfer in progress.
+    both("/dial", async (req, reply) => {
+      const { v, telephony, connectionId } = await verified(req);
+      reply.type("text/xml");
+      const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
+      const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId }, include: { call: { select: { provider: true, connectionId: true } } } });
+      if (!attempt || attempt.status !== "INITIATED" || attempt.call.provider !== telephony.name || (attempt.call.connectionId ?? null) !== connectionId || !telephony.dialMarkup)
+        return telephony.sayAndHangUp(TRANSFER_UNANSWERED);
+      return telephony.dialMarkup(attempt.to, `${v.urls(telephony, connectionId).transferUrl}?transferId=${attempt.id}`);
     });
 
     both("/status", async (req, reply) => {
@@ -361,7 +393,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       const { telephony, params } = await verified(req);
       reply.type("text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
-      const { status, talkSec } = dialResultOf(params);
+      const { status, talkSec } = (telephony.dialResultOf ?? dialResultOf)(params);
       const now = new Date();
       const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId } });
       // A retried webhook changes nothing.
@@ -392,8 +424,34 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       const v = ready();
       const { provider, connection = null } = providerParams.parse(req.params);
       const telephony = await providerOf(provider, connection);
+      // Providers that sign nothing put a token in the stream URL (Exotel).
+      if (telephony.verifyStream && !telephony.verifyStream(v.publicUrl + req.url)) throw new Error("Invalid stream URL token");
       socket.off("message", hold);
-      runCallSession(socket, { ...ai, telephony, connectionId: connection, speech: speechFor, publicUrl: v.publicUrl, secret: v.secret, limits: voice.limits, log: req.log });
+      // Calls that reach the stream with no webhook first (Exotel): the start event names the call, which is one we
+      // placed, or a new inbound call admitted like a webhook's (refused: the stream closes and the flow moves on).
+      const admitByStream = async (event: { providerCallId: string; from?: string; to?: string }) => {
+        const placed = event.providerCallId
+          ? await prisma.call.findFirst({ where: { providerCallId: event.providerCallId, provider: telephony.name, connectionId: connection } })
+          : null;
+        let callId = placed?.id;
+        if (!callId) {
+          const admitted = await admit(telephony, connection, event.providerCallId, event.from ?? "", event.to ?? "");
+          if ("refused" in admitted) throw new Error(`Inbound call refused: ${admitted.refused}`);
+          callId = admitted.call.id;
+        }
+        return { callId, token: streamToken(v.secret, callId) };
+      };
+      runCallSession(socket, {
+        ...ai,
+        telephony,
+        connectionId: connection,
+        speech: speechFor,
+        publicUrl: v.publicUrl,
+        secret: v.secret,
+        limits: voice.limits,
+        log: req.log,
+        ...(telephony.answersByStream && { admit: admitByStream }),
+      });
       for (const data of early) socket.emit("message", data);
     })().catch((err: unknown) => {
       req.log.warn({ err }, "Call stream refused");
@@ -559,6 +617,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         streamUrl: urls.streamUrl,
         parameters: { callId: call.id, token: streamToken(v.secret, call.id) },
         statusCallbackUrl: `${urls.statusUrl}?callId=${call.id}`,
+        answerUrl: `${urls.answerUrl}?callId=${call.id}`,
         timeLimitSec: Math.round(voice.limits.maxCallMs / 1000) + 60,
         fromNumberId: from.providerNumberId,
         context: { employee_name: version.name, greeting },

@@ -313,6 +313,40 @@ test("capture_lead saves lead memories and profile fields", async () => {
   assert.equal((await leadRun({ fields: { need: "x" } }, undefined, "ld1y", leadFields)).ok, false);
 });
 
+test("capture_lead sends the lead to the CRM with the profile's identity; a CRM refusal keeps the lead and says failed", async () => {
+  const c = await mkCustomer("ld-crm");
+  await prisma.customerProfile.upsert({ where: { customerId: c.id }, update: { phone: "+919800000077" }, create: { customerId: c.id, phone: "+919800000077" } });
+  const synced: unknown[] = [];
+  let refuse = false;
+  const run = (key: string, fields: Record<string, string>) =>
+    createToolExecutor(toolRegistry, {
+      services: {
+        startWorkflow: async () => ({ executionId: "x" }),
+        sendSms: async () => ({ messageId: "x" }),
+        sendWhatsApp: async () => {},
+        syncCrm: async (_scope, record) => {
+          if (refuse) throw new Error("HubSpot answered 403: missing scope");
+          synced.push(record);
+          return { provider: "hubspot", id: "101", created: true };
+        },
+      },
+    }).execute(
+      { id: key, name: "capture_lead", input: { fields } },
+      { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId: c.id, channel: "voice", timezone: IST },
+      AbortSignal.timeout(5000),
+    );
+  await leadRun({ fields: { need: "seed" } }, c.id, "ld-crm0", leadFields); // grants the tool with leadFields
+  const ok = await run("ld-crm1", { name: "Lata Rao", need: "50 chairs" });
+  assert.equal(ok.status, "SUCCEEDED", ok.result.content);
+  assert.equal(JSON.parse(ok.result.content).crm, "synced");
+  assert.deepEqual(synced.at(-1), { phone: "+919800000077", name: "Lata Rao", details: { need: "50 chairs" }, source: "voice" });
+  refuse = true;
+  const failed = await run("ld-crm2", { need: "60 chairs" });
+  assert.equal(failed.status, "SUCCEEDED");
+  assert.equal(JSON.parse(failed.result.content).crm, "failed");
+  assert.equal((await prisma.customerMemory.findFirstOrThrow({ where: { customerId: c.id, key: "need" } })).value, "60 chairs");
+});
+
 test("unknown lead field refused", async () => {
   const c = await mkCustomer("ld-b");
   const r = await leadRun({ fields: { need: "x", favourite_color: "red" } }, c.id, "ld2", leadFields);
@@ -465,21 +499,21 @@ test("a second, different number in the same conversation is refused", async () 
 });
 
 // send_whatsapp through the real channel service with a fake provider.
-const waSent: { to: string; text: string }[] = [];
+const waSent: { to: string; text: string; template?: unknown }[] = [];
 let waFail: string | null = null;
 const fakeWa = {
   kind: "whatsapp",
   name: "meta",
-  async send(m: { to: string; text: string }) {
+  async send(m: { to: string; text: string; template?: unknown }) {
     if (waFail) throw new ChannelError(waFail);
     waSent.push(m);
     return { providerMessageId: `wa-${waSent.length}`, attempts: 1 };
   },
 } as unknown as WhatsAppProvider;
 const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, log: console as never, enqueue: async () => {} });
-const waRun = (key: string, customerId: string, conversationId: string) =>
+const waRun = (key: string, customerId: string, conversationId: string, input: Record<string, unknown> = { text: "Your table is booked" }) =>
   createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: whatsappSender(waService.send) } }).execute(
-    { id: key, name: "send_whatsapp", input: { text: "Your table is booked" } },
+    { id: key, name: "send_whatsapp", input },
     { organizationId: org, workspaceId: ws, employeeId: employee, conversationId, customerId, channel: "web_chat", timezone: IST },
     AbortSignal.timeout(5000),
   );
@@ -541,6 +575,27 @@ test("send_whatsapp: provider 24-hour error is passed through", async () => {
   }
   const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "whatsapp", to: "+14155550604" } });
   assert.equal(row.status, "FAILED");
+});
+
+test("send_whatsapp: an approved template is sent with its values and logged filled in; unknown or short ones are refused", async () => {
+  const c = await waSetup("+14155550605");
+  const templates = [{ name: "booking_reminder", language: "en_US", text: "Hi {{1}}, your table is at {{2}}." }];
+  await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: { templates } } });
+  try {
+    const unknown = await waRun("wa-t0", c.id, "conv-wa-t", { template: "nope" });
+    assert.equal(unknown.status, "FAILED");
+    assert.match(unknown.result.content, /Unknown template .*nope.*booking_reminder/);
+    const short = await waRun("wa-t1", c.id, "conv-wa-t", { template: "booking_reminder", variables: ["Asha"] });
+    assert.equal(short.status, "FAILED");
+    assert.match(short.result.content, /needs 2 values/);
+    const out = await waRun("wa-t2", c.id, "conv-wa-t", { template: "booking_reminder", variables: ["Asha", "8 pm"] });
+    assert.equal(out.status, "SUCCEEDED", out.result.content);
+    assert.deepEqual(waSent.at(-1)?.template, { name: "booking_reminder", language: "en_US", variables: ["Asha", "8 pm"] });
+    const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "whatsapp", to: "+14155550605" } });
+    assert.equal(row.text, "Hi Asha, your table is at 8 pm.");
+  } finally {
+    await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: {} } });
+  }
 });
 
 // run_workflow with a fake engine that records what it was asked to start.

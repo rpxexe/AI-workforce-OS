@@ -6,7 +6,8 @@ export const ENDED_STATUSES: readonly CallStatus[] = ["COMPLETED", "BUSY", "NO_A
 
 /** What the provider says over the media stream, in our terms. */
 export type MediaEvent =
-  | { type: "start"; streamId: string; providerCallId: string; parameters: Record<string, string> }
+  /** `from`/`to`: providers whose calls arrive on the stream with no webhook first (`answersByStream`). */
+  | { type: "start"; streamId: string; providerCallId: string; parameters: Record<string, string>; from?: string; to?: string }
   | { type: "audio"; audio: Buffer }
   /** Audio sent before the mark with this name has finished playing (or was cleared). */
   | { type: "mark"; name: string }
@@ -52,6 +53,23 @@ export interface TelephonyProvider {
   reportOf?(params: Record<string, string>): DelegatedReport | null;
   /** Whether a webhook really came from the provider. */
   verifyWebhook(webhook: Webhook): boolean;
+  /** An inbound call webhook's call id and numbers (+digits); without it, Twilio's CallSid, From and To. */
+  inboundOf?(params: Record<string, string>): { providerCallId: string; from: string; to: string };
+  /** How a transfer's dial ended; without it, Twilio's fields (`dialResultOf`). */
+  dialResultOf?(params: Record<string, string>): { status: DialResult; talkSec: number | null };
+  /**
+   * Providers whose transfer takes a URL rather than markup (Plivo): the markup that URL answers, dialing `to` and
+   * posting the result to `actionUrl`. Served by POST /voice/<provider>/dial.
+   */
+  dialMarkup?(to: string, actionUrl: string): string;
+  /**
+   * Calls reach the media stream directly, with no inbound webhook (Exotel's Voicebot applet): the start event names
+   * the call and its numbers, and the stream URL carries a token `verifyStream` checks.
+   */
+  readonly answersByStream?: boolean;
+  verifyStream?(url: string): boolean;
+  /** Closing our stream ends the call (the provider has no hang-up API we can use). */
+  readonly hangsUpByClosingStream?: boolean;
   /** Webhook answer that connects the call to our media stream; `parameters` come back on its start event. */
   connectToStream(streamUrl: string, parameters: Record<string, string>): string;
   /** Webhook answer that tells the caller something and hangs up. */
@@ -64,6 +82,8 @@ export interface TelephonyProvider {
     streamUrl: string;
     parameters: Record<string, string>;
     statusCallbackUrl: string;
+    /** Providers that fetch the call's markup when it is answered (Plivo): POST /voice/<provider>/answer?callId=. */
+    answerUrl?: string;
     timeLimitSec: number;
     /** Delegated providers: the provider's id of the `from` number, and what the provider's agent is told. */
     fromNumberId?: string;
@@ -81,8 +101,9 @@ export interface TelephonyProvider {
   /** Points a number the account owns at our webhooks. Fails if the account does not own it. */
   configureNumber(number: string, urls: { voiceUrl: string; statusCallbackUrl: string }): Promise<{ providerNumberId: string }>;
   parseMedia(message: string): MediaEvent;
-  audioMessage(streamId: string, audio: Buffer): string;
-  markMessage(streamId: string, name: string): string;
+  /** Messages to send; a provider that needs larger chunks may buffer and return none until it has enough. */
+  audioMessage(streamId: string, audio: Buffer): string | string[];
+  markMessage(streamId: string, name: string): string | string[];
   /** Drops audio not yet played: how barge-in stops the employee mid-sentence. */
-  clearMessage(streamId: string): string;
+  clearMessage(streamId: string): string | string[];
 }

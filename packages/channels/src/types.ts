@@ -50,7 +50,16 @@ export type OutboundMessage = {
   fromName?: string;
   /** Stable per message, for providers that deduplicate sends (Telnyx), so a retry cannot send twice. */
   idempotencyKey?: string;
+  /** WhatsApp only: an approved template sent instead of free text; `text` is then its filled-in body, kept for the log. */
+  template?: WhatsAppTemplateSend;
 };
+
+/** An approved WhatsApp template and its body values, in order ({{1}}, {{2}}...). */
+export type WhatsAppTemplateSend = { name: string; language: string; variables: string[]; /** Twilio's Content SID. */ contentSid?: string };
+
+/** The body component of a template send, in Meta's format (Telnyx takes the same). */
+export const templateComponents = (variables: string[]) =>
+  variables.length > 0 ? [{ type: "body", parameters: variables.map((text) => ({ type: "text", text })) }] : [];
 
 /** A send that failed. `retryable` errors were retried before being thrown. */
 export class ChannelError extends Error {

@@ -118,6 +118,35 @@ function SmsSettings({ workspaceId, d, update, disabled, invalid }: Props) {
   );
 }
 
+function WhatsAppSettings({ d, update, disabled, invalid }: Props) {
+  const set = (i: number, patch: Partial<ToolDraft["waTemplates"][number]>) => update({ waTemplates: d.waTemplates.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
+  return (
+    <>
+      <p className="text-xs font-medium">Approved templates</p>
+      <p className="text-xs text-muted-foreground">
+        WhatsApp delivers only approved templates when you write first, or more than 24 hours after the customer&apos;s last message. Copy each one exactly as
+        approved, with {"{{1}}"}, {"{{2}}"}... where the values go.
+      </p>
+      {d.waTemplates.map((t, i) => (
+        <Item key={i} variant="outline" className="flex-col items-stretch gap-2 sm:max-w-sm">
+          <Input aria-label="Template name" placeholder="booking_reminder" value={t.name} onChange={(e) => set(i, { name: e.target.value })} disabled={disabled} aria-invalid={invalid} className="font-mono text-sm" />
+          <Input aria-label="Language code" placeholder="en_US" value={t.language} onChange={(e) => set(i, { language: e.target.value })} disabled={disabled} aria-invalid={invalid} className="font-mono text-sm" />
+          <Textarea aria-label="Template text" placeholder="Hi {{1}}, your table is booked for {{2}}." rows={2} value={t.text} onChange={(e) => set(i, { text: e.target.value })} disabled={disabled} aria-invalid={invalid} />
+          <Input aria-label="Twilio Content SID" placeholder="Twilio only: HX..." value={t.contentSid} onChange={(e) => set(i, { contentSid: e.target.value })} disabled={disabled} aria-invalid={invalid} className="font-mono text-sm" />
+          <Button variant="ghost" size="sm" className="self-end" disabled={disabled} onClick={() => update({ waTemplates: d.waTemplates.filter((_, j) => j !== i) })}>
+            <Trash2 aria-hidden />
+            Remove
+          </Button>
+        </Item>
+      ))}
+      <Button variant="outline" size="sm" className="self-start" disabled={disabled || d.waTemplates.length >= 20} onClick={() => update({ waTemplates: [...d.waTemplates, { name: "", language: "en", text: "", contentSid: "" }] })}>
+        <Plus aria-hidden />
+        Add template
+      </Button>
+    </>
+  );
+}
+
 /** The settings of the tools that have any, shown while the tool is on. */
 export function ToolSettings({ name, ...p }: Props & { name: string }) {
   const { workspaceId, d, update, disabled, invalid } = p;
@@ -133,6 +162,12 @@ export function ToolSettings({ name, ...p }: Props & { name: string }) {
       return (
         <div className="flex flex-col gap-1.5 pl-0.5">
           <SmsSettings {...p} />
+        </div>
+      );
+    case "send_whatsapp":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <WhatsAppSettings {...p} />
         </div>
       );
     case "schedule_callback":

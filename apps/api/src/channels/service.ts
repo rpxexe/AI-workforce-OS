@@ -7,7 +7,7 @@
 // Like voice, channels have no logic of their own for answers: `runTurn` writes every reply.
 import { ROLLOUT_INCLUDE, runTurn, servedVersion, type HandoffNotice, type HeldNotice, type SavedNotice, type TurnInput } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
-import { ChannelError, splitText, taggedAddress, type ChannelSender, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider } from "@workforce/channels";
+import { ChannelError, splitText, taggedAddress, type ChannelSender, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider, type WhatsAppTemplateSend } from "@workforce/channels";
 import { prisma, type Prisma } from "@workforce/database";
 import { parseDocument } from "@workforce/knowledge";
 import type { MemoryService } from "@workforce/memory";
@@ -254,10 +254,12 @@ export function channelService(deps: {
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend },
   ) => {
     const sender = await senderFor(channel);
-    for (const part of splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null)) {
+    // A template is one message whatever its length: WhatsApp fills it in from the approved text.
+    const parts = context.template ? [text] : splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
+    for (const part of parts) {
       const row = await recordMessage(log, {
         organizationId: channel.organizationId,
         workspaceId: channel.workspaceId,
@@ -281,6 +283,7 @@ export function channelService(deps: {
           subject: context.subject,
           inReplyTo: context.inReplyTo,
           fromName: context.fromName,
+          ...(context.template && { template: context.template }),
           ...(channel.kind === "email" && context.conversationId && { replyTo: taggedAddress(channel.address, context.conversationId) }),
           idempotencyKey: row?.id,
         });

@@ -386,6 +386,7 @@ export async function buildApp(
       },
       sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
+      syncCrm: providers.crm,
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,
@@ -512,6 +513,7 @@ export async function buildApp(
       }
     },
     mailer,
+    crm: providers.crm,
     callPollMs: options.workflows?.callPollMs ?? 15_000,
     onError: (err, context) => app.log.error({ err }, `${context} failed`),
     },

@@ -30,12 +30,15 @@ import {
 import { useApi } from "@/lib/api";
 
 
-const WEBHOOK_LABELS: Record<string, string> = { voice: "Incoming call URL", status: "Status callback URL", webhook: "Webhook URL" };
+const WEBHOOK_LABELS: Record<string, string> = { voice: "Incoming call URL", status: "Status callback URL", webhook: "Webhook URL", stream: "Voicebot stream URL" };
 const WEBHOOK_HELP: Partial<Record<ProviderType, string>> = {
   telephony: "Enter these in the provider's console: the incoming call URL as the number's voice webhook, the status URL as its status callback.",
   messaging: "Enter this in the provider's console as the WhatsApp number's incoming message webhook.",
   email: "Enter this in the provider's console as the webhook for received email.",
 };
+
+/** Exotel: calls come through a flow's Voicebot applet, whose URL carries a secret token. */
+const STREAM_HELP = "In Exotel, put this URL in your flow's Voicebot applet, followed by a Hangup applet. It contains a secret: do not share it.";
 
 /** The server's own providers for `type`, by name. */
 export const platformNames = (type: ProviderType, ids: string[]) =>
@@ -149,7 +152,9 @@ function ConnectionRow({
       {outcome?.test && <TestResult result={outcome.test} />}
       {c.webhookUrls && Object.keys(c.webhookUrls).length > 0 && (
         <div className="flex flex-col gap-2">
-          {WEBHOOK_HELP[c.providerType] && <p className="text-xs text-muted-foreground">{WEBHOOK_HELP[c.providerType]}</p>}
+          {(c.webhookUrls.stream ? STREAM_HELP : WEBHOOK_HELP[c.providerType]) && (
+            <p className="text-xs text-muted-foreground">{c.webhookUrls.stream ? STREAM_HELP : WEBHOOK_HELP[c.providerType]}</p>
+          )}
           {Object.entries(c.webhookUrls).map(([key, url]) => (
             <CopyBlock key={key} label={WEBHOOK_LABELS[key] ?? key} value={url} />
           ))}

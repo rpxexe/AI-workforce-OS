@@ -9,6 +9,11 @@ export type StripeConfig = {
   webhookSecret: string;
   /** Stripe Price id per paid plan (STRIPE_PRICE_STARTER, ...). */
   prices: Partial<Record<PlanId, string>>;
+  /**
+   * Stripe Tax (STRIPE_TAX=1): Checkout collects the billing address and tax ids and turns on automatic tax, which the
+   * subscription and its invoices inherit. Needs the head office address and registrations set in Stripe's Tax settings.
+   */
+  tax?: boolean;
   apiBase?: string;
   fetch?: typeof fetch;
 };
@@ -104,6 +109,12 @@ export function stripeClient(config: StripeConfig) {
         client_reference_id: o.organizationId,
         line_items: [{ price: o.price, quantity: 1 }],
         subscription_data: { metadata: { organizationId: o.organizationId } },
+        ...(config.tax && {
+          automatic_tax: { enabled: true },
+          billing_address_collection: "required",
+          customer_update: { address: "auto", name: "auto" },
+          tax_id_collection: { enabled: true },
+        }),
         success_url: o.successUrl,
         cancel_url: o.cancelUrl,
       }),
@@ -130,7 +141,16 @@ export function stripeClient(config: StripeConfig) {
       call<{ id: string }>(
         "POST",
         "/v1/invoiceitems",
-        { customer: o.customer, invoice: o.invoice, amount: o.amountCents, currency: "usd", description: o.description, metadata: o.metadata },
+        {
+          customer: o.customer,
+          invoice: o.invoice,
+          amount: o.amountCents,
+          currency: "usd",
+          description: o.description,
+          metadata: o.metadata,
+          // Invoices with automatic tax refuse items without a tax behavior; usage is priced before tax.
+          ...(config.tax && { tax_behavior: "exclusive" }),
+        },
         o.idempotencyKey,
       ),
 
@@ -170,5 +190,5 @@ export function stripeFromEnv(env: Record<string, string | undefined> = process.
     const price = env[`STRIPE_PRICE_${plan.toUpperCase()}`];
     if (price) prices[plan] = price;
   }
-  return { secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, prices };
+  return { secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, prices, tax: env.STRIPE_TAX === "1" };
 }

@@ -486,6 +486,21 @@ stream (apps/api/src/voice/session.ts), one per call:
   call id with the API key; OmniDimension documents no signature). The JSON webhook sets the status and duration and, once
   (claimed on `Call.conversationId`), saves the interactions as the call's conversation, transcript and message log, the summary
   on `CustomerConversation`, and runs memory extraction over the whole call. No transfer, no hang-up, no inbound.
+- **Plivo** (Settings connection only): webhooks signed with V3 (`plivoV3Payload`, from Plivo's SDK), call ids are `CallUUID`
+  and numbers come without "+" (`inboundOf`). Plivo fetches markup by URL, so outbound calls pass `answerUrl`
+  (`POST /voice/plivo/c/<id>/answer?callId=`, which connects the stream and records the CallUUID) and transfers point the
+  A leg at `/dial?transferId=` (answers `dialMarkup`; its result comes to `/transfer` as usual, read by the provider's
+  `dialResultOf`). Adding a number creates a Plivo application with our URLs and attaches the number. No stop event on
+  the socket: the close ends the call.
+- **Exotel** (Settings connection only) uses the Voicebot applet in a flow the admin builds: calls reach
+  `/voice/exotel/c/<id>/stream?token=` directly (`answersByStream`), so the stream route checks the URL token
+  (`verifyStream`; Exotel signs nothing, so every URL we give it carries `exotelToken(apiToken)`) and the session's `admit`
+  finds the outbound call by `call_sid` or admits an inbound one exactly as `/inbound` would (`admit` in routes.ts). Audio is
+  16-bit PCM: converted to and from mu-law in the adapter, which buffers output into whole 100 ms chunks (multiples of
+  20 ms) and pads the rest with silence at each mark. Hang-up closes the stream (`hangsUpByClosingStream`; the flow's next
+  applet should be Hangup). No transfer API: a handoff hears the callback line. Outbound: `Calls/connect` runs the
+  connection's App ID (the same flow) with a JSON status callback. The admin sees the stream URL with its token on the
+  connection (Settings > Voice & Telephony).
 - Config: `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` and/or `TELNYX_API_KEY` + `TELNYX_APP_ID`
   (optional `TELNYX_ACCOUNT_SID`), `PUBLIC_URL`, `DEEPGRAM_API_KEY`,
   `ELEVENLABS_API_KEY` (optional `DEEPGRAM_MODEL`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`). Without
@@ -533,6 +548,11 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
   configured at once; a WhatsApp channel's `config.provider` (default meta) says which one carries its number, and a
   webhook from another provider for that number is ignored. Adding a provider: implement the interface, add it to
   `whatsappProvidersFromEnv` and `WHATSAPP_PROVIDERS`.
+- Templates (`OutboundMessage.template`): an approved template sent instead of free text, the only kind WhatsApp delivers
+  outside 24 hours of the customer's last message. The `send_whatsapp` tool's settings list them (name, language, body with
+  {{1}}..., Twilio's Content SID); the model names one and gives the values. Meta and Telnyx send Meta's template object
+  with positional body parameters (Telnyx adds `policy: deterministic`); Twilio sends `ContentSid` and `ContentVariables`
+  (keys "1", "2"...). The log row keeps the filled-in body; a template is one message, never split.
 - Send errors: only answers that mean "not sent, try later" are retried twice (1 s, 4 s): HTTP 429, Meta 4, 80007,
   130429, 131016, 131056, Twilio 20429 and 63018. Network errors and 5xx are not, since a retry could send twice,
   except on Telnyx, whose sends carry an `Idempotency-Key` (the outbound log row id). Codes an admin will meet (Meta
@@ -780,6 +800,15 @@ request -> resolution, per type (apps/api/src/providers/service.ts; LLM in ai.ts
   Employee tools, API Keys, Credentials & audit, Developer; `components/providers/`), the employee page's Providers card and the workflow
   page's Providers sheet (overrides), a phone-account choice when adding a number, an account choice on the WhatsApp channel.
 
+- **CRM** (type `crm`: HubSpot, Salesforce; `packages/providers/src/crm/`): the organization's default connection only, no
+  overrides, fallback or platform account (`providers.crm`, a `CrmSync`). A `CrmRecord` (built by `crmRecordOf`) carries name,
+  email, phone, company and other details; the adapter finds the person by email or phone (HubSpot contacts; Salesforce
+  Contact, else open Lead), updates or creates them (Salesforce: a Lead, `LastName`/`Company` "Unknown" when missing),
+  and files the details as a HubSpot note (association 202) or a completed Salesforce Task. Callers: `capture_lead`
+  (`syncCrm` service; output `crm: synced | failed | none`, never failing the tool) and the workflow CRM Update step
+  (after customer memory; a CRM refusal fails the step, and a retry finds the person it created). Salesforce logs in with
+  the client credentials flow on the org's My Domain (`*.my.salesforce.com` only) and logs in again once on a 401.
+
 ### Adding a provider
 
 1. Write the adapter behind the type's interface (`AIProvider` via a `VENDORS` entry if OpenAI-compatible, `STTProvider`,
@@ -818,6 +847,9 @@ Stripe (billing/stripe.ts, the only Stripe code): Checkout (subscription, client
   invoice.* -> BillingInvoice upsert
 ```
 
+- Stripe Tax (`STRIPE_TAX=1`): Checkout sends `automatic_tax`, a required billing address (saved to the customer) and tax id
+  collection; the subscription and its invoices inherit automatic tax. Usage invoice items are `tax_behavior: exclusive`
+  (automatic-tax invoices refuse items without one). Tax shows in Stripe's invoices; ours mirror the totals.
 - Plans live in `PLANS` (`packages/shared/src/billing.ts`): name, monthly price shown, limits. The Stripe Price per paid plan
   comes from `STRIPE_PRICE_<PLAN>`; a subscription on an unknown price counts as Free (logged).
 - Test apps never use the `.env` Stripe keys; `buildApp({ billing: { stripe, enforced, meter } })` passes a fake Stripe `fetch`.

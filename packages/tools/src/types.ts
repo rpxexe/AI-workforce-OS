@@ -1,4 +1,4 @@
-import type { ToolName, WorkingHours } from "@workforce/shared";
+import type { CrmSync, ToolName, WorkingHours } from "@workforce/shared";
 import type { z } from "zod";
 
 export type RetryPolicy = {
@@ -45,7 +45,13 @@ export interface ToolServices {
     scope: ServiceScope,
     sms: { phoneNumberId: string; to: string; text: string; idempotencyKey: string; dlt?: { entityId: string; senderId: string; templateId: string } },
   ): Promise<{ messageId: string }>;
-  sendWhatsApp(scope: ServiceScope & { employeeId: string }, message: { to: string; text: string; customerId: string; conversationId: string }): Promise<void>;
+  /** `template`: an approved template (needed outside 24 hours of the customer's last message); `text` is then its filled-in body. */
+  sendWhatsApp(
+    scope: ServiceScope & { employeeId: string },
+    message: { to: string; text: string; customerId: string; conversationId: string; template?: { name: string; language: string; variables: string[]; contentSid?: string } },
+  ): Promise<void>;
+  /** The organization's CRM (capture_lead): null when none is connected. Absent where there is none (tests). */
+  syncCrm?: CrmSync;
 }
 
 /**

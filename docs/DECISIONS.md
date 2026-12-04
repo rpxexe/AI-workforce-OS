@@ -532,6 +532,26 @@ proof (logos, testimonials, numbers).
   a failed call is not retried (a second call to a customer who did not answer is worse than a missed one), and one more than 30 minutes late is dropped.
 - Not tried for real: SMS, DLT templates, WhatsApp sends, callbacks on a real line. All run against fakes.
 
+## Integrations: typed-in templates, CRM as a provider type, stream-first Exotel (2026-12-04)
+
+- **WhatsApp templates are typed into the tool's settings, not fetched.** Like the SMS DLT templates. Listing them needs the
+  WABA id (Meta has no documented way from a phone number id), Twilio's Content API and Telnyx's own list, three formats for a
+  list an admin edits rarely. Positional {{n}} only; named-parameter templates are not supported yet.
+- **CRM is a provider type, default connection only.** Credentials, Test Connection, audit and rotation come with the provider
+  settings. No overrides or fallback: two CRMs would split a customer's history. Only identity fields map to CRM fields;
+  everything else goes on a note or Task, because custom properties differ per account and an unknown one fails the whole write.
+- **`capture_lead` never fails on the CRM**, as with its webhook: the lead is already in memory, and a failed tool makes the
+  model apologise for something that worked. The workflow step does fail, because a run's author wants to see it and retry.
+- **HubSpot by key, Salesforce by client credentials.** No OAuth redirect flow to build or app to get listed. HubSpot stopped new
+  private apps in 2026; service keys are their replacement and work the same on the wire.
+- **Exotel is admitted from the stream.** The Voicebot applet's dynamic-URL request is undocumented, so the flow points at a
+  fixed stream URL with a token and the start event's `call_sid`/`from`/`to` stand in for the inbound webhook. Exotel signs
+  nothing; the token comes from the connection's API token, so rotating the token changes the URL the admin pasted.
+- **Plivo gets two extra webhooks rather than a different session.** It fetches markup from URLs where Twilio takes it inline,
+  so `/answer` and `/dial` serve what Twilio's API calls would have carried.
+- **Stripe Tax is an env switch.** It needs settings only the platform owner can make in Stripe (head office, registrations).
+  It cannot handle GST for a seller based in India.
+
 ## Traps already hit
 
 - **Next's proxy matcher skips only listed static extensions.** `.txt` and `.xml` are not among them, so `/robots.txt` and

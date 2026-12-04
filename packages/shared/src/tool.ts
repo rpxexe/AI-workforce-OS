@@ -83,7 +83,23 @@ export const toolConfigSchemas = {
       })
       .optional(),
   }),
-  send_whatsapp: z.object({}),
+  send_whatsapp: z.object({
+    /** Approved WhatsApp templates: the only messages WhatsApp delivers outside 24 hours of the customer's last message. */
+    templates: z
+      .array(
+        z.object({
+          /** The template's name as approved by WhatsApp (Meta, Telnyx). */
+          name: z.string().trim().regex(/^[a-z0-9_]{1,512}$/, "Use the template's name exactly: lower-case letters, digits and _"),
+          language: z.string().trim().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, "Use a language code such as en or en_US").default("en"),
+          /** The body as approved, with {{1}}, {{2}}... where the values go. */
+          text: z.string().trim().min(1, "Paste the template's text").max(1024),
+          /** Twilio only: the approved Content template's SID (HX...). */
+          contentSid: z.string().trim().regex(/^HX[0-9a-f]{32}$/, "Twilio Content SIDs start with HX").optional(),
+        }),
+      )
+      .max(20)
+      .default([]),
+  }),
   schedule_callback: z.object({ phoneNumberId: z.string().optional() }),
   end_call: z.object({}),
 } satisfies Record<ToolName, z.ZodType>;
