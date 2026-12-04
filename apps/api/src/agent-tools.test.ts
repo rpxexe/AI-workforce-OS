@@ -192,3 +192,70 @@ test("a canceled event no longer blocks booking that slot", async () => {
   assert.ok((await calendarRun("calendar_cancel", { eventId: ev.id }, c.id, "cn1")).ok);
   assert.equal((await book()).body.status, "booked");
 });
+
+// Customer tools: lookup, update, note, task.
+async function customerRun(name: string, input: unknown, customerId: string | undefined, key: string) {
+  const tool = name as "lookup_customer";
+  const p = name === "lookup_customer" ? "customer:read" : "customer:write";
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool } },
+    update: {},
+    create: { employeeId: employee, tool, permissions: [p], config: {}, grantedBy: "test" },
+  });
+  const out = await createToolExecutor(toolRegistry).execute(
+    { id: key, name, input },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId, channel: "web_chat", timezone: IST },
+    AbortSignal.timeout(5000),
+  );
+  return { ok: out.status === "SUCCEEDED", body: JSON.parse(out.result.content) as Record<string, unknown> };
+}
+
+test("lookup returns only the current customer", async () => {
+  const a = await mkCustomer("cu-a");
+  const b = await mkCustomer("cu-b");
+  await prisma.customerProfile.create({ data: { customerId: a.id, name: "Asha", email: "asha@example.com" } });
+  await prisma.customerProfile.create({ data: { customerId: b.id, name: "Bina" } });
+  await prisma.customerMemory.create({ data: { customerId: a.id, category: "preference", key: "language", value: "Hindi" } });
+  await prisma.customerMemory.create({ data: { customerId: b.id, category: "fact", key: "secret_plan", value: "other" } });
+  const r = await customerRun("lookup_customer", {}, a.id, "lu1");
+  assert.ok(r.ok);
+  assert.equal(r.body.name, "Asha");
+  assert.deepEqual(r.body.memories, [{ category: "preference", key: "language", value: "Hindi" }]);
+  assert.equal((await customerRun("lookup_customer", {}, undefined, "lu2")).ok, false);
+});
+
+test("update writes profile and memories with an audit row", async () => {
+  const c = await mkCustomer("cu-c");
+  const r = await customerRun("update_customer", { profile: { name: "Chitra", company: "Acme" }, memories: [{ category: "preference", key: "contact_time", value: "evenings" }] }, c.id, "up1");
+  assert.ok(r.ok);
+  const profile = await prisma.customerProfile.findUniqueOrThrow({ where: { customerId: c.id } });
+  assert.equal(profile.name, "Chitra");
+  assert.equal(profile.company, "Acme");
+  const mem = await prisma.customerMemory.findFirstOrThrow({ where: { customerId: c.id, key: "contact_time" } });
+  assert.equal(mem.value, "evenings");
+  assert.equal(mem.confidence, 1);
+  assert.equal(mem.conversationId, "conv-up1");
+  const log = await prisma.customerAuditLog.findFirstOrThrow({ where: { customerId: c.id, action: "employee_update" } });
+  assert.equal(log.actorId, `employee:${employee}`);
+  assert.equal((log.detail as { tool: string }).tool, "update_customer");
+});
+
+test("an Aadhaar number is refused", async () => {
+  const c = await mkCustomer("cu-d");
+  const r = await customerRun("update_customer", { memories: [{ category: "fact", key: "note", value: "my aadhaar is 2345 6789 0124" }] }, c.id, "up2");
+  assert.equal(r.ok, false);
+  assert.match(String(r.body.error), /not stored/);
+  assert.equal(await prisma.customerMemory.count({ where: { customerId: c.id } }), 0);
+});
+
+test("note and task become fact and follow_up memories, several can exist", async () => {
+  const c = await mkCustomer("cu-e");
+  assert.ok((await customerRun("create_note", { text: "Prefers WhatsApp" }, c.id, "nt1")).ok);
+  assert.ok((await customerRun("create_note", { text: "Has two shops" }, c.id, "nt2")).ok);
+  assert.ok((await customerRun("create_task", { text: "Send price list", dueDate: "2030-01-15", dueTime: "10:30" }, c.id, "tk1")).ok);
+  const mems = await prisma.customerMemory.findMany({ where: { customerId: c.id } });
+  assert.equal(mems.filter((m) => m.category === "fact" && /^note_\d{12}_[0-9a-f]{4}$/.test(m.key)).length, 2);
+  const task = mems.find((m) => m.category === "follow_up");
+  assert.match(task?.key ?? "", /^task_/);
+  assert.equal(task?.value, "Send price list (due 2030-01-15 10:30 Asia/Kolkata)");
+});

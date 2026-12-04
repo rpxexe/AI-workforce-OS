@@ -4,6 +4,7 @@
 import { createToolRegistry } from "./registry.ts";
 import { calendarTool } from "./tools/calendar.ts";
 import { calendarAvailabilityTool, calendarCancelTool, calendarRescheduleTool } from "./tools/calendar-manage.ts";
+import { createNoteTool, createTaskTool, lookupCustomerTool, updateCustomerTool } from "./tools/customer.ts";
 import { emailTool } from "./tools/email.ts";
 import { httpRequestTool } from "./tools/http-request.ts";
 import { webhookTool } from "./tools/webhook.ts";
@@ -16,4 +17,4 @@ export { customerPhone } from "./recipient.ts";
 export { defineTool, ToolError, type AnyTool, type Mailer, type RetryPolicy, type ToolContext, type ToolDefinition, type ToolServices } from "./types.ts";
 
 /** Every tool the platform offers. */
-export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, emailTool, httpRequestTool, webhookTool]);
+export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, lookupCustomerTool, updateCustomerTool, createNoteTool, createTaskTool, emailTool, httpRequestTool, webhookTool]);
