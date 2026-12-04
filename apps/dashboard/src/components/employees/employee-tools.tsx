@@ -1,20 +1,67 @@
 "use client";
 
-import { MEETING_REMINDER_MAX, toolConfigSchemas, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
+import { MEETING_REMINDER_MAX, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
+import {
+  CalendarCheck,
+  CalendarClock,
+  CalendarPlus,
+  CalendarX,
+  ChevronRight,
+  Globe,
+  Info,
+  ListTodo,
+  Mail,
+  MessageCircle,
+  MessageSquareText,
+  PhoneCall,
+  PhoneOff,
+  Settings2,
+  StickyNote,
+  Target,
+  UserPen,
+  UserSearch,
+  Webhook,
+  Workflow,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { useApi, useApiQuery } from "@/lib/api";
+import { groupTools, HAS_SETTINGS, invalidTools, needsSetup, toolCopy, type ToolGroup } from "./tool-catalog.ts";
 import { fromConfig, toConfig, type ToolDraft } from "./tool-config.ts";
 import { ToolSettings } from "./tool-settings.tsx";
 
 type Draft = Record<ToolName, ToolDraft>;
+
+const ICONS: Partial<Record<ToolName, LucideIcon>> = {
+  calendar_book_meeting: CalendarPlus,
+  calendar_check_availability: CalendarCheck,
+  calendar_reschedule: CalendarClock,
+  calendar_cancel: CalendarX,
+  lookup_customer: UserSearch,
+  update_customer: UserPen,
+  create_note: StickyNote,
+  create_task: ListTodo,
+  capture_lead: Target,
+  send_email: Mail,
+  send_sms: MessageSquareText,
+  send_whatsapp: MessageCircle,
+  schedule_callback: PhoneCall,
+  end_call: PhoneOff,
+  run_workflow: Workflow,
+  http_request: Globe,
+  send_webhook: Webhook,
+};
 
 const draftFrom = (catalog: ToolInfo[], granted: EmployeeTool[]) =>
   Object.fromEntries(
@@ -51,6 +98,14 @@ export function EmployeeTools({ workspaceId, employeeId, canEdit }: { workspaceI
   );
 }
 
+/** Adds or removes one key of a set held in state. */
+const toggled = <T,>(set: Set<T>, key: T, open: boolean) => {
+  const next = new Set(set);
+  if (open) next.add(key);
+  else next.delete(key);
+  return next;
+};
+
 function ToolsForm({
   workspaceId,
   path,
@@ -67,24 +122,35 @@ function ToolsForm({
   onSaved: (tools: EmployeeTool[]) => void;
 }) {
   const api = useApi();
+  const groups = groupTools(catalog);
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<Partial<Record<ToolName, string>>>({});
   const [saving, setSaving] = useState(false);
+  // Groups with a tool already on start open; settings start closed.
+  const [openGroups, setOpenGroups] = useState(() => new Set(groups.filter((g) => g.tools.some((t) => initial[t.name].on)).map((g) => g.group)));
+  const [openSettings, setOpenSettings] = useState(() => new Set<ToolName>());
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
+  const onCount = catalog.filter((t) => draft[t.name].on).length;
 
   const update = (name: ToolName, patch: Partial<ToolDraft>) => setDraft((d) => ({ ...d, [name]: { ...d[name], ...patch } }));
 
+  const switchTool = (name: ToolName, on: boolean) => {
+    update(name, { on });
+    // A tool that cannot be saved as it stands shows its settings straight away.
+    if (on && HAS_SETTINGS.has(name) && needsSetup(name, { ...draft[name], on })) setOpenSettings((s) => toggled(s, name, true));
+  };
+
   const save = async () => {
     const tools = catalog.filter((t) => draft[t.name].on).map((t) => ({ name: t.name, config: toConfig(t.name, draft[t.name]) }));
-    // The same schemas the API validates with.
-    const invalid = Object.fromEntries(
-      tools.flatMap(({ name, config }) => {
-        const parsed = toolConfigSchemas[name].safeParse(config);
-        return parsed.success ? [] : [[name, parsed.error.issues[0]?.message ?? "Check these settings"]];
-      }),
-    );
+    const invalid = invalidTools(tools);
     setErrors(invalid);
-    if (Object.keys(invalid).length > 0) return;
+    const failed = Object.keys(invalid) as ToolName[];
+    if (failed.length > 0) {
+      // Open where the problem is, so the message is visible.
+      setOpenSettings((s) => new Set([...s, ...failed]));
+      setOpenGroups((g) => new Set([...g, ...groups.filter((x) => x.tools.some((t) => failed.includes(t.name))).map((x) => x.group)]));
+      return;
+    }
     setSaving(true);
     try {
       onSaved(await api<EmployeeTool[]>(path, { method: "PUT", body: { tools }, toast: "Tools saved" }));
@@ -95,104 +161,45 @@ function ToolsForm({
     }
   };
 
+  const disabled = !canEdit || saving;
+
   return (
     <div className="flex flex-col gap-4">
-      <ul className="flex flex-col gap-4">
-        {catalog.map((tool) => {
-          const d = draft[tool.name];
-          const fieldError = errors[tool.name];
-          return (
-            <li key={tool.name} className="flex flex-col gap-2">
-              <div className="flex items-start justify-between gap-3">
-                <Label htmlFor={`tool-${tool.name}`} className="flex min-w-0 flex-col items-start gap-1 font-normal">
-                  <span className="text-sm font-medium">{tool.title}</span>
-                  <span className="text-xs text-muted-foreground">{tool.description}</span>
-                  <span className="flex flex-wrap gap-1">
-                    {tool.permissions.map((p) => (
-                      <Badge key={p} variant="outline" className="font-mono text-[11px]">
-                        {p}
-                      </Badge>
-                    ))}
-                  </span>
-                </Label>
-                <Switch
-                  id={`tool-${tool.name}`}
-                  checked={d.on}
-                  disabled={!canEdit || saving}
-                  onCheckedChange={(on) => update(tool.name, { on })}
-                />
-              </div>
-              {d.on && tool.name === "http_request" && (
-                <div className="flex flex-col gap-1.5 pl-0.5">
-                  <Label htmlFor="tool-http-hosts" className="text-xs">
-                    Approved hosts, one per line
-                  </Label>
-                  <Textarea
-                    id="tool-http-hosts"
-                    value={d.hosts}
-                    onChange={(e) => update(tool.name, { hosts: e.target.value })}
-                    disabled={!canEdit || saving}
-                    placeholder="api.example.com"
-                    rows={2}
-                    aria-invalid={fieldError !== undefined}
-                    aria-describedby={fieldError ? "tool-http-error" : undefined}
-                    className="font-mono text-sm sm:max-w-sm"
-                  />
-                </div>
-              )}
-              {d.on && tool.name === "calendar_book_meeting" && (
-                <div className="flex flex-col gap-1.5 pl-0.5">
-                  <Label htmlFor="tool-calendar-reminder" className="text-xs">
-                    Remind the customer before the meeting
-                  </Label>
-                  <ReminderPicker
-                    id="tool-calendar-reminder"
-                    label="Meeting reminder"
-                    value={d.reminderMinutes}
-                    onChange={(reminderMinutes) => update(tool.name, { reminderMinutes })}
-                    presets={[
-                      [0, "Off"],
-                      [15, "15 min"],
-                      [60, "1 hour"],
-                      [180, "3 hours"],
-                      [1440, "1 day"],
-                    ]}
-                    max={MEETING_REMINDER_MAX}
-                    disabled={!canEdit || saving}
-                    invalid={fieldError !== undefined}
-                  />
-                  <p className="text-xs text-muted-foreground">Emailed to the attendee when the meeting was booked with their email address.</p>
-                </div>
-              )}
-              {d.on && tool.name === "send_webhook" && (
-                <div className="flex flex-col gap-1.5 pl-0.5">
-                  <Label htmlFor="tool-webhook-url" className="text-xs">
-                    Webhook URL
-                  </Label>
-                  <Input
-                    id="tool-webhook-url"
-                    value={d.url}
-                    onChange={(e) => update(tool.name, { url: e.target.value })}
-                    disabled={!canEdit || saving}
-                    placeholder="https://hooks.example.com/ai-employee"
-                    aria-invalid={fieldError !== undefined}
-                    aria-describedby={fieldError ? "tool-webhook-error" : undefined}
-                    className="font-mono text-sm sm:max-w-sm"
-                  />
-                </div>
-              )}
-              {d.on && (
-                <ToolSettings name={tool.name} workspaceId={workspaceId} d={d} update={(patch) => update(tool.name, patch)} disabled={!canEdit || saving} invalid={fieldError !== undefined} />
-              )}
-              {fieldError && (
-                <p id={tool.name === "http_request" ? "tool-http-error" : "tool-webhook-error"} className="text-xs text-destructive">
-                  {fieldError}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <p className="text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{onCount}</span> of {catalog.length} tools on
+      </p>
+      <div className="flex flex-col gap-2">
+        {groups.map(({ group, tools }) => (
+          <ToolGroupSection
+            key={group}
+            group={group}
+            on={tools.filter((t) => draft[t.name].on).length}
+            open={openGroups.has(group)}
+            onOpenChange={(open) => setOpenGroups((g) => toggled(g, group, open))}
+          >
+            {tools.map((tool) => {
+              const d = draft[tool.name];
+              const fieldError = errors[tool.name];
+              const settingsOpen = d.on && HAS_SETTINGS.has(tool.name) && openSettings.has(tool.name);
+              return (
+                <ToolRow
+                  key={tool.name}
+                  tool={tool}
+                  on={d.on}
+                  disabled={disabled}
+                  onSwitch={(on) => switchTool(tool.name, on)}
+                  settingsOpen={settingsOpen}
+                  onSettingsChange={HAS_SETTINGS.has(tool.name) && d.on ? (open) => setOpenSettings((s) => toggled(s, tool.name, open)) : undefined}
+                  error={fieldError}
+                >
+                  <InlineSettings name={tool.name} d={d} update={(patch) => update(tool.name, patch)} disabled={disabled} invalid={fieldError !== undefined} />
+                  <ToolSettings name={tool.name} workspaceId={workspaceId} d={d} update={(patch) => update(tool.name, patch)} disabled={disabled} invalid={fieldError !== undefined} />
+                </ToolRow>
+              );
+            })}
+          </ToolGroupSection>
+        ))}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">Changes apply to the next message; they are not part of a version.</p>
         {canEdit && (
@@ -203,4 +210,174 @@ function ToolsForm({
       </div>
     </div>
   );
+}
+
+function ToolGroupSection({
+  group,
+  on,
+  open,
+  onOpenChange,
+  children,
+}: {
+  group: ToolGroup;
+  on: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange} className="rounded-md border">
+      <CollapsibleTrigger asChild>
+        <Button variant="ghost" className="h-auto w-full justify-between rounded-md px-3 py-2.5">
+          <span className="flex items-center gap-2 text-sm font-medium">
+            <ChevronRight className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+            {group}
+          </span>
+          <span className={`text-xs ${on > 0 ? "text-foreground" : "text-muted-foreground"}`}>{on > 0 ? `${on} on` : "Off"}</span>
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="flex flex-col border-t">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function ToolRow({
+  tool,
+  on,
+  disabled,
+  onSwitch,
+  settingsOpen,
+  onSettingsChange,
+  error,
+  children,
+}: {
+  tool: ToolInfo;
+  on: boolean;
+  disabled: boolean;
+  onSwitch: (on: boolean) => void;
+  settingsOpen: boolean;
+  /** Set when this tool has settings and is on. */
+  onSettingsChange?: (open: boolean) => void;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  const copy = toolCopy(tool);
+  const Icon = ICONS[tool.name] ?? Wrench;
+  const switchId = `tool-${tool.name}`;
+  const errorId = `${switchId}-error`;
+  return (
+    <Collapsible open={settingsOpen} onOpenChange={onSettingsChange} className="border-b last:border-b-0">
+      <Item size="sm" className="rounded-none">
+        <ItemMedia variant="icon">
+          <Icon aria-hidden />
+        </ItemMedia>
+        <ItemContent className="min-w-0">
+          <ItemTitle>
+            <Label htmlFor={switchId} className="cursor-pointer font-medium">
+              {copy.label}
+            </Label>
+            {tool.permissions.length > 0 && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-5 text-muted-foreground" aria-label={`What ${copy.label} is allowed to do`}>
+                    <Info className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p className="font-mono text-xs">{tool.permissions.join(", ")}</p>
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </ItemTitle>
+          {copy.blurb && <ItemDescription>{copy.blurb}</ItemDescription>}
+        </ItemContent>
+        <ItemActions>
+          {onSettingsChange && (
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`${copy.label} settings`}>
+                <Settings2 className="size-4" />
+                <span className="hidden sm:inline">Settings</span>
+              </Button>
+            </CollapsibleTrigger>
+          )}
+          <Switch id={switchId} checked={on} disabled={disabled} onCheckedChange={onSwitch} aria-describedby={error ? errorId : undefined} />
+        </ItemActions>
+      </Item>
+      {error && (
+        <p id={errorId} className="px-4 pb-3 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <CollapsibleContent>
+        <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Settings of the tools that predate tool-settings.tsx. */
+function InlineSettings({ name, d, update, disabled, invalid }: { name: ToolName; d: ToolDraft; update: (patch: Partial<ToolDraft>) => void; disabled: boolean; invalid: boolean }) {
+  if (name === "http_request")
+    return (
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="tool-http-hosts" className="text-xs">
+          Approved hosts, one per line
+        </Label>
+        <Textarea
+          id="tool-http-hosts"
+          value={d.hosts}
+          onChange={(e) => update({ hosts: e.target.value })}
+          disabled={disabled}
+          placeholder="api.example.com"
+          rows={2}
+          aria-invalid={invalid}
+          className="font-mono text-sm sm:max-w-sm"
+        />
+      </div>
+    );
+  if (name === "calendar_book_meeting")
+    return (
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="tool-calendar-reminder" className="text-xs">
+          Remind the customer before the meeting
+        </Label>
+        <ReminderPicker
+          id="tool-calendar-reminder"
+          label="Meeting reminder"
+          value={d.reminderMinutes}
+          onChange={(reminderMinutes) => update({ reminderMinutes })}
+          presets={[
+            [0, "Off"],
+            [15, "15 min"],
+            [60, "1 hour"],
+            [180, "3 hours"],
+            [1440, "1 day"],
+          ]}
+          max={MEETING_REMINDER_MAX}
+          disabled={disabled}
+          invalid={invalid}
+        />
+        <p className="text-xs text-muted-foreground">Emailed to the attendee when the meeting was booked with their email address.</p>
+      </div>
+    );
+  if (name === "send_webhook")
+    return (
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="tool-webhook-url" className="text-xs">
+          Webhook URL
+        </Label>
+        <Input
+          id="tool-webhook-url"
+          value={d.url}
+          onChange={(e) => update({ url: e.target.value })}
+          disabled={disabled}
+          placeholder="https://hooks.example.com/ai-employee"
+          aria-invalid={invalid}
+          className="font-mono text-sm sm:max-w-sm"
+        />
+      </div>
+    );
+  return null;
 }
