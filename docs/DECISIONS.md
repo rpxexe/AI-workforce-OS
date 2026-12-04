@@ -708,3 +708,6 @@ existing cascade); deletion is refused while a Stripe subscription is active, an
   so a small free plan is enough and persistence can stay off. If Redis is down, events are lost (the dashboard reloads
   counts when its stream reconnects) and requests are let through uncounted rather than refused. Channel rate limits
   already count Postgres rows, and message ordering across instances is Inngest's concurrency key, so neither uses Redis.
+- **DLT `entityId` and `senderId` are stored but not sent** by the Twilio and Telnyx SMS adapters: the providers match a
+  message to its DLT registration by the template text and the header registered in their own console, so only the template
+  id is passed. Never tried on a real Indian line; if a carrier rejects texts, check this first.
