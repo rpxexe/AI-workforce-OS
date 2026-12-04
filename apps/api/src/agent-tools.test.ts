@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
+import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, localTime, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
 import type { TelephonyProvider } from "@workforce/telephony";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
 import { smsSender } from "./sms.ts";
+import { placeDueCallbacks } from "./callbacks.ts";
 import { channelService } from "./channels/service.ts";
 import { whatsappSender } from "./whatsapp.ts";
 import { ChannelError, type WhatsAppProvider } from "@workforce/channels";
@@ -625,4 +626,108 @@ test("run_workflow: an unexpected engine error is logged, not shown to the model
   assert.equal(out.status, "FAILED");
   assert.doesNotMatch(out.result.content, /secret|exploded/);
   assert.equal(logged.length, 1);
+});
+
+// schedule_callback and the callback sweep.
+const allDays = (["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const).map((day) => ({ day, enabled: true, start: "09:00", end: "17:00" }));
+const cbHours = { timezone: IST, days: allDays };
+const future = localTime(new Date(Date.now() + 30 * 86_400_000), IST).slice(0, 10);
+async function cbRun(key: string, customerId: string | undefined, conversationId: string, input: { date: string; time: string; reason: string }) {
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "schedule_callback" } },
+    update: {},
+    create: { employeeId: employee, tool: "schedule_callback", permissions: ["call:schedule"], config: {}, grantedBy: "test" },
+  });
+  return createToolExecutor(toolRegistry).execute(
+    { id: key, name: "schedule_callback", input },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId, customerId, channel: "web_chat", timezone: IST, workingHours: cbHours },
+    AbortSignal.timeout(5000),
+  );
+}
+
+test("schedule_callback books a callback event for the verified number", async () => {
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "+919800000201" } });
+  const out = await cbRun("cb1", c.id, "conv-cb1", { date: future, time: "10:00", reason: "Talk about pricing" });
+  assert.equal(out.status, "SUCCEEDED", out.result.content);
+  const body = JSON.parse(out.result.content) as { eventId: string; to: string };
+  assert.equal(body.to, "+919800000201");
+  const row = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: body.eventId } });
+  assert.equal(row.callbackPhone, "+919800000201");
+  assert.equal(row.title, "Callback: Talk about pricing");
+  assert.equal(row.customerId, c.id);
+  assert.equal(row.endsAt.getTime() - row.startsAt.getTime(), 15 * 60_000);
+  assert.equal(row.callbackStatus, null);
+});
+
+test("schedule_callback: outside working hours, in the past, or without a customer is refused", async () => {
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "+919800000202" } });
+  const late = await cbRun("cb2a", c.id, "conv-cb2", { date: future, time: "20:00", reason: "x" });
+  assert.equal(late.status, "FAILED");
+  assert.match(late.result.content, /outside working hours/);
+  const edge = await cbRun("cb2b", c.id, "conv-cb2", { date: future, time: "16:50", reason: "x" });
+  assert.equal(edge.status, "FAILED", "the 15 minutes must end by closing time");
+  const past = await cbRun("cb2c", c.id, "conv-cb2", { date: "2020-01-06", time: "10:00", reason: "x" });
+  assert.match(past.result.content, /in the past/);
+  const none = await cbRun("cb2d", undefined, "conv-cb2", { date: future, time: "10:00", reason: "x" });
+  assert.match(none.result.content, /no identified customer/);
+});
+
+test("schedule_callback: a second, different profile number in the conversation is refused", async () => {
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-cb3", profile: { create: { phone: "+14155550701" } } } });
+  assert.equal((await cbRun("cb3a", c.id, "conv-cb3", { date: future, time: "10:00", reason: "x" })).status, "SUCCEEDED");
+  await prisma.customerProfile.update({ where: { customerId: c.id }, data: { phone: "+14155550702" } });
+  const second = await cbRun("cb3b", c.id, "conv-cb3", { date: future, time: "11:00", reason: "x" });
+  assert.equal(second.status, "FAILED");
+  assert.match(second.result.content, /already used …0701/);
+});
+
+async function dueEvent(minutesAgo: number, extra: { canceledAt?: Date } = {}) {
+  return prisma.calendarEvent.create({
+    data: {
+      organizationId: org, workspaceId: ws, employeeId: employee, title: "Callback: x", notes: "pricing", timezone: IST,
+      startsAt: new Date(Date.now() - minutesAgo * 60_000), endsAt: new Date(Date.now() - minutesAgo * 60_000 + 900_000),
+      callbackPhone: "+919800000301", ...extra,
+    },
+  });
+}
+const status = async (id: string) => (await prisma.calendarEvent.findUniqueOrThrow({ where: { id } })).callbackStatus;
+
+test("the sweep places each due callback once", async () => {
+  const e = await dueEvent(1);
+  const placed: { key?: string; to: string; greeting: string }[] = [];
+  const place = async (scope: { idempotencyKey: string }, _employee: string, body: { to: string; greeting: string }) => {
+    placed.push({ key: scope.idempotencyKey, ...body });
+    return { id: "call-1" };
+  };
+  await Promise.all([placeDueCallbacks(place, console), placeDueCallbacks(place, console)]);
+  await placeDueCallbacks(place, console);
+  const mine = placed.filter((p) => p.key === `callback:${e.id}`);
+  assert.equal(mine.length, 1);
+  assert.match(mine[0]!.greeting, /pricing/);
+  assert.equal(await status(e.id), "placed");
+  assert.equal((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: e.id } })).callbackCallId, "call-1");
+});
+
+test("a failing call is marked failed and not retried", async () => {
+  const e = await dueEvent(1);
+  let tries = 0;
+  const place = async (scope: { idempotencyKey: string }) => {
+    if (scope.idempotencyKey === `callback:${e.id}`) tries++;
+    throw new Error("Your account is suspended");
+  };
+  const quiet = { error() {} };
+  await placeDueCallbacks(place, quiet);
+  await placeDueCallbacks(place, quiet);
+  assert.equal(tries, 1);
+  assert.equal(await status(e.id), "failed");
+});
+
+test("a canceled callback is not placed, and one missed by over 30 minutes is failed", async () => {
+  const canceled = await dueEvent(1, { canceledAt: new Date() });
+  const missed = await dueEvent(45);
+  const keys: string[] = [];
+  await placeDueCallbacks(async (scope) => (keys.push(scope.idempotencyKey), { id: "c" }), console);
+  assert.ok(!keys.includes(`callback:${canceled.id}`) && !keys.includes(`callback:${missed.id}`));
+  assert.equal(await status(canceled.id), null);
+  assert.equal(await status(missed.id), "failed");
 });

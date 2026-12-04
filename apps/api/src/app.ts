@@ -56,6 +56,7 @@ import { employeeNames, qualityRoutes } from "./quality.ts";
 import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
 import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
+import { placeDueCallbacks } from "./callbacks.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -462,6 +463,7 @@ export async function buildApp(
     providers,
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai);
+  const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
   const channels = channelService({
@@ -730,6 +732,8 @@ export async function buildApp(
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
     // Meeting reminders to attendees, a minute after they fall due at most.
     { id: "meeting-reminders", cron: "* * * * *", handler: (step) => step.run("send", sendMeetingReminders) },
+    // Calls the customer asked for with schedule_callback, when they fall due (claimed per callback).
+    { id: "callback-sweep", cron: "* * * * *", handler: (step) => step.run("place", placeCallbacks) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -771,7 +775,10 @@ export async function buildApp(
     : undefined;
   // Meeting reminders without Inngest: every minute in process (claimed per meeting, so several processes are safe).
   const reminderTimer = sweeping
-    ? setInterval(() => void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed")), 60_000)
+    ? setInterval(() => {
+        void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
+        void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
+      }, 60_000)
     : undefined;
 
   // Webhooks without Inngest: every API process scans for events and sends due deliveries; both are claimed or deduplicated
