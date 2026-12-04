@@ -1,4 +1,3 @@
-import { PROFILE_KEYS } from "@workforce/memory";
 import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
 import { defineTool, ToolError } from "../types.ts";
@@ -17,7 +16,7 @@ export const captureLeadTool = defineTool({
   async execute({ fields }, ctx) {
     for (const key of Object.keys(fields)) if (!ctx.config.fields.includes(key)) throw new ToolError(`Unknown lead field: ${key}`);
     // Name, email and phone are identity facts so they reach the customer profile; the rest are lead facts.
-    const facts = Object.entries(fields).map(([key, value]) => ({ category: (PROFILE_KEYS as readonly string[]).includes(key) ? "identity" : "lead", key, value }));
+    const facts = Object.entries(fields).map(([key, value]) => ({ category: ["name", "email", "phone"].includes(key) ? "identity" : "lead", key, value }));
     facts.push({ category: "lead", key: "lead_source", value: ctx.channel }, { category: "lead", key: "lead_captured_at", value: new Date().toISOString() });
     const saved = await save(ctx, "capture_lead", facts);
     if (!ctx.config.webhookUrl) return { saved, webhook: "none" as const };

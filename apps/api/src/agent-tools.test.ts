@@ -282,19 +282,20 @@ async function leadRun(input: unknown, customerId: string | undefined, key: stri
   );
   return { ok: out.status === "SUCCEEDED", body: JSON.parse(out.result.content) as Record<string, unknown> };
 }
-const leadFields = { fields: ["name", "phone", "email", "need"] };
+const leadFields = { fields: ["name", "phone", "email", "need", "company"] };
 
 test("capture_lead saves lead memories and profile fields", async () => {
   const c = await mkCustomer("ld-a");
-  const r = await leadRun({ fields: { name: "Lata", phone: "+919800000001", need: "50 chairs" } }, c.id, "ld1", leadFields);
+  const r = await leadRun({ fields: { name: "Lata", phone: "+919800000001", need: "50 chairs", company: "Lata Interiors" } }, c.id, "ld1", leadFields);
   assert.ok(r.ok);
   assert.equal(r.body.webhook, "none");
   const profile = await prisma.customerProfile.findUniqueOrThrow({ where: { customerId: c.id } });
   assert.equal(profile.name, "Lata");
   assert.equal(profile.phone, "+919800000001");
   const mems = await prisma.customerMemory.findMany({ where: { customerId: c.id, category: "lead" } });
-  assert.deepEqual(mems.map((m) => m.key).sort(), ["lead_captured_at", "lead_source", "need"]);
+  assert.deepEqual(mems.map((m) => m.key).sort(), ["company", "lead_captured_at", "lead_source", "need"]);
   assert.equal(mems.find((m) => m.key === "lead_source")?.value, "web_chat");
+  assert.equal(mems.find((m) => m.key === "company")?.value, "Lata Interiors");
   assert.equal((await customerRun("lookup_customer", {}, undefined, "ld1x")).ok, false);
   assert.equal((await leadRun({ fields: { need: "x" } }, undefined, "ld1y", leadFields)).ok, false);
 });
@@ -328,6 +329,7 @@ test("leads.csv lists lead customers of this workspace only, escapes formula cel
   await prisma.customerMemory.createMany({
     data: [
       { customerId: c.id, category: "lead", key: "need", value: '=HYPERLINK("x")' },
+      { customerId: c.id, category: "lead", key: "company", value: "Acme Ltd" },
       { customerId: c.id, category: "lead", key: "lead_captured_at", value: "2030-01-01T00:00:00.000Z", conversationId: conv.id },
     ],
   });
@@ -340,6 +342,8 @@ test("leads.csv lists lead customers of this workspace only, escapes formula cel
   assert.ok(/^"name","phone","email",.*"need".*,"captured_at","employee"\r\n/.test(res.body));
   assert.ok(res.body.includes(`"Dev, Jr","'-5",""`));
   assert.ok(res.body.includes(`"'=HYPERLINK(""x"")"`));
+  assert.match(res.body.split("\r\n")[0] ?? "", /"company"/); // company is a lead column, not dropped
+  assert.ok(res.body.includes('"Acme Ltd"'));
   assert.ok(res.body.includes('"Ava"'));
   assert.ok(!res.body.includes("Not A Lead"));
   const future = await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv?from=2999-01-01`, headers: adminOf(org) });

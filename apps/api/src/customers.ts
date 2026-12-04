@@ -142,7 +142,7 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
     const conversationIds = customers.flatMap((c) => c.memories.find((m) => m.key === "lead_captured_at")?.conversationId ?? []);
     const conversations = await prisma.conversation.findMany({ where: { id: { in: conversationIds }, ...within(scope) }, select: { id: true, employee: { select: { versions: { orderBy: { number: "desc" }, take: 1, select: { name: true } } } } } });
     const employeeOf = new Map(conversations.map((c) => [c.id, c.employee.versions[0]?.name]));
-    const extra = [...new Set(customers.flatMap((c) => c.memories.map((m) => m.key)))].filter((k) => k !== "lead_captured_at").sort();
+    const extra = [...new Set(customers.flatMap((c) => c.memories.map((m) => m.key)))].filter((k) => !["lead_captured_at", "name", "phone", "email", "captured_at", "employee"].includes(k)).sort();
     const cell = (v: string | null | undefined) => {
       const t = v ?? "";
       return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`;
