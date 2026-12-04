@@ -87,7 +87,8 @@ test("validateDraft never keeps invented URLs or numbers", () => {
   assert.equal(draft.config.escalation.transferNumber, "");
   assert.equal(draft.config.escalation.contactEmail, "");
   assert.ok(draft.missing.length >= 1 && draft.missing.length <= 3);
-  assert.equal(draft.missing[0], "What are your opening hours?");
+  // Three things it had to drop come first; they fill the three questions.
+  assert.ok(draft.missing.some((q) => q.includes("Send webhook")));
 });
 
 test("validateDraft falls back per field", () => {
@@ -102,6 +103,21 @@ test("validateDraft survives a non-object", () => {
   const draft = validateDraft("nonsense", catalog, "UTC");
   assert.equal(draft.config.name, "New employee");
   assert.deepEqual(draft.tools, []);
+});
+
+test("validateDraft keeps its own questions when the model asked three", () => {
+  const draft = validateDraft(
+    { name: "Ava", role: "Support", tools: [{ name: "send_webhook", config: { url: "https://made.up.com" } }], missing: ["Q1?", "Q2?", "Q3?"] },
+    catalog,
+    "UTC",
+  );
+  assert.equal(draft.missing.length, 3);
+  assert.ok(draft.missing[0]?.includes("Send webhook"));
+});
+
+test("validateDraft keeps a transfer number the owner wrote with spaces", () => {
+  const draft = validateDraft({ name: "Ava", role: "Support", escalation: { transferNumber: "+919876543210" } }, catalog, "UTC", "transfer calls to +91 98765 43210");
+  assert.equal(draft.config.escalation.transferNumber, "+919876543210");
 });
 
 const request = { description: "A receptionist for my dental clinic", answers: [], timezone: "UTC" };

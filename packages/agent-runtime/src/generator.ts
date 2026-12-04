@@ -115,7 +115,9 @@ export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone:
     if (key === "escalation") {
       const e = { ...defaultEscalation(), ...(isRecord(value) ? value : {}) };
       if (!fromOwner(e.contactEmail, provided)) e.contactEmail = "";
-      if (!fromOwner(e.transferNumber, provided)) e.transferNumber = "";
+      // Numbers are compared on digits: the owner may write "+91 98765 43210" for "+919876543210".
+      const digits = (v: string) => v.replace(/\D/g, "");
+      if (typeof e.transferNumber !== "string" || !digits(e.transferNumber) || !digits(provided).includes(digits(e.transferNumber))) e.transferNumber = "";
       if (e.enabled && e.contactEmail === "") {
         e.enabled = false;
         questions.push("Which email address should be told when a conversation is handed to a person?");
@@ -152,6 +154,6 @@ export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone:
     tools,
     knowledgeSourceIds: unique(strings(o.knowledgeSourceIds).filter((id) => sourceIds.has(id))),
     channels: unique(strings(o.channels).filter((c): c is ChannelKind => (CHANNEL_KINDS as readonly string[]).includes(c))),
-    missing: unique([...strings(o.missing), ...questions].map((q) => q.trim()).filter((q) => q !== "" && q.length <= 300)).slice(0, MAX_QUESTIONS),
+    missing: unique([...questions, ...strings(o.missing)].map((q) => q.trim()).filter((q) => q !== "" && q.length <= 300)).slice(0, MAX_QUESTIONS),
   };
 }

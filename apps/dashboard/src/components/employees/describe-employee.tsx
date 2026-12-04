@@ -1,6 +1,6 @@
 "use client";
 
-import { CHANNEL_CAPABILITIES, type GeneratedEmployee, type ToolInfo } from "@workforce/shared";
+import { CHANNEL_CAPABILITIES, type GenerateEmployee, type GeneratedEmployee, type ToolInfo } from "@workforce/shared";
 import { Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -11,6 +11,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useApi, useApiQuery } from "@/lib/api";
+import { allAnswers } from "./describe-answers.ts";
 
 /** Drafts an employee from a plain-language description; the draft fills the form below and nothing is saved yet. */
 export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string; onDraft: (draft: GeneratedEmployee) => void }) {
@@ -19,6 +20,8 @@ export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string
   const [description, setDescription] = useState("");
   const [draft, setDraft] = useState<GeneratedEmployee | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  // Every earlier round's answers, sent again each time so addresses the owner gave keep counting.
+  const [given, setGiven] = useState<GenerateEmployee["answers"]>([]);
   const [busy, setBusy] = useState(false);
 
   const generate = async (withAnswers: boolean) => {
@@ -28,11 +31,12 @@ export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string
         method: "POST",
         body: {
           description,
-          answers: withAnswers ? (draft?.missing ?? []).map((question) => ({ question, answer: answers[question] ?? "" })) : [],
+          answers: withAnswers ? allAnswers(given, answers) : given,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         toast: "Draft ready. Check it below before creating.",
       });
+      if (withAnswers) setGiven(allAnswers(given, answers));
       setDraft(result);
       setAnswers({});
       onDraft(result);

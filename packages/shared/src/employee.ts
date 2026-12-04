@@ -199,7 +199,8 @@ export const generateEmployeeSchema = z.object({
   description: z.string().trim().min(10, "Describe the employee in a sentence or two").max(4000),
   answers: z
     .array(z.object({ question: z.string().max(300), answer: z.string().trim().max(1000) }))
-    .max(5)
+    // Every round's answers are sent again, so earlier ones keep counting.
+    .max(15)
     .default([]),
   timezone: z.string().max(64).default("UTC"),
 });
