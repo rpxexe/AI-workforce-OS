@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { e164 } from "./voice.ts";
+import type { ChannelKind } from "./channel.ts";
+import type { ToolName } from "./tool.ts";
 
 export const EMPLOYEE_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
@@ -190,4 +192,26 @@ export type EmployeeDetail = {
   updatedAt: string;
   /** Newest first; never empty. */
   versions: EmployeeVersion[];
+};
+
+/** Body of POST /workspaces/:workspaceId/employees/generate: a plain-language description, plus answers to its follow-up questions. */
+export const generateEmployeeSchema = z.object({
+  description: z.string().trim().min(10, "Describe the employee in a sentence or two").max(4000),
+  answers: z
+    .array(z.object({ question: z.string().max(300), answer: z.string().trim().max(1000) }))
+    .max(5)
+    .default([]),
+  timezone: z.string().max(64).default("UTC"),
+});
+export type GenerateEmployee = z.infer<typeof generateEmployeeSchema>;
+
+/** A draft from the generator. Nothing is saved until the admin creates it. */
+export type GeneratedEmployee = {
+  config: EmployeeConfig;
+  tools: { name: ToolName; config: Record<string, unknown> }[];
+  knowledgeSourceIds: string[];
+  /** Suggested only: channels need settings (origins, numbers, addresses) that cannot be guessed. */
+  channels: ChannelKind[];
+  /** At most 3 follow-up questions; their answers go back in `answers`. */
+  missing: string[];
 };
