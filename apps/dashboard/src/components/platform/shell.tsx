@@ -299,7 +299,7 @@ function SignedIn({ children, defaultOpen }: { children: ReactNode; defaultOpen:
           </div>
         </header>
         <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          <div className="mx-auto w-full max-w-6xl p-4 md:p-6">
+          <div className="mx-auto w-full p-4 md:p-6">
             {/* Pages always render (each shows its own loading state); signed out, they give way to the redirect. */}
             {signedOut ? null : me.error ? <ErrorState message={me.error.message} onRetry={me.reload} /> : children}
           </div>

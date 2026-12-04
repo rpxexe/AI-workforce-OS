@@ -328,7 +328,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
             <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
               {/* The inbox goes edge to edge, and on desktop fills the height left under any banner. Decided by the URL, not
                   by a marker in the page: Next keeps a page you left in the DOM (hidden), so a marker would outlive it. */}
-              <div className={cn("mx-auto w-full", FULL_BLEED.some((p) => pathname.startsWith(p)) ? "lg:flex lg:h-full lg:flex-col" : "max-w-6xl p-4 md:p-6")}>
+              <div className={cn("mx-auto w-full", FULL_BLEED.some((p) => pathname.startsWith(p)) ? "lg:flex lg:h-full lg:flex-col" : "p-4 md:p-6")}>
                 {orgId && <SuspendedBanner />}
                 {isLoaded && !orgId ? <ChooseOrganization /> : <WorkspaceGate>{children}</WorkspaceGate>}
               </div>
