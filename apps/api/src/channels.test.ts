@@ -220,7 +220,7 @@ const waSend = async (content: object, from = WA_ID, pnid = PNID) => {
   return id;
 };
 const inboundRow = async (providerMessageId: string) =>
-  prisma.channelMessage.findFirst({ where: { providerMessageId, direction: "INBOUND" } });
+  prisma.channelMessage.findFirst({ where: { organizationId: orgA, providerMessageId, direction: "INBOUND" } });
 /** Waits until the inbound message is no longer being answered, and any reply has left. */
 const settled = async (providerMessageId: string) => {
   await until(async () => {
@@ -634,6 +634,27 @@ test("email: inbound emails are answered by email (test mode), and replies conti
   const second = await settled("<m2@example.com>");
   assert.equal(second.conversationId, first.conversationId);
   assert.equal(lastSaid(requests[1]), "Great, thanks!");
+});
+
+test("email: one email sent to two employees is answered by both", async () => {
+  // A customer who writes to two addresses at once sends one email: both copies carry the same Message-ID.
+  const bo = (await call("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("UTC"), name: "Bo", role: "Sales" })).json<EmployeeDetail>().id;
+  assert.equal((await call("POST", `/workspaces/${ws}/employees/${bo}/publish`, { version: 1 })).statusCode, 200);
+  const hookOf = async (employee: string, address: string) => {
+    const saved = await setChannel("email", { config: { address } }, employee);
+    assert.equal(saved.statusCode, 200, saved.payload);
+    return new URL(saved.json<EmployeeChannelInfo>().url ?? "").pathname;
+  };
+  const avaHook = await hookOf(ava, EMAIL);
+  const boHook = await hookOf(bo, `sales-${Date.now()}@example.test`);
+  const messageId = `<cc-${Date.now()}@example.com>`;
+  script = [() => ({ text: "Hi from Ava" }), () => ({ text: "Hi from Bo" })];
+  for (const hook of [avaHook, boHook])
+    assert.equal((await app.inject({ method: "POST", url: hook, payload: { from: "ravi@example.com", subject: "Two teams", text: "Can you both help?", messageId } })).statusCode, 202);
+  await until(async () => (await prisma.channelMessage.count({ where: { organizationId: orgA, providerMessageId: messageId, direction: "INBOUND", status: { not: "RECEIVED" } } })) === 2, "both copies to be answered");
+  const inbound = await prisma.channelMessage.findMany({ where: { organizationId: orgA, providerMessageId: messageId, direction: "INBOUND" } });
+  assert.equal(new Set(inbound.map((m) => m.channelId)).size, 2, "one inbound message per employee's channel");
+  assert.equal(await prisma.channelMessage.count({ where: { channelId: { in: inbound.map((m) => m.channelId ?? "") }, direction: "OUTBOUND", status: "SENT", conversationId: { in: inbound.map((m) => m.conversationId ?? "") } } }), 2);
 });
 
 test("channel settings: validation, roles, isolation, one number per employee, the message log", async () => {

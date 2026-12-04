@@ -423,7 +423,7 @@ export function channelService(deps: {
       });
       if (count === 0) return log.info({ providerMessageId: inbound.providerMessageId }, "Duplicate channel message ignored");
       const row = await prisma.channelMessage.findUniqueOrThrow({
-        where: { channel_direction_providerMessageId: { channel: channel.kind, direction: "INBOUND", providerMessageId: inbound.providerMessageId } },
+        where: { channelId_direction_providerMessageId: { channelId: channel.id, direction: "INBOUND", providerMessageId: inbound.providerMessageId } },
         select: { id: true },
       });
       log.info({ channel: channel.kind, direction: "INBOUND", status: "RECEIVED", employeeId: channel.employeeId }, "channel message");

@@ -828,7 +828,8 @@ model ChannelMessage {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
-  @@unique([channel, direction, providerMessageId])
+  // Per receiving channel: one email sent to two employees (or two businesses) carries one Message-ID, and each must answer it.
+  @@unique([channelId, direction, providerMessageId])
   @@index([organizationId, workspaceId, createdAt, id])
   // The channel log is always one employee's: page it without reading the rest of the workspace.
   @@index([organizationId, workspaceId, employeeId, createdAt, id], map: "ChannelMessage_org_ws_employee_createdAt_id_idx")
