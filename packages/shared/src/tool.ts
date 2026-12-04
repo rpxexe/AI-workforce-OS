@@ -130,3 +130,12 @@ export type ToolExecutionRecord = {
 
 /** A tool call made while writing a reply, shown under it. */
 export type MessageTool = { executionId: string; tool: string; status: ToolExecutionStatus };
+
+/** A tool's settings as JSON Schema, for prompts that ask a model to fill them in. */
+export const toolConfigJsonSchema = (name: ToolName): string => {
+  try {
+    return JSON.stringify(z.toJSONSchema(toolConfigSchemas[name], { io: "input", unrepresentable: "any" }));
+  } catch {
+    return "{}";
+  }
+};
