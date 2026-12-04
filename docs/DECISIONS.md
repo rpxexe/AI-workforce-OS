@@ -515,6 +515,23 @@ dashboard's Geist, monochrome (status colours only where they mean status), a vo
 impeccable skill's craft floor: no eyebrows or section numbers above headings, no identical fade-in on every section, no invented
 proof (logos, testimonials, numbers).
 
+## Agent tools reach people through the recipient rule, and tasks and leads are memories (Phase 21)
+
+- **The model never chooses a phone number.** SMS, WhatsApp and callbacks use `customerPhone`: the verified E.164 `externalId`, else
+  the profile number, and only one profile number per conversation. Otherwise the model could be talked into texting anyone, and
+  an employee could spend the platform's messaging money on strangers. The lock reads earlier SUCCEEDED executions' output `to`,
+  so a tool that sends to a number must declare `to` in its output schema, or the lock cannot see it.
+- **`run_workflow` refuses inside a workflow.** A conversation on the `workflow` channel, or a call a workflow placed, cannot start
+  workflows: a workflow that calls a customer whose employee starts the same workflow would loop. `{{trigger.input.*}}` in a
+  recipient field only warns in the editor: the AI chooses that input, so the warning says to use `{{trigger.customer.*}}`.
+  Workflow Tool steps stay on `WORKFLOW_TOOL_NAMES`; the conversation tools make no sense without a conversation.
+- **Tasks, notes and leads are memories, not new tables.** They reuse `validFact` (200-char cap, no Aadhaar/PAN), recall and the
+  customer page's edit, delete and export. A new table would have needed its own tenant filters, audit and export for little gain.
+  Task text is capped at 140 so the due date fits in 200.
+- **`end_call` and callbacks stay conservative.** A caller who talks over the goodbye is not hung up on. A callback is placed once:
+  a failed call is not retried (a second call to a customer who did not answer is worse than a missed one), and one more than 30 minutes late is dropped.
+- Not tried for real: SMS, DLT templates, WhatsApp sends, callbacks on a real line. All run against fakes.
+
 ## Traps already hit
 
 - **Next's proxy matcher skips only listed static extensions.** `.txt` and `.xml` are not among them, so `/robots.txt` and
@@ -611,6 +628,9 @@ proof (logos, testimonials, numbers).
   only flags forbidden names whose value is text, an object or a list.
 - **A test that creates employees must remove them in `finally`**: the Free plan allows one, so one failed assertion made the
   next two platform tests fail with 402.
+- **API tests use fixed, globally unique ids** (providerCallId `CA1...`, numbers `+1555000xxxx`, Phase 21). A killed run leaves its
+  `org_test_*` organization behind and the next run's voice and channel tests fail with 409 or 404: delete the leftover organization
+  from the local database first. Two suites against the same database collide the same way, so never run two at once.
 - **`PLATFORM_AUTH_KEY_PREVIOUS` opened old secrets but never re-sealed them**, so the old key could never be removed. Fixed in
   `acceptTotp`, as `AI_CREDENTIALS_KEY_PREVIOUS` already did for provider keys.
 

@@ -74,7 +74,7 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
 - `ToolExecution`: the audit log, one row per tool call the model made: `status` (SUCCEEDED, FAILED,
   DENIED, INVALID), `input` as the model wrote it, `output` or `error`, `attempts`, `durationMs`,
   `conversationId`, `customerId`. `id` doubles as the idempotency key.
-- `CalendarEvent`: the built-in calendar (per workspace) the booking tool writes to. `reminderAt` (start minus the calendar tool grant's `reminderMinutes`, default 60; set only with an attendee email) is emailed by the `meeting-reminders` schedule, which claims `reminderSentAt` first.
+- `CalendarEvent`: the built-in calendar (per workspace) the booking tool writes to. `reminderAt` (start minus the calendar tool grant's `reminderMinutes`, default 60; set only with an attendee email) is emailed by the `meeting-reminders` schedule, which claims `reminderSentAt` first. Phase 21 added `canceledAt` (cancel keeps the row), and `callbackPhone`, `callbackStatus` (null = waiting, then placed or failed), `callbackCallId` for `schedule_callback` (see Tools).
 - `ConversationMessage.tools`: on replies, the tool calls made while writing them.
 - `PhoneNumber`: a provider number (E.164, unique) answered by an employee, with its greeting.
 - `Call`: one phone call: direction, status (QUEUED, RINGING, IN_PROGRESS, COMPLETED, BUSY, NO_ANSWER,
@@ -345,6 +345,7 @@ GET   /v1/openapi.json                          public; the OpenAPI 3.1 document
 *     /v1/...                                   API key (Bearer wfk_...); the routes of PUBLIC_ROUTES (packages/shared/src/public-api.ts), see below
 GET   /workspaces/:workspaceId/customers        member; CustomerPage { data, nextCursor }, last seen then id newest first, cursor pages (?limit=1-100 (20) &cursor= from the last page's nextCursor; a cursor only works for the same list and filters, else 400; nextCursor null ends the list); ?q= searches name/email/phone/company/externalId; ?filter=all|week|email|phone
 GET   /workspaces/:workspaceId/customers/counts member; CustomerCounts { total, seenThisWeek, withEmail, withPhone, reachable, withCompany } for ?q=, one SQL pass (tiles and filter chips, once per search)
+GET   /workspaces/:workspaceId/customers/leads.csv   admin; lead customers as CSV (?from= &to=), max 5000 rows, cells starting with = + - @ are prefixed so spreadsheets do not run them
 GET   .../customers/:customerId                 member; profile, memories, conversations (channel, status) with summaries
 PATCH .../customers/:customerId/memories/:id    admin; { value }; extraction's validation, profile follows, confidence 1; audited
 DELETE .../customers/:customerId/memories/:id   admin; profile field cleared for identity keys; audited
@@ -418,6 +419,31 @@ model asks for a tool (provider-independent ToolCall)
   a signal, and `safeFetch`). Network access is https to public addresses only, no redirects
   (`net.ts`); `http_request` is further limited to the admin's host list and `send_webhook` to the
   admin's URL.
+- **Phase 21 tools** (`packages/tools/src/tools/`, config schemas in `packages/shared/src/tool.ts`):
+  `calendar_check_availability`, `calendar_reschedule`, `calendar_cancel` (`calendar-manage.ts`); `lookup_customer`,
+  `update_customer`, `create_note`, `create_task` (`customer.ts`; notes and tasks are memories through `validFact`, so inputs are
+  capped at 200 chars, task text at 140 to leave room for the due suffix); `capture_lead` (`lead.ts`; a lead is a memory,
+  exported by `leads.csv`, dashboard "Export leads (CSV)"); `send_sms` (`sms.ts`, DLT template and sender id settings for India);
+  `send_whatsapp` (`whatsapp.ts`); `run_workflow` (`workflow.ts`); `schedule_callback` (`callback.ts`); `end_call` (`end-call.ts`).
+- `ToolContext` also carries `channel`, `callId` and `services` (`ToolServices`: `sendSms`, `sendWhatsApp`, `startWorkflow`), wired
+  in `apps/api/src/app.ts` from `apps/api/src/sms.ts` and `whatsapp.ts`. Tools never call a provider directly.
+- **Recipient** (`recipient.ts`, `customerPhone`): SMS, WhatsApp and callbacks go to the customer's verified E.164 `externalId`
+  (caller id, WhatsApp number), else `CustomerProfile.phone` (a 10-digit Indian mobile gets +91). The model never picks the number.
+  One profile number per conversation: later calls read earlier SUCCEEDED executions' output `to`.
+- `run_workflow`: the employee's grant lists workflow ids (`PUT .../tools` answers 400 "Workflow not found" for one outside the
+  workspace); the model sees the granted ACTIVE workflows in its system prompt (agent-runtime); the run starts with
+  `startedBy: "dashboard"` (the public API's value is unchanged). Refused when the channel is `workflow` or the call was placed by a
+  workflow (loop guard). `WORKFLOW_TOOL_NAMES` is a different list: the tools a workflow Tool step may run (`calendar_book_meeting`,
+  `send_email`, `http_request`, `send_webhook`), so the new conversation tools are not in it. The editor warns (severity
+  `warning`, never blocks publishing) when a target field uses `{{trigger.input.*}}`.
+- `end_call`: the tool's result sets the done event's `endCall`; the voice session hangs up after the goodbye has played, and not
+  when the caller talked over it.
+- `schedule_callback` writes a `CalendarEvent` with `callbackPhone`; the `callback-sweep` schedule (`apps/api/src/callbacks.ts`,
+  every minute) claims each due row atomically and places the call once. A failed call is not retried; a callback more than 30 minutes
+  past due is marked failed (missed).
+- SMS usage is metered at `BILLING_PRICE_SMS` (default 0.003 USD, about Rs 0.25) per send in `billing/meter.ts`, platform numbers only.
+- Dashboard: Tools card settings for `run_workflow`, `send_sms` (DLT), `schedule_callback`, `capture_lead` in
+  `components/employees/tool-config.ts` and `tool-settings.tsx`.
 - Provider-independent tool types live in `packages/ai-provider/src/types.ts`: `ToolSpec`,
   `ToolCall`, assistant messages with `toolCalls` (and `raw`, the provider's own record of the
   turn, replayed unchanged: Anthropic needs its thinking blocks back), and `tool` messages.
@@ -1088,6 +1114,7 @@ insights-sweep               cron, every 5 minutes          quietInsights (quiet
                                                             (in process: after the evaluation sweep)
 usage-meter                  cron, every 5 minutes          meter every organization, 3 days back (Phase 16; in process: after the evaluation sweep)
 webhook-sweep                cron, every minute (Inngest only) new webhook events and due deliveries (Phase 17; without Inngest: a 5 s timer)
+callback-sweep               cron, every minute             places due schedule_callback calls, once each (Phase 21)
 improvement/analyze          { organizationId, workspaceId } analyzeWorkspace: patterns -> suggestions (never a version)
 improvement-analysis         cron, daily 06:00              workspacesWithFailures -> improvement/analyze for each (Inngest only)
 ```
