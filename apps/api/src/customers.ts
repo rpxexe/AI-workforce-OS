@@ -131,7 +131,11 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
   // shortcut: newest 5000 leads, no paging; stream or page when a workspace passes that
   app.get("/workspaces/:workspaceId/customers/leads.csv", async (req, reply) => {
     const { workspaceId } = customerParams.pick({ workspaceId: true }).parse(req.params);
-    const { from, to } = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).parse(req.query);
+    const { from, to } = z.object({
+      from: z.coerce.date().optional(),
+      // A date-only `to` means the end of that day (UTC), inclusive.
+      to: z.string().optional().transform((v) => (v === undefined ? v : new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T23:59:59.999Z` : v))).pipe(z.date().optional()),
+    }).parse(req.query);
     const scope = await inWorkspace(admin(req), workspaceId);
     const customers = await prisma.customer.findMany({
       where: { ...within(scope), memories: { some: { key: "lead_captured_at", updatedAt: { gte: from, lte: to } } } },
