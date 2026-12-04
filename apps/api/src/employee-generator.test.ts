@@ -14,6 +14,8 @@ const catalog: GeneratorCatalog = {
     { name: "run_workflow", title: "Run workflow", description: "Starts a workflow" },
     { name: "send_webhook", title: "Send webhook", description: "Posts to a URL" },
     { name: "send_sms", title: "Send SMS", description: "Texts the customer" },
+    { name: "capture_lead", title: "Capture lead", description: "Saves a lead" },
+    { name: "http_request", title: "HTTP request", description: "Calls an API" },
   ],
   sources: [{ id: "s1", name: "Price list" }],
   workflows: [{ id: "w1", name: "New lead" }],
@@ -120,6 +122,44 @@ test("validateDraft keeps a transfer number the owner wrote with spaces", () => 
   assert.equal(draft.config.escalation.transferNumber, "+919876543210");
 });
 
+test("validateDraft drops an invented lead webhook but keeps the tool", () => {
+  const draft = validateDraft({ name: "Ava", role: "Sales", tools: [{ name: "capture_lead", config: { webhookUrl: "https://made.up.com/x" } }] }, catalog, "UTC");
+  assert.equal(draft.tools.length, 1);
+  assert.equal(draft.tools[0]?.name, "capture_lead");
+  assert.equal(draft.tools[0]?.config.webhookUrl, undefined);
+  assert.ok(Array.isArray(draft.tools[0]?.config.fields));
+});
+
+test("validateDraft drops invented API hosts and asks about the tool", () => {
+  const draft = validateDraft({ name: "Ava", role: "Ops", tools: [{ name: "http_request", config: { allowedHosts: ["api.made.up.com"] } }] }, catalog, "UTC");
+  assert.deepEqual(draft.tools, []);
+  assert.ok(draft.missing.some((q) => q.includes("HTTP request")));
+});
+
+test("validateDraft keeps hosts the owner named", () => {
+  const draft = validateDraft(
+    { name: "Ava", role: "Ops", tools: [{ name: "http_request", config: { allowedHosts: ["api.clinic.in", "clinic.in"] } }] },
+    catalog,
+    "UTC",
+    "Look up bookings at https://api.clinic.in/v1/bookings",
+  );
+  assert.deepEqual(draft.tools, [{ name: "http_request", config: { allowedHosts: ["api.clinic.in"] } }]);
+});
+
+test("validateDraft needs the exact address the owner wrote", () => {
+  const provided = "post to https://hooks.clinic.in/New and email desk@clinic.in";
+  for (const url of ["https://hooks.clinic.in", "https://hooks.clinic.in/new"]) {
+    const draft = validateDraft({ name: "A", role: "B", tools: [{ name: "send_webhook", config: { url } }] }, catalog, "UTC", provided);
+    assert.deepEqual(draft.tools, [], url);
+  }
+  const kept = validateDraft({ name: "A", role: "B", tools: [{ name: "send_webhook", config: { url: "https://hooks.clinic.in/New" } }] }, catalog, "UTC", provided);
+  assert.equal(kept.tools.length, 1);
+  const email = validateDraft({ name: "A", role: "B", escalation: { enabled: true, contactEmail: "k@clinic.in" } }, catalog, "UTC", provided);
+  assert.equal(email.config.escalation.contactEmail, "");
+  const sameEmail = validateDraft({ name: "A", role: "B", escalation: { enabled: true, contactEmail: "Desk@Clinic.in" } }, catalog, "UTC", provided);
+  assert.equal(sameEmail.config.escalation.contactEmail, "Desk@Clinic.in");
+});
+
 const request = { description: "A receptionist for my dental clinic", answers: [], timezone: "UTC" };
 
 test("generateEmployee reads JSON wrapped in prose", async () => {
@@ -130,6 +170,13 @@ test("generateEmployee reads JSON wrapped in prose", async () => {
     timeoutMs: 5000,
   });
   assert.equal(draft.config.name, "Ava");
+});
+
+test("generateEmployee reads JSON followed or preceded by other braces", async () => {
+  for (const text of ['```json\n{"name":"Ava","role":"Support"}\n```\nWant me to add {more}?', 'Sure {ok}. {"name":"Ava","role":"Support"}']) {
+    const draft = await generateEmployee({ provider: answering(text), request, catalog, timeoutMs: 5000 });
+    assert.equal(draft.config.name, "Ava", text);
+  }
 });
 
 test("generateEmployee rejects an answer with no JSON", async () => {
@@ -221,8 +268,9 @@ test("short description is 400", async () => {
 
 test("rate limited per workspace", async () => {
   modelAnswer = '{"name":"Riya","role":"Receptionist"}';
-  // wsA has used one generation in the first route test.
-  for (let i = 0; i < 9; i++) assert.equal((await generate(wsA, adminOf(orgA))).statusCode, 200);
-  assert.equal((await generate(wsA, adminOf(orgA))).statusCode, 429);
+  // A fresh workspace, so the count does not depend on the other tests.
+  const ws = (await app.inject({ method: "POST", url: "/workspaces", headers: adminOf(orgA), payload: { name: "Limits" } })).json<Workspace>().id;
+  for (let i = 0; i < 10; i++) assert.equal((await generate(ws, adminOf(orgA))).statusCode, 200);
+  assert.equal((await generate(ws, adminOf(orgA))).statusCode, 429);
   assert.equal((await generate(wsA2, adminOf(orgA))).statusCode, 200);
 });

@@ -63,10 +63,60 @@ Workflows for run_workflow (id: name):
 ${catalog.workflows.map((w) => `- ${w.id}: ${w.name}`).join("\n") || "(none)"}`;
 
 /** The owner's own words: a URL, host, email or number is kept only if it appears here. */
-const providedText = (request: GenerateEmployee) =>
-  [request.description, ...request.answers.map((a) => a.answer)].join("\n").toLowerCase();
+const providedText = (request: GenerateEmployee) => [request.description, ...request.answers.map((a) => a.answer)].join("\n");
 
-const fromOwner = (value: unknown, provided: string) => typeof value === "string" && value.trim() !== "" && provided.includes(value.trim().toLowerCase());
+const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const URL_RE = /https?:\/\/[^\s<>"'()]+/g;
+const HOST = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}\b/gi;
+
+/** The exact addresses the owner wrote: URLs as written (paths are case-sensitive), emails and hosts in lower case. */
+function ownerAddresses(provided: string) {
+  const emails = provided.match(EMAIL) ?? [];
+  const urls = (provided.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
+  const hosts = new Set<string>();
+  for (const u of urls) {
+    try {
+      hosts.add(new URL(u).hostname.toLowerCase());
+    } catch {
+      // Not a URL after all.
+    }
+  }
+  // Bare domains ("api.clinic.in"), outside URLs and emails so an email's domain is not taken as a host.
+  for (const h of provided.replace(URL_RE, " ").replace(EMAIL, " ").match(HOST) ?? []) hosts.add(h.toLowerCase());
+  return { urls: new Set(urls), emails: new Set(emails.map((e) => e.toLowerCase())), hosts };
+}
+type Addresses = ReturnType<typeof ownerAddresses>;
+
+const ownerUrl = (v: unknown, a: Addresses) => typeof v === "string" && a.urls.has(v.trim());
+const ownerEmail = (v: unknown, a: Addresses) => typeof v === "string" && a.emails.has(v.trim().toLowerCase());
+
+const asObject = (t: string) => {
+  try {
+    const v: unknown = JSON.parse(t);
+    return isRecord(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The draft object in the model's answer: a fenced block first, else the longest {"…"} span that parses. */
+function draftJson(text: string): Record<string, unknown> | undefined {
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) {
+    const v = asObject(m[1] ?? "");
+    if (v) return v;
+  }
+  const starts = [...text.matchAll(/\{\s*"/g)].map((m) => m.index);
+  const ends = [...text.matchAll(/\}/g)].map((m) => m.index).reverse();
+  // shortcut: at most 400 parse attempts, plenty for a real answer; a pathological one gets a 502.
+  let attempts = 0;
+  for (const start of starts)
+    for (const end of ends) {
+      if (end < start || ++attempts > 400) break;
+      const v = asObject(text.slice(start, end + 1));
+      if (v) return v;
+    }
+  return undefined;
+}
 
 /** Writes a draft employee from the description. Throws AIProviderError when the model fails, GeneratorError on an unusable answer. */
 export async function generateEmployee(input: {
@@ -89,13 +139,8 @@ export async function generateEmployee(input: {
     if (event.type === "text") text += event.text;
   }
   if (!text.trim()) throw new AIProviderError("unavailable", "The provider returned an empty answer");
-  const json = /\{[\s\S]*\}/.exec(text)?.[0];
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json ?? "");
-  } catch {
-    throw new GeneratorError("The model did not answer with a draft");
-  }
+  const raw = draftJson(text);
+  if (!raw) throw new GeneratorError("The model did not answer with a draft");
   return validateDraft(raw, catalog, request.timezone, providedText(request));
 }
 
@@ -103,6 +148,7 @@ export async function generateEmployee(input: {
 export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone: string, provided = ""): GeneratedEmployee {
   const o = isRecord(raw) ? raw : {};
   const questions: string[] = [];
+  const addresses = ownerAddresses(provided);
   const base = defaultEmployeeConfig(timezone);
   if (!employeeConfigSchema.shape.workingHours.safeParse(base.workingHours).success) base.workingHours.timezone = "UTC";
   const shape = employeeConfigSchema.shape;
@@ -114,7 +160,7 @@ export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone:
     if (key === "workingHours" && isRecord(value)) value = { ...base.workingHours, ...value };
     if (key === "escalation") {
       const e = { ...defaultEscalation(), ...(isRecord(value) ? value : {}) };
-      if (!fromOwner(e.contactEmail, provided)) e.contactEmail = "";
+      if (!ownerEmail(e.contactEmail, addresses)) e.contactEmail = "";
       // Numbers are compared on digits: the owner may write "+91 98765 43210" for "+919876543210".
       const digits = (v: string) => v.replace(/\D/g, "");
       if (typeof e.transferNumber !== "string" || !digits(e.transferNumber) || !digits(provided).includes(digits(e.transferNumber))) e.transferNumber = "";
@@ -140,8 +186,8 @@ export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone:
     const settings = { ...(isRecord(t.config) ? t.config : {}) };
     // Internal ids can never come from the owner's words; addresses only if the owner wrote them.
     delete settings.phoneNumberId;
-    for (const field of ["url", "webhookUrl"]) if (!fromOwner(settings[field], provided)) delete settings[field];
-    if ("allowedHosts" in settings) settings.allowedHosts = strings(settings.allowedHosts).filter((h) => fromOwner(h, provided));
+    for (const field of ["url", "webhookUrl"]) if (!ownerUrl(settings[field], addresses)) delete settings[field];
+    if ("allowedHosts" in settings) settings.allowedHosts = strings(settings.allowedHosts).filter((h) => addresses.hosts.has(h.trim().toLowerCase()));
     if ("workflowIds" in settings) settings.workflowIds = strings(settings.workflowIds).filter((id) => workflowIds.has(id));
     const parsed = toolConfigSchemas[name].safeParse(settings);
     if (parsed.success) tools.push({ name, config: parsed.data as Record<string, unknown> });

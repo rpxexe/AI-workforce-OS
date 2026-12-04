@@ -26,6 +26,14 @@ export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
     const request = generateEmployeeSchema.parse(req.body);
+    let provider: AIProvider;
+    try {
+      provider = ai.provider({ ...within(scope), task: "default" });
+    } catch (err) {
+      req.log.error(err, "AI provider is misconfigured");
+      throw httpError(503, "The AI provider is not configured correctly on the server.");
+    }
+    // Counted only once a model can answer, so a misconfigured provider does not use up the hour.
     // Shared by every API instance, like the provider test limit.
     const { count: used } = await count(`employeegen:${scope.workspaceId}`, HOUR_MS);
     if (used > GENERATIONS_PER_HOUR) throw httpError(429, `At most ${GENERATIONS_PER_HOUR} generations an hour in this workspace; try again later`);
@@ -40,13 +48,6 @@ export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate
       workflows,
     };
 
-    let provider: AIProvider;
-    try {
-      provider = ai.provider({ ...within(scope), task: "default" });
-    } catch (err) {
-      req.log.error(err, "AI provider is misconfigured");
-      throw httpError(503, "The AI provider is not configured correctly on the server.");
-    }
     try {
       return await generateEmployee({ provider, request, catalog, timeoutMs: ai.timeoutMs });
     } catch (err) {

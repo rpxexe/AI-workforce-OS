@@ -1,7 +1,7 @@
 "use client";
 
 import { CHANNEL_CAPABILITIES, type GenerateEmployee, type GeneratedEmployee, type ToolInfo } from "@workforce/shared";
-import { Sparkles } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -13,12 +13,24 @@ import { Textarea } from "@/components/ui/textarea";
 import { useApi, useApiQuery } from "@/lib/api";
 import { allAnswers } from "./describe-answers.ts";
 
-/** Drafts an employee from a plain-language description; the draft fills the form below and nothing is saved yet. */
-export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string; onDraft: (draft: GeneratedEmployee) => void }) {
+/**
+ * Drafts an employee from a plain-language description; nothing is saved yet. The page owns the draft:
+ * `onDraft` hands it a new one (which refills the form), `onChange` a trimmed one (a suggestion removed).
+ */
+export function DescribeEmployee({
+  workspaceId,
+  draft,
+  onDraft,
+  onChange,
+}: {
+  workspaceId: string;
+  draft: GeneratedEmployee | null;
+  onDraft: (draft: GeneratedEmployee) => void;
+  onChange: (draft: GeneratedEmployee) => void;
+}) {
   const api = useApi();
   const catalog = useApiQuery<ToolInfo[]>(`/workspaces/${workspaceId}/tools`);
   const [description, setDescription] = useState("");
-  const [draft, setDraft] = useState<GeneratedEmployee | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   // Every earlier round's answers, sent again each time so addresses the owner gave keep counting.
   const [given, setGiven] = useState<GenerateEmployee["answers"]>([]);
@@ -26,18 +38,14 @@ export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string
 
   const generate = async (withAnswers: boolean) => {
     setBusy(true);
+    const sent = withAnswers ? allAnswers(given, answers) : given;
     try {
       const result = await api<GeneratedEmployee>(`/workspaces/${workspaceId}/employees/generate`, {
         method: "POST",
-        body: {
-          description,
-          answers: withAnswers ? allAnswers(given, answers) : given,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
+        body: { description, answers: sent, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         toast: "Draft ready. Check it below before creating.",
       });
-      if (withAnswers) setGiven(allAnswers(given, answers));
-      setDraft(result);
+      setGiven(sent);
       setAnswers({});
       onDraft(result);
     } catch {
@@ -109,16 +117,31 @@ export function DescribeEmployee({ workspaceId, onDraft }: { workspaceId: string
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Tools added on create:</span>
                 {draft.tools.map((t) => (
-                  <Badge key={t.name} variant="secondary">
+                  <Badge key={t.name} variant="secondary" className="gap-0.5 pr-0.5">
                     {toolTitle(t.name)}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="size-4"
+                      aria-label={`Don't add ${toolTitle(t.name)}`}
+                      onClick={() => onChange({ ...draft, tools: draft.tools.filter((x) => x.name !== t.name) })}
+                    >
+                      <X />
+                    </Button>
                   </Badge>
                 ))}
               </div>
             )}
             {draft.knowledgeSourceIds.length > 0 && (
-              <p className="text-muted-foreground">
-                {draft.knowledgeSourceIds.length === 1 ? "1 knowledge source" : `${draft.knowledgeSourceIds.length} knowledge sources`} attached on create.
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">
+                  {draft.knowledgeSourceIds.length === 1 ? "1 knowledge source" : `${draft.knowledgeSourceIds.length} knowledge sources`} attached on create.
+                </span>
+                <Button type="button" variant="ghost" size="xs" onClick={() => onChange({ ...draft, knowledgeSourceIds: [] })}>
+                  Don&apos;t attach
+                </Button>
+              </div>
             )}
             {draft.channels.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
