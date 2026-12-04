@@ -109,10 +109,10 @@ const until = async (ok: () => Promise<boolean>, what: string, ms = 4000) => {
 };
 const answered = async (providerMessageId: string) => {
   await until(async () => {
-    const row = await prisma.channelMessage.findFirst({ where: { providerMessageId, direction: "INBOUND" } });
+    const row = await prisma.channelMessage.findFirst({ where: { organizationId: org, providerMessageId, direction: "INBOUND" } });
     return row !== null && row.status !== "RECEIVED";
   }, `${providerMessageId} to be answered`);
-  return prisma.channelMessage.findFirstOrThrow({ where: { providerMessageId, direction: "INBOUND" } });
+  return prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, providerMessageId, direction: "INBOUND" } });
 };
 
 before(async () => {

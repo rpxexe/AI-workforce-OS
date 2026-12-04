@@ -543,6 +543,10 @@ proof (logos, testimonials, numbers).
   timeline was built; use `.to` with start states set once, or `immediateRender: false`.
 - **`pnpm db:migrate --name x`** appends the flag to `prisma generate`, so `migrate dev` waits for a name forever and holds the
   advisory lock; run `npx prisma migrate dev --name x` in `packages/database`.
+- **Inbound channel messages were deduplicated across all organizations.** `ChannelMessage` was unique on
+  `(channel, direction, providerMessageId)`, so one email sent to two employees (or two businesses) shares a Message-ID and
+  the second copy was dropped as a duplicate. It is unique per receiving channel now (`channelId, direction,
+  providerMessageId`). Test lookups by provider id must filter on their own organization too.
 
 - **`tsx watch` does not start under `pnpm --parallel` on Windows.** Fixed by using `node --watch`.
 - **`pnpm add` inside a package crashes when the path has a lower-case drive letter** (`d:\`), which
