@@ -80,7 +80,7 @@ export const updateCustomerTool = defineTool({
   description: "Save what the customer told you: their name, email, phone or company, and facts or preferences worth remembering. Never save ID or card numbers.",
   input: z.object({
     profile: z.object({ name: text(100).optional(), email: text(200).optional(), phone: text(30).optional(), company: text(100).optional() }).optional(),
-    memories: z.array(z.object({ category: z.enum(["identity", "preference", "fact"]), key: text(40), value: text(500) })).max(10).optional(),
+    memories: z.array(z.object({ category: z.enum(["identity", "preference", "fact"]), key: text(40), value: text(200) })).max(10).optional(),
   }),
   output: z.object({ updated: z.array(z.string()) }),
   config: toolConfigSchemas.update_customer,
@@ -97,7 +97,7 @@ export const createNoteTool = defineTool({
   name: "create_note",
   title: "Customer: add a note",
   description: "Add a short note about the customer for the team to read later.",
-  input: z.object({ text: text(500) }),
+  input: z.object({ text: text(200) }),
   output: z.object({ saved: z.string() }),
   config: toolConfigSchemas.create_note,
   permissions: ["customer:write"],
@@ -113,7 +113,7 @@ export const createTaskTool = defineTool({
   title: "Customer: add a follow-up task",
   description: "Record a follow-up task for the team about this customer, optionally with a due date (YYYY-MM-DD) and time (HH:MM, company local time).",
   input: z.object({
-    text: text(300),
+    text: text(140), // 140 + longest due suffix (24 + 32-char zone = 56) stays under 200
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
     dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour").optional(),
   }),

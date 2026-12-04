@@ -259,3 +259,10 @@ test("note and task become fact and follow_up memories, several can exist", asyn
   assert.match(task?.key ?? "", /^task_/);
   assert.equal(task?.value, "Send price list (due 2030-01-15 10:30 Asia/Kolkata)");
 });
+
+test("a note over 200 characters is refused and nothing is stored", async () => {
+  const c = await mkCustomer("cu-f");
+  assert.equal((await customerRun("create_note", { text: "x".repeat(201) }, c.id, "nt3")).ok, false);
+  assert.equal(await prisma.customerMemory.count({ where: { customerId: c.id } }), 0);
+  assert.ok((await customerRun("create_note", { text: "x".repeat(200) }, c.id, "nt4")).ok);
+});
