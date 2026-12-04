@@ -31,10 +31,11 @@ export default withWorkspace(function CalendarPage({ workspace }) {
     `/workspaces/${workspace.id}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     { keepPrevious: true },
   );
-  const events = data?.data ?? [];
+  const all = data?.data ?? [];
+  const events = all.filter((e) => !e.canceledAt);
   const countOn = (d: Date) => events.filter((e) => isSameDay(new Date(e.startsAt), d)).length;
   const today = new Date();
-  const agenda = events.filter((e) => isSameDay(new Date(e.startsAt), day));
+  const agenda = all.filter((e) => isSameDay(new Date(e.startsAt), day));
   const upcoming = events.filter((e) => new Date(e.endsAt) > today).length;
   const go = (m: Date) => {
     setMonth(startOfMonth(m));
@@ -137,6 +138,11 @@ function Meeting({ e, past }: { e: CalendarEventInfo; past: boolean }) {
         <ItemTitle className="flex-wrap">
           <span className={cn(e.canceledAt && "line-through")}>{e.title}</span>
           {e.callbackPhone && <PhoneCall className="size-3.5 text-muted-foreground" aria-label="Callback" />}
+          {e.callbackStatus === "failed" && (
+            <Badge variant="destructive" className="font-normal">
+              Callback failed
+            </Badge>
+          )}
           {e.canceledAt && (
             <Badge variant="secondary" className="font-normal">
               Canceled

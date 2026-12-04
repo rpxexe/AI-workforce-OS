@@ -1,4 +1,4 @@
-// Plain functions with type-only imports, so Node can run employee-tools.test.ts directly.
+// Plain functions (the shared import is only zod schemas, no React), so Node can run employee-tools.test.ts directly.
 import { toolConfigSchemas, type ToolName } from "@workforce/shared";
 
 /** The field keys the schema applies when none are given. */

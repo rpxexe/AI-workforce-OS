@@ -528,8 +528,8 @@ function MeetingsCalendar({ workspaceId, ready }: { workspaceId: string; ready: 
   );
   const all = data?.data ?? [];
   const byDay = new Map<string, CalendarEventInfo[]>();
-  for (const e of all) byDay.set(dayKey(new Date(e.startsAt)), [...(byDay.get(dayKey(new Date(e.startsAt))) ?? []), e]);
-  const upcoming = all.filter((e) => new Date(e.endsAt).getTime() > now);
+  for (const e of all.filter((x) => !x.canceledAt)) byDay.set(dayKey(new Date(e.startsAt)), [...(byDay.get(dayKey(new Date(e.startsAt))) ?? []), e]);
+  const upcoming = all.filter((e) => !e.canceledAt && new Date(e.endsAt).getTime() > now);
   const first = upcoming[0];
 
   // Until the visitor picks a day: the next day with a meeting, else today. Its bubble opens once the data is in.
@@ -617,11 +617,12 @@ const SAMPLE_MEETINGS: CalendarEventInfo[] = Array.from({ length: 3 }, (_, i) =>
   conversationId: null,
   canceledAt: null,
   callbackPhone: null,
+  callbackStatus: null,
 }));
 
 /** The next meetings under a heading per day, the first highlighted; the rest are one link away. */
 function UpcomingList({ all, now }: { all: CalendarEventInfo[]; now: number }) {
-  const upcoming = all.filter((e) => new Date(e.endsAt).getTime() > now);
+  const upcoming = all.filter((e) => !e.canceledAt && new Date(e.endsAt).getTime() > now);
   const first = upcoming[0];
   // The next meetings, under a heading per day; the rest are one link away.
   const shown = upcoming.slice(0, UPCOMING_ROWS);

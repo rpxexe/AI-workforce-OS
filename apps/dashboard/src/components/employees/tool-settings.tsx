@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Item } from "@/components/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -97,7 +98,7 @@ function SmsSettings({ workspaceId, d, update, disabled, invalid }: Props) {
           <Input id="tool-sms-sender" value={d.senderId} onChange={(e) => update({ senderId: e.target.value.toUpperCase() })} disabled={disabled} maxLength={6} aria-invalid={invalid} placeholder="ABCDEF" className="font-mono text-sm sm:max-w-sm" />
           <p className="text-xs font-medium">Templates</p>
           {d.templates.map((t, i) => (
-            <div key={i} className="flex flex-col gap-2 rounded-md border p-3 sm:max-w-sm">
+            <Item key={i} variant="outline" className="flex-col items-stretch gap-2 sm:max-w-sm">
               <Input aria-label="Template name" placeholder="Name" value={t.name} onChange={(e) => setTemplate(i, { name: e.target.value })} disabled={disabled} />
               <Input aria-label="Template ID" placeholder="Template ID" value={t.templateId} onChange={(e) => setTemplate(i, { templateId: e.target.value })} disabled={disabled} className="font-mono text-sm" />
               <Textarea aria-label="Template text" placeholder="Your code is {#var#}" rows={2} value={t.text} onChange={(e) => setTemplate(i, { text: e.target.value })} disabled={disabled} />
@@ -105,7 +106,7 @@ function SmsSettings({ workspaceId, d, update, disabled, invalid }: Props) {
                 <Trash2 aria-hidden />
                 Remove
               </Button>
-            </div>
+            </Item>
           ))}
           <Button variant="outline" size="sm" className="self-start" disabled={disabled || d.templates.length >= 20} onClick={() => update({ templates: [...d.templates, { name: "", templateId: "", text: "" }] })}>
             <Plus aria-hidden />
