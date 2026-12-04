@@ -2,10 +2,19 @@ import { prisma } from "@workforce/database";
 import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
 import { customerPhone } from "../recipient.ts";
-import { defineTool, ToolError } from "../types.ts";
+import { defineTool, ToolError, type ToolContext } from "../types.ts";
 import { localTime, workingSlots, zonedTime } from "./calendar.ts";
 
 export const CALLBACK_MINUTES = 15;
+
+/** The callback must start and end inside one working-hours slot of its day. */
+export function assertWorkingHours(workingHours: ToolContext<unknown>["workingHours"], date: string, time: string, endsAt: Date, timezone: string) {
+  // shortcut: with no working hours set the employee is treated as always available
+  if (!workingHours) return;
+  const end = localTime(endsAt, timezone);
+  const inside = end.slice(0, 10) === date && workingSlots(date, workingHours, [], CALLBACK_MINUTES).some((s) => s.start <= time && s.end >= end.slice(11));
+  if (!inside) throw new ToolError("That time is outside working hours: offer a time inside them");
+}
 
 export const callbackTool = defineTool({
   name: "schedule_callback",
@@ -30,12 +39,12 @@ export const callbackTool = defineTool({
     if (!startsAt) throw new ToolError(`${date} ${time} is not a valid time in ${timezone}`);
     if (startsAt.getTime() < Date.now()) throw new ToolError(`${date} ${time} (${timezone}) is in the past`);
     const endsAt = new Date(startsAt.getTime() + CALLBACK_MINUTES * 60_000);
-    // shortcut: with no working hours set the employee is treated as always available
-    if (ctx.workingHours) {
-      const end = localTime(endsAt, timezone);
-      const inside = end.slice(0, 10) === date && workingSlots(date, ctx.workingHours, [], CALLBACK_MINUTES).some((s) => s.start <= time && s.end >= end.slice(11));
-      if (!inside) throw new ToolError("That time is outside working hours: offer a time inside them");
-    }
+    assertWorkingHours(ctx.workingHours, date, time, endsAt, timezone);
+    const clash = await prisma.calendarEvent.findFirst({
+      where: { workspaceId: ctx.workspaceId, canceledAt: null, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+      orderBy: { startsAt: "asc" },
+    });
+    if (clash) throw new ToolError(`${date} ${time} (${timezone}) clashes with a booking at ${localTime(clash.startsAt, timezone)}: offer another time`);
     const event = await prisma.calendarEvent.create({
       data: {
         organizationId: ctx.organizationId,

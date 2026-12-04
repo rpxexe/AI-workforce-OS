@@ -15,13 +15,23 @@ export async function placeDueCallbacks(place: Place, log: { error: (obj: unknow
   // Too late to be a callback any more (the process was down): missed, not placed hours late.
   const missed = await prisma.calendarEvent.updateMany({ where: { ...open, startsAt: { lte: new Date(now.getTime() - WINDOW_MS) } }, data: { callbackStatus: "failed" } });
   if (missed.count > 0) log.warn?.({ count: missed.count }, "Callbacks missed their window and were marked failed");
+  // A row claimed "placed" whose process died before the call has no callId and is past its window: failed, not left "placed".
+  const stale = await prisma.calendarEvent.updateMany({ where: { callbackPhone: { not: null }, callbackStatus: "placed", callbackCallId: null, startsAt: { lte: new Date(now.getTime() - WINDOW_MS) } }, data: { callbackStatus: "failed" } });
+  if (stale.count > 0) log.warn?.({ count: stale.count }, "Callbacks claimed but never dialed were marked failed");
   const due = await prisma.calendarEvent.findMany({ where: { ...open, startsAt: { lte: now } }, orderBy: { startsAt: "asc" }, take: 50 });
   let placed = 0;
+  let revoked = 0;
   for (const e of due) {
+    const permission = await prisma.toolPermission.findUnique({ where: { employeeId_tool: { employeeId: e.employeeId, tool: "schedule_callback" } } });
+    if (!permission) {
+      // The grant was revoked after booking: fail it, claimed atomically so two sweeps count it once.
+      revoked += (await prisma.calendarEvent.updateMany({ where: { id: e.id, callbackStatus: null, canceledAt: null }, data: { callbackStatus: "failed" } })).count;
+      continue;
+    }
+    // shortcut: a crash between this claim and placeCall leaves the row "placed" without a call until the stale sweep fails it 30 minutes later, add a claimedAt column and retry when that delay matters
     const claimed = await prisma.calendarEvent.updateMany({ where: { id: e.id, callbackStatus: null, canceledAt: null }, data: { callbackStatus: "placed" } });
     if (claimed.count === 0 || !e.callbackPhone) continue;
     try {
-      const permission = await prisma.toolPermission.findUnique({ where: { employeeId_tool: { employeeId: e.employeeId, tool: "schedule_callback" } } });
       const phoneNumberId = (permission?.config as { phoneNumberId?: string } | null)?.phoneNumberId;
       const call = await place(
         { organizationId: e.organizationId, workspaceId: e.workspaceId, createdBy: null, idempotencyKey: `callback:${e.id}` },
@@ -35,5 +45,6 @@ export async function placeDueCallbacks(place: Place, log: { error: (obj: unknow
       log.error({ err, eventId: e.id }, "Callback could not be placed");
     }
   }
+  if (revoked > 0) log.warn?.({ count: revoked }, "Callbacks failed: the employee no longer has schedule_callback");
   return placed;
 }

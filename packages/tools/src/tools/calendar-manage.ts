@@ -2,6 +2,7 @@ import { prisma } from "@workforce/database";
 import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
 import { defineTool, ToolError, type ToolContext } from "../types.ts";
+import { assertWorkingHours } from "./callback.ts";
 import { localTime, reminderAt, slot, workingSlots, zonedTime } from "./calendar.ts";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
@@ -85,6 +86,7 @@ export const calendarRescheduleTool = defineTool({
     if (!startsAt) throw new ToolError(`${input.newDate} ${input.newTime} is not a valid time in ${timezone}`);
     if (startsAt.getTime() < Date.now()) throw new ToolError(`${input.newDate} ${input.newTime} (${timezone}) is in the past`);
     const endsAt = new Date(startsAt.getTime() + (event.endsAt.getTime() - event.startsAt.getTime()));
+    if (event.callbackPhone) assertWorkingHours(ctx.workingHours, input.newDate, input.newTime, endsAt, timezone);
     const busy = await prisma.calendarEvent.findMany({
       where: { workspaceId: ctx.workspaceId, id: { not: event.id }, canceledAt: null, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
       orderBy: { startsAt: "asc" },
