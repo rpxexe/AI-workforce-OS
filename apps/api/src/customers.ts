@@ -127,6 +127,35 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
     return counts!;
   });
 
+  // Customers an employee captured as leads, one row each. Cells that start like a formula are prefixed with ' so a spreadsheet shows them as text.
+  // shortcut: newest 5000 leads, no paging; stream or page when a workspace passes that
+  app.get("/workspaces/:workspaceId/customers/leads.csv", async (req, reply) => {
+    const { workspaceId } = customerParams.pick({ workspaceId: true }).parse(req.params);
+    const { from, to } = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).parse(req.query);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const customers = await prisma.customer.findMany({
+      where: { ...within(scope), memories: { some: { key: "lead_captured_at", updatedAt: { gte: from, lte: to } } } },
+      include: { profile: true, memories: { where: { category: "lead" } } },
+      orderBy: { lastSeenAt: "desc" },
+      take: 5000,
+    });
+    const conversationIds = customers.flatMap((c) => c.memories.find((m) => m.key === "lead_captured_at")?.conversationId ?? []);
+    const conversations = await prisma.conversation.findMany({ where: { id: { in: conversationIds }, ...within(scope) }, select: { id: true, employee: { select: { versions: { orderBy: { number: "desc" }, take: 1, select: { name: true } } } } } });
+    const employeeOf = new Map(conversations.map((c) => [c.id, c.employee.versions[0]?.name]));
+    const extra = [...new Set(customers.flatMap((c) => c.memories.map((m) => m.key)))].filter((k) => k !== "lead_captured_at").sort();
+    const cell = (v: string | null | undefined) => {
+      const t = v ?? "";
+      return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`;
+    };
+    const rows = customers.map((c) => {
+      const mem = new Map(c.memories.map((m) => [m.key, m]));
+      const at = mem.get("lead_captured_at");
+      return [c.profile?.name, c.profile?.phone, c.profile?.email, ...extra.map((k) => mem.get(k)?.value), at?.value, at?.conversationId && employeeOf.get(at.conversationId)];
+    });
+    void reply.header("content-type", "text/csv; charset=utf-8");
+    return [["name", "phone", "email", ...extra, "captured_at", "employee"].map(cell), ...rows.map((r) => r.map(cell))].map((r) => r.join(",")).join("\r\n") + "\r\n";
+  });
+
   app.get("/workspaces/:workspaceId/customers/:customerId", async (req): Promise<CustomerDetail> => {
     const { workspaceId, customerId } = customerParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);

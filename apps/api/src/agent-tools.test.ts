@@ -6,7 +6,7 @@ import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type Emplo
 import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
-import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
+import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const org = newOrg();
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -265,4 +265,87 @@ test("a note over 200 characters is refused and nothing is stored", async () => 
   assert.equal((await customerRun("create_note", { text: "x".repeat(201) }, c.id, "nt3")).ok, false);
   assert.equal(await prisma.customerMemory.count({ where: { customerId: c.id } }), 0);
   assert.ok((await customerRun("create_note", { text: "x".repeat(200) }, c.id, "nt4")).ok);
+});
+
+// capture_lead and the leads CSV.
+async function leadRun(input: unknown, customerId: string | undefined, key: string, config: Record<string, unknown>, fetchImpl?: typeof fetch) {
+  const permission = { employeeId: employee, tool: "capture_lead" as const };
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: permission },
+    update: { config: config as object },
+    create: { ...permission, permissions: ["customer:write"], config: config as object, grantedBy: "test" },
+  });
+  const out = await createToolExecutor(toolRegistry, fetchImpl ? { fetch: fetchImpl } : undefined).execute(
+    { id: key, name: "capture_lead", input },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId, channel: "web_chat", timezone: IST },
+    AbortSignal.timeout(5000),
+  );
+  return { ok: out.status === "SUCCEEDED", body: JSON.parse(out.result.content) as Record<string, unknown> };
+}
+const leadFields = { fields: ["name", "phone", "email", "need"] };
+
+test("capture_lead saves lead memories and profile fields", async () => {
+  const c = await mkCustomer("ld-a");
+  const r = await leadRun({ fields: { name: "Lata", phone: "+919800000001", need: "50 chairs" } }, c.id, "ld1", leadFields);
+  assert.ok(r.ok);
+  assert.equal(r.body.webhook, "none");
+  const profile = await prisma.customerProfile.findUniqueOrThrow({ where: { customerId: c.id } });
+  assert.equal(profile.name, "Lata");
+  assert.equal(profile.phone, "+919800000001");
+  const mems = await prisma.customerMemory.findMany({ where: { customerId: c.id, category: "lead" } });
+  assert.deepEqual(mems.map((m) => m.key).sort(), ["lead_captured_at", "lead_source", "need"]);
+  assert.equal(mems.find((m) => m.key === "lead_source")?.value, "web_chat");
+  assert.equal((await customerRun("lookup_customer", {}, undefined, "ld1x")).ok, false);
+  assert.equal((await leadRun({ fields: { need: "x" } }, undefined, "ld1y", leadFields)).ok, false);
+});
+
+test("unknown lead field refused", async () => {
+  const c = await mkCustomer("ld-b");
+  const r = await leadRun({ fields: { need: "x", favourite_color: "red" } }, c.id, "ld2", leadFields);
+  assert.equal(r.ok, false);
+  assert.match(String(r.body.error), /Unknown lead field: favourite_color/);
+  assert.equal(await prisma.customerMemory.count({ where: { customerId: c.id } }), 0);
+});
+
+test("webhook failure still saves", async () => {
+  const c = await mkCustomer("ld-c");
+  const calls: { url: string; key: string | null }[] = [];
+  const failing = (async (url: string, init: RequestInit) => {
+    calls.push({ url, key: new Headers(init.headers).get("idempotency-key") });
+    return new Response("no", { status: 500 });
+  }) as unknown as typeof fetch;
+  const r = await leadRun({ fields: { need: "sofa" } }, c.id, "ld3", { ...leadFields, webhookUrl: "https://example.com/hook" }, failing);
+  assert.ok(r.ok);
+  assert.equal(r.body.webhook, "failed");
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]?.key); // the executor's execution id
+  assert.equal((await prisma.customerMemory.findFirstOrThrow({ where: { customerId: c.id, key: "need" } })).value, "sofa");
+});
+
+test("leads.csv lists lead customers of this workspace only, escapes formula cells", async () => {
+  const c = await mkCustomer("ld-d");
+  const conv = await prisma.conversation.create({ data: { organizationId: org, workspaceId: ws, employeeId: employee, channel: "web_chat", title: "Lead", createdBy: "test" } });
+  await prisma.customerMemory.createMany({
+    data: [
+      { customerId: c.id, category: "lead", key: "need", value: '=HYPERLINK("x")' },
+      { customerId: c.id, category: "lead", key: "lead_captured_at", value: "2030-01-01T00:00:00.000Z", conversationId: conv.id },
+    ],
+  });
+  await prisma.customerProfile.create({ data: { customerId: c.id, name: "Dev, Jr", phone: "-5" } });
+  const plain = await mkCustomer("ld-e"); // not a lead
+  await prisma.customerProfile.create({ data: { customerId: plain.id, name: "Not A Lead" } });
+  const res = await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv`, headers: adminOf(org) });
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /^text\/csv; charset=utf-8/);
+  assert.ok(/^"name","phone","email",.*"need".*,"captured_at","employee"\r\n/.test(res.body));
+  assert.ok(res.body.includes(`"Dev, Jr","'-5",""`));
+  assert.ok(res.body.includes(`"'=HYPERLINK(""x"")"`));
+  assert.ok(res.body.includes('"Ava"'));
+  assert.ok(!res.body.includes("Not A Lead"));
+  const future = await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv?from=2999-01-01`, headers: adminOf(org) });
+  assert.equal(future.body.trim().split("\r\n").length, 1);
+});
+
+test("members get 403 on leads.csv", async () => {
+  assert.equal((await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv`, headers: memberOf(org) })).statusCode, 403);
 });

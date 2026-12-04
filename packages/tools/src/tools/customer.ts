@@ -19,7 +19,7 @@ async function ownCustomer(ctx: ToolContext<unknown>): Promise<string> {
 }
 
 /** Validates, stores the facts and writes the audit row in one transaction. Audit detail names keys, never values. */
-async function save(ctx: ToolContext<unknown>, tool: string, raw: { category: string; key: string; value: string }[]): Promise<string[]> {
+export async function save(ctx: ToolContext<unknown>, tool: string, raw: { category: string; key: string; value: string }[]): Promise<string[]> {
   const customerId = await ownCustomer(ctx);
   const facts: Fact[] = raw.map((r) => {
     // validFact stores at most 200 characters and also returns null for these; say which it is.

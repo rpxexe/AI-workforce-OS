@@ -1,7 +1,8 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import type { CustomerCounts, CustomerFilter, CustomerPage, CustomerSummary } from "@workforce/shared";
-import { Activity, AtSign, Building2, ChevronRight, Mail, Phone, Search, SearchX, Users } from "lucide-react";
+import { Activity, AtSign, Building2, ChevronRight, Download, Mail, Phone, Search, SearchX, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CustomerAvatar, RelativeTime } from "@/components/customers/meta";
@@ -12,8 +13,9 @@ import { Card } from "@/components/ui/card";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useApiQuery } from "@/lib/api";
-import { withWorkspace } from "@/lib/workspace";
+import { API_URL, useApiQuery } from "@/lib/api";
+import { useIsAdmin, withWorkspace } from "@/lib/workspace";
+import { toast } from "sonner";
 import { TablePager, useCursorPaged, type Pager } from "@/components/table-pager";
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
@@ -48,6 +50,24 @@ export default withWorkspace(function CustomersPage({ workspace }) {
   }, [query]);
 
   const base = `/workspaces/${workspace.id}/customers`;
+  const isAdmin = useIsAdmin();
+  const { getToken } = useAuth();
+  const [exporting, setExporting] = useState(false);
+  // useApi parses JSON, so the CSV is fetched directly with the same session token.
+  const exportLeads = async () => {
+    setExporting(true);
+    try {
+      const res = await fetch(`${API_URL}${base}/leads.csv`, { headers: { authorization: `Bearer ${await getToken()}` } });
+      if (!res.ok) throw new Error("Could not export leads. Try again.");
+      const url = URL.createObjectURL(await res.blob());
+      Object.assign(document.createElement("a"), { href: url, download: `leads-${new Date().toISOString().slice(0, 10)}.csv` }).click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not export leads. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
   // Cursor pages from the server: each page starts after the last row of the one before, so customers seen or
   // added meanwhile never repeat or skip a row. A new search or filter starts again at page 1 with no cursor.
   const paged = useCursorPaged(`${search}:${filter}`);
@@ -67,7 +87,13 @@ export default withWorkspace(function CustomersPage({ workspace }) {
       <PageHeader
         title="Customers"
         description={`People your AI employees in the ${workspace.name} workspace have talked to, and what they remember about them.`}
-      />
+      >
+        {isAdmin && (
+          <Button variant="outline" onClick={exportLeads} disabled={exporting}>
+            <Download aria-hidden /> Export leads (CSV)
+          </Button>
+        )}
+      </PageHeader>
 
       {!error && <Stats counts={counts} search={search} />}
 
