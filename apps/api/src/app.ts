@@ -27,6 +27,7 @@ import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
 import { channelRoutes } from "./channels/routes.ts";
 import { channelService, whatsappProviderOf } from "./channels/service.ts";
+import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
@@ -375,7 +376,7 @@ export async function buildApp(
     mailer,
     services: {
       startWorkflow: () => Promise.reject(new ToolError("Workflows cannot be started from here")),
-      sendWhatsApp: () => Promise.reject(new ToolError("WhatsApp is not available here")),
+      sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId)),
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),

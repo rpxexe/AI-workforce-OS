@@ -398,5 +398,5 @@ test("grants: admins only, settings validated, other organizations see nothing",
   assert.equal((await get(`/workspaces/${wsB}/employees/${ava}/tools`, memberOf(orgB))).statusCode, 404);
   assert.deepEqual((await get(`/workspaces/${wsB}/tool-executions`, memberOf(orgB))).json(), []);
   assert.equal((await get(`/workspaces/${wsA}/tool-executions`, memberOf(orgB))).statusCode, 404);
-  assert.equal((await get(`/workspaces/${wsA}/tools`, memberOf(orgA))).json<unknown[]>().length, 13);
+  assert.equal((await get(`/workspaces/${wsA}/tools`, memberOf(orgA))).json<unknown[]>().length, 14);
 });

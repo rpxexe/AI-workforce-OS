@@ -8,6 +8,9 @@ import type { TelephonyProvider } from "@workforce/telephony";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
 import { smsSender } from "./sms.ts";
+import { channelService } from "./channels/service.ts";
+import { whatsappSender } from "./whatsapp.ts";
+import { ChannelError, type WhatsAppProvider } from "@workforce/channels";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const org = newOrg();
@@ -451,4 +454,71 @@ test("a second, different number in the same conversation is refused", async () 
   const second = await run("sms5b");
   assert.equal(second.status, "FAILED");
   assert.match(second.result.content, /already used …0501/);
+});
+
+// send_whatsapp through the real channel service with a fake provider.
+const waSent: { to: string; text: string }[] = [];
+let waFail: string | null = null;
+const fakeWa = {
+  kind: "whatsapp",
+  name: "meta",
+  async send(m: { to: string; text: string }) {
+    if (waFail) throw new ChannelError(waFail);
+    waSent.push(m);
+    return { providerMessageId: `wa-${waSent.length}`, attempts: 1 };
+  },
+} as unknown as WhatsAppProvider;
+const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, log: console as never, enqueue: async () => {} });
+const waRun = (key: string, customerId: string, conversationId: string) =>
+  createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: whatsappSender(waService.send) } }).execute(
+    { id: key, name: "send_whatsapp", input: { text: "Your table is booked" } },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId, customerId, channel: "web_chat", timezone: IST },
+    AbortSignal.timeout(5000),
+  );
+async function waSetup(phone: string) {
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } },
+    update: {},
+    create: { employeeId: employee, tool: "send_whatsapp", permissions: ["whatsapp:send"], config: {}, grantedBy: "test" },
+  });
+  return prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: `visitor-${phone}`, profile: { create: { phone } } } });
+}
+
+test("send_whatsapp: no channel refused", async () => {
+  const c = await waSetup("+14155550601");
+  const out = await waRun("wa0", c.id, "conv-wa0");
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /no WhatsApp channel/);
+});
+
+test("send_whatsapp: sends to the verified number, logs a ChannelMessage, one number per conversation", async () => {
+  await prisma.employeeChannel.create({ data: { organizationId: org, workspaceId: ws, employeeId: employee, kind: "whatsapp", address: "wa-tool-test-addr", config: {}, secret: "s", createdBy: "test" } });
+  const c = await waSetup("+14155550602");
+  const out = await waRun("wa1", c.id, "conv-wa1");
+  assert.equal(out.status, "SUCCEEDED", out.result.content);
+  assert.deepEqual(JSON.parse(out.result.content), { to: "+14155550602", sent: true });
+  assert.equal(waSent.at(-1)?.to, "+14155550602");
+  assert.equal(waSent.at(-1)?.text, "Your table is booked");
+  const rows = await prisma.channelMessage.findMany({ where: { organizationId: org, channel: "whatsapp", to: "+14155550602" } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.status, "SENT");
+  assert.equal(rows[0]?.conversationId, "conv-wa1");
+  await prisma.customerProfile.update({ where: { customerId: c.id }, data: { phone: "+14155550603" } });
+  const second = await waRun("wa1b", c.id, "conv-wa1");
+  assert.equal(second.status, "FAILED");
+  assert.match(second.result.content, /already used …0602/);
+});
+
+test("send_whatsapp: provider 24-hour error is passed through", async () => {
+  const c = await waSetup("+14155550604");
+  waFail = "Message failed: outside the 24-hour customer service window";
+  try {
+    const out = await waRun("wa2", c.id, "conv-wa2");
+    assert.equal(out.status, "FAILED");
+    assert.match(out.result.content, /outside the 24-hour customer service window/);
+  } finally {
+    waFail = null;
+  }
+  const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "whatsapp", to: "+14155550604" } });
+  assert.equal(row.status, "FAILED");
 });
