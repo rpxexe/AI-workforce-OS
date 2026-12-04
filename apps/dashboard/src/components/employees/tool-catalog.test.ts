@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TOOL_NAMES, type ToolInfo, type ToolName } from "@workforce/shared";
 import { fromConfig } from "./tool-config.ts";
-import { groupTools, needsSetup, toolCopy } from "./tool-catalog.ts";
+import { groupTools, invalidTools, needsSetup, toolCopy } from "./tool-catalog.ts";
 
 const info = (name: string, title = "x") => ({ name, title, description: "", permissions: [], timeoutMs: 1, retry: { attempts: 1, backoffMs: 0 } }) as unknown as ToolInfo;
 
@@ -35,4 +35,13 @@ test("needsSetup", () => {
   const empty = (name: ToolName) => ({ ...fromConfig(name, {}), on: true });
   assert.equal(needsSetup("send_sms", empty("send_sms")), true);
   assert.equal(needsSetup("lookup_customer", empty("lookup_customer")), false);
+});
+
+test("invalidTools skips tools the dashboard does not know yet", () => {
+  const errors = invalidTools([
+    { name: "future_tool" as ToolName, config: {} },
+    { name: "send_sms", config: {} },
+    { name: "lookup_customer", config: {} },
+  ]);
+  assert.deepEqual(Object.keys(errors), ["send_sms"]);
 });

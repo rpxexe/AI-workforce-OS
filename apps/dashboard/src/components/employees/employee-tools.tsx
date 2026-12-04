@@ -1,6 +1,6 @@
 "use client";
 
-import { MEETING_REMINDER_MAX, toolConfigSchemas, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
+import { MEETING_REMINDER_MAX, type EmployeeTool, type ToolInfo, type ToolName } from "@workforce/shared";
 import {
   CalendarCheck,
   CalendarClock,
@@ -37,7 +37,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { useApi, useApiQuery } from "@/lib/api";
-import { groupTools, HAS_SETTINGS, needsSetup, toolCopy, type ToolGroup } from "./tool-catalog.ts";
+import { groupTools, HAS_SETTINGS, invalidTools, needsSetup, toolCopy, type ToolGroup } from "./tool-catalog.ts";
 import { fromConfig, toConfig, type ToolDraft } from "./tool-config.ts";
 import { ToolSettings } from "./tool-settings.tsx";
 
@@ -142,13 +142,7 @@ function ToolsForm({
 
   const save = async () => {
     const tools = catalog.filter((t) => draft[t.name].on).map((t) => ({ name: t.name, config: toConfig(t.name, draft[t.name]) }));
-    // The same schemas the API validates with.
-    const invalid: Partial<Record<ToolName, string>> = Object.fromEntries(
-      tools.flatMap(({ name, config }) => {
-        const parsed = toolConfigSchemas[name].safeParse(config);
-        return parsed.success ? [] : [[name, parsed.error.issues[0]?.message ?? "Check these settings"]];
-      }),
-    );
+    const invalid = invalidTools(tools);
     setErrors(invalid);
     const failed = Object.keys(invalid) as ToolName[];
     if (failed.length > 0) {

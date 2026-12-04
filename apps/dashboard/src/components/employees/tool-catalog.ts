@@ -48,3 +48,15 @@ export const HAS_SETTINGS: ReadonlySet<ToolName> = new Set<ToolName>([
 
 /** The tool's settings as they stand would not save. */
 export const needsSetup = (name: ToolName, d: ToolDraft) => !toolConfigSchemas[name].safeParse(toConfig(name, d)).success;
+
+/**
+ * The first problem in each tool's config, checked with the schemas the API validates with.
+ * A tool the API knows but this dashboard build does not is left for the API to check.
+ */
+export const invalidTools = (tools: { name: ToolName; config: Record<string, unknown> }[]): Partial<Record<ToolName, string>> =>
+  Object.fromEntries(
+    tools.flatMap(({ name, config }) => {
+      const parsed = toolConfigSchemas[name]?.safeParse(config);
+      return !parsed || parsed.success ? [] : [[name, parsed.error.issues[0]?.message ?? "Check these settings"]];
+    }),
+  );
