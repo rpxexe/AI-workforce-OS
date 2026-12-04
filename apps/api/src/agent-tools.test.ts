@@ -603,3 +603,19 @@ test("run_workflow: granting another workspace's workflow is 400", async () => {
   const own = await prisma.workflow.create({ data: { organizationId: org, workspaceId: ws, name: "Own", hookToken: "t", createdBy: "test" } });
   assert.equal((await put([own.id])).statusCode, 200);
 });
+
+test("run_workflow: an unexpected engine error is logged, not shown to the model", async () => {
+  const { wf, conv } = await wfSetup([]);
+  const logged: unknown[] = [];
+  const out = await createToolExecutor(toolRegistry, {
+    services: { startWorkflow: async () => { throw new Error("db exploded: secret"); }, sendSms: async () => ({ messageId: "x" }), sendWhatsApp: async () => {} },
+    onError: (err) => logged.push(err),
+  }).execute(
+    { id: "wf5", name: "run_workflow", input: { workflowId: wf.id } },
+    { organizationId: org, workspaceId: ws, employeeId: employee, channel: "web_chat", timezone: IST, conversationId: conv.id },
+    AbortSignal.timeout(5000),
+  );
+  assert.equal(out.status, "FAILED");
+  assert.doesNotMatch(out.result.content, /secret|exploded/);
+  assert.equal(logged.length, 1);
+});

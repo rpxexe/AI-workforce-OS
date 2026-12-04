@@ -35,10 +35,7 @@ export const runWorkflowTool = defineTool({
       // No usable number is fine here: the workflow just gets no phone.
       await customerPhone(ctx, "run_workflow").then(({ to }) => void (customer.phone = to), () => {});
     }
-    try {
-      return await ctx.services.startWorkflow(scope, workflowId, { input, customer, conversationId: ctx.conversationId }, `employee:${ctx.employeeId}`);
-    } catch (err) {
-      throw err instanceof ToolError ? err : new ToolError(err instanceof Error ? err.message : "The workflow could not be started");
-    }
+    // Expected engine refusals arrive as ToolError (app.ts); anything else is a bug the executor logs and hides from the model.
+    return ctx.services.startWorkflow(scope, workflowId, { input, customer, conversationId: ctx.conversationId }, `employee:${ctx.employeeId}`);
   },
 });
