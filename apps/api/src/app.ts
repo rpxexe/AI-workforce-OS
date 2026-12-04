@@ -53,6 +53,7 @@ import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
 import { employeeNames, qualityRoutes } from "./quality.ts";
 import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
+import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
@@ -372,6 +373,11 @@ export async function buildApp(
   const tools = createToolExecutor(toolRegistry, {
     fetch: options.toolFetch,
     mailer,
+    services: {
+      startWorkflow: () => Promise.reject(new ToolError("Workflows cannot be started from here")),
+      sendWhatsApp: () => Promise.reject(new ToolError("WhatsApp is not available here")),
+      sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId)),
+    },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,
   });

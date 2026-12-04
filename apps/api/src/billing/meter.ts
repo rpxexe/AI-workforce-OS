@@ -2,6 +2,7 @@
 //
 //   AiUsage (LLM, STT, TTS, email, telephony attempts) -> provider        cost, and the amount billed
 //   Conversation (not regression replays)              -> conversation
+//   ChannelMessage, SMS, SENT                           -> provider        priced per send on the platform's numbers
 //   ConversationMessage, ASSISTANT                      -> message
 //   Call with its duration, settled 10 minutes          -> voice_minutes   priced per minute on the platform's lines
 //   ToolExecution that ran (succeeded or failed)        -> tool_call
@@ -14,7 +15,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { EVALUATION_CHANNEL } from "@workforce/shared";
 
 /** USD unit prices for the platform's own providers when they report no cost; null: unknown (not billed). */
-export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; emailPerSend: number | null };
+export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; emailPerSend: number | null; smsPerSend: number | null };
 export type MeterConfig = { markup: number; prices: UnitPrices };
 
 // A call's duration can still change right after it ends (the provider's billed length replaces our estimate).
@@ -45,6 +46,16 @@ export async function meter(organizationId: string | null, since: Date, { markup
                WHEN 'tts' THEN u.characters / 1000.0 * ${prices.ttsPer1kChars}::float8
                WHEN 'email' THEN ${prices.emailPerSend}::float8 END END) AS cost) p
       WHERE u."createdAt" >= ${since} ${org(Prisma.sql`u."organizationId"`)}
+      ON CONFLICT ("id") DO NOTHING`,
+    prisma.$executeRaw`
+      INSERT INTO "UsageEvent" ${columns}
+      SELECT 'channel_message:' || m.id, m."organizationId", m."workspaceId", 'provider', 1, 'channel_message', m.id,
+             CASE WHEN n."connectionId" IS NULL THEN ${prices.smsPerSend}::float8 END,
+             CASE WHEN n."connectionId" IS NULL THEN ${prices.smsPerSend}::float8 * ${multiplier}::float8 ELSE 0 END,
+             jsonb_build_object('providerType', 'sms', 'connectionId', n."connectionId", 'employeeId', m."employeeId"), m."createdAt"
+      FROM "ChannelMessage" m
+      LEFT JOIN "PhoneNumber" n ON n.number = m."from"
+      WHERE m.channel = 'sms' AND m.direction = 'OUTBOUND' AND m.status = 'SENT' AND m."createdAt" >= ${since} ${org(Prisma.sql`m."organizationId"`)}
       ON CONFLICT ("id") DO NOTHING`,
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
@@ -103,6 +114,8 @@ export function meterConfigFromEnv(env: Record<string, string | undefined> = pro
       ttsPer1kChars: num("BILLING_PRICE_TTS_1K_CHARS"),
       callPerMinute: num("BILLING_PRICE_CALL_MINUTE"),
       emailPerSend: num("BILLING_PRICE_EMAIL"),
+      // about 0.25 rupees; the platform currency is USD
+      smsPerSend: num("BILLING_PRICE_SMS") ?? 0.003,
     },
   };
 }

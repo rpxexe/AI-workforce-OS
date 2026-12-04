@@ -4,8 +4,10 @@ import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
+import type { TelephonyProvider } from "@workforce/telephony";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
+import { smsSender } from "./sms.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const org = newOrg();
@@ -352,4 +354,101 @@ test("leads.csv lists lead customers of this workspace only, escapes formula cel
 
 test("members get 403 on leads.csv", async () => {
   assert.equal((await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv`, headers: memberOf(org) })).statusCode, 403);
+});
+
+// send_sms with a fake telephony provider that records its calls.
+const sent: { from: string; to: string; text: string; dlt?: { entityId: string; templateId: string } }[] = [];
+const fakeSms = {
+  name: "fakesms",
+  async sendSms(o: (typeof sent)[number]) {
+    sent.push(o);
+    return { messageId: `sms-${sent.length}` };
+  },
+} as unknown as TelephonyProvider;
+const smsConfig = (phoneNumberId: string) => ({
+  phoneNumberId,
+  dlt: { entityId: "E1", senderId: "AVODAH", templates: [{ name: "otp", templateId: "T1", text: "Hi {#var#}, your code is {#var#}." }] },
+});
+const mkNumber = (number: string, ws2 = ws) =>
+  prisma.phoneNumber.create({ data: { organizationId: org, workspaceId: ws2, employeeId: employee, number, provider: "fakesms", providerNumberId: number, greeting: "Hi", createdBy: "test" } });
+
+async function smsRun(input: unknown, externalId: string, key: string, numberId: string, conversationId = `conv-${key}`) {
+  const customer = await prisma.customer.upsert({
+    where: { workspaceId_externalId: { workspaceId: ws, externalId } },
+    update: {},
+    create: { organizationId: org, workspaceId: ws, externalId },
+  });
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "send_sms" } },
+    update: { config: smsConfig(numberId) },
+    create: { employeeId: employee, tool: "send_sms", permissions: ["sms:send"], config: smsConfig(numberId), grantedBy: "test" },
+  });
+  const out = await createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendWhatsApp: async () => {}, sendSms: smsSender(async () => fakeSms) } }).execute(
+    { id: key, name: "send_sms", input },
+    { organizationId: org, workspaceId: ws, employeeId: employee, conversationId, customerId: customer.id, channel: "voice", timezone: IST },
+    AbortSignal.timeout(5000),
+  );
+  return { ok: out.status === "SUCCEEDED", body: JSON.parse(out.result.content) as Record<string, unknown> };
+}
+
+test("free text to a non-Indian number", async () => {
+  const n = await mkNumber("+14155550101");
+  const r = await smsRun({ body: "See you at 3" }, "+14155550199", "sms1", n.id);
+  assert.ok(r.ok, JSON.stringify(r.body));
+  assert.equal(r.body.to, "+14155550199");
+  assert.deepEqual(sent.at(-1), { from: "+14155550101", to: "+14155550199", text: "See you at 3", dlt: undefined });
+  const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "sms", to: "+14155550199" } });
+  assert.equal(row.status, "SENT");
+});
+
+test("+91 needs a registered template, filled in order", async () => {
+  const n = await mkNumber("+14155550102");
+  const r = await smsRun({ template: "otp", variables: ["Asha", "4821"] }, "+919800000101", "sms2", n.id);
+  assert.ok(r.ok, JSON.stringify(r.body));
+  assert.equal(sent.at(-1)?.text, "Hi Asha, your code is 4821.");
+  assert.deepEqual(sent.at(-1)?.dlt, { entityId: "E1", templateId: "T1" });
+  const wrong = await smsRun({ template: "otp", variables: ["Asha"] }, "+919800000101", "sms2b", n.id);
+  assert.equal(wrong.ok, false);
+  assert.match(String(wrong.body.error ?? JSON.stringify(wrong.body)), /needs 2 values/);
+});
+
+test("+91 free text refused listing templates", async () => {
+  const n = await mkNumber("+14155550103");
+  const before = sent.length;
+  const r = await smsRun({ body: "hello" }, "+919800000102", "sms3", n.id);
+  assert.equal(r.ok, false);
+  assert.match(JSON.stringify(r.body), /Indian numbers need a registered template: otp/);
+  assert.equal(sent.length, before);
+});
+
+test("phone number of another workspace refused", async () => {
+  const other = (await prisma.workspace.create({ data: { organizationId: org, name: "Other" } })).id;
+  const n = await mkNumber("+14155550104", other);
+  const before = sent.length;
+  const r = await smsRun({ body: "hi" }, "+14155550198", "sms4", n.id);
+  assert.equal(r.ok, false);
+  assert.match(JSON.stringify(r.body), /phone number was not found/);
+  assert.equal(sent.length, before);
+});
+
+test("a second, different number in the same conversation is refused", async () => {
+  const n = await mkNumber("+14155550105");
+  const conv = "conv-sms5";
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-sms5", profile: { create: { phone: "+14155550501" } } } });
+  const run = (key: string) =>
+    createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendWhatsApp: async () => {}, sendSms: smsSender(async () => fakeSms) } }).execute(
+      { id: key, name: "send_sms", input: { body: "hi" } },
+      { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: conv, customerId: c.id, channel: "web_chat", timezone: IST },
+      AbortSignal.timeout(5000),
+    );
+  await prisma.toolPermission.upsert({
+    where: { employeeId_tool: { employeeId: employee, tool: "send_sms" } },
+    update: { config: smsConfig(n.id) },
+    create: { employeeId: employee, tool: "send_sms", permissions: ["sms:send"], config: smsConfig(n.id), grantedBy: "test" },
+  });
+  assert.equal((await run("sms5a")).status, "SUCCEEDED");
+  await prisma.customerProfile.update({ where: { customerId: c.id }, data: { phone: "+14155550502" } });
+  const second = await run("sms5b");
+  assert.equal(second.status, "FAILED");
+  assert.match(second.result.content, /already used …0501/);
 });
