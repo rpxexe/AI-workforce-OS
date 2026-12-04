@@ -187,6 +187,7 @@ GET   /workspaces                               member; provisions org + Default
 POST  /workspaces                               admin
 GET   /workspaces/:workspaceId/employees        member; ?archived=true for the archived list; without ?limit= the whole list as an array, newest change first (pickers, the Current tab: plans cap it at 50; listEmployees for the dashboard); with ?limit=: EmployeePage { data, nextCursor }, cursor pages (?limit=1-100 (20) &cursor= from the last page's nextCursor; a cursor only works for the same list and filters, else 400; nextCursor null ends the list), [&q= latest name/role] (the Archived tab, which plans do not cap)
 POST  /workspaces/:workspaceId/employees        admin; creates employee + version 1
+POST  .../employees/generate                    admin; body { description, answers?, timezone? }; a validated draft from the default model, writes nothing; 10/hour/workspace
 GET   /workspaces/:workspaceId/employees/:id    member; includes all versions, newest first
 PUT   /workspaces/:workspaceId/employees/:id    admin; appends a new version
 POST  .../employees/:id/publish                 admin; body { version }; first publish activates; 409 while a rollout runs or for an unapproved suggestion's version; logs a release
