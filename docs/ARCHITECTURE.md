@@ -432,7 +432,7 @@ model asks for a tool (provider-independent ToolCall)
   One profile number per conversation: later calls read earlier SUCCEEDED executions' output `to`.
 - `run_workflow`: the employee's grant lists workflow ids (`PUT .../tools` answers 400 "Workflow not found" for one outside the
   workspace); the model sees the granted ACTIVE workflows in its system prompt (agent-runtime); the run starts with
-  `startedBy: "dashboard"` (the public API's value is unchanged). Refused when the channel is `workflow` or the call was placed by a
+  `startedBy: "employee:<id>"` (shown as "dashboard" in the public API). Refused when the channel is `workflow` or the call was placed by a
   workflow (loop guard). `WORKFLOW_TOOL_NAMES` is a different list: the tools a workflow Tool step may run (`calendar_book_meeting`,
   `send_email`, `http_request`, `send_webhook`), so the new conversation tools are not in it. The editor warns (severity
   `warning`, never blocks publishing) when a target field uses `{{trigger.input.*}}`.
