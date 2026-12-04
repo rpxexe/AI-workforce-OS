@@ -1,0 +1,212 @@
+// The describe-the-employee generator. The first tests need no database; the route tests do (pnpm infra:up && pnpm db:migrate).
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "@workforce/agent-runtime";
+import type { AIProvider } from "@workforce/ai-provider";
+import { prisma } from "@workforce/database";
+import type { GeneratedEmployee, Workspace } from "@workforce/shared";
+import { buildApp } from "./app.ts";
+import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
+
+const catalog: GeneratorCatalog = {
+  tools: [
+    { name: "calendar_book_meeting", title: "Book meeting", description: "Books a meeting" },
+    { name: "run_workflow", title: "Run workflow", description: "Starts a workflow" },
+    { name: "send_webhook", title: "Send webhook", description: "Posts to a URL" },
+    { name: "send_sms", title: "Send SMS", description: "Texts the customer" },
+  ],
+  sources: [{ id: "s1", name: "Price list" }],
+  workflows: [{ id: "w1", name: "New lead" }],
+};
+
+const answering = (text: string): AIProvider => ({
+  name: "fake",
+  model: "fake-1",
+  async *stream() {
+    yield { type: "text", text };
+    yield { type: "done", inputTokens: 1, outputTokens: 1 };
+  },
+});
+
+test("validateDraft keeps a valid draft", () => {
+  const draft = validateDraft(
+    {
+      name: "Riya",
+      role: "Receptionist",
+      language: "hi",
+      tools: [{ name: "calendar_book_meeting", config: { reminderMinutes: 30 } }],
+      knowledgeSourceIds: ["s1"],
+    },
+    catalog,
+    "Asia/Kolkata",
+  );
+  assert.equal(draft.config.name, "Riya");
+  assert.equal(draft.config.role, "Receptionist");
+  assert.equal(draft.config.language, "hi");
+  assert.equal(draft.config.workingHours.timezone, "Asia/Kolkata");
+  assert.deepEqual(draft.tools, [{ name: "calendar_book_meeting", config: { reminderMinutes: 30 } }]);
+  assert.deepEqual(draft.knowledgeSourceIds, ["s1"]);
+});
+
+test("validateDraft drops what the workspace does not have", () => {
+  const draft = validateDraft(
+    {
+      name: "Ava",
+      role: "Sales",
+      knowledgeSourceIds: ["s1", "other", "s1"],
+      tools: [
+        { name: "run_workflow", config: { workflowIds: ["w1", "other"] } },
+        { name: "made_up", config: {} },
+      ],
+      channels: ["web_chat", "fax", "web_chat"],
+    },
+    catalog,
+    "UTC",
+  );
+  assert.deepEqual(draft.knowledgeSourceIds, ["s1"]);
+  assert.deepEqual(draft.tools, [{ name: "run_workflow", config: { workflowIds: ["w1"] } }]);
+  assert.deepEqual(draft.channels, ["web_chat"]);
+});
+
+test("validateDraft never keeps invented URLs or numbers", () => {
+  const draft = validateDraft(
+    {
+      name: "Ava",
+      role: "Support",
+      tools: [
+        { name: "send_webhook", config: { url: "https://x.example.com" } },
+        { name: "send_sms", config: { phoneNumberId: "p1" } },
+      ],
+      escalation: { enabled: true, transferNumber: "+911234567890", contactEmail: "boss@example.com" },
+      missing: ["What are your opening hours?"],
+    },
+    catalog,
+    "UTC",
+  );
+  assert.deepEqual(draft.tools, []);
+  assert.equal(draft.config.escalation.transferNumber, "");
+  assert.equal(draft.config.escalation.contactEmail, "");
+  assert.ok(draft.missing.length >= 1 && draft.missing.length <= 3);
+  assert.equal(draft.missing[0], "What are your opening hours?");
+});
+
+test("validateDraft falls back per field", () => {
+  const draft = validateDraft({ name: "x".repeat(200), language: "klingon", goals: ["ok"] }, catalog, "UTC");
+  assert.equal(draft.config.name, "New employee");
+  assert.equal(draft.config.role, "Assistant");
+  assert.equal(draft.config.language, "en");
+  assert.deepEqual(draft.config.goals, ["ok"]);
+});
+
+test("validateDraft survives a non-object", () => {
+  const draft = validateDraft("nonsense", catalog, "UTC");
+  assert.equal(draft.config.name, "New employee");
+  assert.deepEqual(draft.tools, []);
+});
+
+const request = { description: "A receptionist for my dental clinic", answers: [], timezone: "UTC" };
+
+test("generateEmployee reads JSON wrapped in prose", async () => {
+  const draft = await generateEmployee({
+    provider: answering('Here you go:\n```json\n{"name":"Ava","role":"Support"}\n```'),
+    request,
+    catalog,
+    timeoutMs: 5000,
+  });
+  assert.equal(draft.config.name, "Ava");
+});
+
+test("generateEmployee rejects an answer with no JSON", async () => {
+  await assert.rejects(generateEmployee({ provider: answering("sorry"), request, catalog, timeoutMs: 5000 }), GeneratorError);
+});
+
+test("validateDraft keeps an address the owner wrote", () => {
+  const draft = validateDraft(
+    {
+      name: "Ava",
+      role: "Support",
+      tools: [{ name: "send_webhook", config: { url: "https://hooks.clinic.in/new" } }],
+      escalation: { enabled: true, contactEmail: "desk@clinic.in" },
+    },
+    catalog,
+    "UTC",
+    "post new bookings to https://hooks.clinic.in/new and email desk@clinic.in",
+  );
+  assert.deepEqual(draft.tools, [{ name: "send_webhook", config: { url: "https://hooks.clinic.in/new" } }]);
+  assert.equal(draft.config.escalation.contactEmail, "desk@clinic.in");
+  assert.equal(draft.config.escalation.enabled, true);
+});
+
+// ---- The route, with the database ----
+
+let modelAnswer = '{"name":"Riya","role":"Receptionist"}';
+const fake: AIProvider = {
+  name: "fake",
+  model: "fake-1",
+  async *stream() {
+    yield { type: "text", text: modelAnswer };
+    yield { type: "done", inputTokens: 1, outputTokens: 1 };
+  },
+};
+const orgA = newOrg();
+const orgB = newOrg();
+let app: Awaited<ReturnType<typeof buildApp>>;
+let wsA: string;
+let wsA2: string;
+let wsB: string;
+const generate = (ws: string, headers: Record<string, string>, payload: object = { description: "A receptionist for my dental clinic" }) =>
+  app.inject({ method: "POST", url: `/workspaces/${ws}/employees/generate`, headers, payload });
+
+before(async () => {
+  app = await buildApp({ authenticate: headerAuth, provider: fake, logger: false });
+  const first = async (org: string) => {
+    const [ws] = (await app.inject({ method: "GET", url: "/workspaces", headers: adminOf(org) })).json<Workspace[]>();
+    assert.ok(ws);
+    return ws.id;
+  };
+  wsA = await first(orgA);
+  wsB = await first(orgB);
+  wsA2 = (await app.inject({ method: "POST", url: "/workspaces", headers: adminOf(orgA), payload: { name: "Second" } })).json<Workspace>().id;
+});
+after(async () => {
+  await deleteOrgs(orgA, orgB);
+  await app.close();
+});
+
+test("generate returns a validated draft and writes nothing", async () => {
+  modelAnswer = '{"name":"Riya","role":"Receptionist"}';
+  const res = await generate(wsA, adminOf(orgA));
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json<GeneratedEmployee>().config.name, "Riya");
+  assert.equal(await prisma.aiEmployee.count({ where: { organizationId: orgA } }), 0);
+});
+
+test("members cannot generate", async () => {
+  assert.equal((await generate(wsA, memberOf(orgA))).statusCode, 403);
+});
+
+test("ids from another workspace are dropped", async () => {
+  const other = await prisma.knowledgeSource.create({ data: { organizationId: orgB, workspaceId: wsB, name: "Theirs", createdBy: "user_admin" } });
+  const mine = await prisma.knowledgeSource.create({ data: { organizationId: orgA, workspaceId: wsA2, name: "Mine", createdBy: "user_admin" } });
+  modelAnswer = JSON.stringify({ name: "Ava", role: "Support", knowledgeSourceIds: [other.id, mine.id] });
+  const res = await generate(wsA2, adminOf(orgA));
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json<GeneratedEmployee>().knowledgeSourceIds, [mine.id]);
+});
+
+test("bad model answer is 502", async () => {
+  modelAnswer = "sorry";
+  assert.equal((await generate(wsB, adminOf(orgB))).statusCode, 502);
+});
+
+test("short description is 400", async () => {
+  assert.equal((await generate(wsB, adminOf(orgB), { description: "hi" })).statusCode, 400);
+});
+
+test("rate limited per workspace", async () => {
+  modelAnswer = '{"name":"Riya","role":"Receptionist"}';
+  // wsA has used one generation in the first route test.
+  for (let i = 0; i < 9; i++) assert.equal((await generate(wsA, adminOf(orgA))).statusCode, 200);
+  assert.equal((await generate(wsA, adminOf(orgA))).statusCode, 429);
+  assert.equal((await generate(wsA2, adminOf(orgA))).statusCode, 200);
+});

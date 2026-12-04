@@ -38,6 +38,7 @@ import { dashboardRoutes } from "./dashboard.ts";
 import { billingService } from "./billing/service.ts";
 import { stripeClient, stripeFromEnv, type StripeConfig } from "./billing/stripe.ts";
 import { employeeRoutes } from "./employees.ts";
+import { generatorRoutes } from "./generate.ts";
 import { improvementRoutes } from "./improvements.ts";
 import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
 import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
@@ -454,6 +455,7 @@ export async function buildApp(
     planLimits,
   };
   conversationRoutes(app, authenticate, ai);
+  generatorRoutes(app, authenticate, ai, shared.count);
   const voiceConfig: VoiceConfig = {
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.
