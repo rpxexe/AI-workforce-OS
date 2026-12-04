@@ -708,7 +708,7 @@ test("schedule_callback: outside working hours, in the past, or without a custom
 
 test("schedule_callback: a second, different profile number in the conversation is refused", async () => {
   const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "visitor-cb3", profile: { create: { phone: "+14155550701" } } } });
-  assert.equal((await cbRun("cb3a", c.id, "conv-cb3", { date: future, time: "10:00", reason: "x" })).status, "SUCCEEDED");
+  assert.equal((await cbRun("cb3a", c.id, "conv-cb3", { date: future, time: "12:00", reason: "x" })).status, "SUCCEEDED");
   await prisma.customerProfile.update({ where: { customerId: c.id }, data: { phone: "+14155550702" } });
   const second = await cbRun("cb3b", c.id, "conv-cb3", { date: future, time: "11:00", reason: "x" });
   assert.equal(second.status, "FAILED");
@@ -765,4 +765,56 @@ test("a canceled callback is not placed, and one missed by over 30 minutes is fa
   assert.ok(!keys.includes(`callback:${canceled.id}`) && !keys.includes(`callback:${missed.id}`));
   assert.equal(await status(canceled.id), null);
   assert.equal(await status(missed.id), "failed");
+});
+
+test("a callback whose schedule_callback grant was revoked is failed, not placed", async () => {
+  const e = await dueEvent(1);
+  await prisma.toolPermission.delete({ where: { employeeId_tool: { employeeId: employee, tool: "schedule_callback" } } });
+  const keys: string[] = [];
+  try {
+    await placeDueCallbacks(async (scope) => (keys.push(scope.idempotencyKey), { id: "c" }), console);
+  } finally {
+    await prisma.toolPermission.create({ data: { employeeId: employee, tool: "schedule_callback", permissions: ["call:schedule"], config: {}, grantedBy: "test" } });
+  }
+  assert.ok(!keys.includes(`callback:${e.id}`));
+  assert.equal(await status(e.id), "failed");
+});
+
+test("rescheduling a callback outside working hours is refused", async () => {
+  const c = await mkCustomer("cal-cb-resched");
+  const date = futureWeekday();
+  const ev = await mkEvent(c.id, date, "10:00", { callbackPhone: "+919800000401" });
+  const r = await calendarRun("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "20:00" }, c.id, "cb-resched-out");
+  assert.equal(r.ok, false);
+  assert.match(String(r.body.error), /outside working hours/);
+  assert.equal((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } })).startsAt.toISOString(), ev.startsAt.toISOString());
+});
+
+test("schedule_callback over an existing meeting is refused", async () => {
+  const c = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "+919800000203" } });
+  const meet = await mkEvent(c.id, future, "14:00");
+  const out = await cbRun("cb-busy", c.id, "conv-cb-busy", { date: future, time: "14:10", reason: "x" });
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /clashes with a booking at .*14:00/);
+  assert.equal(await prisma.calendarEvent.count({ where: { workspaceId: ws, callbackPhone: "+919800000203" } }), 0);
+  assert.ok(meet.id);
+});
+
+test("the sweep fails stale placed rows with no call, and leaves a fresh one alone", async () => {
+  const stale = await dueEvent(45);
+  await prisma.calendarEvent.update({ where: { id: stale.id }, data: { callbackStatus: "placed" } });
+  const fresh = await dueEvent(5);
+  await prisma.calendarEvent.update({ where: { id: fresh.id }, data: { callbackStatus: "placed" } });
+  await placeDueCallbacks(async () => ({ id: "c" }), console);
+  assert.equal(await status(stale.id), "failed");
+  assert.equal(await status(fresh.id), "placed");
+});
+
+test("leads.csv to= as a date includes that whole day", async () => {
+  const c = await mkCustomer("ld-to");
+  await prisma.customerMemory.create({ data: { customerId: c.id, category: "lead", key: "lead_captured_at", value: new Date().toISOString() } });
+  await prisma.customerProfile.create({ data: { customerId: c.id, name: "Captured Today" } });
+  const today = new Date().toISOString().slice(0, 10);
+  const res = await app.inject({ method: "GET", url: `/workspaces/${ws}/customers/leads.csv?from=${today}&to=${today}`, headers: adminOf(org) });
+  assert.ok(res.body.includes("Captured Today"));
 });
