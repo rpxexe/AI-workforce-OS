@@ -633,6 +633,20 @@ test("end_call hangs up after the goodbye is spoken", async () => {
   phone.hangUp();
 });
 
+test("end_call does not hang up on a caller who talks over the goodbye", async () => {
+  const phone = await phoneCall("CA-E2", await inbound("CA-E2"));
+  await greeted(phone);
+  script = [() => ({ text: "Goodbye, take care.", calls: [{ id: "e2", name: "end_call", input: {} }] }), () => ({ text: " Bye." })];
+  caller?.({ type: "turn", text: "That is all, thanks." });
+  await until(() => phone.heard().includes("Bye."), "the goodbye");
+  caller?.({ type: "partial", text: "wait" });
+  await until(() => phone.got.some((m) => m.event === "clear"), "a clear message");
+  phone.playAll();
+  await sleep(500); // long enough for a hang-up to have happened
+  assert.ok(!ended.includes("CA-E2"));
+  phone.hangUp();
+});
+
 test("live transfer: a handoff on a call puts the caller through to a person, with status, fallback and an audit row", async () => {
   const LINE = "+15550006001";
   const TEAM = "+15550006002";

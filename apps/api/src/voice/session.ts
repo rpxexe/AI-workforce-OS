@@ -370,7 +370,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     await speaker.played;
     line("EMPLOYEE", speaker.spoken, at, speaker.interrupted);
     // The employee said goodbye in this reply: hang up once it has been heard.
-    if (endCall && !handedOff) return hangUp();
+    if (endCall && !handedOff && !speaker.interrupted) return hangUp();
     if (handedOff && !speaker.interrupted) return handOver();
     if (!turn && !speaking()) waitForCaller();
   };
