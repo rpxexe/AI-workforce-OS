@@ -178,6 +178,10 @@ number back and get the customer's confirmation first. The model never passes a 
 - Dashboard: on the create-employee page, a "Describe your employee" Textarea and Generate button. The result
   fills the existing form; `missing` shows as an Alert with 2-3 follow-up questions whose answers regenerate.
   Create uses the existing create, tools and knowledge routes. The employee is a draft; nothing is published.
+- Settled 2026-12-04 (owner approved): the generator uses the organization's `default` model-routing task (no new
+  row on the AI models page); rate limit 10 generations per hour per workspace; suggested channels are a hint with
+  a link only. The create page form has no tools or knowledge fields, so Create saves the employee first and then
+  applies the suggested tools and knowledge sources through the existing routes.
 
 ## Phase 23: integrations with API keys
 
