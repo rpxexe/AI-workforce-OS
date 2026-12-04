@@ -29,7 +29,7 @@ before(async () => {
       payload: { ...defaultEmployeeConfig("Asia/Kolkata"), name: "Ava", role: "Sales assistant" },
     })
   ).json<EmployeeDetail>().id;
-  await prisma.toolPermission.create({ data: { employeeId: employee, tool: "end_call", permissions: ["call:end"], config: {}, grantedBy: "test" } });
+  await prisma.toolPermission.createMany({ data: ["end_call", "probe_tool"].map((tool) => ({ employeeId: employee, tool, permissions: ["call:end"], config: {}, grantedBy: "test" })) });
 });
 after(async () => {
   await deleteOrgs(org);
@@ -44,7 +44,7 @@ test("workflow Tool steps accept only the workflow tool list", () => {
 
 test("tools receive the channel and call id from the scope", async () => {
   const probe = defineTool({
-    name: "end_call",
+    name: "probe_tool" as never,
     title: "Probe",
     description: "Test probe",
     input: z.object({}),
@@ -64,9 +64,16 @@ test("tools receive the channel and call id from the scope", async () => {
     callId: "c1",
     timezone: "Asia/Kolkata",
   };
-  const out = await createToolExecutor(createToolRegistry([probe])).execute({ id: "x", name: "end_call", input: {} }, scope, AbortSignal.timeout(5000));
+  const out = await createToolExecutor(createToolRegistry([probe])).execute({ id: "x", name: "probe_tool", input: {} }, scope, AbortSignal.timeout(5000));
   assert.equal(out.status, "SUCCEEDED");
   assert.deepEqual(JSON.parse(out.result.content), { channel: "voice", callId: "c1" });
+});
+
+test("end_call outside voice is refused", async () => {
+  const scope: ToolScope = { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: "conversation-test", channel: "web", timezone: "Asia/Kolkata" };
+  const out = await createToolExecutor(toolRegistry).execute({ id: "x", name: "end_call", input: {} }, scope, AbortSignal.timeout(5000));
+  assert.equal(out.status, "FAILED");
+  assert.match(out.result.content, /Only available on phone calls/);
 });
 
 test("send_sms DLT sender id is 6 capital letters", () => {

@@ -10,6 +10,7 @@ import { httpRequestTool } from "./tools/http-request.ts";
 import { captureLeadTool } from "./tools/lead.ts";
 import { smsTool } from "./tools/sms.ts";
 import { whatsappTool } from "./tools/whatsapp.ts";
+import { endCallTool } from "./tools/end-call.ts";
 import { runWorkflowTool } from "./tools/workflow.ts";
 import { webhookTool } from "./tools/webhook.ts";
 
@@ -21,4 +22,4 @@ export { customerPhone } from "./recipient.ts";
 export { defineTool, ToolError, type AnyTool, type Mailer, type RetryPolicy, type ToolContext, type ToolDefinition, type ToolServices } from "./types.ts";
 
 /** Every tool the platform offers. */
-export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, lookupCustomerTool, updateCustomerTool, createNoteTool, createTaskTool, captureLeadTool, smsTool, whatsappTool, runWorkflowTool, emailTool, httpRequestTool, webhookTool]);
+export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, lookupCustomerTool, updateCustomerTool, createNoteTool, createTaskTool, captureLeadTool, smsTool, whatsappTool, runWorkflowTool, endCallTool, emailTool, httpRequestTool, webhookTool]);

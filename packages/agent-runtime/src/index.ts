@@ -121,7 +121,7 @@ export type TurnEvent =
   /** A tool call starting ("running") and how it ended; the web chat widget shows it while it works. */
   | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus }
   /** `handoff`: this turn handed the conversation to people; the reply ends with the handoff message. */
-  | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff }
+  | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff; endCall?: true }
   /** People have the conversation: the message was saved and the AI did not answer. */
   | { type: "held"; conversation: ConversationSummary; message: ConversationMessage }
   /** `message` is safe to show; `cause` is for the server log. */
@@ -278,6 +278,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
     reply: string,
     handoff: HandoffRequest | null,
     meta: Omit<Prisma.ConversationMessageCreateWithoutConversationInput, "role" | "content" | "organizationId" | "workspaceId">,
+    endCall = false,
   ): AsyncGenerator<TurnEvent> {
     // The reply is stamped at least 1 ms after the question so the pair always sorts in order.
     const finishedAt = new Date(Math.max(Date.now(), startedAt.getTime() + 1));
@@ -350,6 +351,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       conversation: toSummary(saved),
       messages: [toMessage(user), toMessage(assistant)],
       ...(handoff && started && { handoff: { id: started.id, ...handoff } }),
+      ...(endCall && { endCall: true as const }),
     };
   }
 
@@ -486,7 +488,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       latencyMs: Date.now() - startedAt.getTime(),
       sources,
       tools: toolsUsed,
-    });
+    }, toolsUsed.some((t) => t.tool === "end_call" && t.status === "SUCCEEDED"));
   } catch (err) {
     // The caller left: nobody is listening, and nothing was saved.
     if (input.signal?.aborted) return;

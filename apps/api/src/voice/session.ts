@@ -315,6 +315,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     let replyText = "";
     // After a handoff the call is transferred to a person, or the employee hangs up and a person calls back.
     let handedOff = false;
+    let endCall = false;
     for await (const result of runTurn({
       provider,
       ...scope,
@@ -348,6 +349,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         speaker.push(transferTo ? LINES.connecting : LINES.withPerson);
       } else if (result.type === "done") {
         current.saved = true;
+        endCall = !!result.endCall;
         if (result.handoff) {
           handedOff = true;
           if (transferTo) speaker.push(` ${LINES.connecting}`);
@@ -367,6 +369,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     speaker.end();
     await speaker.played;
     line("EMPLOYEE", speaker.spoken, at, speaker.interrupted);
+    // The employee said goodbye in this reply: hang up once it has been heard.
+    if (endCall && !handedOff) return hangUp();
     if (handedOff && !speaker.interrupted) return handOver();
     if (!turn && !speaking()) waitForCaller();
   };
