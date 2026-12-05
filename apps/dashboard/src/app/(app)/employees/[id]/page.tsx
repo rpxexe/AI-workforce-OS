@@ -73,15 +73,18 @@ function Section({
   title,
   description,
   className,
+  tour,
   children,
 }: {
   title: string;
   description?: string;
   className?: string;
+  /** A guided tour's target. */
+  tour?: string;
   children: ReactNode;
 }) {
   return (
-    <Card className={className}>
+    <Card className={className} data-tour={tour}>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
@@ -177,14 +180,14 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
               <div className="flex flex-wrap items-center gap-2">
                 {!archived && (
                   <Button variant="outline" asChild>
-                    <Link href={`/employees/${id}/chat`}>
+                    <Link href={`/employees/${id}/chat`} data-tour="employee-test-chat">
                       <MessageSquare aria-hidden />
                       Test chat
                     </Link>
                   </Button>
                 )}
                 {hasUnpublishedChanges && !archived && (
-                  <Button onClick={() => publish(latest.number)}>
+                  <Button onClick={() => publish(latest.number)} data-tour="employee-publish">
                     <Rocket aria-hidden />
                     Publish v{latest.number}
                   </Button>
@@ -262,7 +265,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
           <div className="overflow-x-auto">
             <TabsList>
               {EMPLOYEE_TABS.map((t) => (
-                <TabsTrigger key={t.id} value={t.id}>
+                <TabsTrigger key={t.id} value={t.id} data-tour={`employee-tab-${t.id}`}>
                   {t.label}
                 </TabsTrigger>
               ))}
@@ -291,7 +294,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
           </TabsContent>
 
           <TabsContent value="channels" className="mt-4 flex flex-col gap-4">
-            <Section title="Phone" description="Calls this employee answers and makes. Callers reach the published version.">
+            <Section tour="employee-phone" title="Phone" description="Calls this employee answers and makes. Callers reach the published version.">
               {real && (
                 <EmployeePhone
                   workspaceId={workspace.id}
@@ -303,6 +306,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             </Section>
 
             <Section
+              tour="employee-channels"
               title="Channels"
               description="Web chat, WhatsApp and email. Every channel reaches the published version, and a customer is remembered across all of them."
            

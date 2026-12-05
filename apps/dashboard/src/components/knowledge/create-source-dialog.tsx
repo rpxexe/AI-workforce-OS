@@ -61,7 +61,7 @@ export function CreateSourceDialog({ base, label = "New source" }: { base: strin
       }}
     >
       <DialogTrigger asChild>
-        <Button>
+        <Button data-tour="knowledge-new">
           <Plus aria-hidden />
           {label}
         </Button>

@@ -483,6 +483,7 @@ export default withWorkspace(function EmployeeChatPage({ workspace }) {
                   <InputGroup>
                     <InputGroupTextarea
                       id="chat-message"
+                      data-tour="chat-message"
                       aria-label="Message"
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}

@@ -103,7 +103,7 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
 
   const newButton = isAdmin && (
     <Button asChild>
-      <Link href="/employees/new">
+      <Link href="/employees/new" data-tour="employee-new">
         <Plus aria-hidden />
         New employee
       </Link>

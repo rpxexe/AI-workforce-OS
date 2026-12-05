@@ -28,6 +28,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { AvoWindow } from "@/components/assistant";
 import { CommandMenu } from "@/components/command-menu";
+import { GuidedTour } from "@/components/tour/guided-tour";
 import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
@@ -44,8 +45,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   Sidebar,
   SidebarContent,
@@ -64,20 +67,22 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { LiveNotifications, useWaitingCount } from "@/lib/live";
+import { useStored, writeStored } from "@/lib/stored";
 import { cn } from "@/lib/utils";
 import { WorkspaceProvider, useWorkspaces } from "@/lib/workspace";
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+/** `advanced`: hidden from the sidebar until "Show all features" is on (still in Ctrl+K). */
+type NavItem = { href: string; label: string; icon: LucideIcon; advanced?: boolean };
 
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/analytics", label: "Analytics", icon: ChartColumn },
-      { href: "/reports", label: "Reports", icon: FileChartColumn },
+      { href: "/analytics", label: "Analytics", icon: ChartColumn, advanced: true },
+      { href: "/reports", label: "Reports", icon: FileChartColumn, advanced: true },
     ],
   },
   {
@@ -89,16 +94,16 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/customers", label: "Customers", icon: Users },
       { href: "/calendar", label: "Calendar", icon: CalendarDays },
       { href: "/knowledge", label: "Knowledge", icon: BookOpen },
-      { href: "/workflows", label: "Workflows", icon: Workflow },
-      { href: "/marketplace", label: "Marketplace", icon: Store },
+      { href: "/workflows", label: "Workflows", icon: Workflow, advanced: true },
+      { href: "/marketplace", label: "Marketplace", icon: Store, advanced: true },
     ],
   },
   {
     label: "Optimize",
     items: [
-      { href: "/quality", label: "Quality", icon: ShieldCheck },
-      { href: "/improvements", label: "Improvements", icon: Lightbulb },
-      { href: "/model-routing", label: "Model routing", icon: Route },
+      { href: "/quality", label: "Quality", icon: ShieldCheck, advanced: true },
+      { href: "/improvements", label: "Improvements", icon: Lightbulb, advanced: true },
+      { href: "/model-routing", label: "Model routing", icon: Route, advanced: true },
     ],
   },
 ];
@@ -119,7 +124,7 @@ function NavLink({ href, label, icon: Icon }: NavItem) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={isActive(pathname, href)} tooltip={label} className={NAV_ITEM_CLASS}>
-        <Link href={href} onClick={() => setOpenMobile(false)}>
+        <Link href={href} onClick={() => setOpenMobile(false)} data-tour={`nav-${href}`}>
           <Icon aria-hidden />
           <span>{label}</span>
         </Link>
@@ -205,7 +210,28 @@ function WorkspaceSwitcher() {
   );
 }
 
+const SHOW_ALL_KEY = "nav-show-all";
+
+/** New users see the core pages only; this switch shows the advanced ones too. */
+function ShowAllSwitch({ on }: { on: boolean }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div data-tour="nav-show-all" className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 group-data-[collapsible=icon]:hidden">
+          <Label htmlFor="nav-show-all" className="text-xs font-normal text-sidebar-foreground/70">
+            Show all features
+          </Label>
+          <Switch id="nav-show-all" size="sm" checked={on} onCheckedChange={(v) => writeStored("local", SHOW_ALL_KEY, v ? "1" : null)} />
+        </div>
+      </TooltipTrigger>
+      <TooltipContent side="right">Analytics, reports, workflows, marketplace, quality, improvements and model routing</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function AppSidebar() {
+  const showAll = useStored("local", SHOW_ALL_KEY) !== null;
+  const groups = NAV_GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => showAll || !item.advanced) })).filter((group) => group.items.length > 0);
   return (
     <Sidebar collapsible="icon">
       {/* h-14 matches the page header, so both bottom borders form one line. */}
@@ -224,7 +250,7 @@ function AppSidebar() {
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <SidebarGroup key={group.label} className="py-0.5">
             {/* -mt-6 matches h-6 so the hidden label takes no space when collapsed. */}
             <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:-mt-6">{group.label}</SidebarGroupLabel>
@@ -244,6 +270,7 @@ function AppSidebar() {
           <NavLink {...BILLING} />
           <NavLink {...SETTINGS} />
         </SidebarMenu>
+        <ShowAllSwitch on={showAll} />
         <NavUser />
       </SidebarFooter>
       <SidebarRail />
@@ -320,7 +347,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
                 <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
                 <span className="truncate text-sm font-medium">{title}</span>
               </div>
-              <div className="flex justify-center">{orgId && <CommandMenu pages={COMMAND_PAGES} />}</div>
+              <div className="flex justify-center" data-tour="command-menu">{orgId && <CommandMenu pages={COMMAND_PAGES} />}</div>
               <div className="flex items-center justify-end gap-2">
                 {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
                 {orgId && <AvoWindow />}
@@ -339,6 +366,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               </div>
             </div>
           </SidebarInset>
+          {orgId && <GuidedTour />}
         </SidebarProvider>
       </TooltipProvider>
       </LiveNotifications>

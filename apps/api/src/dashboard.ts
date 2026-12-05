@@ -63,6 +63,13 @@ export function dashboardRoutes(app: FastifyInstance, authenticate: Authenticate
     const usage = (where: Prisma.UsageEventWhereInput) =>
       prisma.usageEvent.aggregate({ where: { ...where, occurredAt: { gte: period.start, lt: period.end }, amountUsd: { not: null } }, _sum: { amountUsd: true } });
 
+    const [knowledgeSources, testChats, channels, phoneNumbers] = await Promise.all([
+      prisma.knowledgeSource.count({ where: tenant }),
+      prisma.conversation.count({ where: { ...tenant, channel: "test" } }),
+      prisma.employeeChannel.count({ where: { ...tenant, enabled: true } }),
+      prisma.phoneNumber.count({ where: tenant }),
+    ]);
+
     const [conversations, handoffs, rate, previousRate, queue, assigned, humanActive, grades, passed, judged, failing, employees, archived, workspaceUsage, organizationUsage] =
       await Promise.all([
         prisma.conversation.count({ where: { ...tenant, ...REAL, createdAt: { gte: since } } }),
@@ -105,6 +112,7 @@ export function dashboardRoutes(app: FastifyInstance, authenticate: Authenticate
       handoffRate: rate,
       previousHandoffRate: previousRate,
       open: { queue, assigned, humanActive },
+      setup: { knowledgeSources, testChats, channels: channels + phoneNumbers },
       quality: {
         evaluations: grades._count._all,
         averageScore: average === null ? null : Math.round(average * 10) / 10,
