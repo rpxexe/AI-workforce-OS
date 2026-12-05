@@ -31,6 +31,7 @@ import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
+import { callListRoutes } from "./call-lists.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
 import { billingRoutes } from "./billing/routes.ts";
@@ -249,6 +250,7 @@ export async function buildApp(
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
+  callListRoutes(app, authenticate);
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
