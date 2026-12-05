@@ -27,7 +27,7 @@ import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
-import { saveRecording, wavFromMuLaw } from "./recording.ts";
+import { extensionOf, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
@@ -156,6 +156,49 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   const speechFor = async (scope: { organizationId: string; workspaceId: string; employeeId: string; workflowId: string | null }) => {
     const [stt, tts] = await Promise.all([voice.providers.stt(scope), voice.providers.tts(scope)]);
     return { stt, tts };
+  };
+
+  /**
+   * A delegated call's recording, copied from the provider when the employee records calls. The provider may still be
+   * preparing it when the webhook comes, so it is fetched in the background: at `readyAt`, then retried.
+   * shortcut: retries live in this process and are lost on a restart; move to an Inngest job if recordings go missing.
+   */
+  const fetchingRecordings = new Set<string>();
+  const fetchRecording = (call: Prisma.CallGetPayload<object>, recording: NonNullable<ReturnType<NonNullable<TelephonyProvider["recordingOf"]>>>, log: FastifyBaseLogger) => {
+    if (fetchingRecordings.has(call.id)) return; // OmniDimension retried its webhook while we fetch
+    fetchingRecordings.add(call.id);
+    const done = () => fetchingRecordings.delete(call.id);
+    const RETRY_AFTER_MS = [30_000, 120_000, 600_000];
+    const firstWait = Math.min(Math.max(0, (recording.readyAt?.getTime() ?? 0) - Date.now()), 600_000);
+    const attempt = async (i: number): Promise<void> => {
+      const [employee, existing] = await Promise.all([
+        prisma.aiEmployee.findUnique({ where: { id: call.employeeId }, select: { recordCalls: true } }),
+        prisma.callRecording.findUnique({ where: { callId: call.id }, select: { id: true } }),
+      ]);
+      if (!employee?.recordCalls || existing) return void done(); // already saved, or recording turned off
+      try {
+        const { audio, contentType } = await recording.download();
+        const durationMs = ((await prisma.call.findUnique({ where: { id: call.id }, select: { durationSec: true } }))?.durationSec ?? 0) * 1000;
+        await saveRecording((organizationId) => voice.providers.storage(organizationId), { organizationId: call.organizationId, workspaceId: call.workspaceId, callId: call.id, audio, durationMs, contentType });
+        done();
+      } catch (err) {
+        if (i >= RETRY_AFTER_MS.length) {
+          done();
+          return log.warn({ err, callId: call.id }, "Call recording not saved");
+        }
+        later(i + 1, RETRY_AFTER_MS[i]!);
+      }
+    };
+    const later = (i: number, ms: number) =>
+      setTimeout(
+        () =>
+          void attempt(i).catch((err: unknown) => {
+            done();
+            log.warn({ err, callId: call.id }, "Call recording not saved");
+          }),
+        ms,
+      ).unref();
+    later(0, firstWait);
   };
 
   /** The version that answers a call with this customer (published, or a rollout's candidate), or null if the employee cannot take calls. */
@@ -388,6 +431,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       }
       const report = call && telephony.reportOf?.(params);
       if (call && report) await saveReport(call, report, req.log);
+      const recording = call && telephony.recordingOf?.(params);
+      if (call && recording) fetchRecording(call, recording, req.log);
       return reply.code(204).send();
     });
 
@@ -695,11 +740,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         ? await (await voice.providers.storageById(scope.organizationId, recording.storageConnectionId)).get(recording.storageKey)
         : null);
     if (!audio) throw httpError(404, "This call has no recording");
+    const ours = recording.contentType === "audio/basic";
+    const contentType = ours ? "audio/wav" : recording.contentType;
     return reply
-      .header("content-type", "audio/wav")
+      .header("content-type", contentType)
       .header("cache-control", "private, no-store")
-      .header("content-disposition", `inline; filename="call-${callId}.wav"`)
-      .send(wavFromMuLaw(Buffer.from(audio)));
+      .header("content-disposition", `inline; filename="call-${callId}.${extensionOf(contentType)}"`)
+      .send(ours ? wavFromMuLaw(Buffer.from(audio)) : Buffer.from(audio));
   });
 
   // Admins delete a recording (the transcript stays).

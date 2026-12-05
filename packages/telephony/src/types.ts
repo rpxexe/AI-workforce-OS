@@ -43,6 +43,9 @@ export type Webhook = {
 /** What was said on a delegated call, read from the provider's final webhook. */
 export type DelegatedReport = { summary: string; turns: { speaker: "CUSTOMER" | "EMPLOYEE"; text: string; offsetMs: number }[] };
 
+/** A delegated call's recording, downloaded from the provider, in the provider's own format. */
+export type DelegatedRecording = { audio: Buffer; contentType: string };
+
 export interface TelephonyProvider {
   readonly name: string;
   /**
@@ -51,6 +54,11 @@ export interface TelephonyProvider {
    */
   readonly delegated?: boolean;
   reportOf?(params: Record<string, string>): DelegatedReport | null;
+  /**
+   * Downloads a delegated call's recording named in its final webhook: null when the call has none, throws while the
+   * provider is still preparing it. `readyAt` is when the provider says it can be downloaded.
+   */
+  recordingOf?(params: Record<string, string>): { readyAt: Date | null; download: () => Promise<DelegatedRecording> } | null;
   /** Whether a webhook really came from the provider. */
   verifyWebhook(webhook: Webhook): boolean;
   /** An inbound call webhook's call id and numbers (+digits); without it, Twilio's CallSid, From and To. */

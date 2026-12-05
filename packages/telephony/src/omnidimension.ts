@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { TelephonyError, type CallStatus, type DelegatedReport, type TelephonyProvider } from "./types.ts";
+import { TelephonyError, type CallStatus, type DelegatedRecording, type DelegatedReport, type TelephonyProvider } from "./types.ts";
 
 type Credentials = {
   apiKey: string;
@@ -15,6 +15,18 @@ const STATUS: Record<string, CallStatus> = {
   failed: "FAILED",
   canceled: "CANCELED",
 };
+
+/** A 30-minute call is well under this in any audio format OmniDimension could send. */
+const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
+
+/** The format of downloaded audio when the response does not say: OmniDimension does not document it. */
+function sniffAudio(audio: Buffer): string {
+  const head = audio.subarray(0, 4).toString("latin1");
+  if (head === "RIFF") return "audio/wav";
+  if (head === "OggS") return "audio/ogg";
+  if (head === "fLaC") return "audio/flac";
+  return "audio/mpeg"; // ID3 tag or a bare MP3 frame
+}
 
 const unsupported = (what: string) => () => {
   throw new TelephonyError(`OmniDimension does not support ${what}: its own agent runs the call`);
@@ -87,6 +99,37 @@ export function omnidimensionProvider({ apiKey, agentId }: Credentials, api = "h
       }
       const summary = typeof report.summary === "string" ? report.summary : "";
       return turns.length > 0 || summary ? { summary, turns } : null;
+    },
+
+    recordingOf(params) {
+      // `recording_url` is a string link, or `false` (stringified by the webhook parser) when the call has none.
+      let url: URL;
+      try {
+        url = new URL(params.recording_url ?? "");
+      } catch {
+        return null;
+      }
+      if (url.protocol !== "https:") return null;
+      const readyAt = params.recording_available_at ? new Date(`${params.recording_available_at.replace(/Z$/, "")}Z`) : null;
+      // The key goes only to OmniDimension's own hosts, never to a storage bucket a signed link may point at.
+      const ours = url.hostname === "omnidim.io" || url.hostname.endsWith(".omnidim.io");
+      return {
+        readyAt: readyAt && Number.isFinite(readyAt.getTime()) ? readyAt : null,
+        download: async (): Promise<DelegatedRecording> => {
+          let res: Response;
+          try {
+            res = await http(url.toString(), { headers: ours ? { authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(60_000) });
+          } catch (err) {
+            throw new TelephonyError("OmniDimension's recording could not be downloaded", { cause: err });
+          }
+          if (!res.ok) throw new TelephonyError(`OmniDimension's recording answered ${res.status}`);
+          if (Number(res.headers.get("content-length")) > MAX_RECORDING_BYTES) throw new TelephonyError("OmniDimension's recording is too large");
+          const audio = Buffer.from(await res.arrayBuffer());
+          if (audio.length === 0 || audio.length > MAX_RECORDING_BYTES) throw new TelephonyError("OmniDimension's recording is empty or too large");
+          const given = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+          return { audio, contentType: given.startsWith("audio/") ? given : sniffAudio(audio) };
+        },
+      };
     },
 
     async placeCall({ to, statusCallbackUrl, fromNumberId, context }) {
