@@ -157,7 +157,8 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
       });
 
     return (
-      <div className="flex flex-col gap-6">
+      // data-published: live and up to date; the guided tour's Publish step waits for it.
+      <div className="flex flex-col gap-6" data-published={live !== null && !hasUnpublishedChanges ? "true" : undefined}>
         <div className="flex flex-col gap-4">
           <Link href="/employees" className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="size-4" aria-hidden />
@@ -284,7 +285,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
           </TabsContent>
 
           <TabsContent value="knowledge" className="mt-4 grid gap-4 lg:grid-cols-2">
-            <Section title="Knowledge" description="Documents and sources this employee answers from.">
+            <Section tour="employee-knowledge" title="Knowledge" description="Documents and sources this employee answers from.">
               {real && <EmployeeKnowledge workspaceId={workspace.id} employeeId={id} canEdit={isAdmin && !archived} />}
             </Section>
 

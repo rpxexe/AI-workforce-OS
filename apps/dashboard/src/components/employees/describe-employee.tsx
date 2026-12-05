@@ -114,7 +114,12 @@ export function DescribeEmployee({
   const questions = draft?.missing ?? [];
 
   return (
-    <Card className={cn("transition-shadow duration-500", busy && "shadow-lg ring-2 ring-primary/30")}>
+    // data-ready: a draft is in and nothing is running; the guided tour waits for it.
+    <Card
+      className={cn("transition-shadow duration-500", busy && "shadow-lg ring-2 ring-primary/30")}
+      data-tour="employee-describe"
+      data-ready={draft !== null && !busy ? "true" : undefined}
+    >
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Sparkles className={cn("size-4 text-primary", busy && "animate-pulse")} aria-hidden />

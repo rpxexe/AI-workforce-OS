@@ -1,17 +1,27 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { Popover, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
 import { useStored, writeStored } from "@/lib/stored";
-import { stepPage, TOURS, type Tour, type TourId } from "@/lib/tours";
+import { employeeFromPath, nextInFlow, SETUP_FLOW, stepPage, TOUR_NAMES, TOURS, type Tour, type TourId } from "@/lib/tours";
 
 // The running tour lives in sessionStorage, so it survives page changes and a reload, and ends with the tab.
 const KEY = "tour:active";
-type Active = { id: TourId; step: number; employeeId: string | null };
+type Active = {
+  id: TourId;
+  step: number;
+  employeeId: string | null;
+  /** Started from the checklist: the next part of SETUP_FLOW follows, skipping the parts in `done`. */
+  flow?: boolean;
+  done?: TourId[];
+  /** Showing the card before this part instead of its first step. */
+  intro?: boolean;
+};
 /** How long to wait for a step's element before offering to skip it. */
 const FIND_MS = 5_000;
 
@@ -26,19 +36,35 @@ const read = (raw: string | null): Active | null => {
 };
 const save = (value: Active | null) => writeStored("session", KEY, value && JSON.stringify(value));
 
-/** Starts a tour from its first step; `employeeId` fills in the steps on an employee's pages. */
-export function startTour(id: TourId, employeeId: string | null = null) {
-  save({ id, step: 0, employeeId });
+/**
+ * Starts a tour at its first step; `employeeId` fills in the steps on an employee's pages. With `flow`, the setup
+ * parts after it follow one by one, leaving out those in `done`.
+ */
+export function startTour(id: TourId, employeeId: string | null = null, flow?: { done: TourId[] }) {
+  save({ id, step: 0, employeeId, ...(flow && { flow: true, done: flow.done }) });
 }
 
-/** The visible element for a step: Next keeps pages you left in the DOM, hidden, so the first visible match wins. */
-function findTarget(target: string) {
-  for (const el of document.querySelectorAll<HTMLElement>(`[data-tour="${CSS.escape(target)}"]`)) if (el.getClientRects().length > 0) return el;
+/** The visible element: Next keeps pages you left in the DOM, hidden, so the first visible match wins. */
+function findVisible(selector: string) {
+  for (const el of document.querySelectorAll<HTMLElement>(selector)) if (el.getClientRects().length > 0) return el;
   return null;
 }
+const byTarget = (target: string) => `[data-tour="${CSS.escape(target)}"]`;
+
+/** CardTitle or PopoverTitle (and their descriptions): the same text in a floating card or a bubble. */
+type TextPart = ComponentType<{ className?: string; children?: ReactNode }>;
 
 type Box = { top: number; left: number; width: number; height: number };
 const same = (a: Box | null, b: Box | null) => a?.top === b?.top && a?.left === b?.left && a?.width === b?.width && a?.height === b?.height;
+
+/** A card at the top centre of the page, for steps with nothing to point at. */
+function FloatingCard({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Card role="dialog" aria-label={label} className="fixed top-20 left-1/2 z-50 w-80 -translate-x-1/2 gap-0 p-4 shadow-lg">
+      {children}
+    </Card>
+  );
+}
 
 /** Mounted once in the app shell: draws the running tour's spotlight and bubble. */
 export function GuidedTour() {
@@ -46,7 +72,7 @@ export function GuidedTour() {
   const router = useRouter();
   const pathname = usePathname();
   const tour: Tour | null = active ? TOURS[active.id] : null;
-  const step = tour && active ? tour.steps[active.step] : undefined;
+  const step = tour && active && !active.intro ? tour.steps[active.step] : undefined;
   const page = step && active ? stepPage(step, active.employeeId) : undefined;
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [box, setBox] = useState<Box | null>(null);
@@ -55,22 +81,30 @@ export function GuidedTour() {
   const end = () => save(null);
   const go = (to: number) => {
     if (!tour || !active) return;
-    if (to >= tour.steps.length) {
-      end();
-      if (tour.done) toast.info(tour.done);
-      return;
-    }
-    save({ ...active, step: Math.max(0, to) });
+    // The employee just created becomes the one the rest of the flow is about.
+    const employeeId = (step?.captureEmployee && employeeFromPath(window.location.pathname)) || active.employeeId;
+    if (to < tour.steps.length) return save({ ...active, employeeId, step: Math.max(0, to) });
+    if (tour.done) toast.success(tour.done);
+    const next = active.flow ? nextInFlow(active.id, active.done ?? []) : null;
+    if (next) return save({ ...active, id: next, step: 0, employeeId, intro: true });
+    end();
+    if (active.flow) toast.success(TOUR_NAMES.flowDone);
   };
+  // The frame loop below calls the latest `go`, not the one from when the step started.
+  const goRef = useRef(go);
+  useEffect(() => {
+    goRef.current = go;
+  });
 
   // Open the step's page when the person is elsewhere (a click step usually got them there already).
   useEffect(() => {
-    if (page && pathname !== page) router.push(page);
+    if (page && pathname !== page.split("?")[0]) router.push(page);
   }, [page, pathname, router]);
 
-  // Find the element (it may render late), then follow it on screen every frame: scrolling, resizing, layout shifts.
+  // Find the element (it may render late) and follow it on screen every frame; wait steps also watch for `until`.
   useEffect(() => {
-    if (!step) return;
+    if (!step || !active) return;
+    const at = active.step;
     const started = Date.now();
     let frame = 0;
     let first = true;
@@ -84,36 +118,76 @@ export function GuidedTour() {
         setBox(null);
         setLost(false);
       }
-      if (!found || !found.isConnected || found.getClientRects().length === 0) {
-        found = findTarget(step.target);
+      if (step.advanceOn === "wait" && step.until && findVisible(step.until)) return goRef.current(at + 1);
+      if (step.target && (!found || !found.isConnected || found.getClientRects().length === 0)) {
+        found = findVisible(byTarget(step.target));
         if (found) {
           found.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
           setEl(found);
           setLost(false);
-        } else if (Date.now() - started > FIND_MS) setLost(true);
+        } else if (step.advanceOn !== "wait" && Date.now() - started > FIND_MS) setLost(true);
       }
-      const r = found?.getBoundingClientRect();
+      const r = found?.isConnected ? found.getBoundingClientRect() : undefined;
       const next = r ? { top: r.top, left: r.left, width: r.width, height: r.height } : null;
       if (!same(next, last)) setBox((last = next));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [step, pathname]);
+    // Restart only when the step changes or the page does; `active` is re-read from storage on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, active?.step, active?.id, pathname]);
 
   // Click steps: the person's own click on the element moves the tour on (and still does what the button does).
   useEffect(() => {
-    if (!step || step.advanceOn !== "click" || !active) return;
+    if (!step?.target || step.advanceOn !== "click" || !active) return;
+    const selector = byTarget(step.target);
     const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest(`[data-tour="${CSS.escape(step.target)}"]`)) go(active.step + 1);
+      if (e.target instanceof Element && e.target.closest(selector)) go(active.step + 1);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
   });
 
-  if (!tour || !step || !active) return null;
-  const count = `Step ${active.step + 1} of ${tour.steps.length}`;
-  const last = active.step === tour.steps.length - 1;
+  if (!tour || !active) return null;
+  const part = active.flow ? (SETUP_FLOW as readonly TourId[]).indexOf(active.id) : -1;
+  const partLabel = part >= 0 ? `Part ${part + 1} of ${SETUP_FLOW.length}` : null;
+
+  // Between parts of the flow: what comes next, and the choice to start it, skip it or stop.
+  if (active.intro) {
+    const skip = () => {
+      const next = nextInFlow(active.id, active.done ?? []);
+      if (next) save({ ...active, id: next, step: 0, intro: true });
+      else end();
+    };
+    return (
+      <FloatingCard label={`${partLabel ?? ""} ${tour.title}`}>
+        <div className="flex flex-col gap-1 text-sm">
+          <span className="text-xs text-muted-foreground">{partLabel}</span>
+          <CardTitle>{tour.title}</CardTitle>
+          <CardDescription>{tour.summary}</CardDescription>
+        </div>
+        <div className="mt-4 flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={end}>
+            End tour
+          </Button>
+          <div className="ml-auto flex gap-2">
+            <Button variant="outline" size="sm" onClick={skip}>
+              Skip
+            </Button>
+            <Button size="sm" onClick={() => save({ ...active, intro: false })}>
+              Start
+            </Button>
+          </div>
+        </div>
+      </FloatingCard>
+    );
+  }
+
+  if (!step) return null;
+  const count = `${partLabel ? `${partLabel} · ` : ""}Step ${active.step + 1} of ${tour.steps.length}`;
+  const lastStep = active.step === tour.steps.length - 1;
+  const waiting = step.advanceOn === "wait";
   const actions = (skip: boolean) => (
     <div className="mt-4 flex items-center gap-2">
       <Button variant="ghost" size="sm" onClick={end}>
@@ -127,30 +201,33 @@ export function GuidedTour() {
         )}
         {(skip || step.advanceOn === "next") && (
           <Button size="sm" onClick={() => go(active.step + 1)}>
-            {skip ? "Skip" : last ? "Done" : "Next"}
+            {skip ? "Skip" : lastStep ? "Done" : "Next"}
           </Button>
         )}
       </div>
     </div>
   );
-  const progress = (
-    <span className="text-xs text-muted-foreground" aria-live="polite">
-      {tour.title} · {count}
-    </span>
+  const header = (title: string, body: string, Title: TextPart, Description: TextPart) => (
+    <div className="flex flex-col gap-1 text-sm">
+      <span className="text-xs text-muted-foreground" aria-live="polite">
+        {tour.title} · {count}
+      </span>
+      <Title className="flex items-center gap-2">
+        {waiting && <Spinner className="text-muted-foreground" aria-hidden />}
+        {title}
+      </Title>
+      <Description>{body}</Description>
+    </div>
   );
 
   if (!el) {
-    if (!lost) return null;
-    // The element never showed up: say so where the bubble would be, top centre.
+    // A wait step with nothing to point at, or an element that never showed up.
+    if (step.target && !lost) return null;
     return (
-      <Card role="dialog" aria-label={`${tour.title}, ${count}`} className="fixed top-20 left-1/2 z-50 w-80 -translate-x-1/2 gap-0 p-4 shadow-lg">
-        <div className="flex flex-col gap-1 text-sm">
-          {progress}
-          <CardTitle>Can&apos;t find this button</CardTitle>
-          <CardDescription>It may be on another page, or your role cannot see it. Skip this step or end the tour.</CardDescription>
-        </div>
-        {actions(true)}
-      </Card>
+      <FloatingCard label={`${tour.title}, ${count}`}>
+        {lost ? header("Can't find this button", "It may be on another page, or your role cannot see it. Skip this step or end the tour.", CardTitle, CardDescription) : header(step.title, step.body, CardTitle, CardDescription)}
+        {actions(lost)}
+      </FloatingCard>
     );
   }
 
@@ -176,11 +253,7 @@ export function GuidedTour() {
           onInteractOutside={(e) => e.preventDefault()}
           aria-label={`${tour.title}, ${count}`}
         >
-          <PopoverHeader>
-            {progress}
-            <PopoverTitle>{step.title}</PopoverTitle>
-            <PopoverDescription>{step.body}</PopoverDescription>
-          </PopoverHeader>
+          <PopoverHeader>{header(step.title, step.body, PopoverTitle, PopoverDescription)}</PopoverHeader>
           {actions(false)}
         </PopoverContent>
       </Popover>

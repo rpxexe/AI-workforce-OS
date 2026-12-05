@@ -37,7 +37,7 @@ export function GetStarted({ data, workspaceId, isAdmin }: { data: DashboardSumm
           <Button variant="ghost" size="sm" asChild>
             <Link href={s.href}>Open</Link>
           </Button>
-          <Button variant={s === next ? "default" : "outline"} size="sm" onClick={() => startTour(s.key, employeeId)}>
+          <Button variant={s === next ? "default" : "outline"} size="sm" onClick={() => startTour(s.key, employeeId, { done: done.map((d) => d.key) })}>
             <Compass aria-hidden />
             {TOUR_NAMES.showMe}
           </Button>
