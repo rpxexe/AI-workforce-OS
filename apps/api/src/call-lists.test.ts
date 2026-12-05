@@ -281,3 +281,39 @@ test("the detail says when a running list waits for working hours", async () => 
   await prisma.aiEmployeeVersion.updateMany({ where: { employeeId: ava }, data: { workingHours: defaultEmployeeConfig("Asia/Kolkata").workingHours } });
   await stopAll();
 });
+
+// ---- Review fixes ----
+
+test("a resumed list whose number was removed calls from the employee's current number", async () => {
+  await stopAll();
+  const id = await runningList(["+919818000001"]);
+  const old = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: OUR_NUMBER } });
+  await prisma.callList.update({ where: { id }, data: { status: "PAUSED", phoneNumberId: "deleted-number-id", pauseReason: "Give this employee a phone number before it makes calls" } });
+  const resumed = await call("POST", `/workspaces/${ws}/call-lists/${id}/start`);
+  assert.equal(resumed.statusCode, 200, resumed.payload);
+  assert.equal(resumed.json<CallListDetail>().phoneNumberId, old.id);
+  await stopAll();
+});
+
+test("calls in flight on a paused list still get their outcome", async () => {
+  await stopAll();
+  const id = await runningList(["+919819000001"]);
+  const { place } = fakePlace();
+  await runCallLists(place, quiet, OPEN);
+  assert.equal((await call("POST", `/workspaces/${ws}/call-lists/${id}/pause`)).statusCode, 200);
+  const [entry] = await entriesOf(id);
+  await endCall(entry!.callId, { status: "COMPLETED", durationSec: 25 });
+  await runCallLists(place, quiet, OPEN);
+  assert.equal((await entriesOf(id))[0]?.status, "REACHED");
+  assert.equal((await prisma.callList.findUniqueOrThrow({ where: { id } })).status, "PAUSED");
+});
+
+test("long cells are clipped, not refused, and a big sheet fits the request", async () => {
+  const long = "Flat 12, Sunrise Towers, ".repeat(20); // 500 characters
+  const rows = Array.from({ length: 5000 }, (_, i) => ({ row: i + 2, phone: `+9198200${String(i).padStart(5, "0")}`, name: "A lead with a long name", location: long, budget: "1 Cr" }));
+  const res = await create({ rows, skipCalledWithinDays: null });
+  assert.equal(res.statusCode, 201, res.payload.slice(0, 300));
+  const list = res.json<CallListDetail>();
+  assert.equal(list.total, 5000);
+  assert.equal(list.entries[0]?.location?.length, 200);
+});

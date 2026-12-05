@@ -152,7 +152,8 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     });
   });
 
-  app.post("/workspaces/:workspaceId/call-lists", async (req, reply): Promise<CallListDetail> => {
+  // 5000 rows with long cells exceed Fastify's 1 MB default.
+  app.post("/workspaces/:workspaceId/call-lists", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply): Promise<CallListDetail> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const caller = await inWorkspace(admin(req), workspaceId);
     const scope = within(caller);
@@ -212,11 +213,10 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     if (list.status !== "DRAFT" && list.status !== "PAUSED") throw httpError(409, "Only a draft or paused list can be started");
     const employee = await prisma.aiEmployee.findUnique({ where: { id: list.employeeId }, select: { status: true, publishedVersionId: true } });
     if (employee?.status !== "ACTIVE" || !employee.publishedVersionId) throw httpError(409, NOT_PUBLISHED);
-    const number = await prisma.phoneNumber.findFirst({
-      where: { employeeId: list.employeeId, ...scope, ...(list.phoneNumberId && { id: list.phoneNumberId }) },
-      orderBy: { createdAt: "asc" },
-      select: { id: true },
-    });
+    // The saved number may have been removed or moved since: fall back to the employee's first number.
+    const numberOf = (id?: string) =>
+      prisma.phoneNumber.findFirst({ where: { employeeId: list.employeeId, ...scope, ...(id && { id }) }, orderBy: { createdAt: "asc" }, select: { id: true } });
+    const number = (list.phoneNumberId && (await numberOf(list.phoneNumberId))) || (await numberOf());
     if (!number) throw httpError(409, NO_NUMBER);
     await transition(scope, id, ["DRAFT", "PAUSED"], "RUNNING", { phoneNumberId: number.id, pauseReason: null, startedAt: list.startedAt ?? new Date() });
     return detailOf(scope, id);

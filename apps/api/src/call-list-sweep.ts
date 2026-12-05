@@ -43,10 +43,18 @@ async function settle(listId: string, now: Date) {
 
 export async function runCallLists(place: PlaceFn, log: Log, now = new Date()): Promise<{ placed: number }> {
   let placed = 0;
+  // Calls in flight finish after a pause or cancel too: settle every list with one, not only running lists.
+  const busy = await prisma.callList.findMany({ where: { entries: { some: { status: "CALLING" } } }, select: { id: true } });
+  for (const { id } of busy) {
+    try {
+      await settle(id, now);
+    } catch (err) {
+      log.error({ err, callListId: id }, "Call list settle failed");
+    }
+  }
   const lists = await prisma.callList.findMany({ where: { status: "RUNNING" }, orderBy: { createdAt: "asc" } });
   for (const list of lists) {
     try {
-      await settle(list.id, now);
       const hours = await publishedHours(list.employeeId);
       if (hours && !isWithinWorkingHours(hours, now)) continue;
 

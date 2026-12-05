@@ -14,22 +14,31 @@ export type SkipReason = "called_before" | "duplicate" | "invalid_number";
  * default country code).
  */
 export function normalizePhone(raw: string | number, defaultCountryCode: string): string | null {
-  let text = typeof raw === "number" ? (Number.isFinite(raw) ? raw.toFixed(0) : "") : raw.trim();
-  if (/^\d(\.\d+)?e\+?\d+$/i.test(text)) text = Number(text).toFixed(0);
+  let text = typeof raw === "number" ? (Number.isFinite(raw) ? raw.toFixed(0) : "") : raw.trim().replace(/\.0+$/, "");
+  const sci = /^\d(?:\.(\d+))?e\+?(\d+)$/i.exec(text);
+  if (sci) {
+    // Excel shortens big numbers in CSVs ("9.19877E+11"): if the mantissa lacks digits, the number is lost, not guessable.
+    if ((sci[1]?.length ?? 0) < Number(sci[2])) return null;
+    text = Number(text).toFixed(0);
+  }
   text = text.replace(/[\s\-.()]/g, "");
+  const code = defaultCountryCode.slice(1);
   let digits: string;
   if (text.startsWith("+")) digits = text.slice(1);
   else if (text.startsWith("00")) digits = text.slice(2);
-  else {
-    const local = text.length === 11 && text.startsWith("0") ? text.slice(1) : text;
-    digits = local.length === 10 ? `${defaultCountryCode.slice(1)}${local}` : local;
-  }
+  else if (text.length === 10) digits = `${code}${text}`;
+  else if (text.length === 11 && text.startsWith("0")) digits = `${code}${text.slice(1)}`;
+  // Without + or 00, only the default country code is trusted: a wrong-length number would dial someone else.
+  else if (text.length === code.length + 10 && text.startsWith(code)) digits = text;
+  else return null;
   const phone = `+${digits}`;
   return e164.safeParse(phone).success ? phone : null;
 }
 
-const cell = z.string().trim().max(200).optional();
-export const callListRowSchema = z.object({ row: z.number().int().min(1), phone: z.string().max(40), name: cell, location: cell, budget: cell });
+// Sheets hold long cells: clip them rather than refuse the whole list.
+const clip = (max: number) => z.string().transform((v) => v.trim().slice(0, max));
+const cell = clip(200).optional();
+export const callListRowSchema = z.object({ row: z.number().int().min(1), phone: clip(40), name: cell, location: cell, budget: cell });
 export type CallListRow = z.infer<typeof callListRowSchema>;
 
 const skipDays = z.number().int().min(1).max(365);
