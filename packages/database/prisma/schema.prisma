@@ -111,6 +111,7 @@ model AiEmployee {
   tools            ToolPermission[]
   phoneNumbers     PhoneNumber[]
   calls            Call[]
+  callLists        CallList[]
   channels         EmployeeChannel[]
   suggestions      ImprovementSuggestion[]
   rollouts         EmployeeRollout[]      @relation("Rollouts")
@@ -601,11 +602,14 @@ model Call {
   answeredAt      DateTime?
   endedAt         DateTime?
   durationSec     Int?
+  /// The lead's details sent with the call (call lists): { customer_name, location, budget }.
+  context         Json?
 
   participants CallParticipant[]
   transcript   CallTranscript[]
   transfers    CallTransfer[]
   recording    CallRecording?
+  callListEntry CallListEntry?
 
   @@index([organizationId, workspaceId, createdAt])
 }
@@ -1806,4 +1810,53 @@ model StatusRun {
 model StatusHeartbeat {
   name String   @id
   at   DateTime
+}
+
+// A sheet of leads an employee calls one by one; the call-list sweep dials them (see call-list-sweep.ts).
+model CallList {
+  id                   String          @id @default(cuid())
+  organizationId       String
+  workspaceId          String
+  employeeId           String
+  employee             AiEmployee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  phoneNumberId        String? // the calling number; set to the employee's first when the list starts
+  name                 String
+  status               String          @default("DRAFT") // DRAFT | RUNNING | PAUSED | COMPLETED | CANCELED
+  pauseReason          String?
+  maxConcurrent        Int             @default(1)
+  skipCalledWithinDays Int?            @default(30)
+  defaultCountryCode   String          @default("+91")
+  createdBy            String?
+  createdAt            DateTime        @default(now())
+  startedAt            DateTime?
+  completedAt          DateTime?
+  entries              CallListEntry[]
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([status])
+}
+
+model CallListEntry {
+  id             String    @id @default(cuid())
+  callListId     String
+  callList       CallList  @relation(fields: [callListId], references: [id], onDelete: Cascade)
+  organizationId String
+  workspaceId    String
+  row            Int // the sheet's row number
+  phone          String // E.164, or as typed when invalid
+  name           String?
+  location       String?
+  budget         String?
+  status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | NOT_REACHED | FAILED
+  skipReason     String? // called_before | duplicate | invalid_number
+  previousCallId String?
+  callId         String?   @unique
+  call           Call?     @relation(fields: [callId], references: [id], onDelete: SetNull)
+  error          String?
+  attempts       Int       @default(0)
+  claimedAt      DateTime?
+  placedAt       DateTime?
+
+  @@unique([callListId, row])
+  @@index([callListId, status])
 }
