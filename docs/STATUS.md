@@ -61,6 +61,9 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
   left out) with a Start / Skip card between parts. "Wait" steps hold until the page shows a marker: the Describe card's
   `data-ready` (draft written), the new employee's page (its id then drives the rest of the flow), the knowledge
   upload section's `data-has-documents`, the employee page's `data-published`.
+  The card is a stepper: one current step (Show me how, Open, Skip), later steps locked, skipped steps marked with
+  "Do it now" (localStorage `get-started-skipped:<workspaceId>`); "Skip" between parts and "Skip part" in the tour
+  record the same skip.
   Sidebar simple mode: Analytics, Reports, Workflows, Marketplace, Quality, Improvements, Model routing hidden until
   "Show all features" (sidebar footer, localStorage `nav-show-all`); Ctrl+K still lists every page. New employee: starter
   template buttons fill the Describe box (`components/employees/starter-templates.ts`). Check with `pnpm dev`: a new

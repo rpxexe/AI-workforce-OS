@@ -27,17 +27,16 @@ export function writeStored(area: Area, key: string, value: string | null) {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** The stored string now, or null (also when storage is blocked); for event handlers. */
+export function readStored(area: Area, key: string) {
+  try {
+    return areaOf(area).getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** The stored string, or null; null on the server and before hydration. */
 export function useStored(area: Area, key: string) {
-  return useSyncExternalStore(
-    subscribe,
-    () => {
-      try {
-        return areaOf(area).getItem(key);
-      } catch {
-        return null;
-      }
-    },
-    () => null,
-  );
+  return useSyncExternalStore(subscribe, () => readStored(area, key), () => null);
 }

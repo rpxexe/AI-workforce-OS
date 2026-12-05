@@ -17,3 +17,21 @@ export function setupSteps(summary: Pick<DashboardSummary, "employees" | "setup"
     { key: "publish", title: "Publish", description: "Make it live so customers reach it.", href: employeePage, done: list.some((e) => e.publishedVersion !== null) },
   ];
 }
+
+/** localStorage key holding the steps a workspace chose to skip (a JSON array of step keys). */
+export const skippedKey = (workspaceId: string) => `get-started-skipped:${workspaceId}`;
+
+/** The skipped step keys from storage; anything unreadable counts as none. */
+export function parseSkipped(raw: string | null): TourId[] {
+  try {
+    const value: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(value) ? value.filter((v): v is TourId => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The step to work on now: the first one neither done nor skipped; undefined when none is left. */
+export function currentStep(steps: SetupStep[], skipped: readonly TourId[]) {
+  return steps.find((s) => !s.done && !skipped.includes(s.key));
+}

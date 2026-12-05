@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { Popover, PopoverAnchor, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { useStored, writeStored } from "@/lib/stored";
+import { parseSkipped } from "@/lib/setup-steps";
+import { readStored, useStored, writeStored } from "@/lib/stored";
 import { employeeFromPath, nextInFlow, SETUP_FLOW, stepPage, TOUR_NAMES, TOURS, type Tour, type TourId } from "@/lib/tours";
 
 // The running tour lives in sessionStorage, so it survives page changes and a reload, and ends with the tab.
@@ -19,6 +20,8 @@ type Active = {
   /** Started from the checklist: the next part of SETUP_FLOW follows, skipping the parts in `done`. */
   flow?: boolean;
   done?: TourId[];
+  /** The checklist's localStorage key for skipped steps; skipping a part here records it there. */
+  skipKey?: string;
   /** Showing the card before this part instead of its first step. */
   intro?: boolean;
 };
@@ -40,8 +43,8 @@ const save = (value: Active | null) => writeStored("session", KEY, value && JSON
  * Starts a tour at its first step; `employeeId` fills in the steps on an employee's pages. With `flow`, the setup
  * parts after it follow one by one, leaving out those in `done`.
  */
-export function startTour(id: TourId, employeeId: string | null = null, flow?: { done: TourId[] }) {
-  save({ id, step: 0, employeeId, ...(flow && { flow: true, done: flow.done }) });
+export function startTour(id: TourId, employeeId: string | null = null, flow?: { done: TourId[]; skipKey?: string }) {
+  save({ id, step: 0, employeeId, ...(flow && { flow: true, done: flow.done, skipKey: flow.skipKey }) });
 }
 
 /** The visible element: Next keeps pages you left in the DOM, hidden, so the first visible match wins. */
@@ -150,16 +153,21 @@ export function GuidedTour() {
   });
 
   if (!tour || !active) return null;
+  /** Skips this part of the flow: marked skipped on the checklist, then the card before the next part. */
+  const skipPart = () => {
+    if (active.skipKey) {
+      const list = parseSkipped(readStored("local", active.skipKey));
+      if (!list.includes(active.id)) writeStored("local", active.skipKey, JSON.stringify([...list, active.id]));
+    }
+    const next = nextInFlow(active.id, active.done ?? []);
+    if (next) save({ ...active, id: next, step: 0, intro: true });
+    else end();
+  };
   const part = active.flow ? (SETUP_FLOW as readonly TourId[]).indexOf(active.id) : -1;
   const partLabel = part >= 0 ? `Part ${part + 1} of ${SETUP_FLOW.length}` : null;
 
   // Between parts of the flow: what comes next, and the choice to start it, skip it or stop.
   if (active.intro) {
-    const skip = () => {
-      const next = nextInFlow(active.id, active.done ?? []);
-      if (next) save({ ...active, id: next, step: 0, intro: true });
-      else end();
-    };
     return (
       <FloatingCard label={`${partLabel ?? ""} ${tour.title}`}>
         <div className="flex flex-col gap-1 text-sm">
@@ -167,12 +175,12 @@ export function GuidedTour() {
           <CardTitle>{tour.title}</CardTitle>
           <CardDescription>{tour.summary}</CardDescription>
         </div>
-        <div className="mt-4 flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" onClick={end}>
             End tour
           </Button>
           <div className="ml-auto flex gap-2">
-            <Button variant="outline" size="sm" onClick={skip}>
+            <Button variant="outline" size="sm" onClick={skipPart}>
               Skip
             </Button>
             <Button size="sm" onClick={() => save({ ...active, intro: false })}>
@@ -189,10 +197,15 @@ export function GuidedTour() {
   const lastStep = active.step === tour.steps.length - 1;
   const waiting = step.advanceOn === "wait";
   const actions = (skip: boolean) => (
-    <div className="mt-4 flex items-center gap-2">
+    <div className="mt-4 flex flex-wrap items-center gap-2">
       <Button variant="ghost" size="sm" onClick={end}>
         End tour
       </Button>
+      {active.flow && (
+        <Button variant="ghost" size="sm" onClick={skipPart}>
+          Skip part
+        </Button>
+      )}
       <div className="ml-auto flex gap-2">
         {active.step > 0 && (
           <Button variant="outline" size="sm" onClick={() => go(active.step - 1)}>

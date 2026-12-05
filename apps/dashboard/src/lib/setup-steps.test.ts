@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EmployeeSummary } from "@workforce/shared";
-import { setupSteps } from "./setup-steps.ts";
+import { currentStep, parseSkipped, setupSteps } from "./setup-steps.ts";
 import { employeeFromPath, nextInFlow, SETUP_FLOW, stepPage, TOURS } from "./tours.ts";
 
 const employee = (publishedVersion: number | null): EmployeeSummary => ({
@@ -57,4 +57,15 @@ test("employeeFromPath: the id on employee pages, not the New page", () => {
   assert.equal(employeeFromPath("/employees/abc/chat"), "abc");
   assert.equal(employeeFromPath("/employees/new"), null);
   assert.equal(employeeFromPath("/knowledge/abc"), null);
+});
+
+test("skipping: the current step is the first neither done nor skipped; bad storage counts as nothing skipped", () => {
+  const steps = setupSteps(summary([employee(null)]));
+  assert.equal(currentStep(steps, [])?.key, "add-knowledge");
+  assert.equal(currentStep(steps, ["add-knowledge", "test-chat"])?.key, "connect-channel");
+  assert.equal(currentStep(steps, ["add-knowledge", "test-chat", "connect-channel", "publish"]), undefined);
+  assert.deepEqual(parseSkipped('["test-chat"]'), ["test-chat"]);
+  assert.deepEqual(parseSkipped("not json"), []);
+  assert.deepEqual(parseSkipped('{"a":1}'), []);
+  assert.deepEqual(parseSkipped(null), []);
 });
