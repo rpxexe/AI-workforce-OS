@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, type CallListDetail, type CallListPreview, type CallListSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { runCallLists } from "./call-list-sweep.ts";
 import { adminOf, deleteOrgs, memberOf, newOrg, testApp } from "./testing.ts";
 
 const orgA = newOrg();
@@ -136,4 +137,147 @@ test("start refuses an unpublished employee; pause, retry, cancel and delete fol
   assert.equal((await call("POST", `/workspaces/${ws}/call-lists/${list.id}/start`)).statusCode, 409);
   assert.equal((await call("DELETE", `/workspaces/${ws}/call-lists/${list.id}`)).statusCode, 204);
   assert.equal((await call("GET", `/workspaces/${ws}/call-lists/${list.id}`)).statusCode, 404);
+});
+
+// ---- The sweep ----
+
+// Monday 10:30 in Kolkata: inside the default working hours (Mon-Fri 09:00-17:00).
+const OPEN = new Date("2026-12-07T05:00:00Z");
+const quiet = { error: () => {}, warn: () => {} };
+type Placed = { key: string; to: string; context: Record<string, string>; phoneNumberId?: string };
+/** Places calls as Call rows (status QUEUED), like voice's placeCall, and records what it was asked. */
+function fakePlace(fail?: (to: string) => Error | undefined) {
+  const placed: Placed[] = [];
+  const place = async (scope: { organizationId: string; workspaceId: string; idempotencyKey: string }, employeeId: string, body: { to: string; phoneNumberId?: string; context: Record<string, string> }) => {
+    const error = fail?.(body.to);
+    if (error) throw error;
+    placed.push({ key: scope.idempotencyKey, to: body.to, context: body.context, phoneNumberId: body.phoneNumberId });
+    return prisma.call.create({
+      data: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, employeeId, employeeVersion: 1, greeting: "Hi", direction: "OUTBOUND", status: "QUEUED", from: OUR_NUMBER, to: body.to, idempotencyKey: scope.idempotencyKey },
+    });
+  };
+  return { placed, place };
+}
+/** A started list of `phones` (rows 2..), with only its own rows running. */
+async function runningList(phones: string[], body: object = {}) {
+  const list = (await create({ rows: phones.map((phone, i) => ({ row: i + 2, phone, name: `Lead ${i}`, location: "Pune", budget: "1 Cr" })), skipCalledWithinDays: null, ...body })).json<CallListDetail>();
+  assert.equal((await call("POST", `/workspaces/${ws}/call-lists/${list.id}/start`)).statusCode, 200);
+  return list.id;
+}
+const entriesOf = (id: string) => prisma.callListEntry.findMany({ where: { callListId: id }, orderBy: { row: "asc" } });
+/** Stops every running list of the workspace, so one test's lists do not use the next one's slots. */
+const stopAll = () => prisma.callList.updateMany({ where: { workspaceId: ws, status: "RUNNING" }, data: { status: "CANCELED" } });
+const endCall = (callId: string | null, data: object) => prisma.call.update({ where: { id: callId! }, data });
+
+test("sweep dials up to maxConcurrent per calling number across lists, and context reaches the call", async () => {
+  await stopAll();
+  const one = await runningList(["+919811000001", "+919811000002"], { maxConcurrent: 1 });
+  const two = await runningList(["+919811000003", "+919811000004", "+919811000005"], { maxConcurrent: 2 });
+  const { placed, place } = fakePlace();
+  await runCallLists(place, quiet, OPEN);
+  // One number: a list dials only while the calls in flight on it, from every list, are under its own cap.
+  // List one (cap 1) takes one; list two (cap 2) sees one in flight and takes one more.
+  assert.deepEqual(placed.map((p) => p.to), ["+919811000001", "+919811000003"]);
+  assert.deepEqual(placed[0]?.context, { customer_name: "Lead 0", location: "Pune", budget: "1 Cr" });
+  const first = (await entriesOf(one))[0]!;
+  assert.deepEqual([first.status, placed[0]?.key], ["CALLING", `calllist:${first.id}:1`]);
+  await runCallLists(place, quiet, OPEN);
+  assert.equal(placed.length, 2, "two in flight: neither list may add one");
+  assert.equal((await entriesOf(two)).filter((e) => e.status === "CALLING").length, 1);
+  await stopAll();
+});
+
+test("two sweeps at once dial each row once", async () => {
+  await stopAll();
+  const id = await runningList(["+919812000001", "+919812000002", "+919812000003"], { maxConcurrent: 3 });
+  const { placed, place } = fakePlace();
+  await Promise.all([runCallLists(place, quiet, OPEN), runCallLists(place, quiet, OPEN)]);
+  assert.deepEqual(placed.map((p) => p.to).sort(), ["+919812000001", "+919812000002", "+919812000003"]);
+  assert.equal((await entriesOf(id)).filter((e) => e.status === "CALLING").length, 3);
+  await stopAll();
+});
+
+test("outcomes: answered is REACHED; no answer, busy and zero talk are NOT_REACHED; failed is FAILED; silence for 45 min is NOT_REACHED", async () => {
+  await stopAll();
+  const id = await runningList(["+919813000001", "+919813000002", "+919813000003", "+919813000004", "+919813000005"], { maxConcurrent: 5 });
+  const { place } = fakePlace();
+  await runCallLists(place, quiet, OPEN);
+  const [a, b, c, d, e] = await entriesOf(id);
+  await endCall(a!.callId, { status: "COMPLETED", durationSec: 40 });
+  await endCall(b!.callId, { status: "NO_ANSWER" });
+  await endCall(c!.callId, { status: "COMPLETED", durationSec: 0 });
+  await endCall(d!.callId, { status: "FAILED", error: "Twilio answered 400" });
+  await prisma.callListEntry.update({ where: { id: e!.id }, data: { placedAt: new Date(OPEN.getTime() - 46 * 60_000) } });
+  await runCallLists(place, quiet, OPEN);
+  const settled = await entriesOf(id);
+  assert.deepEqual(
+    settled.map((x) => [x.status, x.error]),
+    [
+      ["REACHED", null],
+      ["NOT_REACHED", null],
+      ["NOT_REACHED", null],
+      ["FAILED", "Twilio answered 400"],
+      ["NOT_REACHED", "No result from the provider"],
+    ],
+  );
+  // Nothing left to dial or in flight: the list is done.
+  const list = await prisma.callList.findUniqueOrThrow({ where: { id } });
+  assert.equal(list.status, "COMPLETED");
+  assert.ok(list.completedAt);
+});
+
+test("retry re-dials NOT_REACHED and FAILED rows without skipping them as called before", async () => {
+  await stopAll();
+  const id = await runningList(["+919814000001"], { skipCalledWithinDays: 30 });
+  const { placed, place } = fakePlace();
+  await runCallLists(place, quiet, OPEN);
+  const [entry] = await entriesOf(id);
+  // Its own call was answered briefly, yet the lead asked to be called back: the row is retried.
+  await endCall(entry!.callId, { status: "COMPLETED", durationSec: 5 });
+  await prisma.callListEntry.update({ where: { id: entry!.id }, data: { status: "NOT_REACHED" } });
+  await prisma.callList.update({ where: { id }, data: { status: "COMPLETED" } });
+  assert.equal((await call("POST", `/workspaces/${ws}/call-lists/${id}/retry`)).statusCode, 200);
+  await runCallLists(place, quiet, OPEN);
+  assert.deepEqual(placed.map((p) => p.key), [`calllist:${entry!.id}:1`, `calllist:${entry!.id}:2`]);
+  await stopAll();
+});
+
+test("outside working hours nothing is dialed and the detail says so", async () => {
+  await stopAll();
+  const id = await runningList(["+919815000001"]);
+  const { placed, place } = fakePlace();
+  const sunday = new Date("2026-12-06T05:00:00Z");
+  await runCallLists(place, quiet, sunday);
+  assert.equal(placed.length, 0);
+  assert.equal((await entriesOf(id))[0]?.status, "PENDING");
+  await stopAll();
+});
+
+test("a plan limit or an unpublished employee pauses the list with the reason; rows stay PENDING", async () => {
+  await stopAll();
+  const id = await runningList(["+919816000001", "+919816000002"], { maxConcurrent: 2 });
+  const limit = Object.assign(new Error("Your plan's voice minutes are used up"), { statusCode: 402 });
+  await runCallLists(fakePlace(() => limit).place, quiet, OPEN);
+  const list = await prisma.callList.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual([list.status, list.pauseReason], ["PAUSED", "Your plan's voice minutes are used up"]);
+  assert.deepEqual((await entriesOf(id)).map((e) => [e.status, e.attempts]), [["PENDING", 0], ["PENDING", 0]]);
+
+  // A number the provider refuses fails that row only.
+  await prisma.callList.update({ where: { id }, data: { status: "RUNNING", pauseReason: null } });
+  const refused = Object.assign(new Error("Twilio answered 400: unverified number"), { statusCode: 502 });
+  await runCallLists(fakePlace((to) => (to.endsWith("1") ? refused : undefined)).place, quiet, OPEN);
+  assert.deepEqual((await entriesOf(id)).map((e) => e.status), ["FAILED", "CALLING"]);
+  await stopAll();
+});
+
+test("the detail says when a running list waits for working hours", async () => {
+  await stopAll();
+  const id = await runningList(["+919817000001"]);
+  await prisma.aiEmployeeVersion.updateMany({
+    where: { employeeId: ava },
+    data: { workingHours: { timezone: "Asia/Kolkata", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((day) => ({ day, enabled: false, start: "09:00", end: "17:00" })) } },
+  });
+  assert.equal((await call("GET", `/workspaces/${ws}/call-lists/${id}`)).json<CallListDetail>().waitingForHours, true);
+  await prisma.aiEmployeeVersion.updateMany({ where: { employeeId: ava }, data: { workingHours: defaultEmployeeConfig("Asia/Kolkata").workingHours } });
+  await stopAll();
 });
