@@ -20,6 +20,10 @@ export const PAGE_TABS = {
     { value: "policies", label: "Policies" },
     { value: "usage", label: "Usage" },
   ],
+  "/calls": [
+    { value: "calls", label: "Calls" },
+    { value: "lists", label: "Call lists" },
+  ],
   "/billing": [
     { value: "plan", label: "Plan" },
     { value: "usage", label: "Usage" },

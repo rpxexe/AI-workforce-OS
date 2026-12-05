@@ -1,0 +1,29 @@
+"use client";
+
+import { CallsTable } from "@/components/calls/calls-table";
+import { PageHeader } from "@/components/states";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePageTab } from "@/lib/tabs";
+import { withWorkspace } from "@/lib/workspace";
+
+export default withWorkspace(function CallsPage({ workspace }) {
+  const [tab, setTab] = usePageTab("/calls");
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Calls"
+        description={`Every phone call your AI employees in the ${workspace.name} workspace took or made, with recordings and transcripts.`}
+      />
+      <Tabs value={tab} onValueChange={setTab} className="gap-6">
+        <TabsList>
+          <TabsTrigger value="calls">Calls</TabsTrigger>
+          <TabsTrigger value="lists">Call lists</TabsTrigger>
+        </TabsList>
+        <TabsContent value="calls">
+          <CallsTable workspaceId={workspace.id} />
+        </TabsContent>
+        <TabsContent value="lists" />
+      </Tabs>
+    </div>
+  );
+});

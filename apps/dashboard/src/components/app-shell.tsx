@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Lightbulb,
   MessagesSquare,
+  PhoneCall,
   Route,
   Settings,
   ShieldAlert,
@@ -84,6 +85,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/employees", label: "Employees", icon: Bot },
       { href: "/conversations", label: "Conversations", icon: MessagesSquare },
+      { href: "/calls", label: "Calls", icon: PhoneCall },
       { href: "/customers", label: "Customers", icon: Users },
       { href: "/calendar", label: "Calendar", icon: CalendarDays },
       { href: "/knowledge", label: "Knowledge", icon: BookOpen },
@@ -275,6 +277,7 @@ const GO_KEYS: Record<string, string> = {
   "/reports": "r",
   "/employees": "e",
   "/conversations": "c",
+  "/calls": "o",
   "/customers": "u",
   "/calendar": "l",
   "/knowledge": "k",
