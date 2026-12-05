@@ -1,13 +1,15 @@
 "use client";
 
 import type { EmployeeSummary } from "@workforce/shared";
-import { Bot, Check, Moon, Plus, Search, Settings, type LucideIcon } from "lucide-react";
+import { ArrowUp, Bot, Check, Moon, Plus, Search, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { PAGE_TABS, switchTabInPlace, type TabbedPage } from "@/lib/tabs";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
+import { AvoAnswer, useAvoChat } from "@/components/assistant";
+import { useRotatingExample } from "@/lib/rotating-example";
 import { Button } from "@/components/ui/button";
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
+import { CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useApiQuery } from "@/lib/api";
 import { useIsAdmin, useWorkspaces } from "@/lib/workspace";
@@ -31,26 +33,28 @@ const SETTINGS_PLACES = [
   { href: "/settings?section=developer", label: "Developer" },
 ];
 
+/** What the empty palette types out, one after another. The first shows in full at once. */
+const PLACEHOLDERS = [
+  "Ask Avo anything, or search pages…",
+  "How do I add a WhatsApp number?",
+  "Go to Billing",
+  "Why is my quality score low?",
+  "Find an employee by name",
+  "How do I connect my own OpenAI key?",
+];
+
 /** Typing in a field must never trigger a page shortcut. */
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 /**
  * The header's search box: ⌘K / Ctrl+K opens a palette to jump to any page or employee, switch workspace,
- * start common actions and change the theme. Employees load only while the palette is open.
+ * start common actions and change the theme, or ask Avo, who answers in the palette. Its contents unmount when it
+ * closes, so the search text and Avo's chat start fresh each time; employees load only while it is open.
  */
 export function CommandMenu({ pages }: { pages: CommandPage[] }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
-  const isAdmin = useIsAdmin();
-  const { resolvedTheme, setTheme } = useTheme();
-  const { workspace, workspaces = [], select } = useWorkspaces();
-  const employees = useApiQuery<EmployeeSummary[]>(open && workspace ? `/workspaces/${workspace.id}/employees` : null);
-
-  /** Opens a page, or only switches the tab when that page is already open. */
-  const go = (href: string) => {
-    if (!switchTabInPlace(href)) router.push(href);
-  };
 
   useEffect(() => {
     let gAt = 0; // when G was pressed, for "G then a letter"
@@ -77,13 +81,6 @@ export function CommandMenu({ pages }: { pages: CommandPage[] }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [pages, router]);
 
-  /** Closes the palette, then runs the choice. */
-  const run = (action: () => void) => () => {
-    setOpen(false);
-    action();
-  };
-  const groups = [...new Set(pages.map((p) => p.group))];
-
   return (
     <>
       <Button
@@ -100,10 +97,84 @@ export function CommandMenu({ pages }: { pages: CommandPage[] }) {
         </KbdGroup>
       </Button>
 
-      <CommandDialog open={open} onOpenChange={setOpen} title="Search and jump to" description="Find a page, an employee or an action.">
-        <CommandInput placeholder="Type a page, an employee or an action…" />
+      <CommandDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Search and jump to"
+        description="Find a page, an employee or an action, or ask Avo."
+        // Escape closes it; the corner is the send-to-Avo arrow.
+        showCloseButton={false}
+        // Wider and taller than a plain palette, for Avo's answers.
+        className="sm:max-w-2xl **:data-[slot=command-input-wrapper]:h-14 [&_[cmdk-input]]:h-14 [&_[cmdk-input]]:text-base [&_[cmdk-list]]:max-h-[min(28rem,60svh)]"
+      >
+        <Palette pages={pages} close={() => setOpen(false)} />
+      </CommandDialog>
+    </>
+  );
+}
+
+/** The palette's contents: the input, then either the search results or Avo's answer. Mounted only while open. */
+function Palette({ pages, close }: { pages: CommandPage[]; close: () => void }) {
+  const router = useRouter();
+  const isAdmin = useIsAdmin();
+  const { resolvedTheme, setTheme } = useTheme();
+  const { workspace, workspaces = [], select } = useWorkspaces();
+  const employees = useApiQuery<EmployeeSummary[]>(workspace ? `/workspaces/${workspace.id}/employees` : null);
+  const [search, setSearch] = useState("");
+  // When Avo opens a page, the palette closes.
+  const avo = useAvoChat({ onNavigate: close });
+  // An empty box types out what it can do; with an answer showing it invites a follow-up.
+  const { shown } = useRotatingExample(PLACEHOLDERS, search === "" && !avo.active);
+
+  /** Opens a page, or only switches the tab when that page is already open. */
+  const go = (href: string) => {
+    if (!switchTabInPlace(href)) router.push(href);
+  };
+  /** Closes the palette, then runs the choice. */
+  const run = (action: () => void) => () => {
+    close();
+    action();
+  };
+  const groups = [...new Set(pages.map((p) => p.group))];
+  const question = search.trim();
+  /** Asks Avo what is typed; the answer replaces the results. A failed question goes back into the box. */
+  const askAvo = () => {
+    if (!question || avo.pending !== null) return;
+    setSearch("");
+    void avo.ask(question).then((ok) => {
+      if (!ok) setSearch(question);
+    });
+  };
+
+  return (
+    <>
+      <div className="relative">
+        <CommandInput
+          placeholder={avo.active ? "Ask a follow-up…" : shown}
+          value={search}
+          onValueChange={setSearch}
+          onKeyDown={(e) => {
+            // With an answer showing there is no list to pick from: Enter asks the follow-up.
+            if (avo.active && e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              askAvo();
+            }
+          }}
+          className="pr-10"
+        />
+        <Button size="icon-sm" className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full" disabled={!question || avo.pending !== null} aria-label="Ask Avo" onClick={askAvo}>
+          <ArrowUp aria-hidden />
+        </Button>
+      </div>
+      {avo.active ? (
+        <AvoAnswer
+          question={avo.pending ?? avo.answer?.question ?? ""}
+          text={avo.pending !== null ? null : (avo.answer?.text ?? null)}
+          onBack={avo.reset}
+          onNavigate={close}
+        />
+      ) : (
         <CommandList>
-          <CommandEmpty>Nothing matches.</CommandEmpty>
 
           {groups.map((group) => (
             <CommandGroup key={group} heading={group}>
@@ -185,8 +256,18 @@ export function CommandMenu({ pages }: { pages: CommandPage[] }) {
               </CommandGroup>
             </>
           )}
+
+          {/* Last, and shown whatever is typed: Enter picks it when nothing above matches. */}
+          {question && (
+            <CommandGroup heading="Avo" forceMount>
+              <CommandItem value={`ask-avo ${question}`} forceMount onSelect={askAvo}>
+                <Sparkles aria-hidden />
+                <span className="truncate">Ask Avo “{question}”</span>
+              </CommandItem>
+            </CommandGroup>
+          )}
         </CommandList>
-      </CommandDialog>
+      )}
     </>
   );
 }

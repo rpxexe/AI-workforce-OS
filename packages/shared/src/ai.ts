@@ -36,7 +36,7 @@ export const AI_PROVIDER_LABELS: Record<AiProviderKind, string> = {
 };
 
 /** What a model call is for. Each can have its own policy; `default` covers tasks without one. */
-export const AI_TASKS = ["default", "chat", "voice", "memory", "copilot", "evaluation", "improvement", "workflow"] as const;
+export const AI_TASKS = ["default", "chat", "voice", "memory", "copilot", "evaluation", "improvement", "workflow", "assistant"] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 export const AI_TASK_LABELS: Record<AiTask, string> = {
@@ -48,7 +48,22 @@ export const AI_TASK_LABELS: Record<AiTask, string> = {
   evaluation: "Quality graders",
   improvement: "Improvement proposals",
   workflow: "Workflow yes/no conditions",
+  assistant: "Avo, the in-app assistant",
 };
+
+/** Avo, the in-app assistant: the chat so far, kept in the browser (never stored), oldest first, ending with the question. */
+export const assistantRequestSchema = z.object({
+  messages: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }))
+    .min(1)
+    .max(30)
+    .refine((m) => m.at(-1)?.role === "user", "The last message must be the question"),
+  /** The page the person is on, so Avo can answer "what is this page". */
+  page: z.string().max(200).optional(),
+});
+export type AssistantRequest = z.infer<typeof assistantRequestSchema>;
+/** `navigate`: a page of the app Avo chose to open (its open_page tool); the dashboard goes there. */
+export type AssistantReply = { reply: string; navigate: string | null };
 
 /** ordered: as listed. fastest: by measured latency. cheapest: by estimated cost. Models that just failed go last either way. */
 export const ROUTING_STRATEGIES = ["ordered", "fastest", "cheapest"] as const;
