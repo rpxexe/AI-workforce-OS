@@ -51,6 +51,25 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
 
 ## Open items
 
+- **First-run experience (2026-12-05, branch `feat/first-run-ux`, trial, not merged, not tried in a browser).** Dashboard
+  "Getting started" card (`components/get-started.tsx`, steps in `lib/setup-steps.ts` from the dashboard summary's new
+  `setup` counts: knowledge sources, test chats, enabled channels + phone numbers); hidden when all 5 are done or dismissed
+  (localStorage per workspace). "Show me how" starts a guided tour (`components/tour/guided-tour.tsx`, tours as data in
+  `lib/tours.ts`): a spotlight and a shadcn Popover bubble on `data-tour="..."` elements, moving on when the person clicks
+  the real button or presses Next, across pages (state in sessionStorage); "Take a 1-minute tour" walks the sidebar.
+  From the checklist the tours run as one flow (create, knowledge, test chat, channel, publish; parts already done are
+  left out) with a Start / Skip card between parts. "Wait" steps hold until the page shows a marker: the Describe card's
+  `data-ready` (draft written), the new employee's page (its id then drives the rest of the flow), the knowledge
+  upload section's `data-has-documents`, the employee page's `data-published`.
+  The card is a stepper: one current step (Show me how, Open, Skip), later steps locked, skipped steps marked with
+  "Do it now" (localStorage `get-started-skipped:<workspaceId>`); "Skip" between parts and "Skip part" in the tour
+  record the same skip.
+  Sidebar simple mode: Analytics, Reports, Workflows, Marketplace, Quality, Improvements, Model routing hidden until
+  "Show all features" (sidebar footer, localStorage `nav-show-all`); Ctrl+K still lists every page. New employee: starter
+  template buttons fill the Describe box (`components/employees/starter-templates.ts`). Check with `pnpm dev`: a new
+  organization, each tour end to end, Esc and reload mid-tour, a collapsed or mobile sidebar (nav steps then say
+  "Can't find this button").
+
 - **Call recordings (2026-12-05, not tried on a real call).** An employee's Phone card has "Record calls" (admins). The
   voice session records both sides from the audio it already streams (any phone provider), mixed on one timeline where
   barge-in drops audio the caller never heard (`apps/api/src/voice/recording.ts`); callers hear "This call is recorded"

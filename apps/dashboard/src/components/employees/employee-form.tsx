@@ -623,7 +623,7 @@ export function EmployeeForm({
         <Button variant="ghost" asChild>
           <Link href={cancelHref}>Cancel</Link>
         </Button>
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving} data-tour="employee-submit">
           {saving ? "Saving…" : submitLabel}
         </Button>
       </div>

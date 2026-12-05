@@ -43,6 +43,14 @@ export type DashboardSummary = {
   previousHandoffRate: number | null;
   /** Now, whatever the period. */
   open: { queue: number; assigned: number; humanActive: number };
+  /** All-time counts for the Getting started checklist. */
+  setup: {
+    knowledgeSources: number;
+    /** Test chats ever started in the workspace. */
+    testChats: number;
+    /** Enabled web chat / WhatsApp / email channels plus phone numbers. */
+    channels: number;
+  };
   quality: { evaluations: number; averageScore: number | null; passRate: number | null; failures: number; topFailure: string | null };
   employees: {
     counts: Record<EmployeeStatus, number>;

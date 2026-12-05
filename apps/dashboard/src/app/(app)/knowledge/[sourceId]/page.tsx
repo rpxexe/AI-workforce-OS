@@ -296,7 +296,7 @@ function SourceView({
       </div>
 
       {isAdmin && (
-        <section aria-label="Upload documents" className="flex flex-col gap-3">
+        <section aria-label="Upload documents" className="flex flex-col gap-3" data-tour="knowledge-upload" data-has-documents={data.documentCount > 0 ? "true" : undefined}>
           <Attachment
             state="idle"
             onDragOver={(e) => {

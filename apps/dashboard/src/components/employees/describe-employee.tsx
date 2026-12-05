@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { allAnswers } from "./describe-answers.ts";
 import { describeExamples, isIndianZone } from "./describe-examples.ts";
 import { DescribeProgress, emptyProgress, type DraftProgress } from "./describe-progress";
+import { STARTER_TEMPLATES } from "./starter-templates.ts";
 import { useRotatingExample } from "@/lib/rotating-example";
 
 /** Examples that fit what the workspace already has: its knowledge, phone numbers, WhatsApp, region. */
@@ -113,7 +114,12 @@ export function DescribeEmployee({
   const questions = draft?.missing ?? [];
 
   return (
-    <Card className={cn("transition-shadow duration-500", busy && "shadow-lg ring-2 ring-primary/30")}>
+    // data-ready: a draft is in and nothing is running; the guided tour waits for it.
+    <Card
+      className={cn("transition-shadow duration-500", busy && "shadow-lg ring-2 ring-primary/30")}
+      data-tour="employee-describe"
+      data-ready={draft !== null && !busy ? "true" : undefined}
+    >
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Sparkles className={cn("size-4 text-primary", busy && "animate-pulse")} aria-hidden />
@@ -122,6 +128,27 @@ export function DescribeEmployee({
         <CardDescription>Say what they should do in plain words. We draft the form below; you review it before anything is created.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <div className="flex flex-col gap-2" data-tour="employee-templates">
+          <span className="text-sm text-muted-foreground">Start from a template</span>
+          <div className="flex flex-wrap gap-2">
+            {STARTER_TEMPLATES.map((t) => (
+              <Button
+                key={t.label}
+                type="button"
+                variant={description === t.text ? "secondary" : "outline"}
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setDescription(t.text);
+                  document.getElementById("describe-employee")?.focus();
+                }}
+              >
+                <t.icon aria-hidden />
+                {t.label}
+              </Button>
+            ))}
+          </div>
+        </div>
         <Field>
           <FieldLabel htmlFor="describe-employee">Description</FieldLabel>
           <div className="relative">
@@ -151,7 +178,7 @@ export function DescribeEmployee({
           </div>
         </Field>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={() => void generate(false)} disabled={busy || description.trim().length < 10}>
+          <Button type="button" onClick={() => void generate(false)} disabled={busy || description.trim().length < 10} data-tour="employee-generate">
             {busy ? <Spinner /> : <Sparkles />}
             {busy ? "Drafting…" : draft ? "Generate again" : "Generate"}
           </Button>

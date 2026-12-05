@@ -26,6 +26,7 @@ import { Skeleton as Skullet } from "skullet/react";
 import { AttentionThresholds } from "@/components/attention-thresholds";
 import { BookedDayButton } from "@/components/calendar/booked-day";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
+import { GetStarted } from "@/components/get-started";
 import { EmptyState, ErrorState, PageHeader, StatTile } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ const SAMPLE: DashboardSummary = {
   handoffRate: 0.15,
   previousHandoffRate: 0.18,
   open: { queue: 2, assigned: 1, humanActive: 3 },
+  setup: { knowledgeSources: 1, testChats: 1, channels: 1 },
   quality: { evaluations: 40, averageScore: 84, passRate: 0.86, failures: 6, topFailure: "Answer is grounded in knowledge" },
   employees: { counts: { ACTIVE: 4, PAUSED: 1, DRAFT: 1, ARCHIVED: 0 }, list: SAMPLE_EMPLOYEES },
   attention: ATTENTION_DEFAULTS,
@@ -139,6 +141,8 @@ export default withWorkspace(function DashboardPage({ workspace }) {
         <Skullet data={data} sample={SAMPLE} id="dashboard" label="Loading dashboard">
           {(data) => (
             <div className="flex flex-col gap-6">
+              {/* Not while the skeleton draws with SAMPLE data. */}
+              {data !== SAMPLE && <GetStarted data={data} workspaceId={workspace.id} isAdmin={isAdmin} />}
               <Headline data={data} />
               <div className="grid gap-4 lg:grid-cols-3">
                 <div className="lg:col-span-2">

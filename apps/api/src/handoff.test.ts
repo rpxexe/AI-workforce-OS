@@ -474,6 +474,13 @@ test("dashboard: one summary that agrees with the full analytics, scoped to the 
   assert.equal(d.handoffRate, full.handoffRate);
   assert.ok(d.employees.list.every((e) => e.status !== "ARCHIVED"));
   assert.ok(d.billing.workspaceUsd <= d.billing.organizationUsd + 1e-9);
+  // Getting started counts are the workspace's own, all time.
+  assert.equal(d.setup.testChats, await prisma.conversation.count({ where: { workspaceId: ws, channel: "test" } }));
+  assert.equal(d.setup.knowledgeSources, await prisma.knowledgeSource.count({ where: { workspaceId: ws } }));
+  assert.equal(
+    d.setup.channels,
+    (await prisma.employeeChannel.count({ where: { workspaceId: ws, enabled: true } })) + (await prisma.phoneNumber.count({ where: { workspaceId: ws } })),
+  );
   assert.equal((await call("GET", `/workspaces/${ws}/dashboard`, undefined, memberOf(orgB))).statusCode, 404);
   // Thresholds: defaults first, admins change them, members cannot, other organizations get 404.
   assert.deepEqual(d.attention, { handoffRateRise: 5, qualityScoreBelow: 70, limitUsedPercent: 80 });
