@@ -17,6 +17,7 @@ import type WebSocket from "ws";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 import { forSpeech, Speaker } from "./voice/speaker.ts";
+import { CallRecorder, wavFromMuLaw } from "./voice/recording.ts";
 import type { VoiceConfig } from "./voice/routes.ts";
 
 const PUBLIC = "https://voice.example.test";
@@ -732,4 +733,65 @@ test("live transfer: a handoff on a call puts the caller through to a person, wi
   const refused = await prisma.callTransfer.findFirstOrThrow({ where: { callId: third.callId } });
   assert.deepEqual([refused.status, refused.error], ["FAILED", "Twilio answered 400: cannot dial that number"]);
   third.hangUp();
+});
+
+test("recorder: both sides on one timeline; barge-in drops what was queued but not heard", () => {
+  const SILENCE = 0xff; // mu-law for 0
+  const LOUD = 0x00; // mu-law for the most negative sample
+  const rec = new CallRecorder(600_000);
+  rec.caller(Buffer.alloc(8000, SILENCE)); // 1 s of the caller
+  rec.employeeAudio(Buffer.alloc(4000, LOUD)); // plays from 1 s
+  rec.employeeAudio(Buffer.alloc(4000, LOUD)); // queued behind it, from 1.5 s
+  rec.caller(Buffer.alloc(2000, SILENCE)); // now 1.25 s
+  rec.cut(); // the caller talks over the employee
+  assert.equal(rec.durationMs, 1250);
+  const mixed = rec.mix();
+  assert.equal(mixed.length, 10_000);
+  assert.equal(mixed[100], SILENCE);
+  assert.notEqual(mixed[8500], SILENCE, "the employee's heard audio is kept");
+  // After the cut the employee speaks again from now, not from the dropped queue's end.
+  rec.employeeAudio(Buffer.alloc(800, LOUD));
+  assert.equal(rec.durationMs, 1350);
+
+  const capped = new CallRecorder(100); // 800 samples
+  capped.caller(Buffer.alloc(1000, SILENCE));
+  capped.caller(Buffer.alloc(1000, SILENCE));
+  assert.equal(capped.mix().length, 800);
+
+  const wav = wavFromMuLaw(Buffer.alloc(10, SILENCE));
+  assert.equal(wav.subarray(0, 4).toString("ascii"), "RIFF");
+  assert.equal(wav.length, 44 + 20);
+});
+
+test("call recording: admins switch it on, the caller is told, members listen, admins delete", async () => {
+  const setting = `/workspaces/${ws}/employees/${ava}/call-recording`;
+  assert.deepEqual((await call("GET", setting, undefined, memberOf(orgA))).json(), { enabled: false });
+  assert.equal((await call("PUT", setting, { enabled: true }, memberOf(orgA))).statusCode, 403);
+  assert.equal((await call("PUT", setting, { enabled: true }, adminOf(orgB))).statusCode, 404);
+  assert.deepEqual((await call("PUT", setting, { enabled: true })).json(), { enabled: true });
+  try {
+    const phone = await phoneCall("CA-R1", await inbound("CA-R1"));
+    await greeted(phone);
+    assert.match(phone.heard(), /This call is recorded\./);
+    phone.audio("hello there");
+    phone.hangUp();
+    await until(async () => (await prisma.callRecording.count({ where: { callId: phone.callId } })) === 1, "the recording to be saved");
+
+    const listed = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}`, undefined, memberOf(orgA))).json<CallSummary[]>();
+    assert.equal(listed.find((c) => c.id === phone.callId)?.recorded, true);
+    const recording = `/workspaces/${ws}/calls/${phone.callId}/recording`;
+    const played = await call("GET", recording, undefined, memberOf(orgA));
+    assert.equal(played.statusCode, 200);
+    assert.equal(played.headers["content-type"], "audio/wav");
+    assert.equal(played.rawPayload.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.ok(played.rawPayload.length > 44, "the recording has audio");
+    assert.equal((await call("GET", recording.replace(ws, wsB), undefined, memberOf(orgB))).statusCode, 404);
+
+    assert.equal((await call("DELETE", recording, undefined, memberOf(orgA))).statusCode, 403);
+    assert.equal((await call("DELETE", recording)).statusCode, 204);
+    assert.equal((await call("GET", recording, undefined, memberOf(orgA))).statusCode, 404);
+    assert.equal((await transcript(phone.callId)).length >= 1, true, "the transcript stays");
+  } finally {
+    await call("PUT", setting, { enabled: false });
+  }
 });

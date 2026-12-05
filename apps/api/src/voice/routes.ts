@@ -9,7 +9,9 @@ import {
   placeCallSchema,
   type CallDetail,
   type PlaceCall,
+  type CallRecordingSetting,
   type CallSummary,
+  callRecordingSettingSchema,
   type PhoneNumberInfo,
   toTransferRecord,
   type UsageLimiter,
@@ -25,6 +27,7 @@ import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
+import { saveRecording, wavFromMuLaw } from "./recording.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
@@ -77,7 +80,8 @@ const toNumber = (n: Prisma.PhoneNumberGetPayload<object>): PhoneNumberInfo => (
   createdAt: n.createdAt.toISOString(),
 });
 
-const toSummary = (c: Prisma.CallGetPayload<object>): CallSummary => ({
+/** `recording` is included where the caller asked for it; a call just placed has none. */
+const toSummary = (c: Prisma.CallGetPayload<object> & { recording?: { id: string } | null }): CallSummary => ({
   id: c.id,
   employeeId: c.employeeId,
   direction: c.direction,
@@ -91,6 +95,7 @@ const toSummary = (c: Prisma.CallGetPayload<object>): CallSummary => ({
   answeredAt: c.answeredAt?.toISOString() ?? null,
   endedAt: c.endedAt?.toISOString() ?? null,
   durationSec: c.durationSec,
+  recorded: !!c.recording,
 });
 
 /** A JSON webhook body as flat parameters: nested values stay JSON text. */
@@ -450,6 +455,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         secret: v.secret,
         limits: voice.limits,
         log: req.log,
+        recordings: (input) => saveRecording((organizationId) => voice.providers.storage(organizationId), input),
         ...(telephony.answersByStream && { admit: admitByStream }),
       });
       for (const data of early) socket.emit("message", data);
@@ -647,6 +653,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(member(req), workspaceId);
     const calls = await prisma.call.findMany({
       where: { ...within(scope), employeeId },
+      include: { recording: { select: { id: true } } },
       orderBy: { createdAt: "desc" },
       // shortcut: newest 50 only, add a cursor when a call history page is built
       take: 50,
@@ -659,7 +666,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(member(req), workspaceId);
     const call = await prisma.call.findFirst({
       where: { id: callId, ...within(scope) },
-      include: { participants: true, transcript: { orderBy: { offsetMs: "asc" } }, transfers: { orderBy: { createdAt: "asc" } } },
+      include: {
+        participants: true,
+        transcript: { orderBy: { offsetMs: "asc" } },
+        transfers: { orderBy: { createdAt: "asc" } },
+        recording: { select: { id: true } },
+      },
     });
     if (!call) throw httpError(404, "Call not found");
     return {
@@ -669,6 +681,60 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       transcript: call.transcript.map((t) => ({ speaker: t.speaker, text: t.text, offsetMs: t.offsetMs, interrupted: t.interrupted })),
       transfers: call.transfers.map(toTransferRecord),
     };
+  });
+
+  // The call's recording as a WAV file. Members listen; it may hold personal data, so it is never cached.
+  app.get("/workspaces/:workspaceId/calls/:callId/recording", async (req, reply) => {
+    const { workspaceId, callId } = callParams.parse(req.params);
+    const scope = await inWorkspace(member(req), workspaceId);
+    const recording = await prisma.callRecording.findFirst({ where: { callId, ...within(scope) } });
+    if (!recording) throw httpError(404, "This call has no recording");
+    const audio =
+      recording.content ??
+      (recording.storageConnectionId && recording.storageKey
+        ? await (await voice.providers.storageById(scope.organizationId, recording.storageConnectionId)).get(recording.storageKey)
+        : null);
+    if (!audio) throw httpError(404, "This call has no recording");
+    return reply
+      .header("content-type", "audio/wav")
+      .header("cache-control", "private, no-store")
+      .header("content-disposition", `inline; filename="call-${callId}.wav"`)
+      .send(wavFromMuLaw(Buffer.from(audio)));
+  });
+
+  // Admins delete a recording (the transcript stays).
+  app.delete("/workspaces/:workspaceId/calls/:callId/recording", async (req, reply) => {
+    const { workspaceId, callId } = callParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const recording = await prisma.callRecording.findFirst({ where: { callId, ...within(scope) } });
+    if (!recording) throw httpError(404, "This call has no recording");
+    if (recording.storageConnectionId && recording.storageKey) {
+      const storage = await voice.providers.storageById(scope.organizationId, recording.storageConnectionId);
+      await storage.delete(recording.storageKey);
+    }
+    await prisma.callRecording.delete({ where: { id: recording.id } });
+    return reply.code(204).send();
+  });
+
+  // Whether the employee records its calls. Takes effect on the next call; not versioned, like its phone numbers.
+  const recordingSetting = "/workspaces/:workspaceId/employees/:id/call-recording";
+  const employeeOf = async (scope: { organizationId: string; workspaceId: string }, id: string) => {
+    const employee = await prisma.aiEmployee.findFirst({ where: { id, ...within(scope) }, select: { id: true, recordCalls: true } });
+    if (!employee) throw httpError(404, "Employee not found");
+    return employee;
+  };
+  app.get(recordingSetting, async (req): Promise<CallRecordingSetting> => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const employee = await employeeOf(await inWorkspace(member(req), workspaceId), id);
+    return { enabled: employee.recordCalls };
+  });
+  app.put(recordingSetting, async (req): Promise<CallRecordingSetting> => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const { enabled } = callRecordingSettingSchema.parse(req.body);
+    const employee = await employeeOf(scope, id);
+    await prisma.aiEmployee.update({ where: { id: employee.id }, data: { recordCalls: enabled } });
+    return { enabled };
   });
 
   return { placeCall };

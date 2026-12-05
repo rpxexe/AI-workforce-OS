@@ -98,6 +98,8 @@ model AiEmployee {
   status         EmployeeStatus @default(DRAFT)
   // ProviderOverrides (llm, stt, tts, email): this employee's own providers. Not versioned, like tools and knowledge.
   providerOverrides Json        @default("{}")
+  // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
+  recordCalls    Boolean        @default(false)
 
   // The version serving production. Editing never changes it; only publishing moves this pointer.
   publishedVersionId String?            @unique
@@ -603,8 +605,27 @@ model Call {
   participants CallParticipant[]
   transcript   CallTranscript[]
   transfers    CallTransfer[]
+  recording    CallRecording?
 
   @@index([organizationId, workspaceId, createdAt])
+}
+
+// The audio of a call: the caller and the employee mixed on one timeline, 8 kHz mu-law (the phone's own format; the API
+// serves it as WAV). Kept in the organization's storage (storageKey) when it has one, else here (content).
+model CallRecording {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  workspaceId         String
+  callId              String   @unique
+  call                Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
+  durationMs          Int
+  sizeBytes           Int
+  content             Bytes?
+  storageConnectionId String?
+  storageKey          String?
+  createdAt           DateTime @default(now())
+
+  @@index([organizationId, workspaceId])
 }
 
 enum CallParticipantRole {

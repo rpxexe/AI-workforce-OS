@@ -50,6 +50,13 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
 
 ## Open items
 
+- **Call recordings (2026-12-05, not tried on a real call).** An employee's Phone card has "Record calls" (admins). The
+  voice session records both sides from the audio it already streams (any phone provider), mixed on one timeline where
+  barge-in drops audio the caller never heard (`apps/api/src/voice/recording.ts`); callers hear "This call is recorded"
+  after the greeting (English, Hindi, Hinglish). Stored as mu-law in the organization's storage, else in the database
+  (`CallRecording`); played as WAV from the call's row; admins delete. Not counted against the plan's storage limit; no
+  retention period yet. Recording laws differ by country: the announcement is the only consent step.
+
 - **Avo, the in-app assistant (2026-12-05, not tried in a browser or with a real model).** "Ask Avo" in the header pops out a
   chat window; the Ctrl+K palette (type, then the arrow or the "Ask Avo" row) answers inside the palette. Avo can open
   pages (open_page tool) (`components/command-menu.tsx`, `components/assistant.tsx`, `apps/api/src/assistant.ts`). It knows the app from a hand-written page guide in
@@ -488,7 +495,7 @@ all three workers, are empty stubs.
 Also skipped, small: scanned PDFs (no OCR), a queue for document processing (it runs inside the
 API process), a vector index (search is exact), a relevance floor on retrieved passages, renaming
 knowledge sources, voice: per-organization Twilio accounts (one platform account from `.env`),
-call recording, the employee ending a call itself, transfer to a human, DTMF, voicemail detection on
+the employee ending a call itself, transfer to a human, DTMF, voicemail detection on
 outbound calls, fixed call lines (greeting aside) in languages other than English, a separate call
 worker process (calls run inside the API), a real calendar provider (the calendar is built in), webhook signing, an audit log page (API only), human approval before a tool
 runs, availability lookup and cancelling or moving meetings, a page for the customer audit log (rows only), editing a memory's key or category, adding memories by hand, customer list paging (newest 200 matches), relevance ranking of

@@ -17,6 +17,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { recordMessage } from "../channels/service.ts";
 import { configOf } from "../employees.ts";
+import { CallRecorder, type RecordingInput } from "./recording.ts";
 import { Speaker } from "./speaker.ts";
 
 export type VoiceLimits = {
@@ -50,6 +51,8 @@ export type SessionDeps = {
   admit?: (event: Extract<MediaEvent, { type: "start" }>) => Promise<{ callId: string; token: string }>;
   limits: VoiceLimits;
   log: FastifyBaseLogger;
+  /** Stores a call's recording, for employees that record calls. Without it nothing is recorded. */
+  recordings?: (input: RecordingInput) => Promise<void>;
 };
 
 // shortcut: fixed lines exist in English, Hindi and Hinglish; other languages hear English until they get their own
@@ -62,6 +65,7 @@ const LINES_EN = {
   withPerson: "A member of our team is handling this now and will get back to you shortly. Goodbye.",
   connecting: "I'm connecting you now. Please hold.",
   transferFailed: "Sorry, I couldn't connect you. A member of our team will call you back shortly. Goodbye.",
+  recorded: "This call is recorded.",
 };
 const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
   hi: {
@@ -73,6 +77,7 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     withPerson: "हमारी टीम का एक सदस्य इसे देख रहा है और जल्द ही आपसे संपर्क करेगा। नमस्ते।",
     connecting: "आपको अभी जोड़ा जा रहा है। कृपया लाइन पर बने रहें।",
     transferFailed: "माफ़ कीजिए, आपको जोड़ा नहीं जा सका। हमारी टीम का एक सदस्य जल्द ही आपको वापस कॉल करेगा। नमस्ते।",
+    recorded: "यह कॉल रिकॉर्ड की जा रही है।",
   },
   "hi-en": {
     apology: "Sorry, mujhe samajhne mein dikkat hui. Kya aap dobara bol sakte hain?",
@@ -83,6 +88,7 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     withPerson: "Hamari team ka ek member ise dekh raha hai aur jaldi aapse contact karega. Thank you.",
     connecting: "Aapko abhi connect kiya ja raha hai. Please line par bane rahiye.",
     transferFailed: "Sorry, aapko connect nahi kiya ja saka. Hamari team ka ek member jaldi aapko call back karega. Thank you.",
+    recorded: "Yeh call record ki ja rahi hai.",
   },
 };
 
@@ -185,10 +191,18 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const send = (messages: string | string[]) => {
     for (const message of [messages].flat()) if (message && socket.readyState === socket.OPEN) socket.send(message);
   };
+  // Both sides of the call, when the employee records calls; what the caller hears is exactly what is kept.
+  const recorder = call.employee.recordCalls && deps.recordings ? new CallRecorder(deps.limits.maxCallMs) : null;
   const out = {
-    audio: (chunk: Buffer) => send(telephony.audioMessage(event.streamId, chunk)),
+    audio: (chunk: Buffer) => {
+      recorder?.employeeAudio(chunk);
+      send(telephony.audioMessage(event.streamId, chunk));
+    },
     mark: (name: string) => send(telephony.markMessage(event.streamId, name)),
-    clear: () => send(telephony.clearMessage(event.streamId)),
+    clear: () => {
+      recorder?.cut();
+      send(telephony.clearMessage(event.streamId));
+    },
   };
   const speakers = new Set<Speaker>();
   const newSpeaker = () => {
@@ -401,13 +415,17 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     void speakLine(LINES.cannotHear).then(hangUp);
   }
   const maxTimer = setTimeout(() => void speakLine(LINES.timeLimit).then(hangUp), deps.limits.maxCallMs);
-  void speakLine(call.greeting).then(() => {
+  // A recorded call says so first.
+  void speakLine(recorder ? joined(call.greeting, LINES.recorded) : call.greeting).then(() => {
     if (!turn && !speaking()) waitForCaller();
   });
 
   return {
     handle(e: MediaEvent) {
-      if (e.type === "audio") stt?.send(e.audio);
+      if (e.type === "audio") {
+        recorder?.caller(e.audio);
+        stt?.send(e.audio);
+      }
       else if (e.type === "mark") for (const speaker of speakers) speaker.heard(e.name);
     },
 
@@ -419,6 +437,10 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(maxTimer);
       stt?.close();
       interrupt();
+      if (recorder && recorder.durationMs > 0)
+        await deps.recordings!({ ...scope, callId: call.id, audio: recorder.mix(), durationMs: recorder.durationMs }).catch((err: unknown) =>
+          log.error({ err, callId }, "Saving the call recording failed"),
+        );
       // A transferred call goes on with the person; the provider's status callback records its end.
       if (transferred) return;
       try {
