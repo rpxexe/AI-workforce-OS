@@ -81,7 +81,10 @@ const toNumber = (n: Prisma.PhoneNumberGetPayload<object>): PhoneNumberInfo => (
 });
 
 /** `recording` is included where the caller asked for it; a call just placed has none. */
-const toSummary = (c: Prisma.CallGetPayload<object> & { recording?: { id: string } | null }): CallSummary => ({
+const toSummary = (
+  c: Prisma.CallGetPayload<object> & { recording?: { id: string } | null },
+  names: Pick<CallSummary, "employeeName" | "customerName" | "callListId"> = { employeeName: "", customerName: null, callListId: null },
+): CallSummary => ({
   id: c.id,
   employeeId: c.employeeId,
   direction: c.direction,
@@ -96,6 +99,7 @@ const toSummary = (c: Prisma.CallGetPayload<object> & { recording?: { id: string
   endedAt: c.endedAt?.toISOString() ?? null,
   durationSec: c.durationSec,
   recorded: !!c.recording,
+  ...names,
 });
 
 /** A JSON webhook body as flat parameters: nested values stay JSON text. */
@@ -703,7 +707,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       // shortcut: newest 50 only, add a cursor when a call history page is built
       take: 50,
     });
-    return calls.map(toSummary);
+    return calls.map((c) => toSummary(c));
   });
 
   app.get("/workspaces/:workspaceId/calls/:callId", async (req): Promise<CallDetail> => {
@@ -725,6 +729,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       participants: call.participants.map((p) => ({ role: p.role, phoneNumber: p.phoneNumber, customerId: p.customerId, employeeId: p.employeeId })),
       transcript: call.transcript.map((t) => ({ speaker: t.speaker, text: t.text, offsetMs: t.offsetMs, interrupted: t.interrupted })),
       transfers: call.transfers.map(toTransferRecord),
+      summary: null,
     };
   });
 

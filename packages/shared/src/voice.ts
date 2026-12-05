@@ -47,7 +47,28 @@ export type CallSummary = {
   durationSec: number | null;
   /** The call's audio was recorded: GET .../calls/:callId/recording plays it. */
   recorded: boolean;
+  employeeName: string;
+  /** The customer's name from their profile, when known. */
+  customerName: string | null;
+  /** The call list that placed it. */
+  callListId: string | null;
 };
+
+export const CALL_STATUSES = ["QUEUED", "RINGING", "IN_PROGRESS", "COMPLETED", "BUSY", "NO_ANSWER", "FAILED", "CANCELED"] as const satisfies readonly CallStatus[];
+
+/** Filters of `GET /workspaces/:workspaceId/calls` (the API adds cursor paging). */
+export const listCallsQuery = z.object({
+  employeeId: z.string().min(1).optional(),
+  direction: z.enum(["INBOUND", "OUTBOUND"]).optional(),
+  status: z.enum(CALL_STATUSES).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  /** Part of the caller's or the called number. */
+  q: z.string().trim().max(40).optional(),
+  callListId: z.string().min(1).optional(),
+});
+export type ListCallsQuery = z.infer<typeof listCallsQuery>;
+export type CallPage = { data: CallSummary[]; nextCursor: string | null; prevCursor: string | null };
 
 /** Whether an employee records its phone calls (callers hear that they are recorded). */
 export const callRecordingSettingSchema = z.object({ enabled: z.boolean() });
@@ -81,4 +102,6 @@ export type CallDetail = CallSummary & {
   employeeVersion: number;
   participants: { role: "CUSTOMER" | "EMPLOYEE"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
   transcript: { speaker: "CUSTOMER" | "EMPLOYEE"; text: string; offsetMs: number; interrupted: boolean }[];
+  /** What the call was about, when a summary was made. */
+  summary: string | null;
 };
