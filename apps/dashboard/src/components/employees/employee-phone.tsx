@@ -1,26 +1,21 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
-import type { CallDetail, CallRecordingSetting, CallSummary, PhoneNumberInfo, ProviderSettings } from "@workforce/shared";
-import { AudioLines, PhoneIncoming, PhoneOutgoing } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import type { CallPage, CallRecordingSetting, CallSummary, PhoneNumberInfo, ProviderSettings } from "@workforce/shared";
+import Link from "next/link";
+import { useState, type FormEvent } from "react";
+import { CallRow } from "@/components/calls/call-meta";
+import { CallSheet, callTitle, useOpenCall } from "@/components/calls/call-view";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import { SwitchRow } from "./employee-channels";
-import { API_URL, useApi, useApiQuery } from "@/lib/api";
+import { useApi, useApiQuery } from "@/lib/api";
 
-const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Try again.");
-const seconds = (s: number | null) => (s === null ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
 /** The phone-account select's value for "no connectionId": the organization's default, else the platform's accounts. */
 const ORG_DEFAULT = "default";
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** The employee's phone numbers, outbound calls, call recording, and recent calls with their transcripts and recordings. */
 export function EmployeePhone({
@@ -38,7 +33,7 @@ export function EmployeePhone({
   const api = useApi();
   const base = `/workspaces/${workspaceId}`;
   const numbers = useApiQuery<PhoneNumberInfo[]>(`${base}/phone-numbers`);
-  const calls = useApiQuery<CallSummary[]>(`${base}/calls?employeeId=${employeeId}`);
+  const calls = useApiQuery<CallPage>(`${base}/calls?employeeId=${employeeId}&limit=10`);
   const recording = useApiQuery<CallRecordingSetting>(`${base}/employees/${employeeId}/call-recording`);
   // Only admins add numbers, so only they need the organization's phone accounts.
   const providers = useApiQuery<ProviderSettings>(canEdit ? "/providers/settings" : null);
@@ -47,18 +42,16 @@ export function EmployeePhone({
   const [newNumber, setNewNumber] = useState("");
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState<"add" | "call" | string>();
-  /** Why a call's transcript did not load; failed changes show a toast instead. */
-  const [error, setError] = useState<string>();
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
-  const [open, setOpen] = useState<CallDetail>();
+  const [openCall, setOpenCall] = useOpenCall();
 
   if (numbers.error) return <p className="text-sm text-destructive">{numbers.error.message}</p>;
   if (!numbers.data) return <Skeleton className="h-24 w-full" />;
   const mine = numbers.data.filter((n) => n.employeeId === employeeId);
+  const openRow = calls.data?.data.find((c) => c.id === openCall);
 
   const run = async (what: string, action: () => Promise<void>) => {
     setBusy(what);
-    setError(undefined);
     try {
       await action();
     } catch {
@@ -119,26 +112,6 @@ export function EmployeePhone({
       });
       recording.setData(saved);
     });
-  const deleteRecording = (c: CallSummary) =>
-    setConfirm({
-      title: "Delete this recording?",
-      description: "The audio is deleted for good. The transcript stays.",
-      confirmLabel: "Delete recording",
-      onConfirm: () =>
-        void run(c.id, async () => {
-          await api(`${base}/calls/${c.id}/recording`, { method: "DELETE", toast: "Recording deleted" });
-          calls.reload();
-        }),
-    });
-  const show = (c: CallSummary) =>
-    void run(c.id, async () => {
-      try {
-        setOpen(open?.id === c.id ? undefined : await api<CallDetail>(`${base}/calls/${c.id}`));
-      } catch (err) {
-        setError(message(err));
-      }
-    });
-
   return (
     <div className="flex flex-col gap-5">
       {!live && <p className="text-sm text-muted-foreground">Publish this employee to let it answer and make calls.</p>}
@@ -233,120 +206,40 @@ export function EmployeePhone({
         />
       )}
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Recent calls</h3>
-          <Button size="sm" variant="ghost" onClick={calls.reload}>
-            Refresh
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button size="sm" variant="ghost" onClick={calls.reload}>
+              Refresh
+            </Button>
+            <Button size="sm" variant="ghost" asChild>
+              <Link href={`/calls?employeeId=${employeeId}`}>See all calls</Link>
+            </Button>
+          </div>
         </div>
         {calls.error ? (
           <p className="text-sm text-destructive">{calls.error.message}</p>
         ) : !calls.data ? (
           <Skeleton className="h-10 w-full" />
-        ) : calls.data.length === 0 ? (
+        ) : calls.data.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">No calls yet.</p>
         ) : (
-          <ul className="flex flex-col divide-y">
-            {calls.data.map((c) => {
-              const Icon = c.direction === "INBOUND" ? PhoneIncoming : PhoneOutgoing;
-              const expanded = open?.id === c.id;
-              return (
-                <Collapsible key={c.id} asChild open={expanded} onOpenChange={() => show(c)}>
-                  <li className="py-2">
-                    <CollapsibleTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-auto w-full flex-wrap justify-start gap-x-3 gap-y-1 px-0 text-left font-normal aria-expanded:bg-transparent"
-                      >
-                        <Icon className="size-4 text-muted-foreground" aria-label={c.direction === "INBOUND" ? "Incoming" : "Outgoing"} />
-                        <span className="font-mono tabular-nums">{c.direction === "INBOUND" ? c.from : c.to}</span>
-                        <Badge variant="outline">{c.status.replace("_", " ").toLowerCase()}</Badge>
-                        <span className="text-muted-foreground tabular-nums">{seconds(c.durationSec)}</span>
-                        {c.recorded && <AudioLines className="size-4 text-muted-foreground" aria-label="Recorded" />}
-                        <span className="ml-auto text-xs text-muted-foreground">{when(c.createdAt)}</span>
-                      </Button>
-                    </CollapsibleTrigger>
-                    {c.error && <p className="mt-1 text-xs text-destructive">{c.error}</p>}
-                    <CollapsibleContent>
-                      {expanded && c.recorded && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <Recording path={`${base}/calls/${c.id}/recording`} />
-                          {canEdit && (
-                            <Button size="sm" variant="ghost" onClick={() => deleteRecording(c)} disabled={busy !== undefined}>
-                              Delete recording
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                      {expanded && (
-                        <ol className="mt-2 flex flex-col gap-1.5 border-l pl-3 text-sm">
-                          {open.transcript.length === 0 && <li className="text-muted-foreground">Nothing was said.</li>}
-                          {open.transcript.map((t, i) => (
-                            <li key={i}>
-                              <span className="text-xs text-muted-foreground tabular-nums">{seconds(Math.round(t.offsetMs / 1000))} </span>
-                              <span className="font-medium">{t.speaker === "CUSTOMER" ? "Caller" : "Employee"}: </span>
-                              {t.text}
-                              {t.interrupted && <span className="text-xs text-muted-foreground"> (interrupted)</span>}
-                            </li>
-                          ))}
-                        </ol>
-                      )}
-                    </CollapsibleContent>
-                  </li>
-                </Collapsible>
-              );
-            })}
-          </ul>
+          <div className="flex flex-col gap-2">
+            {calls.data.data.map((c) => (
+              <CallRow key={c.id} call={c} onOpen={(call) => setOpenCall(call.id)} />
+            ))}
+          </div>
         )}
       </div>
+      <CallSheet
+        workspaceId={workspaceId}
+        callId={openCall}
+        title={openRow && callTitle(openRow)}
+        onClose={() => setOpenCall(null)}
+        onChanged={calls.reload}
+      />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
-}
-
-/**
- * A call's recording, ready to play. The API needs the session token, which an audio element cannot send, so the file is
- * fetched with it and played from memory; the memory is released when the call is closed.
- */
-function Recording({ path }: { path: string }) {
-  const { getToken } = useAuth();
-  const [src, setSrc] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let url: string | undefined;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch(`${API_URL}${path}`, { headers: { authorization: `Bearer ${await getToken()}` } });
-        if (!res.ok) throw new Error(String(res.status));
-        const blob = await res.blob();
-        if (cancelled) return;
-        url = URL.createObjectURL(blob);
-        setSrc(url);
-      } catch {
-        if (!cancelled) setFailed(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [path, getToken]);
-
-  if (failed) return <p className="text-sm text-destructive">The recording could not be loaded. Close the call and open it again.</p>;
-  if (!src)
-    return (
-      <span className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner /> Loading the recording…
-      </span>
-    );
-  return <audio controls src={src} className="h-9 w-full max-w-md" aria-label="Call recording" />;
 }

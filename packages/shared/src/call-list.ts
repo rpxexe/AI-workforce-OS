@@ -16,7 +16,7 @@ export type SkipReason = "called_before" | "duplicate" | "invalid_number";
 export function normalizePhone(raw: string | number, defaultCountryCode: string): string | null {
   let text = typeof raw === "number" ? (Number.isFinite(raw) ? raw.toFixed(0) : "") : raw.trim();
   if (/^\d(\.\d+)?e\+?\d+$/i.test(text)) text = Number(text).toFixed(0);
-  text = text.replace(/[\s\-.() ]/g, "");
+  text = text.replace(/[\s\-.()]/g, "");
   let digits: string;
   if (text.startsWith("+")) digits = text.slice(1);
   else if (text.startsWith("00")) digits = text.slice(2);
