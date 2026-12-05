@@ -8,7 +8,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { AIProviderError, type AIProvider, type CompletionRequest, type ToolCall } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
-import { defaultEmployeeConfig, type CallDetail, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type CallDetail, type CallPage, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import type { STTEvent, STTProvider } from "@workforce/stt";
 import { omnidimensionProvider, TelephonyError, telnyxProvider, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
 import { localTime } from "@workforce/tools";
@@ -28,6 +28,7 @@ const TELNYX_NUMBER = "+15550009999"; // owned by the Telnyx account only
 const UNOWNED = "+15550008888"; // owned by neither account
 const OMNI_NUMBER = "+15550007001"; // owned by the OmniDimension account only
 const TZ = "Asia/Kolkata";
+const LEAD = { customer_name: "Rishabh", location: "Mumbai", budget: "2 Cr" };
 const orgA = newOrg();
 const orgB = newOrg();
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -477,10 +478,10 @@ test("phone numbers and calls: admins configure, members read, other organizatio
   assert.equal((await call("POST", `/workspaces/${wsB}/phone-numbers`, { number: "+15550004444", employeeId: ava }, adminOf(orgB))).statusCode, 404);
   assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 2);
 
-  const calls = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}`, undefined, memberOf(orgA))).json<CallSummary[]>();
+  const calls = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}&limit=100`, undefined, memberOf(orgA))).json<CallPage>().data;
   assert.ok(calls.length >= 5);
   assert.equal((await call("GET", `/workspaces/${ws}/calls/${calls[0]?.id}`, undefined, memberOf(orgB))).statusCode, 404);
-  assert.deepEqual((await call("GET", `/workspaces/${wsB}/calls`, undefined, memberOf(orgB))).json(), []);
+  assert.deepEqual((await call("GET", `/workspaces/${wsB}/calls`, undefined, memberOf(orgB))).json<CallPage>().data, []);
 
   // Without telephony configured, voice routes say what is missing.
   const bare = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { ...voice, telephony: [], publicUrl: null } });
@@ -572,13 +573,14 @@ test("OmniDimension: its agent places the call; the signed post-call webhook bri
   assert.deepEqual([number.provider, number.providerNumberId], ["omnidimension", "23"]);
 
   omniRequests = [];
-  const res = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: CALLER, phoneNumberId: number.id });
+  const res = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: CALLER, phoneNumberId: number.id, context: LEAD });
   assert.equal(res.statusCode, 201, res.payload);
   const out = res.json<CallSummary>();
   const dispatch = omniRequests.find((r) => r.url === "https://omni.test/api/v1/calls/dispatch")?.body;
   assert.ok(dispatch);
   assert.deepEqual([dispatch.agent_id, dispatch.to_number, dispatch.from_number_id, dispatch.metadata], [42, CALLER, 23, { callId: out.id }]);
   assert.equal(dispatch.call_context.employee_name, "Ava");
+  assert.deepEqual([dispatch.call_context.customer_name, dispatch.call_context.location, dispatch.call_context.budget], ["Rishabh", "Mumbai", "2 Cr"]);
   const hook = new URL(dispatch.__post_call_actions.webhook.url);
   assert.equal(`${hook.origin}${hook.pathname}`, `${PUBLIC}/voice/omnidimension/status`);
   assert.equal(hook.searchParams.get("callId"), out.id);
@@ -623,6 +625,7 @@ test("OmniDimension: its agent places the call; the signed post-call webhook bri
   );
   const conversation = await prisma.customerConversation.findUniqueOrThrow({ where: { conversationId: row.conversationId } });
   assert.deepEqual([conversation.customerId, conversation.summary], [row.customerId, "Wants a demo on Friday."]);
+  assert.equal((await call("GET", `/workspaces/${ws}/calls/${out.id}`, undefined, memberOf(orgA))).json<CallDetail>().summary, "Wants a demo on Friday.");
 
   // The recording is copied from OmniDimension in the background and served in its own format.
   await until(async () => (await prisma.callRecording.count({ where: { callId: out.id } })) === 1, "OmniDimension recording saved");
@@ -791,7 +794,7 @@ test("call recording: admins switch it on, the caller is told, members listen, a
     phone.hangUp();
     await until(async () => (await prisma.callRecording.count({ where: { callId: phone.callId } })) === 1, "the recording to be saved");
 
-    const listed = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}`, undefined, memberOf(orgA))).json<CallSummary[]>();
+    const listed = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}`, undefined, memberOf(orgA))).json<CallPage>().data;
     assert.equal(listed.find((c) => c.id === phone.callId)?.recorded, true);
     const recording = `/workspaces/${ws}/calls/${phone.callId}/recording`;
     const played = await call("GET", recording, undefined, memberOf(orgA));
@@ -808,4 +811,49 @@ test("call recording: admins switch it on, the caller is told, members listen, a
   } finally {
     await call("PUT", setting, { enabled: false });
   }
+});
+
+test("calls list pages with a cursor and filters by employee, direction, status and number", async () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 10, min));
+  const base = { organizationId: (await prisma.aiEmployee.findUniqueOrThrow({ where: { id: ava } })).organizationId, workspaceId: ws, employeeId: ava, employeeVersion: 1, greeting: "Hi" };
+  await prisma.call.createMany({
+    data: [
+      { ...base, direction: "OUTBOUND", status: "COMPLETED", from: NUMBER, to: "+15550770001", durationSec: 30, createdAt: at(1) },
+      { ...base, direction: "OUTBOUND", status: "NO_ANSWER", from: NUMBER, to: "+15550770002", createdAt: at(2) },
+      { ...base, direction: "INBOUND", status: "COMPLETED", from: "+15550770003", to: NUMBER, durationSec: 10, createdAt: at(3) },
+    ],
+  });
+  const list = async (query: string) => (await call("GET", `/workspaces/${ws}/calls?q=555077&${query}`, undefined, memberOf(orgA))).json<CallPage>();
+  const first = await list("limit=2");
+  assert.deepEqual(first.data.map((c) => c.to), [NUMBER, "+15550770002"]);
+  assert.ok(first.nextCursor);
+  const second = await list(`limit=2&cursor=${encodeURIComponent(first.nextCursor)}`);
+  assert.deepEqual(second.data.map((c) => c.to), ["+15550770001"]);
+  assert.equal(second.nextCursor, null);
+  assert.deepEqual((await list("direction=INBOUND")).data.map((c) => c.from), ["+15550770003"]);
+  assert.deepEqual((await list("status=NO_ANSWER")).data.map((c) => c.to), ["+15550770002"]);
+  assert.deepEqual((await list(`employeeId=${draft}`)).data, []);
+  assert.equal(first.data[0]?.employeeName, "Ava");
+  assert.equal((await call("GET", `/workspaces/${ws}/calls?status=NOPE`, undefined, memberOf(orgA))).statusCode, 400);
+});
+
+test("lead details reach our own runtime as customer memory", async () => {
+  // On the Telnyx number: our runtime talks, and its fake gives no call id that could clash with earlier tests.
+  const telnyxNumber = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: TELNYX_NUMBER } });
+  const res = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: "+15550770009", phoneNumberId: telnyxNumber.id, context: LEAD });
+  assert.equal(res.statusCode, 201, res.payload);
+  const placedCall = await prisma.call.findUniqueOrThrow({ where: { id: res.json<CallSummary>().id } });
+  assert.deepEqual(placedCall.context, LEAD);
+  assert.ok(placedCall.customerId);
+  const memories = await prisma.customerMemory.findMany({ where: { customerId: placedCall.customerId }, orderBy: { key: "asc" } });
+  assert.deepEqual(
+    memories.map((m) => [m.category, m.key, m.value]),
+    [
+      ["lead", "budget", "2 Cr"],
+      ["lead", "location", "Mumbai"],
+      ["identity", "name", "Rishabh"],
+    ],
+  );
+  const listed = (await call("GET", `/workspaces/${ws}/calls?q=5550770009`, undefined, memberOf(orgA))).json<CallPage>().data;
+  assert.equal(listed[0]?.customerName, "Rishabh");
 });

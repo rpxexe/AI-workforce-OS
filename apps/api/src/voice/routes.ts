@@ -1,13 +1,15 @@
 import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
-import type { MemoryService } from "@workforce/memory";
+import { factWrites, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
   DEFAULT_INBOUND_GREETING,
   DEFAULT_OUTBOUND_GREETING,
   placeCallSchema,
   type CallDetail,
+  type CallPage,
+  listCallsQuery,
   type PlaceCall,
   type CallRecordingSetting,
   type CallSummary,
@@ -27,6 +29,8 @@ import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
+import { keysetQuery, pagingContext } from "../cursor.ts";
+import { employeeNames } from "../quality.ts";
 import { extensionOf, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
@@ -64,7 +68,6 @@ const providerParams = z.object({ provider: z.string().min(1), connection: z.str
 const numberParams = workspaceParams.extend({ numberId: z.string().min(1) });
 const callParams = workspaceParams.extend({ callId: z.string().min(1) });
 const statusQuery = z.object({ callId: z.string().min(1).optional() });
-const callsQuery = z.object({ employeeId: z.string().min(1).optional() });
 
 type Tenant = { organizationId: string; workspaceId: string };
 
@@ -79,6 +82,26 @@ const toNumber = (n: Prisma.PhoneNumberGetPayload<object>): PhoneNumberInfo => (
   greeting: n.greeting,
   createdAt: n.createdAt.toISOString(),
 });
+
+/** Call context keys remembered on the customer: memory category and key. */
+const LEAD_FACTS: Record<string, ["identity" | "lead", string]> = { customer_name: ["identity", "name"], location: ["lead", "location"], budget: ["lead", "budget"] };
+
+/** Employee and customer names and the call list of each call, for list entries. */
+async function namesFor(scope: { organizationId: string; workspaceId: string }, calls: { id: string; employeeId: string; customerId: string | null }[]) {
+  const customerIds = [...new Set(calls.flatMap((c) => (c.customerId ? [c.customerId] : [])))];
+  const [nameOf, profiles, entries] = await Promise.all([
+    employeeNames(scope, calls.map((c) => c.employeeId)),
+    customerIds.length > 0 ? prisma.customerProfile.findMany({ where: { customerId: { in: customerIds } }, select: { customerId: true, name: true } }) : [],
+    prisma.callListEntry.findMany({ where: { callId: { in: calls.map((c) => c.id) } }, select: { callId: true, callListId: true } }),
+  ]);
+  const customers = new Map(profiles.map((p) => [p.customerId, p.name]));
+  const lists = new Map(entries.map((e) => [e.callId, e.callListId]));
+  return (c: { id: string; employeeId: string; customerId: string | null }) => ({
+    employeeName: nameOf(c.employeeId),
+    customerName: (c.customerId && customers.get(c.customerId)) || null,
+    callListId: lists.get(c.id) ?? null,
+  });
+}
 
 /** `recording` is included where the caller asked for it; a call just placed has none. */
 const toSummary = (
@@ -640,6 +663,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     if (refused) throw httpError(402, refused);
 
     const customerId = await ai.memory(scope).identify(scope, body.to);
+    // A lead's details are remembered on the customer, so our own runtime recalls them on this call (and the inbox shows the name).
+    const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
+    if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = fill(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version.name);
     const call = await prisma.call.create({
       data: {
@@ -657,6 +683,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         greeting,
         createdBy: scope.createdBy,
         idempotencyKey: scope.idempotencyKey,
+        ...(body.context && { context: body.context }),
         participants: {
           create: [
             { role: "CUSTOMER", phoneNumber: body.to, customerId },
@@ -675,7 +702,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         answerUrl: `${urls.answerUrl}?callId=${call.id}`,
         timeLimitSec: Math.round(voice.limits.maxCallMs / 1000) + 60,
         fromNumberId: from.providerNumberId,
-        context: { employee_name: version.name, greeting },
+        context: { employee_name: version.name, greeting, ...body.context },
       });
       return await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
     } catch (err) {
@@ -696,18 +723,30 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return toSummary(placed);
   });
 
-  app.get("/workspaces/:workspaceId/calls", async (req): Promise<CallSummary[]> => {
+  app.get("/workspaces/:workspaceId/calls", async (req): Promise<CallPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const { employeeId } = callsQuery.parse(req.query);
+    const { employeeId, direction, status, from, to, q, callListId, ...paging } = listCallsQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
+    // A cursor only continues the list it came from: same workspace and filters.
+    const k = keysetQuery(paging, pagingContext(scope.workspaceId, employeeId, direction, status, from?.toISOString(), to?.toISOString(), q, callListId), "date", "createdAt");
+    const digits = q?.replace(/\D/g, "");
     const calls = await prisma.call.findMany({
-      where: { ...within(scope), employeeId },
+      where: {
+        AND: [
+          within(scope),
+          { employeeId, direction, status, ...((from || to) && { createdAt: { ...(from && { gte: from }), ...(to && { lt: to }) } }) },
+          digits ? { OR: [{ to: { contains: digits } }, { from: { contains: digits } }] } : {},
+          callListId ? { callListEntry: { callListId } } : {},
+          k.where,
+        ],
+      },
       include: { recording: { select: { id: true } } },
-      orderBy: { createdAt: "desc" },
-      // shortcut: newest 50 only, add a cursor when a call history page is built
-      take: 50,
+      orderBy: [{ createdAt: k.order }, { id: k.order }],
+      take: k.take,
     });
-    return calls.map((c) => toSummary(c));
+    const { page, nextCursor, prevCursor } = k.page(calls, (c) => c.createdAt);
+    const names = await namesFor(within(scope), page);
+    return { data: page.map((c) => toSummary(c, names(c))), nextCursor, prevCursor };
   });
 
   app.get("/workspaces/:workspaceId/calls/:callId", async (req): Promise<CallDetail> => {
@@ -723,13 +762,17 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       },
     });
     if (!call) throw httpError(404, "Call not found");
+    const [names, conversation] = await Promise.all([
+      namesFor(within(scope), [call]),
+      call.conversationId ? prisma.customerConversation.findUnique({ where: { conversationId: call.conversationId }, select: { summary: true } }) : null,
+    ]);
     return {
-      ...toSummary(call),
+      ...toSummary(call, names(call)),
       employeeVersion: call.employeeVersion,
       participants: call.participants.map((p) => ({ role: p.role, phoneNumber: p.phoneNumber, customerId: p.customerId, employeeId: p.employeeId })),
       transcript: call.transcript.map((t) => ({ speaker: t.speaker, text: t.text, offsetMs: t.offsetMs, interrupted: t.interrupted })),
       transfers: call.transfers.map(toTransferRecord),
-      summary: null,
+      summary: conversation?.summary || null,
     };
   });
 
