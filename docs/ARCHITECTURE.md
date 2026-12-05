@@ -140,6 +140,13 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
 - `PhoneNumber.connectionId`, `Call.connectionId`: the telephony connection carrying them (null = the platform's account);
   `Call.workflowId`: the workflow whose Voice Call step placed it. `KnowledgeDocument.storageConnectionId` + `storageKey`: the file
   lives in that object storage (`content` is then null).
+- `CallList` (call lists, 2026-12-05): a sheet of leads one employee calls: `status` (DRAFT, RUNNING, PAUSED, COMPLETED,
+  CANCELED; strings), `pauseReason` (why the sweep paused it), `phoneNumberId` (resolved to the employee's first number on
+  start), `maxConcurrent` (1-5: calls in flight on that number across every running list), `skipCalledWithinDays` (30; null
+  calls everyone), `defaultCountryCode`. `CallListEntry`: one sheet row (`row`, `phone` E.164 or as typed, `name`,
+  `location`, `budget`), `status` (PENDING, SKIPPED, CALLING, REACHED, NOT_REACHED, FAILED), `skipReason` (called_before,
+  duplicate, invalid_number), `previousCallId`, `callId` (unique), `attempts`, `claimedAt`, `placedAt`. `Call.context`: the
+  lead's details sent with the call (`customer_name`, `location`, `budget`).
 - `AiModelPolicy`: per organization and task (`AI_TASKS`; `default` covers tasks without a row): `primary` and `fallbacks`
   ({ credentialId | null = platform, model }), `maxCostUsd`, `timeoutMs`, `allowedProviders`, `strategy` (ordered, fastest, cheapest).
 - `AiUsage`: one row per attempt at one provider: `providerType` (Phase 14; llm before), `task`, `operation` (chat,
@@ -220,9 +227,21 @@ GET   /workspaces/:workspaceId/phone-numbers    member
 POST  /workspaces/:workspaceId/phone-numbers    admin; body { number, employeeId, greeting? }; the first configured provider owning it takes it and points it here
 POST  .../phone-numbers/:numberId/reconnect     admin; re-points it (new PUBLIC_URL)
 DELETE .../phone-numbers/:numberId              admin
-POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?, greeting? }; outbound call
-GET   /workspaces/:workspaceId/calls            member; newest 50; ?employeeId=
-GET   .../calls/:callId                         member; participants and transcript
+POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?, greeting?, context? }; outbound call. `context` (≤10 short
+                                                fields): stored on the call, merged into a delegated agent's call_context, and
+                                                customer_name/location/budget remembered on the customer (name: identity, rest: lead)
+GET   /workspaces/:workspaceId/calls            member; CallPage, newest first, cursor pages; ?employeeId= &direction= &status= &from= &to=
+                                                &q= (digits of either number) &callListId=; rows carry employeeName, customerName, callListId
+GET   .../calls/:callId                         member; participants, transcript and the conversation's summary
+POST  /workspaces/:workspaceId/call-lists/preview  admin; { phones[] } -> each number's last answered call (30 days)
+POST  /workspaces/:workspaceId/call-lists       admin; { name, employeeId, phoneNumberId?, defaultCountryCode, maxConcurrent,
+                                                skipCalledWithinDays, rows[≤5000] } -> DRAFT; the server normalizes numbers and skips
+                                                invalid, duplicate and answered ones (answered = COMPLETED with talk time, either direction)
+GET   /workspaces/:workspaceId/call-lists       member; newest 100 with counts per status
+GET   .../call-lists/:id                        member; the list, its rows and waitingForHours
+POST  .../call-lists/:id/start|pause|cancel|retry  admin; start needs a published employee and a number (409); retry re-queues
+                                                NOT_REACHED and FAILED rows (a completed list runs again)
+DELETE .../call-lists/:id                       admin; not while RUNNING; the calls stay
 GET   .../calls/:callId/recording               member; the call's audio as 8 kHz 16-bit WAV (stored as mu-law), no-store; 404 without one
 DELETE .../calls/:callId/recording              admin; deletes the audio (storage object too), the transcript stays; 204
 GET/PUT .../employees/:id/call-recording         member reads / admin sets { enabled }: AiEmployee.recordCalls, not versioned; next call on
@@ -1120,6 +1139,10 @@ Request bodies are validated with the Zod schemas in `packages/shared/src/employ
 - `src/lib/api.ts`: `useApi()` (authenticated fetch), `useApiQuery(path)` (load, reload, setData)
   and `useApiStream()` (POST that reads server-sent events).
 - `src/app/(app)/employees/[id]/chat/page.tsx`: test chat, opened from the employee page.
+- `src/app/(app)/calls/page.tsx` (sidebar "Calls"): tabs Calls (`components/calls/calls-table.tsx`: filters, cursor pages) and
+  Call lists (`call-lists.tsx`, new list in `new-call-list.tsx`: .xlsx through `read-excel-file` or .csv, column matching,
+  preview with flags). `call-view.tsx` is the one call view (recording, summary, transcript as a conversation) in a side panel,
+  also used by the employee Phone tab; the open call and list live in `?call=` and `?list=` (`useUrlParam`).
 - `src/app/(app)/knowledge/`: sources list with search, and `[sourceId]` for documents (upload,
   status, reprocess, delete). `components/employees/employee-knowledge.tsx` attaches sources.
 - `src/lib/workspace.tsx`: `WorkspaceProvider`, `useWorkspaces()`, `useIsAdmin()`, and
@@ -1165,6 +1188,11 @@ insights-sweep               cron, every 5 minutes          quietInsights (quiet
 usage-meter                  cron, every 5 minutes          meter every organization, 3 days back (Phase 16; in process: after the evaluation sweep)
 webhook-sweep                cron, every minute (Inngest only) new webhook events and due deliveries (Phase 17; without Inngest: a 5 s timer)
 callback-sweep               cron, every minute             places due schedule_callback calls, once each (Phase 21)
+call-list-sweep              cron, every minute             runCallLists: settles CALLING rows (answered with talk time -> REACHED;
+                                                            no answer/busy/canceled/0 s -> NOT_REACHED; failed -> FAILED; no result
+                                                            45 min after dialing -> NOT_REACHED), then inside the published version's
+                                                            working hours claims PENDING rows up to the cap and calls placeCall
+                                                            (key calllist:<entry>:<attempt>); 400/402/409 pause the list with the reason
 improvement/analyze          { organizationId, workspaceId } analyzeWorkspace: patterns -> suggestions (never a version)
 improvement-analysis         cron, daily 06:00              workspacesWithFailures -> improvement/analyze for each (Inngest only)
 ```
