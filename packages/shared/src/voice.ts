@@ -45,7 +45,13 @@ export type CallSummary = {
   answeredAt: string | null;
   endedAt: string | null;
   durationSec: number | null;
+  /** The call's audio was recorded: GET .../calls/:callId/recording plays it. */
+  recorded: boolean;
 };
+
+/** Whether an employee records its phone calls (callers hear that they are recorded). */
+export const callRecordingSettingSchema = z.object({ enabled: z.boolean() });
+export type CallRecordingSetting = z.infer<typeof callRecordingSettingSchema>;
 
 /** One live transfer of a call to a person after a handoff (the audit log). */
 export type CallTransferRecord = {

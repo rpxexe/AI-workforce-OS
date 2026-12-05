@@ -1,8 +1,9 @@
 "use client";
 
-import type { CallDetail, CallSummary, PhoneNumberInfo, ProviderSettings } from "@workforce/shared";
-import { PhoneIncoming, PhoneOutgoing } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useAuth } from "@clerk/nextjs";
+import type { CallDetail, CallRecordingSetting, CallSummary, PhoneNumberInfo, ProviderSettings } from "@workforce/shared";
+import { AudioLines, PhoneIncoming, PhoneOutgoing } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useApi, useApiQuery } from "@/lib/api";
+import { Spinner } from "@/components/ui/spinner";
+import { SwitchRow } from "./employee-channels";
+import { API_URL, useApi, useApiQuery } from "@/lib/api";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Try again.");
 const seconds = (s: number | null) => (s === null ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
@@ -19,7 +22,7 @@ const seconds = (s: number | null) => (s === null ? "" : `${Math.floor(s / 60)}:
 const ORG_DEFAULT = "default";
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-/** The employee's phone numbers, outbound calls, and recent calls with their transcripts. */
+/** The employee's phone numbers, outbound calls, call recording, and recent calls with their transcripts and recordings. */
 export function EmployeePhone({
   workspaceId,
   employeeId,
@@ -36,6 +39,7 @@ export function EmployeePhone({
   const base = `/workspaces/${workspaceId}`;
   const numbers = useApiQuery<PhoneNumberInfo[]>(`${base}/phone-numbers`);
   const calls = useApiQuery<CallSummary[]>(`${base}/calls?employeeId=${employeeId}`);
+  const recording = useApiQuery<CallRecordingSetting>(`${base}/employees/${employeeId}/call-recording`);
   // Only admins add numbers, so only they need the organization's phone accounts.
   const providers = useApiQuery<ProviderSettings>(canEdit ? "/providers/settings" : null);
   const phoneAccounts = (providers.data?.connections ?? []).filter((c) => c.providerType === "telephony" && c.status === "active");
@@ -105,6 +109,26 @@ export function EmployeePhone({
         method: "POST",
         toast: { loading: `Reconnecting ${n.number}…`, success: `${n.number} now points at this server again` },
       });
+    });
+  const setRecording = (enabled: boolean) =>
+    void run("recording", async () => {
+      const saved = await api<CallRecordingSetting>(`${base}/employees/${employeeId}/call-recording`, {
+        method: "PUT",
+        body: { enabled },
+        toast: enabled ? "Calls will be recorded from the next one" : "Calls will no longer be recorded",
+      });
+      recording.setData(saved);
+    });
+  const deleteRecording = (c: CallSummary) =>
+    setConfirm({
+      title: "Delete this recording?",
+      description: "The audio is deleted for good. The transcript stays.",
+      confirmLabel: "Delete recording",
+      onConfirm: () =>
+        void run(c.id, async () => {
+          await api(`${base}/calls/${c.id}/recording`, { method: "DELETE", toast: "Recording deleted" });
+          calls.reload();
+        }),
     });
   const show = (c: CallSummary) =>
     void run(c.id, async () => {
@@ -198,6 +222,17 @@ export function EmployeePhone({
         </form>
       )}
 
+      {recording.data && (
+        <SwitchRow
+          id="record-calls"
+          label="Record calls"
+          hint="Callers hear “This call is recorded” after the greeting. Recordings go to your storage (Settings › Storage), or are kept in avoXbot without one."
+          checked={recording.data.enabled}
+          disabled={!canEdit || busy !== undefined}
+          onChange={setRecording}
+        />
+      )}
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -235,11 +270,22 @@ export function EmployeePhone({
                         <span className="font-mono tabular-nums">{c.direction === "INBOUND" ? c.from : c.to}</span>
                         <Badge variant="outline">{c.status.replace("_", " ").toLowerCase()}</Badge>
                         <span className="text-muted-foreground tabular-nums">{seconds(c.durationSec)}</span>
+                        {c.recorded && <AudioLines className="size-4 text-muted-foreground" aria-label="Recorded" />}
                         <span className="ml-auto text-xs text-muted-foreground">{when(c.createdAt)}</span>
                       </Button>
                     </CollapsibleTrigger>
                     {c.error && <p className="mt-1 text-xs text-destructive">{c.error}</p>}
                     <CollapsibleContent>
+                      {expanded && c.recorded && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Recording path={`${base}/calls/${c.id}/recording`} />
+                          {canEdit && (
+                            <Button size="sm" variant="ghost" onClick={() => deleteRecording(c)} disabled={busy !== undefined}>
+                              Delete recording
+                            </Button>
+                          )}
+                        </div>
+                      )}
                       {expanded && (
                         <ol className="mt-2 flex flex-col gap-1.5 border-l pl-3 text-sm">
                           {open.transcript.length === 0 && <li className="text-muted-foreground">Nothing was said.</li>}
@@ -264,4 +310,43 @@ export function EmployeePhone({
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
+}
+
+/**
+ * A call's recording, ready to play. The API needs the session token, which an audio element cannot send, so the file is
+ * fetched with it and played from memory; the memory is released when the call is closed.
+ */
+function Recording({ path }: { path: string }) {
+  const { getToken } = useAuth();
+  const [src, setSrc] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let url: string | undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${API_URL}${path}`, { headers: { authorization: `Bearer ${await getToken()}` } });
+        if (!res.ok) throw new Error(String(res.status));
+        const blob = await res.blob();
+        if (cancelled) return;
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path, getToken]);
+
+  if (failed) return <p className="text-sm text-destructive">The recording could not be loaded. Close the call and open it again.</p>;
+  if (!src)
+    return (
+      <span className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Spinner /> Loading the recording…
+      </span>
+    );
+  return <audio controls src={src} className="h-9 w-full max-w-md" aria-label="Call recording" />;
 }

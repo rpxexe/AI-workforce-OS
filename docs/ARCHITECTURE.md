@@ -223,6 +223,9 @@ DELETE .../phone-numbers/:numberId              admin
 POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?, greeting? }; outbound call
 GET   /workspaces/:workspaceId/calls            member; newest 50; ?employeeId=
 GET   .../calls/:callId                         member; participants and transcript
+GET   .../calls/:callId/recording               member; the call's audio as 8 kHz 16-bit WAV (stored as mu-law), no-store; 404 without one
+DELETE .../calls/:callId/recording              admin; deletes the audio (storage object too), the transcript stays; 204
+GET/PUT .../employees/:id/call-recording         member reads / admin sets { enabled }: AiEmployee.recordCalls, not versioned; next call on
 POST  /voice/:provider/inbound                  provider webhook (twilio|telnyx; checked): answers with <Connect><Stream>
 POST  /voice/:provider/status                   call status callback (checked); ?callId= on outbound calls
 GET   /voice/:provider/stream                   WebSocket: the provider's media stream (token-checked on start)
