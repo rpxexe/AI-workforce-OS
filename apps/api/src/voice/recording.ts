@@ -92,18 +92,22 @@ export function wavFromMuLaw(muLaw: Buffer): Buffer {
   return wav;
 }
 
-export type RecordingInput = { organizationId: string; workspaceId: string; callId: string; audio: Buffer; durationMs: number };
+/** `contentType` defaults to our own mu-law; a delegated provider's file keeps its own format. */
+export type RecordingInput = { organizationId: string; workspaceId: string; callId: string; audio: Buffer; durationMs: number; contentType?: string };
+
+const EXTENSIONS: Record<string, string> = { "audio/basic": "ulaw", "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac" };
+export const extensionOf = (contentType: string) => EXTENSIONS[contentType] ?? "audio";
 export type StorageFor = (organizationId: string) => Promise<{ connectionId: string; storage: ObjectStorage } | null>;
 
 /** Stores a call's recording: in the organization's storage when it has one, else in the database. */
-export async function saveRecording(storageFor: StorageFor, { organizationId, workspaceId, callId, audio, durationMs }: RecordingInput) {
+export async function saveRecording(storageFor: StorageFor, { organizationId, workspaceId, callId, audio, durationMs, contentType = "audio/basic" }: RecordingInput) {
   const target = await storageFor(organizationId);
   let stored: { storageConnectionId: string; storageKey: string } | null = null;
   if (target) {
-    const key = `recordings/${workspaceId}/${callId}.ulaw`;
-    await target.storage.put(key, audio, "audio/basic");
+    const key = `recordings/${workspaceId}/${callId}.${extensionOf(contentType)}`;
+    await target.storage.put(key, audio, contentType);
     stored = { storageConnectionId: target.connectionId, storageKey: key };
   }
-  const data = { organizationId, workspaceId, durationMs, sizeBytes: audio.length, content: stored ? null : new Uint8Array(audio), ...stored };
+  const data = { organizationId, workspaceId, durationMs, contentType, sizeBytes: audio.length, content: stored ? null : new Uint8Array(audio), ...stored };
   await prisma.callRecording.upsert({ where: { callId }, create: { callId, ...data }, update: data });
 }

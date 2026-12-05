@@ -489,7 +489,10 @@ stream (apps/api/src/voice/session.ts), one per call:
   `metadata.callId` and a per-call post-call webhook to `/voice/omnidimension/c/<connection>/status?callId=&sig=` (HMAC of the
   call id with the API key; OmniDimension documents no signature). The JSON webhook sets the status and duration and, once
   (claimed on `Call.conversationId`), saves the interactions as the call's conversation, transcript and message log, the summary
-  on `CustomerConversation`, and runs memory extraction over the whole call. No transfer, no hang-up, no inbound.
+  on `CustomerConversation`, and runs memory extraction over the whole call. When the employee records calls, the webhook's
+  `recording_url` is downloaded in the background (at `recording_available_at`, retried after 30 s, 2 min, 10 min, in
+  process) and saved as the call's `CallRecording` in OmniDimension's own format (`contentType`; ours is `audio/basic`,
+  served as WAV). The API key is sent only to `*.omnidim.io` hosts. No transfer, no hang-up, no inbound.
 - **Plivo** (Settings connection only): webhooks signed with V3 (`plivoV3Payload`, from Plivo's SDK), call ids are `CallUUID`
   and numbers come without "+" (`inboundOf`). Plivo fetches markup by URL, so outbound calls pass `answerUrl`
   (`POST /voice/plivo/c/<id>/answer?callId=`, which connects the stream and records the CallUUID) and transfers point the

@@ -138,9 +138,11 @@ type Dispatch = {
   call_context: Record<string, string>;
   __post_call_actions: { webhook: { url: string } };
 };
-let omniRequests: { url: string; body: Dispatch | null }[] = [];
+let omniRequests: { url: string; body: Dispatch | null; auth?: string }[] = [];
+const OMNI_RECORDING = Buffer.from("ID3 fake mp3 audio");
 const omnidimension = omnidimensionProvider({ apiKey: "omni-test-key", agentId: 42 }, "https://omni.test/api/v1", (async (url: string, init?: RequestInit) => {
-  omniRequests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+  omniRequests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null, auth: (init?.headers as Record<string, string> | undefined)?.authorization });
+  if (url === "https://backend.omnidim.io/recordings/7651752.mp3") return new Response(OMNI_RECORDING, { headers: { "content-type": "audio/mpeg" } });
   if (url.includes("/phone_number/list")) return Response.json({ success: true, phone_numbers: [{ id: 23, phone_number: OMNI_NUMBER }] });
   if (url.endsWith("/calls/dispatch")) return Response.json({ success: true, status: "dispatched", requestId: 3166940 });
   return Response.json({ error: "not_found" }, { status: 404 });
@@ -562,7 +564,8 @@ test("Telnyx: a number is matched to the account that owns it, webhooks need the
   assert.deepEqual([row.status, row.durationSec], ["NO_ANSWER", 0]);
 });
 
-test("OmniDimension: its agent places the call; the signed post-call webhook brings status, transcript and summary", async () => {
+test("OmniDimension: its agent places the call; the signed post-call webhook brings status, transcript, summary and recording", async () => {
+  await prisma.aiEmployee.update({ where: { id: ava }, data: { recordCalls: true } });
   const added = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: OMNI_NUMBER, employeeId: ava });
   assert.equal(added.statusCode, 201, added.payload);
   const number = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: OMNI_NUMBER } });
@@ -588,6 +591,7 @@ test("OmniDimension: its agent places the call; the signed post-call webhook bri
     call_status: "completed",
     call_duration: 42,
     start_time: "2026-11-23 10:00:00",
+    recording_url: "https://backend.omnidim.io/recordings/7651752.mp3",
     call_report: {
       summary: "Wants a demo on Friday.",
       interactions: [
@@ -619,6 +623,16 @@ test("OmniDimension: its agent places the call; the signed post-call webhook bri
   );
   const conversation = await prisma.customerConversation.findUniqueOrThrow({ where: { conversationId: row.conversationId } });
   assert.deepEqual([conversation.customerId, conversation.summary], [row.customerId, "Wants a demo on Friday."]);
+
+  // The recording is copied from OmniDimension in the background and served in its own format.
+  await until(async () => (await prisma.callRecording.count({ where: { callId: out.id } })) === 1, "OmniDimension recording saved");
+  const downloads = omniRequests.filter((r) => r.url.endsWith("/7651752.mp3"));
+  assert.deepEqual(downloads.map((r) => r.auth), ["Bearer omni-test-key"]); // retried webhook: fetched once
+  const audio = await call("GET", `/workspaces/${ws}/calls/${out.id}/recording`);
+  assert.equal(audio.statusCode, 200);
+  assert.equal(audio.headers["content-type"], "audio/mpeg");
+  assert.deepEqual(audio.rawPayload, OMNI_RECORDING);
+  await prisma.aiEmployee.update({ where: { id: ava }, data: { recordCalls: false } });
 });
 
 test("end_call hangs up after the goodbye is spoken", async () => {

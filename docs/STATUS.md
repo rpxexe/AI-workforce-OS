@@ -164,7 +164,8 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
   Test Connection, add an OmniDimension number of that account to an employee choosing that connection, place a call, and
   check the call's status, transcript, conversation and customer summary afterwards. Tested only against a fake API
   (`voice.test.ts`). Unconfirmed from the docs: whether `__post_call_actions.webhook` needs `enabled: true` (we send it),
-  that `interactions[].time` and `start_time` are UTC, and that `/phone_number/list` returns every number in one page of 150.
+  that `interactions[].time` and `start_time` are UTC, and that `/phone_number/list` returns every number in one page of 150. Recordings (added 2026-12-05): turn on Record calls, then check the call plays in the Phone tab; unconfirmed: the
+  audio format, whether `recording_url` needs the API key, and how long OmniDimension takes to prepare it.
 - **Phase 14 dashboard in a browser**: the Settings sections, connect/configure/test/rotate/default/disable/delete, the employee
   Providers card, the workflow Providers sheet, the phone-account and WhatsApp-account choices.
 

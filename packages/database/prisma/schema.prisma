@@ -620,6 +620,8 @@ model CallRecording {
   call                Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
   durationMs          Int
   sizeBytes           Int
+  /// audio/basic: our own 8 kHz mu-law, served as WAV. Anything else (a delegated provider's file) is served as stored.
+  contentType         String   @default("audio/basic")
   content             Bytes?
   storageConnectionId String?
   storageKey          String?
