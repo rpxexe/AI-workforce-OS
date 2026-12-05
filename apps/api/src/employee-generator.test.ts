@@ -88,8 +88,8 @@ test("validateDraft never keeps invented URLs or numbers", () => {
   assert.deepEqual(draft.tools, []);
   assert.equal(draft.config.escalation.transferNumber, "");
   assert.equal(draft.config.escalation.contactEmail, "");
-  assert.ok(draft.missing.length >= 1 && draft.missing.length <= 3);
-  // Three things it had to drop come first; they fill the three questions.
+  assert.ok(draft.missing.length >= 1 && draft.missing.length <= 4);
+  // The things it had to drop come first.
   assert.ok(draft.missing.some((q) => q.includes("Send webhook")));
 });
 
@@ -107,13 +107,13 @@ test("validateDraft survives a non-object", () => {
   assert.deepEqual(draft.tools, []);
 });
 
-test("validateDraft keeps its own questions when the model asked three", () => {
+test("validateDraft keeps its own questions first when the model asked four", () => {
   const draft = validateDraft(
-    { name: "Ava", role: "Support", tools: [{ name: "send_webhook", config: { url: "https://made.up.com" } }], missing: ["Q1?", "Q2?", "Q3?"] },
+    { name: "Ava", role: "Support", tools: [{ name: "send_webhook", config: { url: "https://made.up.com" } }], missing: ["Q1?", "Q2?", "Q3?", "Q4?"] },
     catalog,
     "UTC",
   );
-  assert.equal(draft.missing.length, 3);
+  assert.equal(draft.missing.length, 4);
   assert.ok(draft.missing[0]?.includes("Send webhook"));
 });
 
@@ -208,7 +208,7 @@ test("generateEmployee never asks a question again: answered or skipped, in any 
     async *stream(req) {
       const first = req.messages[0];
       sent = first && "content" in first ? String(first.content) : "";
-      yield { type: "text", text: JSON.stringify({ name: "Riya", role: "Receptionist", missing: ["what are your HOURS", "Which city is the clinic in?", "Do you offer parking?"] }) };
+      yield { type: "text", text: JSON.stringify({ name: "Riya", role: "Receptionist", stated: { language: true, escalation: true }, missing: ["what are your HOURS", "Which city is the clinic in?", "Do you offer parking?"] }) };
       yield { type: "done", inputTokens: 1, outputTokens: 1 };
     },
   };
@@ -221,6 +221,17 @@ test("generateEmployee never asks a question again: answered or skipped, in any 
   assert.deepEqual(draft.missing, ["Do you offer parking?"]);
   assert.match(sent, /Answers to your questions:\nQ: What are your hours\?\nA: 9 to 6/);
   assert.match(sent, /chose not to answer[^\n]*\n- Which city is the clinic in\?/);
+});
+
+test("a first draft asks for the language and handoff only when the description does not say them", async () => {
+  const run = (answer: object, answers: { question: string; answer: string }[] = []) =>
+    generateEmployee({ provider: answering(JSON.stringify(answer)), request: { ...request, answers }, catalog, timeoutMs: 1000 });
+  const unsaid = await run({ name: "Riya", role: "Receptionist", missing: ["Do you offer parking?"] });
+  assert.deepEqual(unsaid.missing, ["Which language will your customers speak?", "Should it hand the conversation to a person when it cannot help?", "Do you offer parking?"]);
+  const said = await run({ name: "Riya", role: "Receptionist", stated: { language: true, escalation: true }, missing: [] });
+  assert.deepEqual(said.missing, []);
+  const answered = await run({ name: "Riya", role: "Receptionist" }, [{ question: "Which language will your customers speak?", answer: "Hindi" }]);
+  assert.deepEqual(answered.missing, ["Should it hand the conversation to a person when it cannot help?"]);
 });
 
 test("an update changes only the fields the model gave: the admin's edits stay, the merge is checked, progress has the short steps", async () => {

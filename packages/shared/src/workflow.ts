@@ -119,6 +119,15 @@ export const nodeConfigSchemas = {
 } satisfies Record<NodeType, z.ZodType>;
 export type NodeConfig<T extends NodeType> = z.infer<(typeof nodeConfigSchemas)[T]>;
 
+/** A node's settings as JSON Schema text, for a model to fill (the workflow generator). */
+export const nodeConfigJsonSchema = (type: NodeType): string => {
+  try {
+    return JSON.stringify(z.toJSONSchema(nodeConfigSchemas[type], { io: "input", unrepresentable: "any" }));
+  } catch {
+    return "{}";
+  }
+};
+
 const nodeId = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,62}$/, "Node ids are lower-case letters, digits and _, starting with a letter");
@@ -356,6 +365,39 @@ export const createWorkflowSchema = z.object({
   definition: workflowDefinitionSchema.optional(),
 });
 export type CreateWorkflow = z.input<typeof createWorkflowSchema>;
+
+/** Body of POST /workspaces/:workspaceId/workflows/generate: what the workflow should do, plus answers to its follow-up questions. */
+export const generateWorkflowSchema = z.object({
+  description: z.string().trim().min(10, "Describe the workflow in a sentence or two").max(4000),
+  /** Every round's answers are sent again; an empty answer means the admin skipped the question. */
+  answers: z
+    .array(z.object({ question: z.string().max(300), answer: z.string().trim().max(1000) }))
+    .max(15)
+    .default([]),
+});
+export type GenerateWorkflow = z.infer<typeof generateWorkflowSchema>;
+
+/** A draft from the workflow generator. Nothing is saved until the admin creates it; the editor shows what is left to fill. */
+export type GeneratedWorkflow = {
+  name: string;
+  description: string;
+  definition: WorkflowDefinition;
+  /** At most 3 follow-up questions, never one already answered or skipped; their answers go back in `answers`. */
+  missing: string[];
+};
+
+/** What the workflow generator works through, in order; each step is reported as the model's answer reaches it. */
+export const WORKFLOW_GENERATE_STEPS = ["read", "outline", "steps", "connections", "questions", "check"] as const;
+export type WorkflowGenerateStep = (typeof WORKFLOW_GENERATE_STEPS)[number];
+
+/** Events of POST .../workflows/generate/stream (server-sent): steps, the name, each step drafted, then the draft or an error. */
+export type WorkflowGenerateEvent =
+  | { type: "step"; step: WorkflowGenerateStep; status: "active" | "done" }
+  | { type: "thought"; text: string }
+  | { type: "node"; nodeType: NodeType }
+  | { type: "done"; draft: GeneratedWorkflow }
+  /** `stack`: the server's stack trace, only outside production (it shows server file paths). */
+  | { type: "error"; error: string; stack?: string };
 
 /** Saving appends a version; name and description are not versioned. */
 export const saveWorkflowSchema = z.object({
