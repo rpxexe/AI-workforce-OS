@@ -18,8 +18,8 @@ import { formatDuration } from "./call-format";
 import { CallStatusBadge, DirectionIcon, otherParty } from "./call-meta";
 import { Recording } from "./recording";
 
-// The open call lives in `?call=`, written with history.replaceState like the page tabs, so a call can be linked.
-const EVENT = "callparamchange";
+// Open things live in the URL (`?call=`, `?list=`), written with history.replaceState like the page tabs, so they can be linked.
+const EVENT = "urlparamchange";
 const subscribe = (notify: () => void) => {
   window.addEventListener("popstate", notify);
   window.addEventListener(EVENT, notify);
@@ -29,18 +29,24 @@ const subscribe = (notify: () => void) => {
   };
 };
 
-/** The call opened in `?call=` and a setter (null closes it). */
-export function useOpenCall() {
-  const callId = useSyncExternalStore(subscribe, () => new URLSearchParams(window.location.search).get("call"), () => null);
-  const setCallId = useCallback((id: string | null) => {
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("call", id);
-    else url.searchParams.delete("call");
-    window.history.replaceState(window.history.state, "", url);
-    window.dispatchEvent(new Event(EVENT));
-  }, []);
-  return [callId, setCallId] as const;
+/** A query-string value and a setter (null removes it), without a navigation. */
+export function useUrlParam(name: string) {
+  const value = useSyncExternalStore(subscribe, () => new URLSearchParams(window.location.search).get(name), () => null);
+  const setValue = useCallback(
+    (next: string | null) => {
+      const url = new URL(window.location.href);
+      if (next) url.searchParams.set(name, next);
+      else url.searchParams.delete(name);
+      window.history.replaceState(window.history.state, "", url);
+      window.dispatchEvent(new Event(EVENT));
+    },
+    [name],
+  );
+  return [value, setValue] as const;
 }
+
+/** The call opened in `?call=` and a setter (null closes it). */
+export const useOpenCall = () => useUrlParam("call");
 
 /** One call: who and how it went, the recording, the summary and the transcript as a conversation. */
 export function CallView({ workspaceId, callId, onChanged }: { workspaceId: string; callId: string; onChanged?: () => void }) {

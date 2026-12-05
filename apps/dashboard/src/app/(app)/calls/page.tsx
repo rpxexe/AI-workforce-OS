@@ -1,5 +1,6 @@
 "use client";
 
+import { CallLists } from "@/components/calls/call-lists";
 import { CallsTable } from "@/components/calls/calls-table";
 import { PageHeader } from "@/components/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,7 +23,9 @@ export default withWorkspace(function CallsPage({ workspace }) {
         <TabsContent value="calls">
           <CallsTable workspaceId={workspace.id} />
         </TabsContent>
-        <TabsContent value="lists" />
+        <TabsContent value="lists">
+          <CallLists workspaceId={workspace.id} />
+        </TabsContent>
       </Tabs>
     </div>
   );
