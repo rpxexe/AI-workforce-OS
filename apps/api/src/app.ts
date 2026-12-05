@@ -31,6 +31,7 @@ import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
+import { callListRoutes } from "./call-lists.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
 import { billingRoutes } from "./billing/routes.ts";
@@ -59,6 +60,7 @@ import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from ".
 import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
+import { runCallLists } from "./call-list-sweep.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -249,6 +251,7 @@ export async function buildApp(
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
+  callListRoutes(app, authenticate);
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
@@ -469,6 +472,7 @@ export async function buildApp(
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai);
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
+  const dialCallLists = () => runCallLists(voice.placeCall, app.log);
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
   const channels = channelService({
@@ -740,6 +744,8 @@ export async function buildApp(
     { id: "meeting-reminders", cron: "* * * * *", handler: (step) => step.run("send", sendMeetingReminders) },
     // Calls the customer asked for with schedule_callback, when they fall due (claimed per callback).
     { id: "callback-sweep", cron: "* * * * *", handler: (step) => step.run("place", placeCallbacks) },
+    // Call lists: settles finished rows and dials the next ones (claimed per row).
+    { id: "call-list-sweep", cron: "* * * * *", handler: (step) => step.run("dial", dialCallLists) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -784,6 +790,7 @@ export async function buildApp(
     ? setInterval(() => {
         void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
         void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
+        void dialCallLists().catch((err: unknown) => app.log.error({ err }, "Call list sweep failed"));
       }, 60_000)
     : undefined;
 

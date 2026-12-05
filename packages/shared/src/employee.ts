@@ -116,6 +116,18 @@ export const employeeConfigSchema = z.object({
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type WorkingHours = EmployeeConfig["workingHours"];
 
+/** Whether `now` falls inside the working hours, read in their own time zone (start inclusive, end exclusive). */
+export function isWithinWorkingHours(hours: WorkingHours, now: Date): boolean {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: hours.timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(now)
+      .map((p) => [p.type, p.value]),
+  );
+  const day = hours.days.find((d) => d.day === String(parts.weekday).slice(0, 3).toLowerCase());
+  const clock = `${parts.hour}:${parts.minute}`;
+  return !!day?.enabled && day.start <= clock && clock < day.end;
+}
+
 export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
   name: "",
   description: "",

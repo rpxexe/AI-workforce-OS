@@ -19,6 +19,7 @@ export * from "./knowledge.ts";
 export * from "./customer.ts";
 export * from "./tool.ts";
 export * from "./voice.ts";
+export * from "./call-list.ts";
 export * from "./workflow.ts";
 export * from "./calendar.ts";
 export * from "./channel.ts";

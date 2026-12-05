@@ -1,5 +1,6 @@
 // Phone numbers and calls.
 import { z } from "zod";
+import { pagingQuery, type CursorPage } from "./paging.ts";
 
 export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +14155550100");
 /** "{name}" is replaced with the employee's name when the call starts. */
@@ -22,6 +23,11 @@ export const placeCallSchema = z.object({
   /** One of the employee's numbers; defaults to its first. */
   phoneNumberId: z.string().min(1).optional(),
   greeting: greeting.optional(),
+  /** The lead's details for this call (call lists): sent to delegated agents as call context, remembered on the customer. */
+  context: z
+    .record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().trim().max(200))
+    .refine((c) => Object.keys(c).length <= 10, "At most 10 context fields")
+    .optional(),
 });
 export type PlaceCall = z.infer<typeof placeCallSchema>;
 
@@ -47,7 +53,29 @@ export type CallSummary = {
   durationSec: number | null;
   /** The call's audio was recorded: GET .../calls/:callId/recording plays it. */
   recorded: boolean;
+  employeeName: string;
+  /** The customer's name from their profile, when known. */
+  customerName: string | null;
+  /** The call list that placed it. */
+  callListId: string | null;
 };
+
+export const CALL_STATUSES = ["QUEUED", "RINGING", "IN_PROGRESS", "COMPLETED", "BUSY", "NO_ANSWER", "FAILED", "CANCELED"] as const satisfies readonly CallStatus[];
+
+/** Filters and cursor paging of `GET /workspaces/:workspaceId/calls`, newest first. */
+export const listCallsQuery = z.object({
+  employeeId: z.string().min(1).optional(),
+  direction: z.enum(["INBOUND", "OUTBOUND"]).optional(),
+  status: z.enum(CALL_STATUSES).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  /** Part of the caller's or the called number. */
+  q: z.string().trim().max(40).optional(),
+  callListId: z.string().min(1).optional(),
+  ...pagingQuery,
+});
+export type ListCallsQuery = z.infer<typeof listCallsQuery>;
+export type CallPage = CursorPage<CallSummary>;
 
 /** Whether an employee records its phone calls (callers hear that they are recorded). */
 export const callRecordingSettingSchema = z.object({ enabled: z.boolean() });
@@ -81,4 +109,6 @@ export type CallDetail = CallSummary & {
   employeeVersion: number;
   participants: { role: "CUSTOMER" | "EMPLOYEE"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
   transcript: { speaker: "CUSTOMER" | "EMPLOYEE"; text: string; offsetMs: number; interrupted: boolean }[];
+  /** What the call was about, when a summary was made. */
+  summary: string | null;
 };
