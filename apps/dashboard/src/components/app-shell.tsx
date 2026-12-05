@@ -25,6 +25,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
+import { AvoWindow } from "@/components/assistant";
 import { CommandMenu } from "@/components/command-menu";
 import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
@@ -319,6 +320,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               <div className="flex justify-center">{orgId && <CommandMenu pages={COMMAND_PAGES} />}</div>
               <div className="flex items-center justify-end gap-2">
                 {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
+                {orgId && <AvoWindow />}
                 <OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/dashboard" afterCreateOrganizationUrl="/dashboard" />
                 <ThemeToggle />
               </div>

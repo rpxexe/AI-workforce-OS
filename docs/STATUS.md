@@ -50,6 +50,13 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
 
 ## Open items
 
+- **Avo, the in-app assistant (2026-12-05, not tried in a browser or with a real model).** "Ask Avo" in the header pops out a
+  chat window; the Ctrl+K palette (type, then the arrow or the "Ask Avo" row) answers inside the palette. Avo can open
+  pages (open_page tool) (`components/command-menu.tsx`, `components/assistant.tsx`, `apps/api/src/assistant.ts`). It knows the app from a hand-written page guide in
+  `assistant.ts` (keep it in step with the sidebar) and reads the workspace through 12 read-only tools that call the
+  dashboard's own GET routes as the signed-in person, so roles and tenant scoping are the existing guards. Off-topic
+  questions are refused by the system prompt only. Chat is not stored. New model task `assistant` (Model routing).
+
 - **Integrations for real.** WhatsApp: get a template approved, add it on the Tools card, send it to a number outside the 24-hour window (Meta, and Twilio with its Content SID). HubSpot: a service key with contacts read/write; capture a lead and check the contact and its note. Salesforce: a connected app with client credentials and a run-as user (Enterprise+ or Developer org); check the Lead and Task. Plivo: connect, add a number (an application is created), call it, place an outbound call, transfer; log one real webhook to confirm the V3 signature and that hang-up callbacks carry `BillDuration`. Exotel: build a flow (Voicebot applet with the stream URL from Settings, then Hangup), call the ExoPhone, check the audio both ways and that `media_format.encoding` is PCM; place an outbound call with the App ID; confirm the stream's `call_sid` equals the Calls/connect Sid. Stripe Tax: head office and a registration in Stripe, `STRIPE_TAX=1`, buy a plan with a taxable address. **Stripe Tax cannot register a business based in India for GST**: an Indian seller needs GST another way. Subscriptions bought before `STRIPE_TAX=1` do not get automatic tax. Google/Outlook calendar postponed by the owner (the built-in calendar stays).
 
 - **Describe card UX (2026-12-04, not tried in a browser).** The box types example descriptions built from the workspace (knowledge
