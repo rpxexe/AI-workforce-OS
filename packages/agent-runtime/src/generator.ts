@@ -31,7 +31,12 @@ export type GeneratorCatalog = {
 /** The model's answer held no usable JSON. */
 export class GeneratorError extends Error {}
 
-const MAX_QUESTIONS = 3;
+// Room for the two questions every first draft may add (language, handoff) plus the model's own.
+const MAX_QUESTIONS = 4;
+
+/** Asked on a first draft unless the description already says it: both change how the employee behaves. */
+const ASK_LANGUAGE = "Which language will your customers speak?";
+const ASK_HANDOFF = "Should it hand the conversation to a person when it cannot help?";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
@@ -51,13 +56,15 @@ Answer with one JSON object and nothing else:
  "tools": [{"name": "a tool name from the list", "config": {settings matching that tool's schema}}],
  "knowledgeSourceIds": ["ids from the knowledge list that fit this employee"],
  "channels": ["any of: ${CHANNEL_KINDS.join(", ")}"],
- "missing": ["up to ${MAX_QUESTIONS} questions to the owner about what you could not tell from the description"]}
+ "stated": {"language": true if the description says which language customers speak, "escalation": true if it says whether or when to hand off to a person},
+ "missing": ["up to ${MAX_QUESTIONS - 2} questions to the owner about what you could not tell from the description"]}
 Rules:
 - Grant only tools the job needs. Never make up URLs, host names, email addresses or phone numbers: leave them out and ask for them in "missing".
 - Use only ids from the lists below.
 - Write in the owner's language for "missing"; set "language" to the language customers will speak.
 - Each question is one short sentence about one thing, at most 15 words, answerable in a few words; put your best guess in it
   when you have one ("30-minute demo slots?"). Never combine two questions in one.
+- Never ask about the language or handing off to a person in "missing": report in "stated" whether the description says them.
 - Ask only what you truly cannot decide and that matters; an empty "missing" list is normal. Never ask again, in any wording, a question the owner already answered or chose not to answer. Once the owner has answered questions, ask a new one only if something essential is still missing.
 
 ${catalogText(catalog)}`;
@@ -141,7 +148,7 @@ const asObject = (t: string) => {
 };
 
 /** The draft object in the model's answer: a fenced block first, else the longest {"…"} span that parses. */
-function draftJson(text: string): Record<string, unknown> | undefined {
+export function draftJson(text: string): Record<string, unknown> | undefined {
   for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) {
     const v = asObject(m[1] ?? "");
     if (v) return v;
@@ -160,7 +167,7 @@ function draftJson(text: string): Record<string, unknown> | undefined {
 }
 
 /** A complete JSON string value of `key` in a partial answer, unescaped; undefined until its closing quote arrives. */
-function stringValue(text: string, key: string) {
+export function stringValue(text: string, key: string) {
   const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text);
   if (!m) return undefined;
   try {
@@ -313,11 +320,15 @@ export async function generateEmployee(input: {
   progress?.finished();
   // A question asked before, answered or skipped, is never asked again (ours included, e.g. a tool's settings).
   const asked = new Set(request.answers.map((a) => sameQuestion(a.question)));
-  return { ...draft, missing: draft.missing.filter((q) => !asked.has(sameQuestion(q))), ...(changed && { changed }) };
+  // A first draft asks for the language and handoff unless the description said them (unsure counts as not said).
+  const stated = isRecord(raw.stated) ? raw.stated : {};
+  const required = current ? [] : [stated.language !== true && ASK_LANGUAGE, stated.escalation !== true && ASK_HANDOFF].filter((q): q is string => !!q);
+  const missing = unique([...required, ...draft.missing]).filter((q) => !asked.has(sameQuestion(q))).slice(0, MAX_QUESTIONS);
+  return { ...draft, missing, ...(changed && { changed }) };
 }
 
 /** Questions compared without case, punctuation or spacing. */
-const sameQuestion = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+export const sameQuestion = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Keeps only what is valid and what the workspace has; anything made up is dropped and asked about instead. */
 export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone: string, provided = ""): GeneratedEmployee {

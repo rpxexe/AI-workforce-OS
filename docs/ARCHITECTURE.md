@@ -252,6 +252,8 @@ GET   /workspaces/:workspaceId/workflows        member; WorkflowPage { data, nex
 GET   /workspaces/:workspaceId/workflows/summary member; WorkflowListSummary { total, statuses, unpublished, runs, failing } for ?q= (the page's tiles, once per search; deleted ones excluded)
 POST  /workspaces/:workspaceId/workflows        admin; body { name, description?, definition? } (blank: trigger -> end)
 POST  .../workflows/validate                    member; body { definition }; returns { issues }
+POST  .../workflows/generate                    admin; body { description, answers? }; GeneratedWorkflow { name, description, definition, missing (<=3 follow-up questions, never repeated) }, writes nothing; employee ids and addresses the owner did not give are emptied; shares the 10/hour/workspace generator limit
+POST  .../workflows/generate/stream             admin; same body; server-sent WorkflowGenerateEvent (step, thought, node, then done { draft } or error)
 GET   .../workflows/:id                         member; ?version=n; definition, versions, issues, hookUrl (admins only)
 PUT   .../workflows/:id                         admin; body { name, description?, definition }; appends a version
 POST  .../workflows/:id/publish                 admin; body { version }; 400 with issues if invalid; first publish activates

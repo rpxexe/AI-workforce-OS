@@ -237,7 +237,7 @@ export type GeneratedEmployee = {
   knowledgeSourceIds: string[];
   /** Suggested only: channels need settings (origins, numbers, addresses) that cannot be guessed. */
   channels: ChannelKind[];
-  /** At most 3 follow-up questions; their answers go back in `answers`. */
+  /** At most 4 follow-up questions; their answers go back in `answers`. */
   missing: string[];
   /** Updates only: the fields the answers changed (config keys, "tools", "knowledgeSourceIds", "channels"). */
   changed?: string[];

@@ -4,37 +4,57 @@ import {
   blankWorkflow,
   leadFollowUpWorkflow,
   type EmployeeSummary,
+  type WorkflowDefinition,
   type WorkflowDetail,
   type WorkflowPage,
   type WorkflowSummary,
 } from "@workforce/shared";
-import { History, Plus } from "lucide-react";
+import { ArrowRight, History, Plus, Route, Sparkles, SquareDashed, X, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { formatDate } from "@/components/employees/meta";
 import { Skeleton as Skullet } from "skullet/react";
 import { ErrorState, PageHeader } from "@/components/states";
 import { TablePager, useCursorPaged } from "@/components/table-pager";
+import { DescribeWorkflow } from "@/components/workflows/describe-workflow";
 import { SAMPLE_PAGE, WorkflowList } from "@/components/workflows/workflow-list";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Separator } from "@/components/ui/separator";
 import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 
 const SAMPLE_DELETED: WorkflowPage = { data: SAMPLE_PAGE.data.slice(0, 3), nextCursor: null, prevCursor: null };
 
+type Start = "describe" | "example" | "blank";
+
+const STARTS: { value: Start; icon: LucideIcon; title: string; description: string }[] = [
+  { value: "describe", icon: Sparkles, title: "Describe it", description: "AI drafts the steps from your words and asks what it needs." },
+  { value: "example", icon: Route, title: "Example journey", description: "New lead, AI call, book a meeting, send a confirmation." },
+  { value: "blank", icon: SquareDashed, title: "Blank canvas", description: "A trigger straight to End; add every step yourself." },
+];
+
+/** How a new workflow starts: described to the AI (drafted live, with questions), the worked example, or blank. */
 function NewWorkflow({ workspaceId, onCancel }: { workspaceId: string; onCancel: () => void }) {
   const api = useApi();
   const router = useRouter();
   const employees = useApiQuery<EmployeeSummary[]>(`/workspaces/${workspaceId}/employees`);
+  const [start, setStart] = useState<Start>("describe");
   const [name, setName] = useState("");
-  const [start, setStart] = useState<"blank" | "example">("example");
   const [employeeId, setEmployeeId] = useState("");
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
+
+  /** Creates the workflow and opens it in the editor. */
+  const create = async (title: string, body: { description?: string; definition: WorkflowDefinition }) => {
+    const created = await api<WorkflowDetail>(`/workspaces/${workspaceId}/workflows`, { method: "POST", body: { name: title, ...body }, toast: `${title} created` });
+    router.push(`/workflows/${created.id}`);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -42,12 +62,7 @@ function NewWorkflow({ workspaceId, onCancel }: { workspaceId: string; onCancel:
     setSaving(true);
     setError(undefined);
     try {
-      const created = await api<WorkflowDetail>(`/workspaces/${workspaceId}/workflows`, {
-        method: "POST",
-        body: { name, definition: start === "example" ? leadFollowUpWorkflow(employeeId) : blankWorkflow() },
-        toast: `${name} created`,
-      });
-      router.push(`/workflows/${created.id}`);
+      await create(name.trim(), { definition: start === "example" ? leadFollowUpWorkflow(employeeId) : blankWorkflow() });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Try again.");
     } finally {
@@ -56,59 +71,69 @@ function NewWorkflow({ workspaceId, onCancel }: { workspaceId: string; onCancel:
   };
 
   return (
-    <Card className="sm:max-w-lg">
+    <Card className="animate-in fade-in-0 slide-in-from-top-2">
       <CardHeader>
         <CardTitle>New workflow</CardTitle>
-        <CardDescription>Start from the example journey or a blank canvas. You can edit every step next.</CardDescription>
+        <CardDescription>Pick how to start. You can change every step in the editor afterwards.</CardDescription>
+        <CardAction>
+          <Button type="button" variant="ghost" size="icon" onClick={onCancel} aria-label="Close">
+            <X />
+          </Button>
+        </CardAction>
       </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="wf-name">Name</Label>
-            <Input id="wf-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="New lead follow-up" maxLength={80} required />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="wf-start">Start from</Label>
-            <Select value={start} onValueChange={(v) => setStart(v as typeof start)}>
-              <SelectTrigger id="wf-start" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="example">Example: new lead, AI call, book a meeting</SelectItem>
-                <SelectItem value="blank">Blank</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {start === "example" && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="wf-employee">Employee who calls the lead</Label>
-              <Select value={employeeId || undefined} onValueChange={setEmployeeId}>
-                <SelectTrigger id="wf-employee" className="w-full">
-                  <SelectValue placeholder="Choose an employee" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(employees.data ?? []).map((e) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                It needs a phone number and the calendar tool, and must be published, before the workflow can run.
-              </p>
+      <CardContent className="flex flex-col gap-6">
+        <RadioGroup value={start} onValueChange={(v) => setStart(v as Start)} className="grid gap-3 sm:grid-cols-3" aria-label="Start from">
+          {STARTS.map((s) => (
+            <FieldLabel key={s.value} htmlFor={`wf-start-${s.value}`}>
+              <Field orientation="horizontal" className="items-start">
+                <FieldContent>
+                  <FieldTitle>
+                    <s.icon className="size-4 text-primary" aria-hidden />
+                    {s.title}
+                  </FieldTitle>
+                  <FieldDescription>{s.description}</FieldDescription>
+                </FieldContent>
+                <RadioGroupItem value={s.value} id={`wf-start-${s.value}`} />
+              </Field>
+            </FieldLabel>
+          ))}
+        </RadioGroup>
+        <Separator />
+        {start === "describe" ? (
+          <DescribeWorkflow workspaceId={workspaceId} onCreate={(draft, title) => create(title, { description: draft.description, definition: draft.definition })} />
+        ) : (
+          <form onSubmit={submit} className="flex flex-col gap-4 sm:max-w-lg">
+            <Field>
+              <FieldLabel htmlFor="wf-name">Name</FieldLabel>
+              <Input id="wf-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="New lead follow-up" maxLength={80} required />
+            </Field>
+            {start === "example" && (
+              <Field>
+                <FieldLabel htmlFor="wf-employee">Employee who calls the lead</FieldLabel>
+                <Select value={employeeId || undefined} onValueChange={setEmployeeId}>
+                  <SelectTrigger id="wf-employee" className="w-full">
+                    <SelectValue placeholder="Choose an employee" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(employees.data ?? []).map((e) => (
+                      <SelectItem key={e.id} value={e.id}>
+                        {e.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>It needs a phone number and the calendar tool, and must be published, before the workflow can run.</FieldDescription>
+              </Field>
+            )}
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            <div>
+              <Button type="submit" disabled={saving}>
+                {saving ? <Spinner /> : <ArrowRight />}
+                Create and open editor
+              </Button>
             </div>
-          )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <div className="flex gap-2">
-            <Button type="submit" disabled={saving}>
-              Create workflow
-            </Button>
-            <Button type="button" variant="ghost" onClick={onCancel}>
-              Cancel
-            </Button>
-          </div>
-        </form>
+          </form>
+        )}
       </CardContent>
     </Card>
   );
