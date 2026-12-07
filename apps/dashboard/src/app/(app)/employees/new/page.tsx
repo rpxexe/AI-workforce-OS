@@ -1,8 +1,8 @@
 "use client";
 
 import { defaultEmployeeConfig, type EmployeeConfig, type EmployeeDetail, type GeneratedEmployee } from "@workforce/shared";
-import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DescribeEmployee } from "@/components/employees/describe-employee";
 import { EmployeeForm } from "@/components/employees/employee-form";
@@ -18,9 +18,19 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useApi } from "@/lib/api";
+import { useDescribeSettings } from "@/lib/describe-settings";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 
-export default withWorkspace(function NewEmployeePage({ workspace }) {
+export default function NewEmployeePage() {
+  // useSearchParams needs a Suspense boundary to prerender.
+  return (
+    <Suspense>
+      <NewEmployee />
+    </Suspense>
+  );
+}
+
+const NewEmployee = withWorkspace(function NewEmployee({ workspace }) {
   const isAdmin = useIsAdmin();
   const api = useApi();
   const router = useRouter();
@@ -37,6 +47,48 @@ export default withWorkspace(function NewEmployeePage({ workspace }) {
   const [visit, setVisit] = useState(0);
   // The form as the admin has it now (null: as the draft or the empty form filled it).
   const latest = useRef<EmployeeConfig | null>(null);
+  // A description typed on the home page: drafted on arrival, then dropped from the URL so a reload does not draft again.
+  // Each one counts as a new hand-off (the page stays mounted while hidden), which gives the describe card a fresh start.
+  const param = useSearchParams().get("describe");
+  const [lastParam, setLastParam] = useState<string | null>(null);
+  const [handoff, setHandoff] = useState<{ text: string; n: number } | null>(null);
+  if (param !== lastParam) {
+    setLastParam(param);
+    if (param) setHandoff((h) => ({ text: param, n: (h?.n ?? 0) + 1 }));
+  }
+  useEffect(() => {
+    if (param) router.replace("/employees/new", { scroll: false });
+  }, [param, router]);
+
+  const [settings] = useDescribeSettings();
+
+  /** Creates the employee from `config`, then adds the draft's tools and knowledge, and opens it. */
+  const create = async (config: EmployeeConfig, from: GeneratedEmployee | null = draft) => {
+    const base = `/workspaces/${workspace.id}/employees`;
+    const created = await api<EmployeeDetail>(base, { method: "POST", body: config, toast: `${config.name} created` });
+    // The employee exists now; a failed follow-up says what was not added, and the admin adds it on the employee page.
+    const missed: string[] = [];
+    if (from?.tools.length)
+      await api(`${base}/${created.id}/tools`, { method: "PUT", body: { tools: from.tools }, toast: false }).catch(() => missed.push("tools"));
+    if (from?.knowledgeSourceIds.length)
+      await api(`${base}/${created.id}/knowledge`, { method: "PUT", body: { sourceIds: from.knowledgeSourceIds }, toast: false }).catch(() => missed.push("knowledge"));
+    if (missed.length > 0)
+      toast.error(`${config.name} was created, but its suggested ${missed.join(" and ")} could not be added`, {
+        description: "Add them on the employee's page.",
+      });
+    setDraft(null);
+    setEdited(false);
+    setFormKey((k) => k + 1);
+    setVisit((v) => v + 1);
+    setHandoff(null);
+    router.push(`/employees/${created.id}`);
+  };
+
+  /** Auto-approve: the draft goes into the form and is created at once; if the API refuses it, the form shows why. */
+  const autoCreate = (d: GeneratedEmployee) => {
+    apply(d);
+    void create(d.config, d).catch(() => {});
+  };
 
   if (!isAdmin) return <ErrorState message="Only organization admins can create AI employees." />;
 
@@ -61,11 +113,12 @@ export default withWorkspace(function NewEmployeePage({ workspace }) {
     <div className="flex flex-col gap-6">
       <PageHeader title="New employee" description="It starts as a draft. Nothing goes live until you publish it." />
       <DescribeEmployee
-        key={`describe-${visit}`}
+        key={`describe-${visit}-${handoff?.n ?? 0}`}
         workspaceId={workspace.id}
+        initialDescription={handoff?.text}
         draft={draft}
         currentConfig={() => latest.current ?? draft?.config ?? empty}
-        onDraft={(d) => (d.changed ? update(d) : edited ? setPending(d) : apply(d))}
+        onDraft={(d) => (d.changed ? update(d) : settings.approval === "auto" ? autoCreate(d) : edited ? setPending(d) : apply(d))}
         onChange={setDraft}
       />
       <EmployeeForm
@@ -77,27 +130,7 @@ export default withWorkspace(function NewEmployeePage({ workspace }) {
         }}
         submitLabel="Create employee"
         cancelHref="/employees"
-        onSubmit={async (config) => {
-          const base = `/workspaces/${workspace.id}/employees`;
-          const created = await api<EmployeeDetail>(base, { method: "POST", body: config, toast: `${config.name} created` });
-          // The employee exists now; a failed follow-up says what was not added, and the admin adds it on the employee page.
-          const missed: string[] = [];
-          if (draft?.tools.length)
-            await api(`${base}/${created.id}/tools`, { method: "PUT", body: { tools: draft.tools }, toast: false }).catch(() => missed.push("tools"));
-          if (draft?.knowledgeSourceIds.length)
-            await api(`${base}/${created.id}/knowledge`, { method: "PUT", body: { sourceIds: draft.knowledgeSourceIds }, toast: false }).catch(() =>
-              missed.push("knowledge"),
-            );
-          if (missed.length > 0)
-            toast.error(`${config.name} was created, but its suggested ${missed.join(" and ")} could not be added`, {
-              description: "Add them on the employee's page.",
-            });
-          setDraft(null);
-          setEdited(false);
-          setFormKey((k) => k + 1);
-          setVisit((v) => v + 1);
-          router.push(`/employees/${created.id}`);
-        }}
+        onSubmit={(config) => create(config)}
       />
       <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
         <AlertDialogContent>

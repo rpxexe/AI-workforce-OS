@@ -1,10 +1,12 @@
-import { ArrowRight, Menu } from "lucide-react";
+import { Menu } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/logo";
+import { AccountButtons } from "@/components/marketing/account-buttons";
 import { DemoButton } from "@/components/marketing/demo-button";
 import { HeaderShell } from "@/components/marketing/header-shell";
 import { DevelopersPanel, FeaturesPanel, PANEL, ProductPanel } from "@/components/marketing/nav-menus";
 import { Waveform } from "@/components/marketing/waveform";
+import { ThemeToggle } from "@/components/shell-parts";
 import { Button } from "@/components/ui/button";
 import {
   NavigationMenu,
@@ -59,17 +61,16 @@ export function SiteHeader() {
         </NavigationMenuList>
       </NavigationMenu>
       <div className="ml-auto hidden items-center gap-1 lg:flex">
+        <ThemeToggle />
         <DemoButton variant="ghost" className="text-[15px]" />
-        <Button variant="ghost" className="text-[15px]" asChild>
-          <Link href="/sign-in">Sign in</Link>
-        </Button>
-        <Button className="ml-1 rounded-xl text-[15px]" asChild>
-          <Link href="/sign-up">Get started</Link>
-        </Button>
+        <AccountButtons />
+      </div>
+      <div className="ml-auto lg:hidden">
+        <ThemeToggle />
       </div>
       <Sheet>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="ml-auto lg:hidden" aria-label="Open menu">
+          <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu">
             <Menu />
           </Button>
         </SheetTrigger>
@@ -89,15 +90,8 @@ export function SiteHeader() {
             ))}
           </nav>
           <div className="mt-auto flex flex-col gap-2 p-4">
-            <Button variant="ghost" asChild>
-              <Link href="/sign-in">Sign in</Link>
-            </Button>
             <DemoButton />
-            <Button asChild>
-              <Link href="/sign-up">
-                Get started <ArrowRight />
-              </Link>
-            </Button>
+            <AccountButtons stacked />
           </div>
         </SheetContent>
       </Sheet>

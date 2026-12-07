@@ -215,6 +215,8 @@ export const generateEmployeeSchema = z.object({
     .max(15)
     .default([]),
   timezone: z.string().max(64).default("UTC"),
+  /** How much the generator writes and asks: lite (short, no questions), standard (unset) or thorough (detailed, every useful question). */
+  effort: z.enum(["lite", "standard", "thorough"]).optional(),
   /**
    * An update instead of a new draft: the form as it is now plus the draft's tools, knowledge and channels. The model
    * changes only what the answers are about; everything else, the admin's edits included, stays. Checked like a draft.
@@ -229,6 +231,7 @@ export const generateEmployeeSchema = z.object({
     .optional(),
 });
 export type GenerateEmployee = z.infer<typeof generateEmployeeSchema>;
+export type GenerateEffort = NonNullable<GenerateEmployee["effort"]>;
 
 /** A draft from the generator. Nothing is saved until the admin creates it. */
 export type GeneratedEmployee = {

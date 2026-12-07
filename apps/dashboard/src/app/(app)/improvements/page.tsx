@@ -10,6 +10,7 @@ import { Skeleton as Skullet } from "skullet/react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/states";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApi, useApiQuery } from "@/lib/api";
@@ -122,6 +123,7 @@ function SuggestionList({ data, pager, filtered }: { data: ImprovementSummary[];
     )
       ) : (
       <>
+        <Card className="gap-0 py-0">
         <Table>
           <TableHeader>
             <TableRow>
@@ -157,6 +159,7 @@ function SuggestionList({ data, pager, filtered }: { data: ImprovementSummary[];
             ))}
           </TableBody>
         </Table>
+        </Card>
         <TablePager {...pager} />
       </>
       );

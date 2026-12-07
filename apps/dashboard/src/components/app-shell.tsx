@@ -7,16 +7,22 @@ import {
   CalendarDays,
   ChartColumn,
   Check,
-  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   ChevronsUpDown,
   CreditCard,
+  Ellipsis,
   FileChartColumn,
   LayoutDashboard,
   Lightbulb,
   MessagesSquare,
   PhoneCall,
+  Pin,
+  PinOff,
+  Plus,
   Route,
   Settings,
+  Sparkles,
   ShieldAlert,
   ShieldCheck,
   Store,
@@ -26,10 +32,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AvoWindow } from "@/components/assistant";
 import { CommandMenu } from "@/components/command-menu";
-import { GuidedTour } from "@/components/tour/guided-tour";
 import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
@@ -58,6 +63,7 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -70,16 +76,16 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveNotifications, useWaitingCount } from "@/lib/live";
 import { useStored, writeStored } from "@/lib/stored";
 import { cn } from "@/lib/utils";
-import { WorkspaceProvider, useWorkspaces } from "@/lib/workspace";
+import { WorkspaceProvider, useIsAdmin, useWorkspaces } from "@/lib/workspace";
 
-/** `advanced`: hidden from the sidebar until "Show all features" is on (still in Ctrl+K). */
+/** `advanced`: listed under the "More" row until pinned into the menu (still in Ctrl+K). */
 type NavItem = { href: string; label: string; icon: LucideIcon; advanced?: boolean };
 
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/overview", label: "Overview", icon: LayoutDashboard },
       { href: "/analytics", label: "Analytics", icon: ChartColumn, advanced: true },
       { href: "/reports", label: "Reports", icon: FileChartColumn, advanced: true },
     ],
@@ -109,7 +115,9 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings };
 const BILLING: NavItem = { href: "/billing", label: "Billing", icon: CreditCard };
-const NAV = [...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
+/** The describe-to-create page: reached from Quick create and the logo, not from the menu. */
+const HOME: NavItem = { href: "/dashboard", label: "Quick create", icon: Sparkles };
+const NAV = [HOME, ...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
 
 /** Pages that go edge to edge, without the shell's padding and width limit. */
@@ -117,7 +125,8 @@ const FULL_BLEED = ["/conversations"];
 
 const isActive = (pathname: string, href: string) => (href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(href));
 
-function NavLink({ href, label, icon: Icon }: NavItem) {
+/** `pin`: an advanced page's pin button; `on` while it is pinned into the menu. */
+function NavLink({ href, label, icon: Icon, pin }: NavItem & { pin?: { on: boolean; toggle: () => void } }) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
   return (
@@ -129,6 +138,11 @@ function NavLink({ href, label, icon: Icon }: NavItem) {
         </Link>
       </SidebarMenuButton>
       {href === "/conversations" && <WaitingBadge />}
+      {pin && (
+        <SidebarMenuAction showOnHover onClick={pin.toggle} aria-label={pin.on ? `Unpin ${label}` : `Pin ${label} to the menu`} title={pin.on ? "Unpin" : "Pin to menu"}>
+          {pin.on ? <PinOff aria-hidden /> : <Pin aria-hidden />}
+        </SidebarMenuAction>
+      )}
     </SidebarMenuItem>
   );
 }
@@ -209,40 +223,73 @@ function WorkspaceSwitcher() {
   );
 }
 
-const SHOW_ALL_KEY = "nav-show-all";
+/** Advanced pages pinned into the menu: their hrefs, space-separated. */
+const PINNED_KEY = "nav-pinned";
 
-const ADVANCED_COUNT = NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.advanced).length;
-
-/** New users see the core pages only; this "more" row under the nav reveals the advanced ones too. */
-function ShowAllToggle({ on }: { on: boolean }) {
-  const label = on ? "Show fewer" : `Show ${ADVANCED_COUNT} more`;
+/**
+ * The "More" row stays right under the menu, closed on every load; open, it shrinks to a small "Less"
+ * button and lists the unpinned advanced pages below it, each with a pin.
+ */
+function MoreToggle({ on, count, onToggle }: { on: boolean; count: number; onToggle: () => void }) {
+  const label = on ? "Less" : "More";
   return (
-    <SidebarGroup className="py-0.5">
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            data-tour="nav-show-all"
-            aria-expanded={on}
-            tooltip={label}
-            onClick={() => writeStored("local", SHOW_ALL_KEY, on ? null : "1")}
-            className="h-8 text-sidebar-foreground/70"
-          >
-            <ChevronDown className={cn("transition-transform", on && "rotate-180")} aria-hidden />
-            <span>{label}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
-    </SidebarGroup>
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        data-tour="nav-show-all"
+        aria-expanded={on}
+        aria-label={on ? "Hide advanced pages" : `Show ${count} more pages`}
+        tooltip={label}
+        size={on ? "sm" : "default"}
+        onClick={onToggle}
+        className={cn("text-sidebar-foreground/70", !on && "h-8")}
+      >
+        {on ? <ChevronUp aria-hidden /> : <Ellipsis aria-hidden />}
+        <span>{label}</span>
+        {!on && <ChevronRight className="ml-auto" aria-hidden />}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+/** The sidebar's one way to hire: opens the describe page (Home). Admins only; members cannot create employees. */
+function QuickCreate() {
+  const isAdmin = useIsAdmin();
+  const pathname = usePathname();
+  const { setOpenMobile } = useSidebar();
+  if (!isAdmin) return null;
+  const here = pathname === HOME.href;
+  return (
+    <SidebarMenuItem className="mt-2">
+      <SidebarMenuButton
+        asChild
+        tooltip="Quick create: describe a new employee"
+        className={cn(
+          "h-9 rounded-lg bg-primary font-medium text-primary-foreground shadow-sm transition-[background-color,box-shadow]",
+          "hover:bg-primary/90 hover:text-primary-foreground hover:shadow-md active:bg-primary/90 active:text-primary-foreground",
+          here && "ring-2 ring-primary/30 ring-offset-1 ring-offset-sidebar",
+        )}
+      >
+        <Link href={HOME.href} onClick={() => setOpenMobile(false)} aria-current={here ? "page" : undefined}>
+          <Sparkles aria-hidden />
+          <span>Quick create</span>
+          <Plus className="ml-auto opacity-80 group-data-[collapsible=icon]:hidden" aria-hidden />
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 
 function AppSidebar() {
-  const showAll = useStored("local", SHOW_ALL_KEY) !== null;
-  const groups = NAV_GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => showAll || !item.advanced) })).filter((group) => group.items.length > 0);
+  const [showMore, setShowMore] = useState(false);
+  const pinned = (useStored("local", PINNED_KEY) ?? "").split(" ").filter(Boolean);
+  const togglePin = (href: string) =>
+    writeStored("local", PINNED_KEY, (pinned.includes(href) ? pinned.filter((h) => h !== href) : [...pinned, href]).join(" ") || null);
+  const inMenu = (item: NavItem) => !item.advanced || pinned.includes(item.href);
+  const groups = NAV_GROUPS.map((group) => ({ ...group, items: group.items.filter(inMenu) })).filter((group) => group.items.length > 0);
+  const more = NAV_GROUPS.flatMap((group) => group.items).filter((item) => !inMenu(item));
   return (
-    <Sidebar collapsible="icon">
-      {/* h-14 matches the page header, so both bottom borders form one line. */}
-      <SidebarHeader className="h-14 justify-center border-b">
+    <Sidebar collapsible="icon" variant="inset">
+      <SidebarHeader className="h-14 justify-center">
         <Link href="/dashboard" aria-label="Avoxbot home" className="flex items-center px-2 text-sidebar-foreground group-data-[collapsible=icon]:px-1">
           <Logo className="group-data-[collapsible=icon]:hidden" />
           <LogoMark className="hidden group-data-[collapsible=icon]:block" />
@@ -255,6 +302,7 @@ function AppSidebar() {
             <SidebarMenuItem>
               <WorkspaceSwitcher />
             </SidebarMenuItem>
+            <QuickCreate />
           </SidebarMenu>
         </SidebarGroup>
         {groups.map((group) => (
@@ -264,13 +312,21 @@ function AppSidebar() {
             <SidebarGroupContent>
               <SidebarMenu className="gap-0.5">
                 {group.items.map((item) => (
-                  <NavLink key={item.href} {...item} />
+                  <NavLink key={item.href} {...item} pin={item.advanced ? { on: true, toggle: () => togglePin(item.href) } : undefined} />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
         ))}
-        <ShowAllToggle on={showAll} />
+        {more.length > 0 && (
+          <SidebarGroup className="py-0.5">
+            <SidebarMenu className="gap-0.5">
+              <MoreToggle on={showMore} count={more.length} onToggle={() => setShowMore((v) => !v)} />
+              {showMore &&
+                more.map((item) => <NavLink key={item.href} {...item} pin={{ on: false, toggle: () => togglePin(item.href) }} />)}
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
       </SidebarContent>
 
       <SidebarFooter className="border-t">
@@ -324,6 +380,7 @@ const GO_KEYS: Record<string, string> = {
   "/settings": "s",
 };
 const COMMAND_PAGES = [
+  { ...HOME, group: "Overview" },
   ...NAV_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, group: group.label }))),
   { ...BILLING, group: "Account" },
   { ...SETTINGS, group: "Account" },
@@ -346,9 +403,9 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
           <AppSidebar />
           {/* min-w-0: lets truncated text shrink instead of widening the page past the viewport. Exactly the window's
               height: the header stays put and only the content under it scrolls, so its scrollbar starts below the header. */}
-          <SidebarInset className="h-svh min-w-0 overflow-hidden">
+          <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)]">
             {/* Three columns: the page title, the search box centred, the account controls. */}
-            <header className="z-10 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
+            <header className="z-10 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:px-6 md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
               <div className="flex min-w-0 items-center gap-2">
                 <SidebarTrigger className="-ml-1" />
                 <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
@@ -373,7 +430,6 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               </div>
             </div>
           </SidebarInset>
-          {orgId && <GuidedTour />}
         </SidebarProvider>
       </TooltipProvider>
       </LiveNotifications>

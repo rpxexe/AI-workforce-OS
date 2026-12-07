@@ -22,7 +22,7 @@ test("skipsClerk: only public marketing files for visitors with no Clerk cookie"
   assert.equal(skipsClerk("/status", ["theme"]), true);
   assert.equal(skipsClerk("/robots.txt", []), true);
   assert.equal(skipsClerk("/pricing", []), true);
-  // A signed-in (or signing-in) visitor still goes through Clerk, so / can send them to /dashboard.
+  // A signed-in (or signing-in) visitor still goes through Clerk.
   assert.equal(skipsClerk("/", ["__client_uat_AbC123"]), false);
   assert.equal(skipsClerk("/", ["__session"]), false);
   // Everything else always goes through Clerk.

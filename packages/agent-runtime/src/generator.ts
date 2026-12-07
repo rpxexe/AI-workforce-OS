@@ -14,6 +14,7 @@ import {
   UPDATE_STEPS,
   type ChannelKind,
   type EmployeeConfig,
+  type GenerateEffort,
   type GenerateEmployee,
   type GenerateEvent,
   type GeneratedEmployee,
@@ -66,8 +67,17 @@ Rules:
   when you have one ("30-minute demo slots?"). Never combine two questions in one.
 - Never ask about the language or handing off to a person in "missing": report in "stated" whether the description says them.
 - Ask only what you truly cannot decide and that matters; an empty "missing" list is normal. Never ask again, in any wording, a question the owner already answered or chose not to answer. Once the owner has answered questions, ask a new one only if something essential is still missing.
-
+${EFFORT_RULES[request.effort ?? "standard"]}
 ${catalogText(catalog)}`;
+
+/** Extra rules per effort level, at the end of the first-draft rules. */
+const EFFORT_RULES: Record<GenerateEffort, string> = {
+  lite: `- Effort: lite. Keep "systemInstructions" under 120 words and "goals" to 3 at most. Ask nothing: "missing" is []. Decide anything unclear yourself.
+`,
+  standard: "",
+  thorough: `- Effort: thorough. Write a detailed "systemInstructions" (300 to 600 words) with parts for the business, the steps to follow, what never to do, and two short example replies. Ask every question that would clearly make the employee better.
+`,
+};
 
 /** What the workspace has, for the model to choose from. */
 const catalogText = (catalog: GeneratorCatalog) => `Tools (name, title, what it does, settings schema):
@@ -323,7 +333,8 @@ export async function generateEmployee(input: {
   // A first draft asks for the language and handoff unless the description said them (unsure counts as not said).
   const stated = isRecord(raw.stated) ? raw.stated : {};
   const required = current ? [] : [stated.language !== true && ASK_LANGUAGE, stated.escalation !== true && ASK_HANDOFF].filter((q): q is string => !!q);
-  const missing = unique([...required, ...draft.missing]).filter((q) => !asked.has(sameQuestion(q))).slice(0, MAX_QUESTIONS);
+  // Lite asks nothing: the owner chose speed over questions.
+  const missing = request.effort === "lite" ? [] : unique([...required, ...draft.missing]).filter((q) => !asked.has(sameQuestion(q))).slice(0, MAX_QUESTIONS);
   return { ...draft, missing, ...(changed && { changed }) };
 }
 
