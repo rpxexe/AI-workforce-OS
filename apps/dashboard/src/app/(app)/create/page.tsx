@@ -1,0 +1,184 @@
+"use client";
+
+import { useUser } from "@clerk/nextjs";
+import type { DashboardSummary } from "@workforce/shared";
+import { DASHBOARD_DAYS } from "@workforce/shared";
+import { ArrowRight, Inbox, LayoutDashboard, Sparkles, Users } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { DescribeComposer } from "@/components/employees/describe-composer";
+import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
+import { STARTER_TEMPLATES } from "@/components/employees/starter-templates";
+import { GetStarted } from "@/components/get-started";
+import { ErrorState, LoadingState } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { useApiQuery } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { useIsAdmin, withWorkspace } from "@/lib/workspace";
+
+// Quick create: hire the next AI employee by describing it, then the setup checklist and the employees worked on last.
+// The numbers live on the dashboard.
+
+export default withWorkspace(function QuickCreatePage({ workspace }) {
+  const isAdmin = useIsAdmin();
+  const firstName = useUser().user?.firstName;
+  const { data, error, reload } = useApiQuery<DashboardSummary>(`/workspaces/${workspace.id}/dashboard?days=${DASHBOARD_DAYS}`);
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 pb-6">
+      <section aria-labelledby="hire-title" className="relative isolate flex flex-col items-center gap-8 pt-6 md:pt-12">
+        {/* A soft glow in the theme's primary color behind the heading and box. */}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-72 max-w-2xl rounded-full bg-primary/15 blur-3xl" />
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Badge variant="outline" className="gap-1.5 rounded-full bg-background/60 px-3 py-1 backdrop-blur">
+            <Sparkles className="text-primary" aria-hidden />
+            AI employee builder
+          </Badge>
+          <h1 id="hire-title" className="text-3xl font-semibold tracking-tight text-balance md:text-4xl">
+            {firstName ? (
+              <>
+                Who are you hiring today, <span className="text-primary">{firstName}</span>?
+              </>
+            ) : (
+              "Who are you hiring today?"
+            )}
+          </h1>
+          <p className="max-w-xl text-sm text-balance text-muted-foreground md:text-base">
+            Describe the job in plain words. We draft the AI employee; you check it before anything goes live.
+          </p>
+        </div>
+
+        {isAdmin ? (
+          <HireBox workspaceId={workspace.id} />
+        ) : (
+          <p className="text-center text-sm text-muted-foreground">Only organization admins can create AI employees. Ask one to hire the next.</p>
+        )}
+      </section>
+
+      {error && !data ? (
+        <ErrorState message={error.message} onRetry={reload} />
+      ) : !data ? (
+        <LoadingState rows={5} />
+      ) : (
+        <>
+          {data.open.queue > 0 && (
+            <Item variant="outline" size="sm" className="border-warning/40 bg-warning/5">
+              <ItemMedia variant="icon">
+                <Inbox className="text-warning" aria-hidden />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>
+                  {data.open.queue} {data.open.queue === 1 ? "conversation is" : "conversations are"} waiting for a person
+                </ItemTitle>
+              </ItemContent>
+              <ItemActions>
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/conversations">Open inbox</Link>
+                </Button>
+              </ItemActions>
+            </Item>
+          )}
+          {/* Side by side on wide screens; either one alone takes the full width. */}
+          <div className="grid items-start gap-6 lg:auto-cols-fr lg:grid-flow-col">
+            <GetStarted data={data} workspaceId={workspace.id} isAdmin={isAdmin} />
+            <RecentEmployees data={data} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
+/** The describe box and the templates under it: sending hands the description to New employee, which drafts it at once. */
+function HireBox({ workspaceId }: { workspaceId: string }) {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const submit = () => router.push(`/employees/new?describe=${encodeURIComponent(text.trim())}`);
+
+  return (
+    <div className="flex w-full flex-col gap-6">
+      <div className="mx-auto w-full max-w-3xl">
+        <DescribeComposer workspaceId={workspaceId} value={text} onChange={setText} onSubmit={submit} className="shadow-lg" />
+      </div>
+      <div className="flex flex-col gap-3">
+        <p className="text-center text-xs font-medium text-muted-foreground">Or start from a template</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {STARTER_TEMPLATES.map((t) => {
+            const picked = text === t.text;
+            return (
+              <Button
+                key={t.label}
+                type="button"
+                variant="outline"
+                aria-pressed={picked}
+                onClick={() => setText(t.text)}
+                className={cn(
+                  "h-auto flex-col items-start gap-2 rounded-lg bg-card p-4 text-left whitespace-normal shadow-xs transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-sm",
+                  picked && "border-primary ring-2 ring-primary/20",
+                )}
+              >
+                <span className="flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary">
+                  <t.icon aria-hidden />
+                </span>
+                <span className="text-sm font-medium">{t.label}</span>
+                <span className="line-clamp-2 text-xs font-normal text-muted-foreground">{t.text}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The employees the team worked on last; the dashboard has the numbers. */
+function RecentEmployees({ data }: { data: DashboardSummary }) {
+  const list = data.employees.list.slice(0, 5);
+  if (list.length === 0) return null;
+  return (
+    <section aria-labelledby="recent-title" className="flex flex-col gap-3">
+      <div className="flex items-center gap-2 px-1">
+        <Users className="size-4 text-muted-foreground" aria-hidden />
+        <h2 id="recent-title" className="text-sm font-medium text-muted-foreground">
+          Recent employees
+        </h2>
+        <div className="ml-auto flex items-center gap-1">
+          <Button variant="ghost" size="sm" asChild>
+            <Link href="/dashboard">
+              <LayoutDashboard aria-hidden />
+              Dashboard
+            </Link>
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link href="/employees">
+              View all
+              <ArrowRight aria-hidden />
+            </Link>
+          </Button>
+        </div>
+      </div>
+      <ItemGroup className="overflow-hidden rounded-lg border">
+        {list.map((e, i) => (
+          <Item key={e.id} size="sm" asChild className={cn("rounded-none px-(--card-pad) [--card-pad:max(1rem,var(--radius))] hover:bg-muted/50", i > 0 && "border-t")}>
+            <Link href={`/employees/${e.id}`}>
+              <ItemMedia>
+                <EmployeeAvatar avatar={e.avatar} />
+              </ItemMedia>
+              <ItemContent className="min-w-0">
+                <ItemTitle className="truncate">{e.name}</ItemTitle>
+                <ItemDescription className="truncate">{e.role}</ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <span className="hidden text-xs text-muted-foreground sm:inline">{formatDate(e.updatedAt)}</span>
+                <StatusBadge status={e.status} />
+              </ItemActions>
+            </Link>
+          </Item>
+        ))}
+      </ItemGroup>
+    </section>
+  );
+}

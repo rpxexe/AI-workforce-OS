@@ -85,7 +85,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Overview",
     items: [
-      { href: "/overview", label: "Overview", icon: LayoutDashboard },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/analytics", label: "Analytics", icon: ChartColumn, advanced: true },
       { href: "/reports", label: "Reports", icon: FileChartColumn, advanced: true },
     ],
@@ -115,8 +115,8 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings };
 const BILLING: NavItem = { href: "/billing", label: "Billing", icon: CreditCard };
-/** The describe-to-create page: reached from Quick create and the logo, not from the menu. */
-const HOME: NavItem = { href: "/dashboard", label: "Quick create", icon: Sparkles };
+/** The describe-to-create page: reached from the Quick create button and Ctrl+K, not from the menu. */
+const HOME: NavItem = { href: "/create", label: "Quick create", icon: Sparkles };
 const NAV = [HOME, ...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
 
@@ -251,6 +251,32 @@ function MoreToggle({ on, count, onToggle }: { on: boolean; count: number; onTog
   );
 }
 
+/** Icon-only sidebar: "More" opens its pages in a side menu, so the narrow rail never grows a scrollbar. */
+function MoreMenu({ items }: { items: NavItem[] }) {
+  return (
+    <SidebarMenuItem>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuButton tooltip="More" aria-label={`Show ${items.length} more pages`} className="text-sidebar-foreground/70">
+            <Ellipsis aria-hidden />
+            <span>More</span>
+          </SidebarMenuButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="right" align="start" className="min-w-44">
+          {items.map(({ href, label, icon: Icon }) => (
+            <DropdownMenuItem key={href} asChild>
+              <Link href={href}>
+                <Icon aria-hidden />
+                {label}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+}
+
 /** The sidebar's one way to hire: opens the describe page (Home). Admins only; members cannot create employees. */
 function QuickCreate() {
   const isAdmin = useIsAdmin();
@@ -281,6 +307,8 @@ function QuickCreate() {
 
 function AppSidebar() {
   const [showMore, setShowMore] = useState(false);
+  const { state, isMobile } = useSidebar();
+  const collapsed = state === "collapsed" && !isMobile;
   const pinned = (useStored("local", PINNED_KEY) ?? "").split(" ").filter(Boolean);
   const togglePin = (href: string) =>
     writeStored("local", PINNED_KEY, (pinned.includes(href) ? pinned.filter((h) => h !== href) : [...pinned, href]).join(" ") || null);
@@ -321,15 +349,20 @@ function AppSidebar() {
         {more.length > 0 && (
           <SidebarGroup className="py-0.5">
             <SidebarMenu className="gap-0.5">
-              <MoreToggle on={showMore} count={more.length} onToggle={() => setShowMore((v) => !v)} />
+              {collapsed ? (
+                <MoreMenu items={more} />
+              ) : (
+                <MoreToggle on={showMore} count={more.length} onToggle={() => setShowMore((v) => !v)} />
+              )}
               {showMore &&
+                !collapsed &&
                 more.map((item) => <NavLink key={item.href} {...item} pin={{ on: false, toggle: () => togglePin(item.href) }} />)}
             </SidebarMenu>
           </SidebarGroup>
         )}
       </SidebarContent>
 
-      <SidebarFooter className="border-t">
+      <SidebarFooter>
         <SidebarMenu>
           <NavLink {...BILLING} />
           <NavLink {...SETTINGS} />
@@ -363,6 +396,7 @@ function ChooseOrganization() {
 /** G then this letter opens the page (shown in the command menu). */
 const GO_KEYS: Record<string, string> = {
   "/dashboard": "d",
+  "/create": "n",
   "/analytics": "a",
   "/reports": "r",
   "/employees": "e",
