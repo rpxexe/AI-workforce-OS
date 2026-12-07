@@ -17,7 +17,7 @@ const isMarketingPath = (pathname: string) =>
 /**
  * True when the proxy can skip Clerk entirely: a marketing page and no Clerk cookie (a visitor who never signed in).
  * Clerk's development instance otherwise "handshakes" every new visitor through redirects (seconds on the landing page).
- * Signed-in visitors carry __client_uat / __session (suffixed per instance), so they still reach Clerk and / redirects them.
+ * Signed-in visitors carry __client_uat / __session (suffixed per instance), so they still reach Clerk (it keeps their session fresh).
  */
 export function skipsClerk(pathname: string, cookieNames: string[]): boolean {
   return isMarketingPath(pathname) && !cookieNames.some((name) => name.startsWith("__client_uat") || name.startsWith("__session"));

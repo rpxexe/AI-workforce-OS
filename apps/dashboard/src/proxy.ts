@@ -7,10 +7,7 @@ import { isPublicPath, skipsClerk } from "@/lib/public-paths";
 const clerk = clerkMiddleware(
   async (auth, request) => {
     const { pathname } = request.nextUrl;
-    // Signed-in users skip the landing page. Done here, not in the page, so the page stays static. A pending session
-    // (no organization chosen yet) counts as signed in: /dashboard shows the organization chooser.
-    if (pathname === "/" && (await auth({ treatPendingAsSignedOut: false })).userId)
-      return NextResponse.redirect(new URL("/dashboard", request.url));
+    // Everyone, signed in or not, sees the landing page at "/"; its header has a Dashboard button for signed-in users.
     if (!isPublicPath(pathname)) await auth.protect();
   },
   { signInUrl: "/sign-in", signUpUrl: "/sign-up" },

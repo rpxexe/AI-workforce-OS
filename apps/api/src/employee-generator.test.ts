@@ -234,6 +234,27 @@ test("a first draft asks for the language and handoff only when the description 
   assert.deepEqual(answered.missing, ["Should it hand the conversation to a person when it cannot help?"]);
 });
 
+test("effort: lite asks nothing and says so to the model; thorough asks for detail", async () => {
+  let system = "";
+  const provider: AIProvider = {
+    name: "fake",
+    model: "fake-1",
+    async *stream(req) {
+      system = req.system ?? "";
+      yield { type: "text", text: JSON.stringify({ name: "Riya", role: "Receptionist", missing: ["Do you offer parking?"] }) };
+      yield { type: "done", inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  const lite = await generateEmployee({ provider, request: { ...request, effort: "lite" }, catalog, timeoutMs: 1000 });
+  assert.deepEqual(lite.missing, []);
+  assert.match(system, /Effort: lite/);
+  const thorough = await generateEmployee({ provider, request: { ...request, effort: "thorough" }, catalog, timeoutMs: 1000 });
+  assert.ok(thorough.missing.includes("Do you offer parking?"));
+  assert.match(system, /Effort: thorough/);
+  await generateEmployee({ provider, request, catalog, timeoutMs: 1000 });
+  assert.doesNotMatch(system, /Effort:/);
+});
+
 test("an update changes only the fields the model gave: the admin's edits stay, the merge is checked, progress has the short steps", async () => {
   let system = "";
   const provider: AIProvider = {

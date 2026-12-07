@@ -15,8 +15,9 @@ const clerkAppearance = {
     colorBorder: "var(--border)",
     colorRing: "var(--ring)",
     colorDanger: "var(--destructive)",
-    borderRadius: "var(--radius)",
-    fontFamily: "var(--font-geist)",
+    // Capped: Clerk scales this up for its cards and modals, and the theme's large radius made them balloon and misalign.
+    borderRadius: "min(var(--radius), 0.75rem)",
+    fontFamily: "var(--font-sans)",
   },
 };
 

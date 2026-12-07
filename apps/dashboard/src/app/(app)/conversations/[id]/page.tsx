@@ -560,8 +560,8 @@ export default withWorkspace(function ConversationPage({ workspace }) {
 
     return (
       // The inbox layout gives this pane its height on desktop; only the thread and the side column scroll.
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-col gap-3 border-b px-4 py-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex shrink-0 flex-col gap-3 px-5 py-3 rounded-lg border bg-card shadow-sm">
           <Link href="/conversations" className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground lg:hidden">
             <ArrowLeft className="size-4" aria-hidden />
             Conversations
@@ -638,8 +638,8 @@ export default withWorkspace(function ConversationPage({ workspace }) {
         </div>
 
         {/* xl: thread and side column side by side, each scrolling; narrower: the column follows the thread and the pane scrolls. */}
-        <div className="grid min-h-0 flex-1 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_18rem] 2xl:grid-cols-[minmax(0,1fr)_21rem] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden">
-          <div className="flex h-[70vh] min-h-96 flex-col overflow-hidden xl:h-auto xl:min-h-0">
+        <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_18rem] 2xl:grid-cols-[minmax(0,1fr)_21rem] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:-m-3 xl:p-3">
+          <div className="flex h-[70vh] min-h-96 flex-col overflow-hidden xl:h-auto xl:min-h-0 rounded-lg border bg-card shadow-sm">
             <MessageScrollerProvider autoScroll>
               <MessageScroller className="min-h-0 flex-1">
                 {/* Earlier pages are prepended; the viewport keeps what you were reading in place. */}
@@ -714,7 +714,7 @@ export default withWorkspace(function ConversationPage({ workspace }) {
             </div>
           </div>
 
-          <Tabs value={panel} onValueChange={setPanel} className="gap-4 border-t p-4 xl:min-h-0 xl:border-t-0 xl:border-l">
+          <Tabs value={panel} onValueChange={setPanel} className="gap-4 p-5 xl:min-h-0 rounded-lg border bg-card shadow-sm">
             {/* The customer, as the landing page's side panel shows them. */}
             <div className="flex items-center gap-3">
               <Avatar size="lg">

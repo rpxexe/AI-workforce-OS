@@ -6,48 +6,27 @@ import {
   type GenerateEmployee,
   type GenerateEvent,
   type GeneratedEmployee,
-  type KnowledgeSourcePage,
-  type PhoneNumberInfo,
-  type ProviderSettings,
   type ToolInfo,
 } from "@workforce/shared";
-import { Sparkles, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, ListChecks, Pencil, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
-import { Kbd } from "@/components/ui/kbd";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { useApiQuery, useApiStream } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { allAnswers } from "./describe-answers.ts";
-import { describeExamples, isIndianZone } from "./describe-examples.ts";
+import { DescribeComposer } from "./describe-composer";
 import { DescribeProgress, emptyProgress, type DraftProgress } from "./describe-progress";
 import { STARTER_TEMPLATES } from "./starter-templates.ts";
-import { useRotatingExample } from "@/lib/rotating-example";
-
-/** Examples that fit what the workspace already has: its knowledge, phone numbers, WhatsApp, region. */
-function useWorkspaceExamples(workspaceId: string) {
-  const sources = useApiQuery<KnowledgeSourcePage>(`/workspaces/${workspaceId}/knowledge/sources?limit=2`);
-  const numbers = useApiQuery<PhoneNumberInfo[]>(`/workspaces/${workspaceId}/phone-numbers`);
-  const providers = useApiQuery<ProviderSettings>("/providers/settings");
-  const names = (sources.data?.data ?? []).map((s) => s.name).join("\n");
-  const phone = (numbers.data?.length ?? 0) > 0;
-  const whatsapp =
-    (providers.data?.platform.messaging.length ?? 0) > 0 || (providers.data?.connections ?? []).some((c) => c.providerType === "messaging" && c.status === "active");
-  return useMemo(
-    () => describeExamples({ sources: names ? names.split("\n") : [], phone, whatsapp, india: isIndianZone(Intl.DateTimeFormat().resolvedOptions().timeZone) }),
-    [names, phone, whatsapp],
-  );
-}
+import { useDescribeSettings } from "@/lib/describe-settings";
 
 /**
  * Drafts an employee from a plain-language description; nothing is saved yet. The page owns the draft:
  * `onDraft` hands it a new one (which refills the form) or an update (`changed` set: only those fields change),
  * `onChange` a trimmed one (a suggestion removed). `currentConfig` is the form as the admin has it now.
+ * `initialDescription` (typed on the home page) fills the box and starts a draft at once.
  */
 export function DescribeEmployee({
   workspaceId,
@@ -55,8 +34,10 @@ export function DescribeEmployee({
   currentConfig,
   onDraft,
   onChange,
+  initialDescription,
 }: {
   workspaceId: string;
+  initialDescription?: string;
   draft: GeneratedEmployee | null;
   currentConfig: () => EmployeeConfig;
   onDraft: (draft: GeneratedEmployee) => void;
@@ -64,19 +45,21 @@ export function DescribeEmployee({
 }) {
   const stream = useApiStream();
   const catalog = useApiQuery<ToolInfo[]>(`/workspaces/${workspaceId}/tools`);
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(initialDescription ?? "");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   // Every earlier round's answers, sent again each time so addresses the owner gave keep counting.
   const [given, setGiven] = useState<GenerateEmployee["answers"]>([]);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<DraftProgress | null>(null);
-  const examples = useWorkspaceExamples(workspaceId);
-  const { example, shown } = useRotatingExample(examples, description === "" && !busy);
+  const [settings] = useDescribeSettings();
+  // Plan mode: a new draft waits here, shown as a plan, until the admin approves it into the form.
+  const [planned, setPlanned] = useState<GeneratedEmployee | null>(null);
 
   /** A new draft from the description, or (`update`) the current one changed only where the answers say. */
   const generate = async (update: boolean, final: Record<string, string> = answers) => {
     const updating = update && draft !== null;
     setBusy(true);
+    setPlanned(null);
     setProgress(emptyProgress(updating));
     // The questions on screen count as asked either way: skipped ones go back as blanks, so they are not asked again.
     const sent = allAnswers(given, draft?.missing ?? [], update ? final : {});
@@ -85,7 +68,7 @@ export function DescribeEmployee({
     try {
       await stream<GenerateEvent>(
         `/workspaces/${workspaceId}/employees/generate/stream`,
-        { description, answers: sent, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(base && { base }) },
+        { description, answers: sent, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, effort: settings.effort, ...(base && { base }) },
         (event) => {
           if (event.type === "step") setProgress((p) => p && { ...p, steps: { ...p.steps, [event.step]: event.status === "done" ? "complete" : "active" } });
           else if (event.type === "thought") setProgress((p) => p && { ...p, thoughts: [...p.thoughts, event.text] });
@@ -104,14 +87,29 @@ export function DescribeEmployee({
     if (!result) return;
     setGiven(sent);
     setAnswers({});
+    if (!result.changed && settings.plan) {
+      setPlanned(result);
+      toast.info("Plan ready. Approve it to fill in the form.");
+      return;
+    }
     onDraft(result);
     if (!result.changed) toast.success("Draft ready. Check it below before creating.");
     else if (result.changed.length > 0) toast.success("Draft updated", { description: "Only what your answers were about changed; your edits stayed." });
     else toast.info("Your answers did not change the draft");
   };
 
+  // A ref, not state: StrictMode's second effect run must not start a second draft.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current || (initialDescription ?? "").trim().length < 10) return;
+    autoStarted.current = true;
+    void generate(false);
+    // Once, on arrival with a description from the home page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const toolTitle = (name: string) => catalog.data?.find((t) => t.name === name)?.title ?? name;
-  const questions = draft?.missing ?? [];
+  const questions = (planned ?? draft)?.missing ?? [];
 
   return (
     // data-ready: a draft is in and nothing is running; the guided tour waits for it.
@@ -149,40 +147,7 @@ export function DescribeEmployee({
             ))}
           </div>
         </div>
-        <Field>
-          <FieldLabel htmlFor="describe-employee">Description</FieldLabel>
-          <div className="relative">
-            <Textarea
-              id="describe-employee"
-              rows={4}
-              maxLength={4000}
-              value={description}
-              disabled={busy}
-              onChange={(e) => setDescription(e.target.value)}
-              onKeyDown={(e) => {
-                // Tab takes the example shown; once something is typed, Tab moves focus as usual.
-                if (e.key === "Tab" && !e.shiftKey && description === "" && example) {
-                  e.preventDefault();
-                  setDescription(example);
-                }
-              }}
-              placeholder={shown}
-              aria-describedby="describe-employee-hint"
-              className="pb-8"
-            />
-            {description === "" && example && (
-              <span id="describe-employee-hint" className="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1.5 text-xs text-muted-foreground animate-in fade-in-0">
-                <Kbd>Tab</Kbd> to use this example
-              </span>
-            )}
-          </div>
-        </Field>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={() => void generate(false)} disabled={busy || description.trim().length < 10} data-tour="employee-generate">
-            {busy ? <Spinner /> : <Sparkles />}
-            {busy ? "Drafting…" : draft ? "Generate again" : "Generate"}
-          </Button>
-        </div>
+        <DescribeComposer id="describe-employee" workspaceId={workspaceId} value={description} onChange={setDescription} onSubmit={() => void generate(false)} busy={busy} />
 
         {progress && (
           <DescribeProgress
@@ -194,6 +159,22 @@ export function DescribeEmployee({
               answers,
               onAnswer: (question, answer) => setAnswers((a) => ({ ...a, [question]: answer })),
               onUpdate: (final) => void generate(true, final),
+            }}
+          />
+        )}
+
+        {planned && !busy && (
+          <PlanCard
+            plan={planned}
+            toolTitle={toolTitle}
+            onApprove={() => {
+              onDraft(planned);
+              setPlanned(null);
+              toast.success("Plan approved. Check the form below before creating.");
+            }}
+            onRevise={() => {
+              setPlanned(null);
+              document.getElementById("describe-employee")?.focus();
             }}
           />
         )}
@@ -243,6 +224,53 @@ export function DescribeEmployee({
             )}
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Plan mode: what the draft will set up, approved before it fills the form. */
+function PlanCard({ plan, toolTitle, onApprove, onRevise }: { plan: GeneratedEmployee; toolTitle: (name: string) => string; onApprove: () => void; onRevise: () => void }) {
+  const { config } = plan;
+  const rows: [string, string][] = [
+    ["Employee", `${config.name}, ${config.role}`],
+    ["Job", config.description],
+    ["Goals", config.goals.join(" · ")],
+    ["Tools", plan.tools.map((t) => toolTitle(t.name)).join(", ")],
+    ["Knowledge", plan.knowledgeSourceIds.length ? `${plan.knowledgeSourceIds.length} ${plan.knowledgeSourceIds.length === 1 ? "source" : "sources"}` : ""],
+    ["Channels", plan.channels.map((c) => CHANNEL_CAPABILITIES[c].label).join(", ")],
+    ["Hand-off", config.escalation.enabled ? "To a person when it cannot help" : "Never"],
+  ];
+  return (
+    <Card className="gap-4 border-primary/40 bg-primary/5 py-4 animate-in fade-in-0 slide-in-from-bottom-1">
+      <CardHeader className="px-4">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ListChecks className="size-4 text-primary" aria-hidden />
+          Plan
+        </CardTitle>
+        <CardDescription>This is what will be set up. Approve it to fill in the form, or change the description.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 px-4">
+        <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+          {rows
+            .filter(([, v]) => v)
+            .map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" onClick={onApprove}>
+            <Check aria-hidden />
+            Approve plan
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={onRevise}>
+            <Pencil aria-hidden />
+            Change description
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );

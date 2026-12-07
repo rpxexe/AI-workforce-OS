@@ -101,18 +101,36 @@ export function EmptyState({
 
 /** A headline number with its label and an optional hint underneath. */
 /** KPI tile laid out like the shadcn dashboard example: label and icon on top, big value, muted hint. */
-export function StatTile({ label, value, hint, icon: Icon, children }: { label: string; value: ReactNode; hint?: string; icon?: LucideIcon; children?: ReactNode }) {
+/**
+ * A number with its label: a lightly tinted card with the label (and `badge`, e.g. a trend, or else `icon`) on top,
+ * the number large, and `hint` under it.
+ */
+export function StatTile({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  badge,
+  children,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: string;
+  icon?: LucideIcon;
+  badge?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <Card className="gap-2 py-5">
-      <CardContent className="flex items-center justify-between gap-2 px-5">
-        <span className="text-sm font-medium">{label}</span>
-        {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+    <Card className="@container/card h-full gap-3 bg-linear-to-t from-primary/5 to-card shadow-xs">
+      <CardContent className="flex items-start justify-between gap-2">
+        <span className="text-sm text-muted-foreground">{label}</span>
+        {badge ?? (Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />)}
       </CardContent>
-      <CardContent className="flex flex-col gap-0.5 px-5">
-        <span className="text-2xl font-bold tabular-nums">{value}</span>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+      <CardContent className="flex flex-col gap-1">
+        <span className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">{value}</span>
+        {hint && <span className="text-sm text-muted-foreground">{hint}</span>}
       </CardContent>
-      {children && <CardContent className="px-5">{children}</CardContent>}
+      {children && <CardContent>{children}</CardContent>}
     </Card>
   );
 }
