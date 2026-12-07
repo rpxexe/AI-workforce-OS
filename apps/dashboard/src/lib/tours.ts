@@ -38,7 +38,7 @@ export const TOURS = {
       { target: "nav-/conversations", title: "Conversations", body: "Every chat and message your employees had. Step in and reply yourself at any time.", advanceOn: "next", side: "right" },
       { target: "nav-/calls", title: "Calls", body: "Phone calls with recordings and transcripts, and call lists to ring many people.", advanceOn: "next", side: "right" },
       { target: "nav-/knowledge", title: "Knowledge", body: "Upload your documents (price lists, FAQs) so employees answer from your facts.", advanceOn: "next", side: "right" },
-      { target: "nav-show-all", title: "More features", body: "Advanced pages (analytics, quality, workflows) are hidden to keep things simple. Switch them on here when you need them.", advanceOn: "next", side: "right" },
+      { target: "nav-show-all", title: "More features", body: "Advanced pages (analytics, quality, workflows) are hidden to keep things simple. Show them here when you need them.", advanceOn: "next", side: "right" },
       { target: "command-menu", title: "Search anything", body: "Press Ctrl+K to jump to any page, or ask Avo, the assistant, how to do something.", advanceOn: "next", side: "bottom" },
     ],
     done: "That's the tour. Follow the Getting started steps on the dashboard to go live.",

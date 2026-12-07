@@ -501,12 +501,16 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       const v = ready();
       const { provider, connection = null } = providerParams.parse(req.params);
       const telephony = await providerOf(provider, connection);
-      // Providers that sign nothing put a token in the stream URL (Exotel).
-      if (telephony.verifyStream && !telephony.verifyStream(v.publicUrl + req.url)) throw new Error("Invalid stream URL token");
+      // Providers that sign nothing put a token in the stream URL (Exotel). Exotel's Voicebot applet drops the URL's
+      // query and sends it as the start event's parameters instead, so a stream that admits itself is checked there.
+      const verify = telephony.verifyStream;
+      const urlOk = !verify || verify(v.publicUrl + req.url);
+      if (!urlOk && !telephony.answersByStream) throw new Error("Invalid stream URL token");
       socket.off("message", hold);
       // Calls that reach the stream with no webhook first (Exotel): the start event names the call, which is one we
       // placed, or a new inbound call admitted like a webhook's (refused: the stream closes and the flow moves on).
-      const admitByStream = async (event: { providerCallId: string; from?: string; to?: string }) => {
+      const admitByStream = async (event: { providerCallId: string; parameters: Record<string, string>; from?: string; to?: string }) => {
+        if (!urlOk && !verify!(`${v.publicUrl}/?token=${encodeURIComponent(event.parameters.token ?? "")}`)) throw new Error("Invalid stream URL token");
         const placed = event.providerCallId
           ? await prisma.call.findFirst({ where: { providerCallId: event.providerCallId, provider: telephony.name, connectionId: connection } })
           : null;

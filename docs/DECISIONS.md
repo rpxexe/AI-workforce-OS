@@ -547,6 +547,8 @@ proof (logos, testimonials, numbers).
 - **Exotel is admitted from the stream.** The Voicebot applet's dynamic-URL request is undocumented, so the flow points at a
   fixed stream URL with a token and the start event's `call_sid`/`from`/`to` stand in for the inbound webhook. Exotel signs
   nothing; the token comes from the connection's API token, so rotating the token changes the URL the admin pasted.
+  Trap (first live call, 2026-12-07): the applet connects to the URL without its query and sends the query as the start
+  event's `custom_parameters`, so a stream that admits itself has its token checked there, not in the URL.
 - **Plivo gets two extra webhooks rather than a different session.** It fetches markup from URLs where Twilio takes it inline,
   so `/answer` and `/dial` serve what Twilio's API calls would have carried.
 - **Stripe Tax is an env switch.** It needs settings only the platform owner can make in Stripe (head office, registrations).

@@ -7,6 +7,7 @@ import {
   CalendarDays,
   ChartColumn,
   Check,
+  ChevronDown,
   ChevronsUpDown,
   CreditCard,
   FileChartColumn,
@@ -45,10 +46,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import {
   Sidebar,
   SidebarContent,
@@ -67,7 +66,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveNotifications, useWaitingCount } from "@/lib/live";
 import { useStored, writeStored } from "@/lib/stored";
 import { cn } from "@/lib/utils";
@@ -212,20 +211,28 @@ function WorkspaceSwitcher() {
 
 const SHOW_ALL_KEY = "nav-show-all";
 
-/** New users see the core pages only; this switch shows the advanced ones too. */
-function ShowAllSwitch({ on }: { on: boolean }) {
+const ADVANCED_COUNT = NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.advanced).length;
+
+/** New users see the core pages only; this "more" row under the nav reveals the advanced ones too. */
+function ShowAllToggle({ on }: { on: boolean }) {
+  const label = on ? "Show fewer" : `Show ${ADVANCED_COUNT} more`;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div data-tour="nav-show-all" className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 group-data-[collapsible=icon]:hidden">
-          <Label htmlFor="nav-show-all" className="text-xs font-normal text-sidebar-foreground/70">
-            Show all features
-          </Label>
-          <Switch id="nav-show-all" size="sm" checked={on} onCheckedChange={(v) => writeStored("local", SHOW_ALL_KEY, v ? "1" : null)} />
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="right">Analytics, reports, workflows, marketplace, quality, improvements and model routing</TooltipContent>
-    </Tooltip>
+    <SidebarGroup className="py-0.5">
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            data-tour="nav-show-all"
+            aria-expanded={on}
+            tooltip={label}
+            onClick={() => writeStored("local", SHOW_ALL_KEY, on ? null : "1")}
+            className="h-8 text-sidebar-foreground/70"
+          >
+            <ChevronDown className={cn("transition-transform", on && "rotate-180")} aria-hidden />
+            <span>{label}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarGroup>
   );
 }
 
@@ -263,6 +270,7 @@ function AppSidebar() {
             </SidebarGroupContent>
           </SidebarGroup>
         ))}
+        <ShowAllToggle on={showAll} />
       </SidebarContent>
 
       <SidebarFooter className="border-t">
@@ -270,7 +278,6 @@ function AppSidebar() {
           <NavLink {...BILLING} />
           <NavLink {...SETTINGS} />
         </SidebarMenu>
-        <ShowAllSwitch on={showAll} />
         <NavUser />
       </SidebarFooter>
       <SidebarRail />

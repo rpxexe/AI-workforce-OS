@@ -35,6 +35,8 @@ export const forSpeech = (text: string) =>
 const SENTENCE = /^([\s\S]*?(?:[.!?…]+["')\]]*(?=\s)|\n))/;
 // Long text without punctuation is cut at a comma or space after this many characters.
 const MAX_CHUNK = 220;
+// Speech requests open at once: the one playing and the next. ElevenLabs' free plan refuses a third (429).
+const MAX_REQUESTS = 2;
 
 type Output = { audio(chunk: Buffer): void; mark(name: string): void; clear(): void };
 
@@ -44,6 +46,8 @@ export class Speaker {
   /** Everything handed to speech so far. */
   spoken = "";
   interrupted = false;
+  /** When the first audio went to the phone (epoch ms); null until then. */
+  firstAudioAt: number | null = null;
   /** Resolves once everything was heard, or the speaker was interrupted. */
   readonly played: Promise<void>;
 
@@ -55,6 +59,8 @@ export class Speaker {
   private sentences = 0;
   private ended = false;
   private chain = Promise.resolve();
+  private requests = 0;
+  private readonly waiting: (() => void)[] = [];
   private done!: () => void;
   private readonly tts: TTSProvider;
   private readonly language: string;
@@ -119,14 +125,19 @@ export class Speaker {
     this.spoken += (this.spoken ? " " : "") + sentence;
     const name = `${this.id}-${++this.sentences}`;
     const options = { language: this.language, signal: this.abort.signal };
-    // The request starts here, while earlier sentences are still playing.
-    const audio = this.retried(this.tts.synthesize(sentence, options), sentence, options);
+    // The request starts here, while the sentence before is still playing, once a request slot is free.
+    const audio = this.slot().then(() => this.retried(this.tts.synthesize(sentence, options), sentence, options));
     this.pending++;
     this.chain = this.chain
       .then(async () => {
-        for await (const chunk of audio) {
-          if (this.interrupted) return;
-          this.out.audio(chunk);
+        try {
+          for await (const chunk of await audio) {
+            if (this.interrupted) return;
+            this.firstAudioAt ??= Date.now();
+            this.out.audio(chunk);
+          }
+        } finally {
+          this.release();
         }
         if (this.interrupted) return;
         this.marks.add(name);
@@ -139,6 +150,18 @@ export class Speaker {
         this.pending--;
         this.check();
       });
+  }
+
+  /** Waits for one of the MAX_REQUESTS request slots; a freed slot passes straight to the oldest waiter. */
+  private async slot() {
+    if (this.requests < MAX_REQUESTS) this.requests++;
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  private release() {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.requests--;
   }
 
   /** One retry if a sentence fails before any audio arrives. */

@@ -187,6 +187,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   });
   const providerCallId = call.providerCallId ?? event.providerCallId;
   const offset = () => Date.now() - answeredAt.getTime();
+  /** Where an employee line goes in the transcript: when the caller started hearing it, not when it was asked for. */
+  const heardFrom = (speaker: Speaker, asked: number) => (speaker.firstAudioAt === null ? asked : speaker.firstAudioAt - answeredAt.getTime());
 
   const send = (messages: string | string[]) => {
     for (const message of [messages].flat()) if (message && socket.readyState === socket.OPEN) socket.send(message);
@@ -255,7 +257,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     speaker.push(text);
     speaker.end();
     await speaker.played;
-    line("EMPLOYEE", speaker.spoken, at, speaker.interrupted);
+    line("EMPLOYEE", speaker.spoken, heardFrom(speaker, at), speaker.interrupted);
   };
 
   const hangUp = () => {
@@ -386,7 +388,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     if (turn === current) turn = undefined;
     speaker.end();
     await speaker.played;
-    line("EMPLOYEE", speaker.spoken, at, speaker.interrupted);
+    line("EMPLOYEE", speaker.spoken, heardFrom(speaker, at), speaker.interrupted);
     // The employee said goodbye in this reply: hang up once it has been heard.
     if (endCall && !handedOff && !speaker.interrupted) return hangUp();
     if (handedOff && !speaker.interrupted) return handOver();
