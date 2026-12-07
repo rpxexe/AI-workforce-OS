@@ -566,12 +566,13 @@ export default withWorkspace(function ConversationPage({ workspace }) {
             <ArrowLeft className="size-4" aria-hidden />
             Conversations
           </Link>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
+          {/* Wraps: on narrow panes the actions drop under the name instead of squeezing it. */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-56 flex-1 items-center gap-3">
               <Avatar>
                 <AvatarFallback className="bg-muted-foreground/15 text-xs font-medium text-foreground">{initials(name)}</AvatarFallback>
               </Avatar>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h1 className="truncate text-sm font-semibold">{name}</h1>
                 <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                   <Badge variant="outline" className="gap-1 font-normal">
@@ -580,13 +581,13 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                   </Badge>
                   <ConversationStatusBadge status={data.status} />
                   {/* With no customer the employee is the name above, so the subline shows the title instead. */}
-                  <span className="truncate">{data.customer ? data.employee.name : data.title}</span>
+                  <span className="max-w-full truncate">{data.customer ? data.employee.name : data.title}</span>
                   {data.customer?.name && <span>· {data.customer.externalId}</span>}
                   {withPeople && <span>· {nameOf(data.assignedTo)}</span>}
                 </div>
               </div>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {data.status === "RESOLVED" ? (
                 <Button size="sm" variant="outline" onClick={() => act({ action: "reopen" })} disabled={busy !== undefined}>
                   <RotateCcw aria-hidden />

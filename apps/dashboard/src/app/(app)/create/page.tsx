@@ -3,7 +3,7 @@
 import { useUser } from "@clerk/nextjs";
 import type { DashboardSummary } from "@workforce/shared";
 import { DASHBOARD_DAYS } from "@workforce/shared";
-import { ArrowRight, Inbox, LayoutDashboard, Sparkles, Users } from "lucide-react";
+import { ArrowRight, Inbox, LayoutDashboard, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -12,7 +12,6 @@ import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/
 import { STARTER_TEMPLATES } from "@/components/employees/starter-templates";
 import { GetStarted } from "@/components/get-started";
 import { ErrorState, LoadingState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { useApiQuery } from "@/lib/api";
@@ -33,10 +32,8 @@ export default withWorkspace(function QuickCreatePage({ workspace }) {
         {/* A soft glow in the theme's primary color behind the heading and box. */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-72 max-w-2xl rounded-full bg-primary/15 blur-3xl" />
         <div className="flex flex-col items-center gap-3 text-center">
-          <Badge variant="outline" className="gap-1.5 rounded-full bg-background/60 px-3 py-1 backdrop-blur">
-            <Sparkles className="text-primary" aria-hidden />
-            AI employee builder
-          </Badge>
+          {/* Where the team stands, once the numbers load; nothing before, so the heading does not jump. */}
+          <p className="h-5 text-sm text-muted-foreground">{data && teamLine(data.employees.counts)}</p>
           <h1 id="hire-title" className="text-3xl font-semibold tracking-tight text-balance md:text-4xl">
             {firstName ? (
               <>
@@ -93,6 +90,16 @@ export default withWorkspace(function QuickCreatePage({ workspace }) {
 });
 
 /** The describe box and the templates under it: sending hands the description to New employee, which drafts it at once. */
+/** "3 employees working · 1 draft", or a first-hire nudge for an empty team. */
+function teamLine(counts: DashboardSummary["employees"]["counts"]) {
+  const parts = [
+    counts.ACTIVE > 0 && `${counts.ACTIVE} ${counts.ACTIVE === 1 ? "employee" : "employees"} working`,
+    counts.PAUSED > 0 && `${counts.PAUSED} paused`,
+    counts.DRAFT > 0 && `${counts.DRAFT} ${counts.DRAFT === 1 ? "draft" : "drafts"}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "Your team is empty: start with your first hire";
+}
+
 function HireBox({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const [text, setText] = useState("");

@@ -324,7 +324,8 @@ function AppSidebar() {
         </Link>
       </SidebarHeader>
 
-      <SidebarContent className="gap-0">
+      {/* The scrollbar's gutter stands in for the groups' right padding, so the menu reaches the scrollbar when it shows. */}
+      <SidebarContent className="gap-0 [scrollbar-gutter:stable] [scrollbar-width:thin] *:data-[slot=sidebar-group]:pr-0 group-data-[collapsible=icon]:[scrollbar-gutter:auto] group-data-[collapsible=icon]:*:data-[slot=sidebar-group]:pr-2">
         <SidebarGroup className="pb-0.5">
           <SidebarMenu>
             <SidebarMenuItem>
@@ -369,7 +370,8 @@ function AppSidebar() {
         </SidebarMenu>
         <NavUser />
       </SidebarFooter>
-      <SidebarRail />
+      {/* Click the edge to collapse; no hover line (it read as a stray border on the inset layout). */}
+      <SidebarRail className="hover:after:bg-transparent" />
     </Sidebar>
   );
 }
@@ -427,6 +429,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
   const refreshing = useRefreshing();
   // Cached responses belong to one user in one organization: drop them when either changes or the user signs out.
   useEffect(() => clearApiCache, [userId, orgId]);
+  const fullBleed = FULL_BLEED.some((p) => pathname.startsWith(p));
 
   // Keyed by organization: switching it discards every piece of the previous tenant's data.
   return (
@@ -435,11 +438,12 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
       <TooltipProvider>
         <SidebarProvider defaultOpen={defaultOpen}>
           <AppSidebar />
-          {/* min-w-0: lets truncated text shrink instead of widening the page past the viewport. Exactly the window's
-              height: the header stays put and only the content under it scrolls, so its scrollbar starts below the header. */}
-          <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)]">
+          {/* min-w-0: lets truncated text shrink instead of widening the page past the viewport. Pages scroll the window,
+              so the card's rounded bottom comes into view only at the end; the header sticks. The inbox is exactly the
+              window's height instead, with its own scrolling panes. */}
+          <SidebarInset className={cn("min-w-0", fullBleed && "h-svh overflow-hidden md:h-[calc(100svh-1rem)]")}>
             {/* Three columns: the page title, the search box centred, the account controls. */}
-            <header className="z-10 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:px-6 md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
+            <header className="sticky top-0 z-10 grid md:rounded-t-xl h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:px-6 md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
               <div className="flex min-w-0 items-center gap-2">
                 <SidebarTrigger className="-ml-1" />
                 <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
@@ -453,12 +457,10 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
                 <ThemeToggle />
               </div>
             </header>
-            {/* The page's scroll area. The gutter stays reserved when a page is short (a skeleton), so content doesn't
-                jump sideways when it loads. */}
-            <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            <div data-slot="page-scroll" className={cn("flex-1", fullBleed && "min-h-0 overflow-y-auto")}>
               {/* The inbox goes edge to edge, and on desktop fills the height left under any banner. Decided by the URL, not
                   by a marker in the page: Next keeps a page you left in the DOM (hidden), so a marker would outlive it. */}
-              <div className={cn("mx-auto w-full", FULL_BLEED.some((p) => pathname.startsWith(p)) ? "lg:flex lg:h-full lg:flex-col" : "p-4 md:p-6")}>
+              <div className={cn("mx-auto w-full", fullBleed ? "lg:flex lg:h-full lg:flex-col" : "p-4 md:p-6")}>
                 {orgId && <SuspendedBanner />}
                 {isLoaded && !orgId ? <ChooseOrganization /> : <WorkspaceGate>{children}</WorkspaceGate>}
               </div>

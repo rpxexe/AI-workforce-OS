@@ -20,7 +20,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import {
@@ -244,7 +244,33 @@ export function DescribeComposer({
   return (
     <Popover open={open} onOpenChange={(o) => !o && token && setDismissed(token.start)}>
       <PopoverAnchor asChild>
-        <InputGroup className={cn("rounded-2xl bg-card shadow-sm", className)}>
+        <InputGroup
+          className={cn(
+            "rounded-3xl bg-card shadow-sm transition-[box-shadow,border-color] duration-300 hover:shadow-md has-[textarea:focus-visible]:shadow-lg",
+            className,
+          )}
+        >
+          {/* The typed example, drawn over the empty box so each letter can fade in; the real placeholder stays for screen readers. */}
+          {value === "" && shown && !busy && (
+            <p aria-hidden className="pointer-events-none absolute inset-x-0 top-0 px-6 pt-6 text-base leading-relaxed text-muted-foreground">
+              <span key={example}>
+                {/* Letters sit in unbreakable words, so lines still wrap between words. */}
+                {shown.split(" ").map((word, w) => (
+                  <Fragment key={w}>
+                    {w > 0 && " "}
+                    <span className="whitespace-nowrap">
+                      {Array.from(word, (ch, i) => (
+                        <span key={i} className="inline-block animate-letter motion-reduce:animate-none">
+                          {ch}
+                        </span>
+                      ))}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
+              <span className="ml-0.5 inline-block h-[1.15em] w-0.5 translate-y-[0.2em] animate-caret rounded-full bg-primary motion-reduce:hidden" />
+            </p>
+          )}
           <InputGroupTextarea
             id={textId}
             aria-label="Describe the AI employee you want"
@@ -284,9 +310,9 @@ export function DescribeComposer({
                 if (ready) onSubmit();
               }
             }}
-            className="min-h-24 px-4 pt-4 text-base md:text-base"
+            className="min-h-32 px-6 pt-6 pb-3 text-base leading-relaxed placeholder:text-transparent md:text-base"
           />
-          <InputGroupAddon align="block-end" className="flex-wrap gap-1 px-3 pb-3">
+          <InputGroupAddon align="block-end" className="flex-wrap gap-1 px-4 pb-4">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <InputGroupButton variant="outline" size="icon-sm" className="rounded-full" disabled={busy} aria-label="Add">
