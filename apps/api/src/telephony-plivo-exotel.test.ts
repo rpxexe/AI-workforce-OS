@@ -89,7 +89,9 @@ test("Exotel: URL tokens, stream start with numbers, PCM converted, audio sent i
   const start = exotel.parseMedia(
     JSON.stringify({ event: "start", stream_sid: "s1", start: { call_sid: "c9", from: "09800000001", to: "08047000000", custom_parameters: { token }, media_format: { encoding: "raw", sample_rate: "8000" } } }),
   );
-  assert.deepEqual(start, { type: "start", streamId: "s1", providerCallId: "c9", parameters: {}, from: "+919800000001", to: "+918047000000" });
+  // The Voicebot applet sends the URL's token as a parameter; the stream route checks it as the URL would be.
+  assert.deepEqual(start, { type: "start", streamId: "s1", providerCallId: "c9", parameters: { token }, from: "+919800000001", to: "+918047000000" });
+  assert.equal(exotel.verifyStream?.(`https://h.test/?token=${encodeURIComponent(start.type === "start" ? start.parameters.token! : "")}`), true);
 
   const pcm = Buffer.alloc(640);
   pcm.writeInt16LE(1000, 0);

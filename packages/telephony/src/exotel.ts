@@ -1,6 +1,6 @@
 // Exotel (India) through the Voicebot applet: a flow in Exotel's dashboard streams the call to our WebSocket, so calls
 // reach the stream with no inbound webhook (`answersByStream`). Exotel signs nothing, so every URL we give it carries
-// a token derived from the API token. Voicebot audio is 16-bit PCM at 8 kHz in chunks of at least 100 ms; we speak
+// a token derived from the API token (the Voicebot applet moves the stream URL's into the start event's parameters). Voicebot audio is 16-bit PCM at 8 kHz in chunks of at least 100 ms; we speak
 // mu-law, so audio is converted both ways and buffered into whole chunks. There is no transfer API, and closing the
 // stream moves the flow on (end it with a Hangup applet), which is how we hang up.
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -196,13 +196,12 @@ export function exotelProvider(c: ExotelCredentials, http: typeof fetch = fetch)
       switch (m.event) {
         case "start": {
           stateOf(id).pcm = !/(mu-?law|ulaw|pcmu)/i.test(m.start?.media_format?.encoding ?? "");
-          // The URL token is ours, not a stream parameter.
-          const parameters = Object.fromEntries(Object.entries(m.start?.custom_parameters ?? {}).filter(([k]) => k !== "token"));
+          // The Voicebot applet moves the URL's query (our `token`) into custom_parameters; the stream route checks it.
           return {
             type: "start",
             streamId: id,
             providerCallId: m.start?.call_sid ?? "",
-            parameters,
+            parameters: m.start?.custom_parameters ?? {},
             from: exotelNumber(m.start?.from ?? ""),
             to: exotelNumber(m.start?.to ?? ""),
           };

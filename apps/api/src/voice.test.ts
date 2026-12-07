@@ -507,6 +507,32 @@ test("speech: text is cut into sentences as it streams, and formatting is not re
   assert.equal(forSpeech("**Book** it at [our site](https://x.y) #now"), "Book it at our site now");
 });
 
+test("speech: at most two synthesis requests at once (ElevenLabs' free plan refuses a third), still in order", async () => {
+  let open = 0;
+  let most = 0;
+  const slow = {
+    name: "slow",
+    // Like ElevenLabs: the request opens when synthesize is called, not when its audio is read.
+    synthesize(text: string) {
+      most = Math.max(most, ++open);
+      const ready = new Promise((resolve) => setTimeout(resolve, 5)).then(() => open--);
+      return (async function* () {
+        await ready;
+        yield Buffer.from(text);
+      })();
+    },
+  } as unknown as typeof tts;
+  const said: string[] = [];
+  const speaker = new Speaker(slow, "en", { audio: (a) => said.push(a.toString()), mark: () => {}, clear: () => {} }, () => {});
+  speaker.push("One. Two. Three. Four. Five.");
+  speaker.end();
+  await until(() => said.length === 5, "five sentences");
+  assert.deepEqual(said, ["One.", "Two.", "Three.", "Four.", "Five."]);
+  assert.equal(most, 2);
+  // The transcript places the line when the caller started hearing it.
+  assert.ok(speaker.firstAudioAt !== null && speaker.firstAudioAt <= Date.now());
+});
+
 test("Telnyx: a number is matched to the account that owns it, webhooks need the token, calls stream in Telnyx's format", async () => {
   const added = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: TELNYX_NUMBER, employeeId: ava });
   assert.equal(added.statusCode, 201, added.payload);

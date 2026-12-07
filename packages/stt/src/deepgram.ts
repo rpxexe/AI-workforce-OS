@@ -54,6 +54,7 @@ export function deepgramProvider({
       let buffered: Buffer[] = [];
       let heard = ""; // final segments of the current turn
       let lastSent = Date.now();
+      let lastError: Error | undefined;
 
       const emit = (event: STTEvent) => {
         if (!closed) onEvent(event);
@@ -89,12 +90,13 @@ export function deepgramProvider({
             if (m.speech_final) endTurn();
           } else if (m.type === "UtteranceEnd") endTurn();
         });
-        socket.on("error", () => {}); // followed by "close", which decides what to do
+        // Followed by "close", which decides what to do; kept so the final error says why (e.g. "Unexpected server response: 401").
+        socket.on("error", (err) => (lastError = err));
         socket.on("close", () => {
           if (closed) return;
           if (++failures > RECONNECTS) {
             closed = true;
-            onEvent({ type: "error", error: new Error("Deepgram connection lost") });
+            onEvent({ type: "error", error: new Error(`Deepgram connection lost${lastError ? `: ${lastError.message}` : ""}`, { cause: lastError }) });
             return;
           }
           setTimeout(() => !closed && connect(), 250 * failures);
