@@ -1,11 +1,12 @@
 // The public Book a demo page (/demo): free slots, the booking itself (no account), and the list platform admins read.
 // The team and the visitor are emailed through the platform's Resend (test mode without it: logged, not sent).
 import { prisma } from "@workforce/database";
-import { DEMO_SLOT_MINUTES, demoRequestSchema, type DemoRequest, type DemoSlots } from "@workforce/shared";
+import { DEMO_SLOT_MINUTES, demoRequestSchemaFor, type DemoBooked, type DemoRequest, type DemoSlots } from "@workforce/shared";
 import type { Mailer } from "@workforce/tools";
 import type { FastifyInstance, FastifyBaseLogger } from "fastify";
 import { httpError } from "./auth.ts";
 import { demoConfirmationEmail, demoTeamEmail } from "./email-templates.ts";
+import type { DemoCalendar } from "./google-calendar.ts";
 import { platformAdmin } from "./platform/auth.ts";
 import type { Counter } from "./shared.ts";
 
@@ -60,24 +61,64 @@ const toDemoRequest = (r: Row): DemoRequest => ({
   useCase: r.useCase,
   startsAt: r.startsAt.toISOString(),
   timezone: r.timezone,
+  meetingUrl: r.meetingUrl,
+  calendarUrl: r.calendarUrl,
   createdAt: r.createdAt.toISOString(),
 });
 
 export function demoRoutes(
   app: FastifyInstance,
-  deps: { count: Counter; mailer: Mailer; timeZone: string; notifyEmail: string | null; dashboardOrigin: string; log: FastifyBaseLogger },
+  deps: {
+    count: Counter;
+    mailer: Mailer;
+    /** The team's Google Calendar (google-calendar.ts); null when not connected: bookings then have no Meet link. */
+    calendar: DemoCalendar | null;
+    timeZone: string;
+    /** Refuse personal mailboxes (Gmail, Yahoo…); DEMO_REQUIRE_WORK_EMAIL=true. Off while testing with personal addresses. */
+    workEmailOnly: boolean;
+    notifyEmail: string | null;
+    dashboardOrigin: string;
+    log: FastifyBaseLogger;
+  },
 ) {
-  const { count, mailer, timeZone, notifyEmail, dashboardOrigin, log } = deps;
+  const { count, mailer, calendar, timeZone, workEmailOnly, notifyEmail, dashboardOrigin, log } = deps;
+  const schema = demoRequestSchemaFor({ workEmailOnly });
 
   app.get("/demo/slots", async (): Promise<DemoSlots> => {
     const now = new Date();
     const booked = await prisma.demoRequest.findMany({ where: { startsAt: { gte: now } }, select: { startsAt: true } });
-    return { timezone: timeZone, slots: demoSlots(now, timeZone, new Set(booked.map((b) => b.startsAt.getTime()))).map((d) => d.toISOString()) };
+    return { timezone: timeZone, workEmailOnly, slots: demoSlots(now, timeZone, new Set(booked.map((b) => b.startsAt.getTime()))).map((d) => d.toISOString()) };
   });
 
+  /** The event on the team calendar, with a Meet link. A failure is logged and the booking stands without one. */
+  const addToCalendar = async (row: Row): Promise<Row> => {
+    if (!calendar) return row;
+    try {
+      const event = await calendar.createEvent({
+        requestId: row.id,
+        title: `Avoxbot demo: ${row.company}`,
+        description: [
+          `${row.name} <${row.email}>`,
+          row.phone ? `Phone: ${row.phone}` : null,
+          `Company: ${row.company} (${row.teamSize} people)`,
+          `Their time zone: ${row.timezone}`,
+          row.useCase ? `\nWants to see:\n${row.useCase}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        startsAt: row.startsAt,
+        endsAt: new Date(row.startsAt.getTime() + DEMO_SLOT_MINUTES * 60_000),
+      });
+      return await prisma.demoRequest.update({ where: { id: row.id }, data: { calendarEventId: event.eventId, calendarUrl: event.calendarUrl, meetingUrl: event.meetingUrl } });
+    } catch (err) {
+      log.error({ err, demoRequestId: row.id }, "Demo could not be added to Google Calendar");
+      return row;
+    }
+  };
+
   app.post("/demo/requests", async (req, reply) => {
-    const { website, phone, useCase, startsAt: iso, ...input } = demoRequestSchema.parse(req.body);
-    if (website) return reply.code(201).send({ startsAt: iso }); // a bot: looks booked, nothing saved
+    const { website, phone, useCase, startsAt: iso, ...input } = schema.parse(req.body);
+    if (website) return reply.code(201).send({ startsAt: iso, meetingUrl: null } satisfies DemoBooked); // a bot: looks booked, nothing saved
     const { count: used } = await count(`demo:${req.ip}`, HOUR_MS);
     if (used > BOOKINGS_PER_HOUR) throw httpError(429, "Too many bookings from your network; try again in an hour");
     const startsAt = new Date(iso);
@@ -89,12 +130,13 @@ export function demoRoutes(
       if ((err as { code?: string }).code === "P2002") throw httpError(409, "Someone just booked that time; pick another one");
       throw err;
     }
+    row = await addToCalendar(row);
     // shortcut: sent inline, not as a retried job; a failed send is logged and the booking still stands (it is in the platform list).
     const booking = { ...row, minutes: DEMO_SLOT_MINUTES };
     const emails = [
       { to: row.email, ...demoConfirmationEmail({ ...booking, contactEmail: notifyEmail }), idempotencyKey: `demo:${row.id}:visitor` },
       ...(notifyEmail
-        ? [{ to: notifyEmail, ...demoTeamEmail({ ...booking, teamTimezone: timeZone, adminUrl: `${dashboardOrigin}/platform/demo-requests` }), idempotencyKey: `demo:${row.id}:team` }]
+        ? [{ to: notifyEmail, ...demoTeamEmail({ ...booking, teamTimezone: timeZone, adminUrl: `${dashboardOrigin}/platform/demo-requests`, calendarUrl: row.calendarUrl }), idempotencyKey: `demo:${row.id}:team` }]
         : []),
     ];
     void Promise.all(
@@ -106,7 +148,7 @@ export function demoRoutes(
       ),
     );
     if (!notifyEmail) log.warn({ demoRequestId: row.id }, "DEMO_NOTIFY_EMAIL is not set: the team is not emailed about demos");
-    return reply.code(201).send({ startsAt: row.startsAt.toISOString() });
+    return reply.code(201).send({ startsAt: row.startsAt.toISOString(), meetingUrl: row.meetingUrl } satisfies DemoBooked);
   });
 
   app.get("/platform/demo-requests", async (req): Promise<DemoRequest[]> => {

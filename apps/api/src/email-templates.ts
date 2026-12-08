@@ -317,69 +317,181 @@ ${signature(m.employeeName, m.organizationName)}`;
   };
 }
 
-type DemoBooking = { name: string; email: string; company: string; phone: string | null; teamSize: string; useCase: string | null; startsAt: Date; timezone: string };
+type DemoBooking = {
+  name: string;
+  email: string;
+  company: string;
+  phone: string | null;
+  teamSize: string;
+  useCase: string | null;
+  startsAt: Date;
+  timezone: string;
+  meetingUrl: string | null;
+};
 const demoEnd = (d: DemoBooking, minutes: number) => new Date(d.startsAt.getTime() + minutes * 60_000);
+const link = (href: string, label = href) => `<a href="${escape(href)}" target="_blank" style="color:${C.ink};text-decoration:underline;">${escape(label)}</a>`;
+const hhmm = (at: Date, timeZone: string) => part(at, timeZone, { hour: "2-digit", minute: "2-digit", hour12: false });
 
-/** To the team: who booked, when (in the visitor's zone and the team's), and what they want to see. */
-export function demoTeamEmail(d: DemoBooking & { minutes: number; teamTimezone: string; adminUrl: string }): RenderedEmail {
+/** "20261209T043000Z", the form Google Calendar links take. */
+const gcalTime = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+/** A link that opens Google Calendar with the event filled in, for the reader to save to their own calendar. */
+export const addToGoogleCalendarUrl = (e: { title: string; startsAt: Date; endsAt: Date; details: string; location?: string | null }) =>
+  `https://calendar.google.com/calendar/render?${new URLSearchParams({
+    action: "TEMPLATE",
+    text: e.title,
+    dates: `${gcalTime(e.startsAt)}/${gcalTime(e.endsAt)}`,
+    details: e.details,
+    ...(e.location ? { location: e.location } : {}),
+  })}`;
+
+/** The meeting at a glance: an ink date tile, then the title, the time range and the zone beside it. */
+const demoSummary = (at: Date, end: Date, timeZone: string, title: string, note?: string) => {
+  const tile = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${C.ink};border-radius:12px;"><tr><td width="76" style="width:76px;text-align:center;font-family:${FONT};">
+<div style="background:${C.ink};color:#ffffff;font-size:12px;font-weight:700;letter-spacing:1px;padding:6px 0;border-radius:11px 11px 0 0;">${escape(part(at, timeZone, { month: "short" }).toUpperCase())}</div>
+<div style="font-size:32px;font-weight:700;line-height:1;color:${C.ink};padding:10px 0 2px;">${escape(part(at, timeZone, { day: "numeric" }))}</div>
+<div style="font-size:12px;color:${C.muted};padding:0 0 10px;">${escape(part(at, timeZone, { weekday: "short" }))}</div>
+</td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;"><tr>
+<td width="78" style="width:78px;vertical-align:top;">${tile}</td>
+<td style="padding-left:18px;vertical-align:middle;font-family:${FONT};">
+<div style="font-size:20px;font-weight:700;line-height:1.3;color:${C.ink};">${escape(title)}</div>
+<div style="font-size:15px;color:${C.body};padding-top:4px;">${escape(part(at, timeZone, { weekday: "long", day: "numeric", month: "long" }))}, ${escape(hhmm(at, timeZone))}–${escape(hhmm(end, timeZone))}</div>
+<div style="font-size:13px;color:${C.muted};padding-top:2px;">${escape(note ?? timeZone.replaceAll("_", " "))}</div>
+</td></tr></table>`;
+};
+
+/** A filled button and an outlined one side by side (stacked by narrow clients that wrap the cells). */
+const buttonPair = (primary: { href: string; label: string } | null, secondary: { href: string; label: string }) => {
+  const outlined = `<td style="border:1px solid ${C.border};border-radius:10px;background:${C.card};"><a href="${escape(secondary.href)}" target="_blank" style="display:inline-block;padding:12px 22px;font-family:${FONT};font-size:15px;font-weight:600;line-height:1;color:${C.ink};text-decoration:none;border-radius:10px;">${escape(secondary.label)}</a></td>`;
+  const filled = primary
+    ? `<td bgcolor="${C.ink}" style="background:${C.ink};border-radius:10px;"><a href="${escape(primary.href)}" target="_blank" style="display:inline-block;padding:13px 24px;font-family:${FONT};font-size:15px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;border-radius:10px;">${escape(primary.label)}</a></td><td width="10" style="width:10px;">&nbsp;</td>`
+    : "";
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;"><tr>${filled}${outlined}</tr></table>`;
+};
+
+const divider = `<div style="height:1px;line-height:1px;background:${C.border};margin:26px 0 22px;">&nbsp;</div>`;
+const smallHeading = (text: string) => `<p style="margin:0 0 12px;font-size:14px;font-weight:700;color:${C.ink};">${escape(text)}</p>`;
+
+// What the 30 minutes are spent on, in order (the same list as the /demo page).
+const DEMO_AGENDA: [string, string][] = [
+  ["Your use case, live", "We set up an AI employee for a job your team does today and call or chat with it."],
+  ["Handoff and journeys", "When it passes a conversation to your team, and how follow-ups run."],
+  ["Your tools", "Calendar, CRM, telephony and WhatsApp: what connects and how."],
+  ["Pricing and security", "The plan that fits your volume, and how customer data is handled."],
+];
+const agenda = () =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 6px;">${DEMO_AGENDA.map(
+    ([title, text], i) =>
+      `<tr><td width="28" style="width:28px;vertical-align:top;padding:0 0 12px;"><div style="width:22px;height:22px;line-height:22px;border-radius:11px;background:${C.page};color:${C.ink};font-size:12px;font-weight:700;text-align:center;">${i + 1}</div></td><td style="vertical-align:top;padding:1px 0 12px 8px;font-size:14px;line-height:1.5;color:${C.muted};"><strong style="color:${C.ink};">${escape(title)}.</strong> ${escape(text)}</td></tr>`,
+  ).join("")}</table>`;
+
+/** To the visitor, the only email they get: booked, when (in their own zone), the Meet link, and a button to save it to Google Calendar. */
+export function demoConfirmationEmail(d: DemoBooking & { minutes: number; contactEmail: string | null }): RenderedEmail {
+  const end = demoEnd(d, d.minutes);
   const when = meetingTime(d.startsAt, d.timezone);
-  const teamWhen = meetingTime(d.startsAt, d.teamTimezone);
-  const rows: [string, string][] = [
-    ["Name", escape(d.name)],
-    ["Email", `<a href="mailto:${escape(d.email)}" style="color:${C.ink};">${escape(d.email)}</a>`],
-    ["Company", escape(d.company)],
-    ...(d.phone ? ([["Phone", escape(d.phone)]] as [string, string][]) : []),
-    ["Team size", escape(d.teamSize)],
-    ["When", `${escape(teamWhen)} (${escape(d.teamTimezone)})<br><span style="color:${C.muted};font-size:13px;">${escape(when)} for them (${escape(d.timezone)})</span>`],
-    ["Duration", `${d.minutes} minutes`],
-    ...(d.useCase ? ([["Wants to see", escape(d.useCase).replace(/\n/g, "<br>")]] as [string, string][]) : []),
-  ];
-  const title = `${d.name} from ${d.company} booked a demo`;
-  const content = `<p style="margin:0 0 14px;">${pill("New demo", C.blue, C.blueBg)}</p>
-<h1 style="margin:0 0 8px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;color:${C.ink};">${escape(title)}</h1>
-<p style="margin:0 0 20px;font-size:15px;color:${C.muted};">Send them a calendar invite with the meeting link for this time.</p>
-${details(rows)}${button(d.adminUrl, "All demo requests")}`;
+  const range = `${hhmm(d.startsAt, d.timezone)}–${hhmm(end, d.timezone)}`;
+  const first = d.name.trim().split(/\s+/)[0] || d.name;
+  const lead = d.meetingUrl
+    ? `Thanks, ${first}. Your Avoxbot demo is booked. At the time, join with the Google Meet link below; there is nothing to install.`
+    : `Thanks, ${first}. Your Avoxbot demo is booked. We will email you the meeting link before the call.`;
+  const calendarUrl = addToGoogleCalendarUrl({
+    title: "Avoxbot demo",
+    startsAt: d.startsAt,
+    endsAt: end,
+    details: d.meetingUrl ? `Join with Google Meet: ${d.meetingUrl}` : "Avoxbot product demo.",
+    location: d.meetingUrl,
+  });
+  const content = `<p style="margin:0 0 16px;">${pill("Demo booked", C.ink, C.page)}</p>
+<h1 style="margin:0 0 10px;font-family:${FONT};font-size:24px;line-height:1.3;font-weight:700;color:${C.ink};">See you on ${escape(part(d.startsAt, d.timezone, { weekday: "long" }))}</h1>
+<p style="margin:0 0 24px;font-size:15px;color:${C.body};">${escape(lead)}</p>
+${demoSummary(d.startsAt, end, d.timezone, `Avoxbot demo, ${d.minutes} minutes`, `${d.timezone.replaceAll("_", " ")} time`)}
+${buttonPair(d.meetingUrl ? { href: d.meetingUrl, label: "Join with Google Meet" } : null, { href: calendarUrl, label: "Add to Google Calendar" })}
+${d.meetingUrl ? `<p style="margin:0;font-size:13px;color:${C.muted};">Meeting link: ${link(d.meetingUrl)}</p>` : ""}
+${divider}
+${smallHeading("What we will cover")}
+${agenda()}
+<p style="margin:12px 0 0;font-size:14px;color:${C.muted};">Bring a real job your team handles: the demo is built around it.${
+    d.contactEmail ? ` Need another time? Write to ${link(`mailto:${d.contactEmail}`, d.contactEmail)} and we will move it.` : ""
+  }</p>`;
   return {
-    subject: `Demo: ${d.company}, ${teamWhen}`,
+    subject: `Demo booked: ${when}`,
+    text: [
+      `Hi ${first},`,
+      "",
+      lead,
+      "",
+      `When: ${when}`,
+      `Time: ${range} (${d.timezone})`,
+      `Duration: ${d.minutes} minutes`,
+      ...(d.meetingUrl ? [`Google Meet: ${d.meetingUrl}`] : []),
+      "",
+      `Add to Google Calendar: ${calendarUrl}`,
+      "",
+      "What we will cover:",
+      ...DEMO_AGENDA.map(([title, text], i) => `${i + 1}. ${title}. ${text}`),
+      "",
+      ...(d.contactEmail ? [`Need another time? Write to ${d.contactEmail} and we will move it.`, ""] : []),
+      "The Avoxbot team",
+    ].join("\n"),
+    html: layout({
+      preheader: `${when}.${d.meetingUrl ? " Your Google Meet link is inside." : ""}`,
+      accent: C.ink,
+      header: brand("Avoxbot", "Product demo"),
+      content,
+      footer: "You get this because you booked a demo on the Avoxbot website.",
+    }),
+  };
+}
+
+/** To the team: who booked, when (in the team's zone, and theirs), the Meet link, and what they want to see. */
+export function demoTeamEmail(d: DemoBooking & { minutes: number; teamTimezone: string; adminUrl: string; calendarUrl: string | null }): RenderedEmail {
+  const end = demoEnd(d, d.minutes);
+  const teamWhen = meetingTime(d.startsAt, d.teamTimezone);
+  const theirs = `${hhmm(d.startsAt, d.timezone)} for them (${d.timezone.replaceAll("_", " ")})`;
+  const title = `${d.name} from ${d.company} booked a demo`;
+  const lead = d.calendarUrl
+    ? "It is on the team calendar with a Google Meet link, and they have the same link."
+    : "Google Calendar is not connected, so there is no meeting link yet: email them one before the call.";
+  const rows: [string, string][] = [
+    ["Email", link(`mailto:${d.email}`, d.email)],
+    ...(d.phone ? ([["Phone", link(`tel:${d.phone.replace(/[^\d+]/g, "")}`, d.phone)]] as [string, string][]) : []),
+    ["Company", escape(d.company)],
+    ["Team size", `${escape(d.teamSize)} people`],
+  ];
+  const wants = d.useCase
+    ? `${smallHeading("What they want to see")}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;"><tr><td bgcolor="${C.page}" style="background:${C.page};border-left:3px solid ${C.ink};border-radius:4px;padding:12px 16px;font-size:14px;line-height:1.55;color:${C.ink};">${escape(d.useCase).replace(/\n/g, "<br>")}</td></tr></table>`
+    : "";
+  const content = `<p style="margin:0 0 16px;">${pill("New demo", C.ink, C.page)}</p>
+<h1 style="margin:0 0 10px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;color:${C.ink};">${escape(title)}</h1>
+<p style="margin:0 0 24px;font-size:15px;color:${C.muted};">${escape(lead)}</p>
+${demoSummary(d.startsAt, end, d.teamTimezone, `Demo with ${d.company}`, theirs)}
+${buttonPair(d.meetingUrl ? { href: d.meetingUrl, label: "Join with Google Meet" } : null, d.calendarUrl ? { href: d.calendarUrl, label: "Open in Google Calendar" } : { href: d.adminUrl, label: "All demo requests" })}
+${divider}
+${smallHeading("Who booked")}
+${details(rows)}${wants}
+<p style="margin:0;font-size:13px;color:${C.muted};">${link(d.adminUrl, "All demo requests")}</p>`;
+  return {
+    subject: `New demo: ${d.company}, ${teamWhen}`,
     text: [
       title,
+      lead,
+      "",
+      `When: ${teamWhen} (${d.teamTimezone}); ${theirs}`,
+      `Duration: ${d.minutes} minutes`,
+      d.meetingUrl ? `Google Meet: ${d.meetingUrl}` : null,
+      d.calendarUrl ? `Google Calendar: ${d.calendarUrl}` : null,
       "",
       `Name: ${d.name}`,
       `Email: ${d.email}`,
-      `Company: ${d.company}`,
       d.phone ? `Phone: ${d.phone}` : null,
-      `Team size: ${d.teamSize}`,
-      `When: ${teamWhen} (${d.teamTimezone}); ${when} for them (${d.timezone})`,
-      `Duration: ${d.minutes} minutes`,
-      d.useCase ? `\nWants to see:\n${d.useCase}` : null,
+      `Company: ${d.company}`,
+      `Team size: ${d.teamSize} people`,
+      d.useCase ? `\nWhat they want to see:\n${d.useCase}` : null,
       "",
       `All demo requests: ${d.adminUrl}`,
     ]
       .filter((l): l is string => l !== null)
       .join("\n"),
-    html: layout({ preheader: `${teamWhen}. ${d.email}`, accent: C.blueLine, header: brand("Avoxbot", "Team notification"), content, footer: "Sent when someone books a demo on the website." }),
-  };
-}
-
-/** To the visitor: their booked time in their own zone; the invite follows from the team. */
-export function demoConfirmationEmail(d: DemoBooking & { minutes: number; contactEmail: string | null }): RenderedEmail {
-  const when = meetingTime(d.startsAt, d.timezone);
-  const range = `${part(d.startsAt, d.timezone, { hour: "2-digit", minute: "2-digit", hour12: false })}–${part(demoEnd(d, d.minutes), d.timezone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  const greeting = `Hi ${d.name},`;
-  const lead = "Thanks for booking a demo of Avoxbot. We will send a calendar invite with the meeting link shortly.";
-  const content = `<p style="margin:0 0 14px;">${pill("Demo booked", C.blue, C.blueBg)}</p>
-<p style="margin:0 0 6px;font-size:15px;color:${C.ink};">${escape(greeting)}</p>
-<p style="margin:0 0 22px;">${escape(lead)}</p>
-${details([
-  ["When", escape(when)],
-  ["Time", `${escape(range)} (${escape(d.timezone.replaceAll("_", " "))})`],
-  ["Duration", `${d.minutes} minutes`],
-])}
-${d.contactEmail ? `<p style="margin:0 0 14px;">Need another time? Write to <a href="mailto:${escape(d.contactEmail)}" style="color:${C.ink};">${escape(d.contactEmail)}</a> and we will move it.</p>` : ""}
-<p style="margin:10px 0 14px;color:${C.body};">The Avoxbot team</p>`;
-  return {
-    subject: `Your Avoxbot demo, ${when}`,
-    text: [greeting, "", lead, "", `When: ${when}`, `Time: ${range} (${d.timezone})`, `Duration: ${d.minutes} minutes`, "", ...(d.contactEmail ? [`Need another time? Write to ${d.contactEmail} and we will move it.`, ""] : []), "The Avoxbot team"].join("\n"),
-    html: layout({ preheader: `${when}. A calendar invite follows.`, accent: C.blueLine, header: brand("Avoxbot"), content, footer: "You get this because you booked a demo on the Avoxbot website." }),
+    html: layout({ preheader: `${teamWhen}. ${d.email}`, accent: C.ink, header: brand("Avoxbot", "Team notification"), content, footer: "Sent when someone books a demo on the website." }),
   };
 }

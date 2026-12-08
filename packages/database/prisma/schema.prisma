@@ -1874,6 +1874,10 @@ model DemoRequest {
   /// The visitor's IANA time zone.
   timezone  String
   ip        String?
+  /// The event on the team's Google Calendar and its Meet link; null when Google Calendar is not connected or failed.
+  calendarEventId String?
+  calendarUrl     String?
+  meetingUrl      String?
   createdAt DateTime @default(now())
 
   @@index([createdAt])

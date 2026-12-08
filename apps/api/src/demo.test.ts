@@ -2,15 +2,25 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
-import type { DemoSlots } from "@workforce/shared";
+import { demoRequestSchemaFor, type DemoBooked, type DemoSlots } from "@workforce/shared";
+import { buildApp } from "./app.ts";
 import { demoSlots } from "./demo.ts";
-import { testApp } from "./testing.ts";
+import { googleCalendar, type DemoCalendar } from "./google-calendar.ts";
+import { headerAuth } from "./testing.ts";
 
-let app: Awaited<ReturnType<typeof testApp>>;
+let app: Awaited<ReturnType<typeof buildApp>>;
 const emails: string[] = [];
+// A stand-in for the team's Google Calendar: records each event and answers with a Meet link.
+const events: Parameters<DemoCalendar["createEvent"]>[0][] = [];
+const calendar: DemoCalendar = {
+  async createEvent(e) {
+    events.push(e);
+    return { eventId: `evt-${events.length}`, meetingUrl: "https://meet.google.com/abc-defg-hij", calendarUrl: "https://calendar.google.com/event?eid=x" };
+  },
+};
 
 before(async () => {
-  app = await testApp();
+  app = await buildApp({ authenticate: headerAuth, logger: false, demoCalendar: calendar });
 });
 after(async () => {
   await prisma.demoRequest.deleteMany({ where: { email: { in: emails } } });
@@ -59,9 +69,18 @@ test("POST /demo/requests books a free slot once; the slot leaves the list; a ta
 
   const booked = await app.inject({ method: "POST", url: "/demo/requests", payload: form(slot, email) });
   assert.equal(booked.statusCode, 201, booked.body);
+  assert.deepEqual(booked.json<DemoBooked>(), { startsAt: slot, meetingUrl: "https://meet.google.com/abc-defg-hij" });
   const row = await prisma.demoRequest.findFirstOrThrow({ where: { email } });
   assert.equal(row.phone, null);
   assert.equal(row.startsAt.toISOString(), slot);
+  // On the team calendar for the slot, the booking id as the Meet request id, and the links saved.
+  const event = events.at(-1)!;
+  assert.equal(event.requestId, row.id);
+  assert.equal(event.startsAt.toISOString(), slot);
+  assert.equal(event.endsAt.getTime() - event.startsAt.getTime(), 30 * 60_000);
+  assert.equal(event.title, "Avoxbot demo: Example Ltd");
+  assert.equal(row.calendarEventId, `evt-${events.length}`);
+  assert.equal(row.meetingUrl, "https://meet.google.com/abc-defg-hij");
 
   const after = (await app.inject({ method: "GET", url: "/demo/slots" })).json<DemoSlots>();
   assert.ok(!after.slots.includes(slot));
@@ -81,4 +100,60 @@ test("POST /demo/requests: a filled honeypot looks booked but saves nothing", as
 
 test("GET /platform/demo-requests needs a platform admin", async () => {
   assert.equal((await app.inject({ method: "GET", url: "/platform/demo-requests" })).statusCode, 401);
+});
+
+test("googleCalendar: signs in with the refresh token once, creates a Meet event that emails nobody", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fake = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return Response.json({ access_token: "tok", expires_in: 3600 });
+    return Response.json({ id: "evt1", htmlLink: "https://calendar.google.com/e/1", hangoutLink: "https://meet.google.com/xyz" });
+  }) as typeof fetch;
+  const cal = googleCalendar({ clientId: "id", clientSecret: "secret", refreshToken: "refresh", calendarId: "team@example.com" }, fake);
+  const e = { requestId: "r1", title: "Demo", description: "d", startsAt: new Date("2026-12-10T05:00:00Z"), endsAt: new Date("2026-12-10T05:30:00Z") };
+  assert.deepEqual(await cal.createEvent(e), { eventId: "evt1", meetingUrl: "https://meet.google.com/xyz", calendarUrl: "https://calendar.google.com/e/1" });
+  await cal.createEvent({ ...e, requestId: "r2" });
+  assert.equal(calls.filter((c) => c.url.includes("oauth2")).length, 1); // the token is reused
+  const insert = calls[1]!;
+  assert.equal(insert.url, "https://www.googleapis.com/calendar/v3/calendars/team%40example.com/events?conferenceDataVersion=1&sendUpdates=none");
+  assert.equal((insert.init.headers as Record<string, string>).authorization, "Bearer tok");
+  const body = JSON.parse(String(insert.init.body)) as { attendees?: unknown; conferenceData: { createRequest: { requestId: string; conferenceSolutionKey: { type: string } } } };
+  assert.equal(body.attendees, undefined);
+  assert.deepEqual(body.conferenceData.createRequest, { requestId: "r1", conferenceSolutionKey: { type: "hangoutsMeet" } });
+});
+
+test("googleCalendar: a refused event is an error", async () => {
+  const fake = (async (url: string) =>
+    url.includes("oauth2") ? Response.json({ access_token: "tok" }) : Response.json({ error: { message: "Not Found" } }, { status: 404 })) as typeof fetch;
+  const cal = googleCalendar({ clientId: "id", clientSecret: "s", refreshToken: "r", calendarId: "primary" }, fake);
+  await assert.rejects(cal.createEvent({ requestId: "r", title: "t", description: "", startsAt: new Date(), endsAt: new Date() }), /Not Found/);
+});
+
+test("demo form schema: names, phones and company; personal emails only when work emails are not required", () => {
+  const valid = { name: "Anne-Marie O'Neil", email: " Priya@Gmail.com ", company: "Acme 2", phone: "+91 98765 43210", teamSize: "11-50", startsAt: "2026-12-10T05:00:00.000Z", timezone: "Asia/Kolkata" };
+  const open = demoRequestSchemaFor({ workEmailOnly: false });
+  const work = demoRequestSchemaFor({ workEmailOnly: true });
+  const fieldErrors = (r: ReturnType<typeof open.safeParse>) => (r.success ? [] : r.error.issues.map((i) => String(i.path[0])));
+
+  const ok = open.safeParse(valid);
+  assert.ok(ok.success);
+  assert.equal(ok.data.email, "priya@gmail.com"); // trimmed and lower-cased
+  assert.deepEqual(fieldErrors(work.safeParse(valid)), ["email"]);
+  assert.ok(work.safeParse({ ...valid, email: "priya@acme.in" }).success);
+
+  assert.ok(open.safeParse({ ...valid, phone: "" }).success);
+  assert.ok(open.safeParse({ ...valid, phone: undefined }).success);
+  assert.ok(open.safeParse({ ...valid, name: "डॉ. शर्मा" }).success);
+  for (const [field, value] of [
+    ["name", "A"],
+    ["name", "R2D2"],
+    ["email", "priya@"],
+    ["company", "--"],
+    ["phone", "12345"],
+    ["phone", "call me maybe"],
+    ["phone", "+1234567890123456"],
+    ["teamSize", "huge"],
+    ["useCase", "x".repeat(1001)],
+  ] as const)
+    assert.deepEqual(fieldErrors(open.safeParse({ ...valid, [field]: value })), [field], `${field}: ${value}`);
 });

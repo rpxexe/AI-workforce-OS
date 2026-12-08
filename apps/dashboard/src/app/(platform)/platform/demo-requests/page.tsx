@@ -1,9 +1,10 @@
 "use client";
 
-// Demos booked on the public /demo page, newest slot first. The team also gets each one by email (DEMO_NOTIFY_EMAIL).
+// Demos booked on the public /demo page, newest slot first. The team also gets each one by email (DEMO_NOTIFY_EMAIL); with Google Calendar connected each has a Meet link.
 import { DEMO_SLOT_MINUTES, type DemoRequest } from "@workforce/shared";
-import { CalendarCheck2, ExternalLink } from "lucide-react";
+import { CalendarCheck2, ExternalLink, Video } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short
 
 export default function DemoRequestsPage() {
   const { data, error, loading, reload } = useApiQuery<DemoRequest[]>("/platform/demo-requests");
-  const now = Date.now();
+  const [now] = useState(() => Date.now()); // fixed per visit, so "Upcoming" does not flicker between renders
 
   return (
     <div className="flex flex-col gap-6">
@@ -42,6 +43,7 @@ export default function DemoRequestsPage() {
                 <TableHead>Company</TableHead>
                 <TableHead>Team</TableHead>
                 <TableHead>Wants to see</TableHead>
+                <TableHead>Meeting</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -64,6 +66,24 @@ export default function DemoRequestsPage() {
                   <TableCell>{r.company}</TableCell>
                   <TableCell>{r.teamSize}</TableCell>
                   <TableCell className="max-w-xs text-sm whitespace-pre-line text-muted-foreground">{r.useCase ?? "–"}</TableCell>
+                  <TableCell>
+                    {r.meetingUrl ? (
+                      <div className="flex flex-col gap-1">
+                        <Button variant="outline" size="sm" asChild>
+                          <a href={r.meetingUrl} target="_blank" rel="noreferrer">
+                            <Video /> Google Meet
+                          </a>
+                        </Button>
+                        {r.calendarUrl && (
+                          <a href={r.calendarUrl} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
+                            In Google Calendar
+                          </a>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">No link</span>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
