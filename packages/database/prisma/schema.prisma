@@ -1860,3 +1860,21 @@ model CallListEntry {
   @@unique([callListId, row])
   @@index([callListId, status])
 }
+
+/// A demo booked from the public /demo page (no account). One booking per slot.
+model DemoRequest {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  company   String
+  phone     String?
+  teamSize  String
+  useCase   String?
+  startsAt  DateTime @unique
+  /// The visitor's IANA time zone.
+  timezone  String
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
