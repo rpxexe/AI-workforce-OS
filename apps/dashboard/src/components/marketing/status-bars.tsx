@@ -23,10 +23,12 @@ const date = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("e
  */
 export function StatusBars({ name, days }: { name: string; days: Day[] }) {
   const [active, setActive] = useState<number | null>(null);
+  const [anchor, setAnchor] = useState({ left: 0, width: 0 });
   const day = active === null ? null : days[active];
   const pick = (e: React.PointerEvent<HTMLDivElement>) => {
     const bar = (e.target as HTMLElement).closest<HTMLElement>("[data-day]");
     setActive(bar ? Number(bar.dataset.day) : null);
+    if (bar) setAnchor({ left: bar.offsetLeft, width: bar.offsetWidth });
   };
   const notable = days.filter((d) => d.incidents.length || (d.level !== "none" && d.level !== "success"));
 
@@ -34,19 +36,21 @@ export function StatusBars({ name, days }: { name: string; days: Day[] }) {
     <>
       <TooltipProvider delayDuration={0}>
         <Tooltip open={day !== null}>
-          <TooltipTrigger asChild>
-            <div aria-hidden className="flex h-8 items-stretch gap-[2px]" onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setActive(null)}>
-              {days.map((d, i) => (
-                <span
-                  key={d.day}
-                  data-day={i}
-                  className={cn("flex-1 rounded-[2px]", LEVEL_BAR[d.level], active === i && "opacity-70", i < days.length - 30 && "hidden sm:block")}
-                />
-              ))}
-            </div>
-          </TooltipTrigger>
+          <div aria-hidden className="relative flex h-8 items-stretch gap-[2px]" onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setActive(null)}>
+            {days.map((d, i) => (
+              <span
+                key={d.day}
+                data-day={i}
+                className={cn("flex-1 rounded-[2px]", LEVEL_BAR[d.level], active === i && "opacity-70", i < days.length - 30 && "hidden sm:block")}
+              />
+            ))}
+            {/* Invisible anchor moved over the hovered bar, so the tooltip points at that day, not the row's center. */}
+            <TooltipTrigger asChild>
+              <span className="pointer-events-none absolute inset-y-0" style={anchor} />
+            </TooltipTrigger>
+          </div>
           {day && (
-            <TooltipContent className="max-w-64">
+            <TooltipContent className="max-w-64" updatePositionStrategy="always">
               <p className="font-medium">{date(day.day)}</p>
               <p>{day.uptime === null ? "No data" : `${pct(day.uptime)} uptime`}</p>
               {day.incidents.map((t, n) => (

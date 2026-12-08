@@ -33,7 +33,7 @@ export const CHANNELS: { id: string; name: string; icon: LucideIcon; meta: strin
     name: "Web chat",
     icon: MessagesSquare,
     meta: "Website visitor",
-    description: "A chat widget for your website that streams answers from your own knowledge, with sources.",
+    description: "A chat widget for your website that streams answers from your own knowledge.",
     step: "Searched knowledge · 2 sources",
     lines: [
       { from: "customer", text: "Do you take insurance?" },

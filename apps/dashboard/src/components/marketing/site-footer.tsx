@@ -16,18 +16,23 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     title: "Product",
     links: [
       { href: "/#product", label: "Features" },
-      { href: "/#channels", label: "Channels" },
+      { href: "/use-cases", label: "Use cases" },
+      { href: "/#insights", label: "Call insights" },
+      { href: "/#journeys", label: "Journeys" },
+      { href: "/#integrations", label: "Integrations" },
+      { href: "/#security", label: "Security" },
       { href: "/pricing", label: "Pricing" },
       { href: "/pricing#breakdown", label: "Compare plans" },
+      { href: "/#faq", label: "FAQ" },
     ],
   },
   {
     title: "Channels",
     links: [
-      { href: "/#channels", label: "Voice calls" },
-      { href: "/#channels", label: "WhatsApp" },
-      { href: "/#channels", label: "Web chat" },
-      { href: "/#channels", label: "Email" },
+      { href: "/#use-cases", label: "Voice calls" },
+      { href: "/#use-cases", label: "WhatsApp" },
+      { href: "/#use-cases", label: "Web chat" },
+      { href: "/#use-cases", label: "Email" },
     ],
   },
   {

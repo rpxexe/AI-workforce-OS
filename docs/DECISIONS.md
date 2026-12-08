@@ -749,3 +749,11 @@ existing cascade); deletion is refused while a Stripe subscription is active, an
   a second, the turn passes on success or final failure, and a job that waited 15 minutes for a lost earlier one runs
   anyway rather than stalling the customer forever. Redis must therefore keep its data and never evict keys.
   No dashboard like Inngest's: failed jobs are logged, and the last 5,000 stay in Redis.
+
+## Theme radius is 0.75rem, not 1.5rem (2026-12-08)
+
+The 2026-12-07 theme set `--radius: 1.5rem`. Every `rounded-*` class is a multiple of it (`md` 0.8x, `lg` 1x, `xl`
+1.4x, `2xl` 1.8x, `3xl` 2.2x), so cards became 24px round with as little as 16px padding, inputs almost pills, and
+`rounded-2xl`/`3xl` panels 43-53px: corners cut into text. The owner chose to halve it everywhere (dashboard,
+platform, landing) in one place, `globals.css`, rather than fix classes page by page. Do not raise it back to make
+buttons softer: use `rounded-full` on the element instead.

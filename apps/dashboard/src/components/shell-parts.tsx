@@ -2,6 +2,7 @@
 
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
+import { chooseTheme } from "@/lib/auto-theme";
 import { Button } from "@/components/ui/button";
 
 // Shared by the organization app shell and the platform shell, so both frames look the same.
@@ -19,7 +20,7 @@ export function ThemeToggle() {
     <Button
       variant="ghost"
       size="icon"
-      onClick={() => setTheme(dark ? "light" : "dark")}
+      onClick={() => chooseTheme(setTheme, dark ? "light" : "dark")}
       aria-label="Toggle light and dark mode"
       className="[&_svg]:transition-transform hover:[&_svg]:rotate-12"
     >

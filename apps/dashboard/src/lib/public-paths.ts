@@ -2,7 +2,7 @@
 // Matched exactly: "/" (the landing page; as a prefix it would open every route), and the files search engines and link
 // previews fetch, which the proxy matcher does not skip (.txt and .xml are not in its static-file list).
 const PUBLIC_EXACT = new Set(["/", "/robots.txt", "/sitemap.xml"]);
-const PUBLIC_PREFIXES = ["/status", "/pricing", "/sign-in", "/sign-up", "/platform", "/api/platform"];
+const PUBLIC_PREFIXES = ["/status", "/pricing", "/use-cases", "/sign-in", "/sign-up", "/platform", "/api/platform"];
 
 /** Pages a signed-out visitor may open; everything else requires a Clerk session. */
 export function isPublicPath(pathname: string): boolean {
@@ -12,7 +12,7 @@ export function isPublicPath(pathname: string): boolean {
 
 /** The marketing pages and their files: no sign-in, no Clerk state needed to render them. */
 const isMarketingPath = (pathname: string) =>
-  PUBLIC_EXACT.has(pathname) || pathname.startsWith("/opengraph-image") || ["/status", "/pricing"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  PUBLIC_EXACT.has(pathname) || pathname.startsWith("/opengraph-image") || ["/status", "/pricing", "/use-cases"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 /**
  * True when the proxy can skip Clerk entirely: a marketing page and no Clerk cookie (a visitor who never signed in).
