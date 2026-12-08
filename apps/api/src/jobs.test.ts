@@ -1,7 +1,6 @@
 // Needs the database from .env to be running (pnpm infra:up && pnpm db:migrate).
-// The queued (Inngest) path of every background job, without Inngest: the app is built with a fake
-// queue that records events, and each Inngest function's handler is run as Inngest would run it,
-// with step tools that record sleeps. The in-process path is what every other test file uses.
+// The queued (BullMQ) path of every background job, without Redis: the app is built with a fake
+// queue that records events, and each handler is run as the queue would run it, with step tools that record sleeps.
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, test } from "node:test";
@@ -64,12 +63,12 @@ const whatsapp = metaWhatsApp({
   }) as typeof fetch,
 });
 
-// The fake queue: what was sent, and the job definitions Inngest would serve.
+// The fake queue: what was sent, and the job definitions the queue would run.
 let sent: { name: JobName; data: unknown }[] = [];
 let definitions: JobDefinitions;
 let schedules: Schedule[];
 const jobsOf = <K extends JobName>(name: K) => sent.filter((s) => s.name === name).map((s) => s.data as JobEvents[K]);
-/** Runs a job's handler like Inngest: step results pass through JSON, and sleeps are recorded (and waited, briefly). */
+/** Runs a job's handler like the queue: step results pass through JSON, and sleeps are recorded (and waited, briefly). */
 const runJob = async <K extends JobName>(name: K, data: JobEvents[K]) => {
   const slept: string[] = [];
   const steps: Steps = {
@@ -96,7 +95,7 @@ before(async () => {
       definitions = d;
       schedules = s;
       return {
-        backend: "inngest",
+        backend: "bullmq",
         async send(name, data) {
           sent.push({ name, data });
         },
@@ -223,7 +222,7 @@ test("handover email: a job that reads the reason from the Handoff row, and does
   const handoff = await prisma.handoff.create({
     data: { organizationId: org, workspaceId: ws, conversationId: conversation.id, employeeId: ava, trigger: "customer_request", reason: "Wants a refund" },
   });
-  // Test mode (no email provider): the job completes without throwing, so Inngest marks it done.
+  // Test mode (no email provider): the job completes without throwing, so the queue marks it done.
   await runJob("handoff/email.send", { handoffId: handoff.id, employeeName: "Ava", contactEmail: "team@example.com" });
   await runJob("handoff/email.send", { handoffId: "gone", employeeName: "Ava", contactEmail: "team@example.com" });
 });
@@ -313,19 +312,65 @@ test("meeting reminders: a due reminder is claimed and sent once; past meetings 
   assert.deepEqual(await sentAt(due.id), first, "not sent a second time");
 });
 
-test("with Inngest itself, /api/inngest serves the twenty functions (ten jobs, ten schedules)", async () => {
-  // Dev mode needs no keys and no network to describe itself.
-  process.env.INNGEST_DEV = "1";
-  const real = await buildApp({ authenticate: headerAuth, provider: model, embedder, logger: false, whatsapp: [], jobs: "inngest" });
+test("with BullMQ itself (Redis from REDIS_URL or localhost): ordered per key through a retry, sleeps re-queue, schedules registered and restored", async () => {
+  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+  const queue = `test-jobs-${Date.now()}`;
+  const answered: string[] = [];
+  let failedOnce = false;
+  let runs = 0;
+  const wakeAt = Date.now() + 400;
+  const noop = { handler: async () => {} };
+  const fake = {
+    ...Object.fromEntries(Object.keys(definitions).map((k) => [k, noop])),
+    "channel/message.received": {
+      orderedBy: "queueKey",
+      retries: 1,
+      async handler({ messageId }: JobEvents["channel/message.received"]) {
+        await sleep(messageId === "m1" ? 150 : 10); // a slow first message must still finish first
+        if (messageId === "m2" && !failedOnce) {
+          failedOnce = true;
+          throw new Error("flaky");
+        }
+        answered.push(messageId);
+      },
+    },
+    "workflow/run.due": {
+      async handler(_d: unknown, step: Steps) {
+        runs++;
+        await step.sleepUntil("wait", new Date(wakeAt));
+      },
+    },
+  } as unknown as JobDefinitions;
+  const fakeSchedules: Schedule[] = [{ id: "tick", cron: "0 0 1 1 *", handler: async () => {} }];
+  const { bullmqJobs } = await import("./jobs.ts");
+  const { Queue } = await import("bullmq");
+  const { Redis } = await import("ioredis");
+  const redis = new Redis(url, { maxRetriesPerRequest: null });
+  const log = { warn() {}, error() {} } as unknown as Parameters<typeof bullmqJobs>[0]["log"];
+  const jobs = bullmqJobs({ url, definitions: fake, schedules: fakeSchedules, log, queue, scheduleCheckMs: 200 });
+  const inspect = new Queue(queue, { connection: redis });
   try {
-    const res = await real.inject({ method: "GET", url: "/api/inngest" });
-    assert.equal(res.statusCode, 200, res.payload);
-    const body = res.json<{ function_count?: number; mode?: string }>();
-    assert.equal(body.function_count, 20);
-    assert.equal(body.mode, "dev");
+    for (const id of ["m1", "m2", "m3", "m4"]) await jobs.send("channel/message.received", { messageId: id, queueKey: "c:+1" });
+    await jobs.send("workflow/run.due", { executionId: "x" });
+    await until(() => answered.length === 4 && runs === 2, 20_000);
+    assert.deepEqual(answered, ["m1", "m2", "m3", "m4"]);
+    assert.ok(Date.now() >= wakeAt, "the sleeping job ran again only once due");
+    assert.deepEqual((await inspect.getJobSchedulers()).map((s) => [s.key, s.pattern, s.tz]), [["schedule:tick", "0 0 1 1 *", "UTC"]]);
+    // Redis restarted empty or was flushed: the schedule comes back without an API restart.
+    await inspect.removeJobScheduler("schedule:tick");
+    let back = false;
+    const end = Date.now() + 5000;
+    while (!back && Date.now() < end) {
+      await sleep(100);
+      back = (await inspect.getJobSchedulersCount()) === 1;
+    }
+    assert.ok(back, "the missing schedule was registered again");
   } finally {
-    delete process.env.INNGEST_DEV;
-    await real.close();
+    await jobs.close?.();
+    await inspect.obliterate({ force: true });
+    await inspect.close();
+    await redis.del(`${queue}:order:channel/message.received:c:+1`);
+    redis.disconnect();
   }
 });
 

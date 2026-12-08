@@ -601,8 +601,8 @@ editor (React Flow, dashboard)  draws and edits a WorkflowDefinition: { nodes: [
                                 config }], edges: [{ source, target, branch? }] }. Nothing in React runs a step.
 PUT -> WorkflowVersion (append-only)    publish -> validateWorkflow + employee/tool checks -> live pointer
 start (dashboard, API, webhook) -> WorkflowExecution QUEUED at the trigger node
-Inngest: workflow/run.due per due run -> engine.runOne (claim this run, advance) -> step.sleepUntil; sweep every minute
-without Inngest: runner (engine.startRunner, every 1 s, in the API process)
+BullMQ: workflow/run.due per due run -> engine.runOne (claim this run, advance) -> step.sleepUntil; sweep every minute
+without Redis: runner (engine.startRunner, every 1 s, in the API process)
   claim:   UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED): active workflows, due runAt,
            or RUNNING with an expired lock (its runner died)
   advance: per node: step row -> settings (defaults + {{templates}}) -> handlers[type]
@@ -688,7 +688,7 @@ workflow Human Handoff step: optional conversationId -> startHandoff(trigger wor
 ## Quality control (Phase 11)
 
 ```
-conversation quiet 10 min (sweep: Inngest cron every 5 min, or a timer in process; never in test apps)
+conversation quiet 10 min (sweep: queue schedule every 5 min, or a timer in process; never in test apps)
   or "Evaluate now" (admin)  -> createEvaluation: PENDING row with the employee version + model of the last reply and
                                 the workflow version (AI Employee step output, or a Voice Call step's call idempotency key)
   -> job evaluation/requested -> runEvaluation (workers/evaluation-worker): claim PENDING -> RUNNING
@@ -721,7 +721,7 @@ dataset run (admin) -> job evaluation/dataset.run -> per case (step.run): new co
 ## Continuous improvement (Phase 12)
 
 ```
-improvement/analyze (button, or the daily improvement-analysis schedule on Inngest for workspaces with recent failures)
+improvement/analyze (button, or the daily improvement-analysis schedule on the queue for workspaces with recent failures)
   -> findFailurePatterns: production results failing >= 3 times and >= 20% on an ACTIVE employee's live version, last 14 days,
      with no suggestion for that version + evaluator yet (workers/evaluation-worker/src/improve.ts)
   -> per pattern (5 per run): IMPROVE_PROMPT + configuration + check (rubric or rules) + 8 failing examples -> JSON
@@ -862,7 +862,7 @@ facts already recorded             meter (apps/api/src/billing/meter.ts): INSERT
   ToolExecution SUCCEEDED / FAILED   -> tool_call
   WorkflowExecution                  -> workflow_run
 when: a limit check (15 min back), billing reads (period start, at most 3 days back), invoice.created (the period),
-      the usage-meter schedule every 5 minutes over every organization (3 days back; a timer without Inngest)
+      the usage-meter schedule every 5 minutes over every organization (3 days back; a timer without a queue)
 limits (billing/service.ts check, a UsageLimiter): plan = BillingAccount.plan while the subscription is active/trialing/past_due,
       else Free; period = the subscription's, else the UTC calendar month; employees and storage counted live, the rest from the
       ledger. Enforced only when billing is on (Stripe configured); a failed check is logged and allowed.
@@ -900,7 +900,7 @@ request    /v1 plugin (apps/api/src/public/routes.ts): verifyKey (prefix -> row,
            request-id and x-ratelimit-limit/remaining/reset headers on every answer.
 mapping    apps/api/src/public/serialize.ts: the only code that knows rows and the contract (enums lower-case, ISO dates,
            roles customer/employee/agent, startedBy api/webhook/dashboard).
-webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process without Inngest; with Inngest the `webhook-sweep` schedule
+webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process without a queue; with one the `webhook-sweep` schedule
            every minute (up to 20 rounds of 25 deliveries); never in test apps, and the server never touches `org_test_` organizations:
            scan: one SQL from each endpoint's cursor (`scannedAt` - 10 min, at most 7 days back, never before the endpoint existed) over
                  Conversation (started, resolved), ConversationMessage (received = USER, sent = ASSISTANT/AGENT), WorkflowExecution
@@ -1049,9 +1049,9 @@ Status (API): `packages/shared/src/status.ts` holds the components (`STATUS_COMP
 `overallState`, `dayLevel`). `apps/api/src/status/checks.ts`: `probesFromEnv` (a probe per configured component; unconfigured ones
 are not monitored; providers count as up below HTTP 500; database and heartbeat probes run with `statement_timeout`), `runChecks`
 (parallel, 5 s each, `StatusCheck` rows, `StatusDay` upserts, 48 h prune, reasons to the log only), `claimMinute` (`StatusRun`
-primary key). `apps/api/src/status/routes.ts`: `statusPage()` and the routes below. The `status-check` schedule (Inngest) and a
+primary key). `apps/api/src/status/routes.ts`: `statusPage()` and the routes below. The `status-check` schedule (queue) and a
 60 s timer in every non-test API process both call `statusTick`; `claimMinute` lets one of them check each minute.
-`workflow-sweep` upserts `StatusHeartbeat("workflow-sweep")` for the Background jobs component (monitored with Inngest only).
+`workflow-sweep` upserts `StatusHeartbeat("workflow-sweep")` for the Background jobs component (monitored with the queue only).
 
 ```
 GET   /status                                public, any origin, Cache-Control 30 s (in-memory 30 s per process): StatusPage
@@ -1188,7 +1188,7 @@ insights/analyze             { organizationId, workspaceId, conversationId }  an
 insights-sweep               cron, every 5 minutes          quietInsights (quiet 10 min, last 3 days, insight missing/stale) -> insights/analyze
                                                             (in process: after the evaluation sweep)
 usage-meter                  cron, every 5 minutes          meter every organization, 3 days back (Phase 16; in process: after the evaluation sweep)
-webhook-sweep                cron, every minute (Inngest only) new webhook events and due deliveries (Phase 17; without Inngest: a 5 s timer)
+webhook-sweep                cron, every minute (queue only) new webhook events and due deliveries (Phase 17; without a queue: a 5 s timer)
 callback-sweep               cron, every minute             places due schedule_callback calls, once each (Phase 21)
 call-list-sweep              cron, every minute             runCallLists: settles CALLING rows (answered with talk time -> REACHED;
                                                             no answer/busy/canceled/0 s -> NOT_REACHED; failed -> FAILED; no result
@@ -1196,13 +1196,17 @@ call-list-sweep              cron, every minute             runCallLists: settle
                                                             working hours claims PENDING rows up to the cap and calls placeCall
                                                             (key calllist:<entry>:<attempt>); 400/402/409 pause the list with the reason
 improvement/analyze          { organizationId, workspaceId } analyzeWorkspace: patterns -> suggestions (never a version)
-improvement-analysis         cron, daily 06:00              workspacesWithFailures -> improvement/analyze for each (Inngest only)
+improvement-analysis         cron, daily 06:00              workspacesWithFailures -> improvement/analyze for each (queue only)
 ```
 
-- `jobs.send(name, data)` queues a job. Backends: **Inngest** when `INNGEST_EVENT_KEY` or `INNGEST_DEV` is set (never
-  for test apps), serving the functions at `/api/inngest` (`inngest/fastify`); otherwise **in process**: the handler
-  starts at once, not awaited, ordered per `orderedBy` key, and workflows use `engine.startRunner` instead of events
-  and the sweep. `buildApp({ jobs })` takes "inngest", "inline" or a factory (tests capture the definitions with it).
+- `jobs.send(name, data)` queues a job. Backends: **BullMQ** when `REDIS_URL` is set (never for test apps): one queue
+  (`jobs`), a worker in every API process (concurrency 20), schedules as BullMQ job schedulers in UTC (each process
+  upserts them, removes stale ones, and every minute puts them back if Redis lost them). `step.run` runs directly; `step.sleepUntil` moves the job back to the queue,
+  delayed, and it runs again from the top when due. Ordered jobs (`orderedBy`) take a per-key sequence number in a
+  Redis hash on `send`; a job whose turn has not come is delayed 0.5 s; the last attempt (success or final failure)
+  hands the turn on; after 15 minutes waiting for a lost earlier job it runs anyway. Otherwise **in process**: the
+  handler starts at once, not awaited, ordered per `orderedBy` key, and workflows use `engine.startRunner` instead of
+  events and the sweep. `buildApp({ jobs })` takes "bullmq", "inline" or a factory (tests capture the definitions with it).
 - Events carry ids only; handlers read what they need from Postgres. An inbound channel message is stored whole on
   its `ChannelMessage.payload` for the job.
 - Idempotency: a channel job answers only a message still RECEIVED; a workflow job claims its run in Postgres
@@ -1216,5 +1220,6 @@ improvement-analysis         cron, daily 06:00              workspacesWithFailur
 ids, cleaned up afterwards. Conversation tests inject a fake `AIProvider` through
 `buildApp({ provider, embedder, memory, aiTimeoutMs })`; memory tests wrap the real `MemoryService`
 to await its background `remember` calls; knowledge tests upload the sample files in
-`apps/api/src/fixtures`. `jobs.test.ts` builds the app with a fake queue (`jobs` factory) and runs each Inngest
-function's handler with recording step tools. There are no dashboard tests in the repo.
+`apps/api/src/fixtures`. `jobs.test.ts` builds the app with a fake queue (`jobs` factory) and runs each job's
+handler with recording step tools; its last test runs `bullmqJobs` against the local Redis (ordering, retry, sleep,
+schedulers). There are no dashboard tests in the repo.

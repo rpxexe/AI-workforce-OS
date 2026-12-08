@@ -188,7 +188,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   /**
    * A delegated call's recording, copied from the provider when the employee records calls. The provider may still be
    * preparing it when the webhook comes, so it is fetched in the background: at `readyAt`, then retried.
-   * shortcut: retries live in this process and are lost on a restart; move to an Inngest job if recordings go missing.
+   * shortcut: retries live in this process and are lost on a restart; move to a queued job if recordings go missing.
    */
   const fetchingRecordings = new Set<string>();
   const fetchRecording = (call: Prisma.CallGetPayload<object>, recording: NonNullable<ReturnType<NonNullable<TelephonyProvider["recordingOf"]>>>, log: FastifyBaseLogger) => {
