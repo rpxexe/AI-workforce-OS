@@ -44,7 +44,7 @@ import { generatorRoutes } from "./generate.ts";
 import { improvementRoutes } from "./improvements.ts";
 import { analyzeInsights, inboxRoutes, quietInsights } from "./inbox.ts";
 import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
-import { inlineJobs, inngestJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
+import { bullmqJobs, inlineJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
 import { deleteExpiredPlatformAuth, platformAuthRoutes, platformKeysFromEnv, type PlatformKeys } from "./platform/auth.ts";
 import { clerkAdminFromEnv, platformRoutes, type ClerkAdmin } from "./platform/routes.ts";
@@ -67,11 +67,11 @@ import { workspaceRoutes } from "./workspaces.ts";
 import { agentPresence, customerPresence, liveRoutes, type LiveBus } from "./live.ts";
 import { localShared, redisShared } from "./shared.ts";
 
-/** Advance-then-sleep rounds one workflow/run.due job runs before leaving the rest to the sweep (Inngest caps steps per run). */
+/** Advance-then-sleep rounds one workflow/run.due job runs before leaving the rest to the sweep. */
 const WORKFLOW_ROUNDS = 300;
 /** A conversation is evaluated automatically once it has been quiet this long. */
 const EVALUATION_IDLE_MS = 10 * 60_000;
-/** How often each API process looks for new webhook events and sends due deliveries (without Inngest; with it, every minute). */
+/** How often each API process looks for new webhook events and sends due deliveries (without a queue; with one, every minute). */
 const WEBHOOK_TICK_MS = 5_000;
 
 /**
@@ -102,10 +102,10 @@ export async function buildApp(
     /** Phase 14: the network adapters built from organizations' connections use (vendors' fixed addresses, and typed addresses); tests pass fakes. */
     providerFetch?: { vendor?: typeof fetch; user?: typeof fetch };
     /**
-     * Background jobs: "inngest" or "inline" (in this process), or a factory tests use to capture the job
-     * definitions. Defaults to Inngest when INNGEST_EVENT_KEY or INNGEST_DEV is set (never for test apps).
+     * Background jobs: "bullmq" (on REDIS_URL) or "inline" (in this process), or a factory tests use to capture the
+     * job definitions. Defaults to BullMQ when REDIS_URL is set (never for test apps).
      */
-    jobs?: "inngest" | "inline" | ((definitions: JobDefinitions, schedules: Schedule[]) => Jobs);
+    jobs?: "bullmq" | "inline" | ((definitions: JobDefinitions, schedules: Schedule[]) => Jobs);
     /** The live event bus behind GET /workspaces/:workspaceId/events (default: shared.ts, Redis when REDIS_URL is set); tests pass one to see what was published. */
     live?: LiveBus;
     /** The workflow runner: how often it looks for due runs, and how often a Voice Call step checks its call. Tests that give this get a runner. */
@@ -255,15 +255,15 @@ export async function buildApp(
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
-  const durable = !options.authenticate && Boolean(process.env.INNGEST_EVENT_KEY || process.env.INNGEST_DEV);
-  const backend = typeof options.jobs === "function" ? "custom" : (options.jobs ?? (durable ? "inngest" : "inline"));
+  const durable = !options.authenticate && Boolean(process.env.REDIS_URL);
+  const backend = typeof options.jobs === "function" ? "custom" : (options.jobs ?? (durable ? "bullmq" : "inline"));
   const jobs: { current?: Jobs } = {};
   const send = <K extends JobName>(name: K, data: JobEvents[K]) => {
     if (!jobs.current) throw new Error("Background jobs are not set up yet");
     return jobs.current.send(name, data);
   };
-  /** Whether jobs go to a queue (Inngest) rather than run here; known only once jobs exist, hence a function. */
-  const queued = () => jobs.current?.backend === "inngest";
+  /** Whether jobs go to a queue (BullMQ) rather than run here; known only once jobs exist, hence a function. */
+  const queued = () => jobs.current?.backend === "bullmq";
 
   // Built on first use, so a missing AI key fails a chat request and not the whole server.
   let provider = options.provider;
@@ -297,7 +297,7 @@ export async function buildApp(
   // What every API instance must agree on (shared.ts): through Redis when REDIS_URL is set, never for test apps.
   const shared = !options.authenticate && process.env.REDIS_URL ? redisShared(process.env.REDIS_URL, app.log) : localShared();
   if (process.env.REDIS_URL && backend === "inline")
-    app.log.warn("REDIS_URL is set but background jobs run in process: with several API instances, a customer's messages are ordered only per instance. Use Inngest.");
+    app.log.warn("REDIS_URL is set but background jobs run in process: with several API instances, a customer's messages are ordered only per instance.");
   // Every model call in the API goes through the router: the tenant's policy, fallback, usage records.
   const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider, shared.broadcast);
   aiRoutes(app, authenticate, platform, credentialsKey);
@@ -634,7 +634,7 @@ export async function buildApp(
     "workflow/run.due": {
       retries: 2, // a run is claimed in Postgres, so a retried or duplicate job never runs a step twice
       async handler({ executionId }, step) {
-        // Each round advances the run until it waits; a timer wait sleeps in Inngest, not in a process.
+        // Each round advances the run until it waits; a timer wait sleeps in the queue, not in a process.
         for (let round = 0; round < WORKFLOW_ROUNDS; round++) {
           const next = await step.run(`advance-${round}`, () => engine.runOne(executionId));
           if (!next) return;
@@ -680,7 +680,7 @@ export async function buildApp(
         }),
     },
   };
-  /** Looks for failure patterns in every workspace that had failures lately; the daily improvement-analysis schedule (Inngest only). */
+  /** Looks for failure patterns in every workspace that had failures lately; the daily improvement-analysis schedule (queue only). */
   const analyzeAll = async (step: Pick<Steps, "run">) => {
     const scopes = await step.run("find-workspaces", () => workspacesWithFailures());
     await Promise.all(scopes.map((scope) => send("improvement/analyze", scope)));
@@ -691,19 +691,19 @@ export async function buildApp(
     await billing.meter(null, new Date(Date.now() - 3 * 86_400_000));
     await deleteExpiredPlatformAuth();
   };
-  /** Queues evaluations of conversations that went quiet; the evaluation-sweep schedule, or a timer without Inngest. */
+  /** Queues evaluations of conversations that went quiet; the evaluation-sweep schedule, or a timer without a queue. */
   const sweepEvaluations = async (step: Pick<Steps, "run">) => {
     const ids = await step.run("queue-evaluations", () => queueDueEvaluations({ idleMs: EVALUATION_IDLE_MS }));
     await Promise.all(ids.map((evaluationId) => send("evaluation/requested", { evaluationId })));
     return ids.length;
   };
-  /** Queues insights/analyze for conversations that went quiet with a missing or stale insight; the insights-sweep schedule, or a timer without Inngest. */
+  /** Queues insights/analyze for conversations that went quiet with a missing or stale insight; the insights-sweep schedule, or a timer without a queue. */
   const sweepInsights = async (step: Pick<Steps, "run">) => {
     const rows = await step.run("find-conversations", () => quietInsights({ idleMs: EVALUATION_IDLE_MS }));
     await Promise.all(rows.map((row) => send("insights/analyze", row)));
     return rows.length;
   };
-  /** One round of status checks, by whichever API process claims this minute first (Inngest schedule or timer). */
+  /** One round of status checks, by whichever API process claims this minute first (queue schedule or timer). */
   const statusTick = async () => {
     const now = new Date();
     if (!(await claimMinute(prisma, now))) return false;
@@ -736,7 +736,7 @@ export async function buildApp(
     { id: "improvement-analysis", cron: "0 6 * * *", handler: analyzeAll },
     // The usage meter over every organization: catches what no limit check or billing page metered (3 days back, idempotent).
     { id: "usage-meter", cron: "*/5 * * * *", handler: (step) => step.run("meter", () => meterAll()) },
-    // Webhooks with Inngest: new events and due deliveries every minute (up to 20 rounds of 25), instead of each process's timer.
+    // Webhooks with a queue: new events and due deliveries every minute (up to 20 rounds of 25), instead of each process's timer.
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
     // The public status page: one round of checks a minute.
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
@@ -750,27 +750,15 @@ export async function buildApp(
   jobs.current =
     typeof options.jobs === "function"
       ? options.jobs(definitions, schedules)
-      : backend === "inngest"
-        ? inngestJobs(app, definitions, schedules)
+      : backend === "bullmq"
+        ? bullmqJobs({ url: process.env.REDIS_URL ?? "redis://localhost:6379", definitions, schedules, log: app.log })
         : inlineJobs(definitions, app.log);
-
-  // Dev mode sends every job to the local Inngest dev server; without it nothing runs and nothing says so.
-  if (durable && process.env.INNGEST_DEV && !process.env.INNGEST_EVENT_KEY) {
-    const dev = /^https?:\/\//.test(process.env.INNGEST_DEV) ? process.env.INNGEST_DEV : (process.env.INNGEST_BASE_URL ?? "http://localhost:8288");
-    app.addHook("onReady", () => {
-      void fetch(dev, { signal: AbortSignal.timeout(2000) }).catch(() =>
-        app.log.warn(
-          `INNGEST_DEV is set but no Inngest dev server answers at ${dev}. Background jobs (handover emails and reminders, meeting reminders, workflow runs, WhatsApp and email replies) will not run until it does: start it with "pnpm inngest:dev", or remove INNGEST_DEV to run jobs in this process.`,
-        ),
-      );
-    });
-  }
 
   // Without a queue, workflows run on the in-process runner (see DECISIONS.md). Tests run it only when
   // they ask for it, so test files running side by side never run each other's workflows.
   const runner = !queued() && (!options.authenticate || options.workflows !== undefined);
   const stopRunner = runner ? engine.startRunner(options.workflows?.intervalMs ?? 1000) : async () => {};
-  // Likewise the evaluation sweep: every 5 minutes in process, as Inngest's schedule would. Never in test apps:
+  // Likewise the evaluation sweep: every 5 minutes in process, as the queue's schedule would. Never in test apps:
   // they share the database with development (tests call queueDueEvaluations for their own organization).
   const sweeping = !queued() && !options.authenticate;
   let sweep: Promise<unknown> = Promise.resolve();
@@ -785,7 +773,7 @@ export async function buildApp(
           .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"));
       }, 5 * 60_000)
     : undefined;
-  // Meeting reminders without Inngest: every minute in process (claimed per meeting, so several processes are safe).
+  // Meeting reminders without a queue: every minute in process (claimed per meeting, so several processes are safe).
   const reminderTimer = sweeping
     ? setInterval(() => {
         void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
@@ -794,7 +782,7 @@ export async function buildApp(
       }, 60_000)
     : undefined;
 
-  // Webhooks without Inngest: every API process scans for events and sends due deliveries; both are claimed or deduplicated
+  // Webhooks without a queue: every API process scans for events and sends due deliveries; both are claimed or deduplicated
   // in Postgres, so processes never send an event twice. Never in test apps (tests run their own service for their organization).
   let webhookRound: Promise<unknown> = Promise.resolve();
   const webhookTimer = options.authenticate || queued()
@@ -803,8 +791,8 @@ export async function buildApp(
         webhookRound = webhookRound.then(() => webhooks.tick()).catch((err: unknown) => app.log.error({ err }, "Webhook round failed"));
       }, WEBHOOK_TICK_MS);
 
-  // Status checks: every process ticks each minute, with Inngest too, so the page (and its "Background jobs" check) keeps
-  // working when Inngest stops. claimMinute lets only one process check each minute, the schedule included.
+  // Status checks: every process ticks each minute, with the queue too, so the page (and its "Background jobs" check) keeps
+  // working when the queue stops. claimMinute lets only one process check each minute, the schedule included.
   let statusRound: Promise<unknown> = Promise.resolve();
   const statusTimer = options.authenticate
     ? undefined
@@ -820,6 +808,7 @@ export async function buildApp(
     await statusRound;
     await webhookRound;
     await sweep;
+    await jobs.current?.close?.();
     await stopRunner();
     await shared.close();
     await prisma.$disconnect();

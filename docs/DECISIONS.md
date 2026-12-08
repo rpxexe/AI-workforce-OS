@@ -148,7 +148,7 @@ problem re-discovered.
   waits, a one-minute sweep for anything no event announced. Claiming in Postgres means a duplicate, late or retried
   event cannot run a step twice. Human Handoff does not use `waitForEvent`: Continue sends a new run event, which keeps
   one code path for both backends. A job runs at most 300 advance/sleep rounds; longer runs go back to the sweep.
-- **Background jobs: Inngest, with an in-process fallback** (owner asked for Inngest). One set of handlers
+- **Background jobs: Inngest, with an in-process fallback** (owner asked for Inngest; superseded 2026-12-08 by BullMQ, see the last entry). One set of handlers
   (`jobs.ts`); Inngest when its keys or `INNGEST_DEV` are set, else in process as before, so tests and keyless
   development need nothing running. Inngest brings retries, per-customer ordering across API processes (concurrency
   key, replacing the in-process queue), and sleeps that survive restarts.
@@ -730,10 +730,22 @@ existing cascade); deletion is refused while a Stripe subscription is active, an
   live events (pub/sub, a channel per workspace subscribed only while an instance has a dashboard on it), rate-limit
   counters (API keys, Test Connection: `INCR` on a key per fixed window, expiring with it), and widget presence and model
   cooldowns (kept in memory on every instance, changes broadcast over pub/sub so reads stay synchronous). Without it
-  everything stays in process, so one instance needs no Redis; test apps never use it. Redis stores nothing long-lived,
-  so a small free plan is enough and persistence can stay off. If Redis is down, events are lost (the dashboard reloads
+  everything stays in process, so one instance needs no Redis; test apps never use it. Since 2026-12-08 the same Redis
+  also holds the BullMQ job queue, so it must keep its data (persistence on, `noeviction`). If Redis is down, events are lost (the dashboard reloads
   counts when its stream reconnects) and requests are let through uncounted rather than refused. Channel rate limits
-  already count Postgres rows, and message ordering across instances is Inngest's concurrency key, so neither uses Redis.
+  already count Postgres rows, and message ordering across instances is the job queue's (BullMQ, below).
 - **DLT `entityId` and `senderId` are stored but not sent** by the Twilio and Telnyx SMS adapters: the providers match a
   message to its DLT registration by the template text and the header registered in their own console, so only the template
   id is passed. Never tried on a real Indian line; if a carrier rejects texts, check this first.
+- **Background jobs moved from Inngest to BullMQ** (2026-12-08, owner's choice: Inngest's free tier is far below the
+  ~340k executions a month the one- and five-minute schedules make on their own, so it would mean a paid plan; BullMQ
+  is free and needs only the Redis the API already uses). `jobs.ts` keeps one set of handlers and the in-process
+  fallback; BullMQ runs when `REDIS_URL` is set. What Inngest did and what replaces it: retries -> `attempts` with
+  exponential backoff; crons -> job schedulers in UTC, upserted by every process; `step.sleepUntil` -> the job moves
+  back to the queue, delayed, and runs again from the top (every handler that sleeps is safe to re-run because runs and
+  handoffs are claimed in Postgres); `step.run` is no longer memoized (the same handlers already skip done work);
+  per-customer ordering (Inngest's concurrency key) -> free BullMQ has no groups (that is BullMQ Pro, paid), so
+  ordered jobs take a sequence number per key in a Redis hash on `send`, a job whose turn has not come is delayed half
+  a second, the turn passes on success or final failure, and a job that waited 15 minutes for a lost earlier one runs
+  anyway rather than stalling the customer forever. Redis must therefore keep its data and never evict keys.
+  No dashboard like Inngest's: failed jobs are logged, and the last 5,000 stay in Redis.

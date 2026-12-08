@@ -1,7 +1,7 @@
 # Deployment on Cloudflare
 
 How to host AI Workforce OS with Cloudflare. Read [DEPLOYMENT.md](DEPLOYMENT.md) first: environment variables,
-webhooks, Clerk, Inngest and the checks after deploying are the same and are not repeated here.
+webhooks, Clerk, Redis and the checks after deploying are the same and are not repeated here.
 
 ## What Cloudflare can and cannot run
 
@@ -12,7 +12,7 @@ webhooks, Clerk, Inngest and the checks after deploying are the same and are not
 | API (Fastify) | **Not on Workers** | A VPS reached through **Cloudflare Tunnel** |
 | Knowledge file storage | Yes: **R2** | Already supported (Settings > Storage) |
 | PostgreSQL + pgvector | **No** (D1 is SQLite, not Postgres) | Neon, Supabase, or Postgres on the VPS |
-| Background jobs | No | Inngest Cloud |
+| Background jobs | No | BullMQ in Redis on the VPS (or a hosted Redis) |
 
 Why the API cannot run on Workers: it is a long-running Node server. It holds WebSockets for whole phone calls, runs the
 workflow runner on a timer inside the process, uses Prisma with a direct Postgres connection, and uses Node modules
@@ -25,7 +25,7 @@ app.yourdomain.com  -> Cloudflare Workers (dashboard, OpenNext)     or Vercel
 api.yourdomain.com  -> Cloudflare Tunnel -> VPS running the API (port 4000)
 database            -> Neon (pgvector)                              or Postgres on the VPS
 files               -> Cloudflare R2
-jobs                -> Inngest Cloud
+jobs                -> Redis on the VPS (BullMQ, inside the API)
 ```
 
 ## 1. Put the domain on Cloudflare
@@ -122,16 +122,16 @@ To deploy on every push instead, connect the repo in Workers Builds with root di
 
 - Database: Neon as in [DEPLOYMENT.md, Option A step 1](DEPLOYMENT.md#1-database), or Postgres on the VPS (Option B
   step 4). Run `prisma migrate deploy` either way.
-- Inngest: [DEPLOYMENT.md, Option A step 5](DEPLOYMENT.md#5-inngest), syncing `https://api.yourdomain.com/api/inngest`.
+- Jobs: Redis as in [DEPLOYMENT.md, Option A step 5](DEPLOYMENT.md#5-redis-background-jobs), with `REDIS_URL` on the API.
 
 ## Cloudflare settings that can break things
 
 - **Response timeout (100 s on non-Enterprise plans).** A request that sends nothing for 100 seconds is cut with a 524.
   Streamed chat replies send as they go and phone-call WebSockets carry audio constantly, so normal use is fine. A
   stalled model call longer than that would fail.
-- **Bot Fight Mode / "Under Attack" mode** can challenge provider webhooks (Twilio, Meta, Telnyx, Resend, Inngest)
+- **Bot Fight Mode / "Under Attack" mode** can challenge provider webhooks (Twilio, Meta, Telnyx, Resend)
   that cannot solve a challenge. Leave them off for `api.yourdomain.com`, or add a WAF skip rule for `/voice/*`,
-  `/channels/*`, `/hooks/*`, `/chat/*` and `/api/inngest`.
+  `/channels/*`, `/hooks/*` and `/chat/*`.
 - **Caching:** do not add cache rules for `api.yourdomain.com`. API answers are per user and must not be cached.
 - **Rocket Loader / auto minify:** keep off for the dashboard; they can break the Next.js scripts.
 - **Client IPs:** behind Cloudflare the API sees Cloudflare's address; the visitor's is in `CF-Connecting-IP`.

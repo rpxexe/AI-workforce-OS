@@ -17,7 +17,7 @@ Phase status and open items: [docs/STATUS.md](docs/STATUS.md). Structure, data m
 - **Voice**: inbound and outbound calls (Twilio or Telnyx), Deepgram speech-to-text, ElevenLabs speech, barge-in.
 - **Workflows**: visual journey builder (React Flow), 12 node types, versions, runs with retry.
 - **Channels**: WhatsApp (Meta, Twilio or Telnyx), embeddable web chat widget, email through Resend.
-- **Background jobs** on Inngest, or in the API process when Inngest is not configured.
+- **Background jobs** on BullMQ (Redis), or in the API process when `REDIS_URL` is not set.
 
 Not built yet: human handoff in conversations, analytics, billing, and the Customers, Conversations and
 Analytics dashboard pages (placeholders). See STATUS.md for the full list.
@@ -52,7 +52,7 @@ Everything else in `.env.example` is optional and documented there:
 | Phone calls | `TELNYX_*` or `TWILIO_*`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`, `VOICE_NUMBER`, `PUBLIC_URL` |
 | WhatsApp | Twilio or Telnyx keys above, or `META_*`; `PUBLIC_URL` |
 | Email | `RESEND_API_KEY`, `RESEND_FROM`, `RESEND_WEBHOOK_SECRET` (test mode without them) |
-| Durable jobs | `INNGEST_DEV=1` with `pnpm inngest:dev` locally; `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` in production |
+| Durable jobs | `REDIS_URL` (locally `redis://localhost:6379` from `pnpm infra:up`) |
 
 Webhooks from Twilio, Telnyx, Meta and Resend need a public URL. Locally, run `ngrok http 4000` and set
 `PUBLIC_URL` to its address. To place a test call:

@@ -1,4 +1,4 @@
-// Phase 20: the status page's checks. One probe per monitored component, run every minute (Inngest schedule or timer).
+// Phase 20: the status page's checks. One probe per monitored component, run every minute (queue schedule or timer).
 import type { Prisma as PrismaTypes, prisma as Prisma } from "@workforce/database";
 import type { ComponentId } from "@workforce/shared";
 

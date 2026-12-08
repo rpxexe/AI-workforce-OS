@@ -29,7 +29,7 @@ const SAMPLE: PlatformHealth = {
   webhookDeliveries: { pending: 0, failed: 0 },
   failedDocuments: [],
   providers: { attempts: 1200, failures: 12, failureRate: 0.01 },
-  jobBackend: "inngest",
+  jobBackend: "bullmq",
 };
 
 type Level = "ok" | "warning" | "problem";

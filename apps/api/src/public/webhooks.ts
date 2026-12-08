@@ -254,7 +254,7 @@ export function webhookService(deps: {
     return delivery.id;
   }
 
-  /** Rounds until nothing more is due, at most `rounds` (the Inngest schedule's drain). */
+  /** Rounds until nothing more is due, at most `rounds` (the queue schedule's drain). */
   async function tick(organizationId: string | null = null, rounds = 1) {
     await scan(organizationId);
     let sent = 0;

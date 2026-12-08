@@ -79,7 +79,7 @@ export default function PlatformDashboardPage() {
   // Stands in for the real numbers so Skullet can draw a skeleton the shape of this page; never shown as data.
   const SAMPLE = {
     s: { total: 40, active: 38, suspended: 2, newLast30Days: 5, byPlan: Object.fromEntries(PLAN_IDS.map((p) => [p, 10])) as PlatformOrganizationSummary["byPlan"] },
-    h: { overdueWorkflowRuns: [], webhookDeliveries: { pending: 0, failed: 0 }, failedDocuments: [], providers: { attempts: 1000, failures: 10, failureRate: 0.01 }, jobBackend: "inngest" } satisfies PlatformHealth,
+    h: { overdueWorkflowRuns: [], webhookDeliveries: { pending: 0, failed: 0 }, failedDocuments: [], providers: { attempts: 1000, failures: 10, failureRate: 0.01 }, jobBackend: "bullmq" } satisfies PlatformHealth,
     u: {
       from,
       to,

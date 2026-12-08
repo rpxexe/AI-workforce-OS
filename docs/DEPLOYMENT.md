@@ -10,9 +10,8 @@ cheapest). Pick one.
 | Dashboard (`apps/dashboard`, Next.js 16) | Any Next.js host | Plain web app. |
 | API (`apps/api`, Fastify) | A server that **stays running** and allows **WebSockets** | Phone calls hold a WebSocket for the whole call; the workflow runner runs inside the process. Serverless (Vercel functions, Lambda) will not work. |
 | PostgreSQL 17 | The **pgvector** extension | Knowledge search uses vectors. |
-| Inngest | Inngest Cloud account | Durable background jobs (memory learning, WhatsApp/email answers, workflow sleeps). |
 | Clerk | A **production** instance | Sign-in. Needs your own domain. |
-| Redis | Optional; needed for 2+ API instances | `REDIS_URL`: live dashboard events, API key and Test Connection rate limits, widget presence and model cooldowns shared across instances (`apps/api/src/shared.ts`). Nothing is stored for long: a 30 MB free plan is plenty. Without it, all of this stays in the one API process. |
+| Redis | Yes in production | `REDIS_URL`: durable background jobs on BullMQ (memory learning, WhatsApp/email answers, workflow sleeps, schedules), plus live dashboard events, rate limits, widget presence and model cooldowns shared across instances. Must keep its data (persistence on) and use `maxmemory-policy noeviction`; queued jobs live there. Without it, jobs run in the API process and a restart loses work in flight. |
 
 Requirements: Node **22.18 or newer** (the API runs TypeScript directly), pnpm **10.32.1**.
 
@@ -76,12 +75,13 @@ Postgres).
 4. Add the domain `app.yourdomain.com`.
 5. Deploy.
 
-### 5. Inngest
+### 5. Redis (background jobs)
 
-1. Create an Inngest Cloud account and app.
-2. Set `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` on the API. Do **not** set `INNGEST_DEV` in production.
-3. In Inngest, sync the app at `https://api.yourdomain.com/api/inngest`.
-4. Check that 5 functions appear.
+1. In Railway, add a Redis service to the project (a fixed-price Redis elsewhere works too; avoid per-request
+   pricing, since BullMQ workers poll Redis even when idle).
+2. Turn persistence on and set `maxmemory-policy noeviction`. Railway's Redis keeps its data by default.
+3. Set `REDIS_URL` on the API to its private URL and redeploy. The API logs no job errors at start, and within a
+   minute the status page's "Background jobs" component turns operational.
 
 ---
 
@@ -121,7 +121,7 @@ Caddy for HTTPS. You handle updates, backups and uptime yourself.
      reverse_proxy localhost:4000
    }
    ```
-8. Set up Inngest as in Option A step 5.
+8. Add Redis to the Compose file (`redis:7-alpine` with `--appendonly yes --maxmemory-policy noeviction`) and set `REDIS_URL`.
 9. **Backups:** schedule a daily `pg_dump` to off-server storage. Without it a disk failure loses all data.
 
 ---
@@ -143,7 +143,7 @@ Names are in `.env.example`. Production values:
 | `AI_CREDENTIALS_KEY` | The key generated above |
 | `AI_PROVIDER`, `AI_MODEL`, `OPENROUTER_API_KEY` | The platform's default AI model |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Knowledge embeddings |
-| `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` | From Inngest Cloud |
+| `REDIS_URL` | Redis for background jobs (step 5) |
 
 **Only for features you use**
 
@@ -170,7 +170,6 @@ After the API is live, enter these URLs in each provider's console (replace the 
 | Twilio / Telnyx voice: status callback | `https://api.yourdomain.com/voice/twilio/status` (or `/voice/telnyx/status`) |
 | WhatsApp (Meta): callback URL and verify token | `https://api.yourdomain.com/channels/whatsapp/meta/webhook` with `META_WHATSAPP_VERIFY_TOKEN` |
 | WhatsApp (Twilio / Telnyx) | `https://api.yourdomain.com/channels/whatsapp/twilio/webhook` (or `/telnyx/`) |
-| Inngest | `https://api.yourdomain.com/api/inngest` |
 
 Organizations' own phone, WhatsApp and Resend connections show their webhook URLs in Settings.
 
@@ -179,7 +178,7 @@ Organizations' own phone, WhatsApp and Resend connections show their webhook URL
 1. Open `https://app.yourdomain.com`, sign up, create an organization.
 2. Create an AI employee, publish it, send a test chat message: a reply means the API, database and AI key work.
 3. Upload a small PDF to Knowledge; it should reach "Ready" (embeddings and storage work).
-4. Send a test chat with a customer, then open Customers: the customer and their memories appear (Inngest works).
+4. Send a test chat with a customer, then open Customers: the customer and their memories appear (background jobs work).
 5. If you use phone calls: call `VOICE_NUMBER` and talk to the employee.
 6. Watch the API logs for errors during all of the above.
 
@@ -193,6 +192,6 @@ Organizations' own phone, WhatsApp and Resend connections show their webhook URL
 ## Scaling later
 
 Run one API instance until you need more. Before running two or more, set `REDIS_URL` (shared live events, rate
-limits, presence and model cooldowns) and use Inngest (a customer's messages are answered in order only through
-Inngest; the in-process fallback orders them per instance, and the API logs a warning). Still per instance: Test
+limits, presence and model cooldowns) (this also moves background jobs to BullMQ, which answers a customer's messages in order across instances;
+the in-process fallback orders them per instance). Still per instance: Test
 Connection deduplication (a double click may test twice), routing latency averages, and the suspension cache.

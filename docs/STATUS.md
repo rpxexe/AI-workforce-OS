@@ -36,7 +36,9 @@ Last updated: 2026-12-07, Quick create page (describe box with modes, effort, sa
 Also done after Phase 9: **background jobs on Inngest** (document processing, memory learning, answering WhatsApp and
 email, workflow runs with sleeps, a one-minute sweep), with the in-process backend kept for tests and development
 without Inngest. Verified with a fake queue running each function's handler, and Inngest's own handler serving the 5
-functions in dev mode; **not yet run against the Inngest dev server or cloud**.
+functions in dev mode; **not yet run against the Inngest dev server or cloud**. **Replaced by BullMQ on 2026-12-08**
+(`REDIS_URL`; DECISIONS.md, last entry): tested with a fake queue and against the local Redis (ordering through a
+retry, a sleep re-queued, schedulers registered); not yet run in production.
 
 Also done: **email through Resend** for the email channel (received mail via the `email.received` webhook, fetched by
 id; replies threaded by a tagged Reply-To; delivery events), the `send_email` tool and workflow Message steps (from
@@ -218,10 +220,9 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
   comes from Clerk's organization members (`useOrganization`), which needs Organizations enabled (see below). The
   web chat widget's polling for agent messages is tested through its endpoints only, not in a browser.
 
-- **Inngest end to end.** Set `INNGEST_DEV=1` in `.env`, run `pnpm inngest:dev` next to `pnpm dev`, upload a document,
-  start a workflow with a Wait step, send a test-chat message with a customer, and watch the runs at
-  http://localhost:8288. Starting the dev server from this session was not permitted, so it has not been done.
-  Production needs `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` and the app synced at `PUBLIC_URL/api/inngest`.
+- **BullMQ end to end.** With `REDIS_URL` set and `pnpm dev`, upload a document, start a workflow with a Wait step,
+  send a test-chat message with a customer, and watch the API log. Production needs a Redis with persistence on and
+  `maxmemory-policy noeviction` (DEPLOYMENT.md, step 5); remove `INNGEST_*` from the host once BullMQ runs.
 
 - **WhatsApp against a real provider.** Pick one: Twilio (the voice account's keys; a WhatsApp sender, or the
   sandbox), Telnyx (`TELNYX_PUBLIC_KEY` added; a WhatsApp number on the account) or Meta (`META_WHATSAPP_ACCESS_TOKEN`,
