@@ -1037,7 +1037,7 @@ Dashboard routes: `app/(marketing)` serves `/` (landing) and `/status`; the sign
 components/marketing/   site-header (NavigationMenu panels: nav-menus.tsx), site-footer (+ status-badge), smooth-scroll (Lenis on
                         gsap.ticker, own hash-link handler), hero (+ icon-cycle, waveform, app-frame, in-turn), channels
                         (channel-steps: Tabs, one timeout per step, CSS progress), features, developers, pricing (lib/plan-cards),
-                        final-cta, demo-button (NEXT_PUBLIC_DEMO_BOOKING_URL dialog, else mailto), status-bars
+                        final-cta, demo-button (links to /demo), demo-booking (the /demo form), status-bars
 app/(marketing)/        layout (SmoothScroll + header/footer), page, status/page (per request, Suspense), opengraph-image
 app/sitemap.ts, robots.ts   public pages only; metadataBase from NEXT_PUBLIC_SITE_URL
 ```

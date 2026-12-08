@@ -2,6 +2,7 @@
 //   customerEmail: what an AI employee writes to a customer (send_email tool, workflow Message steps).
 //   handoffEmail: tells the escalation contact a conversation was handed to people, and reminds them when nobody took it.
 //   meetingReminderEmail: reminds the attendee of a meeting an employee booked.
+//   demoTeamEmail, demoConfirmationEmail: a demo booked on the public /demo page, to the team and to the visitor.
 // Email clients ignore <style> blocks and much of modern CSS, so the layout is tables with inline styles, 560px wide,
 // light only. Inside style="…" attributes only single quotes: a double quote ends the attribute and Gmail drops the rest.
 // Colors here are the email's own palette (no app theme reaches an inbox).
@@ -313,5 +314,72 @@ ${signature(m.employeeName, m.organizationName)}`;
       .filter((l): l is string => l !== null)
       .join("\n"),
     html: layout({ preheader: `${m.title}: ${when}`, accent: C.blueLine, header: brand(m.organizationName), content, footer: escape(footer) }),
+  };
+}
+
+type DemoBooking = { name: string; email: string; company: string; phone: string | null; teamSize: string; useCase: string | null; startsAt: Date; timezone: string };
+const demoEnd = (d: DemoBooking, minutes: number) => new Date(d.startsAt.getTime() + minutes * 60_000);
+
+/** To the team: who booked, when (in the visitor's zone and the team's), and what they want to see. */
+export function demoTeamEmail(d: DemoBooking & { minutes: number; teamTimezone: string; adminUrl: string }): RenderedEmail {
+  const when = meetingTime(d.startsAt, d.timezone);
+  const teamWhen = meetingTime(d.startsAt, d.teamTimezone);
+  const rows: [string, string][] = [
+    ["Name", escape(d.name)],
+    ["Email", `<a href="mailto:${escape(d.email)}" style="color:${C.ink};">${escape(d.email)}</a>`],
+    ["Company", escape(d.company)],
+    ...(d.phone ? ([["Phone", escape(d.phone)]] as [string, string][]) : []),
+    ["Team size", escape(d.teamSize)],
+    ["When", `${escape(teamWhen)} (${escape(d.teamTimezone)})<br><span style="color:${C.muted};font-size:13px;">${escape(when)} for them (${escape(d.timezone)})</span>`],
+    ["Duration", `${d.minutes} minutes`],
+    ...(d.useCase ? ([["Wants to see", escape(d.useCase).replace(/\n/g, "<br>")]] as [string, string][]) : []),
+  ];
+  const title = `${d.name} from ${d.company} booked a demo`;
+  const content = `<p style="margin:0 0 14px;">${pill("New demo", C.blue, C.blueBg)}</p>
+<h1 style="margin:0 0 8px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;color:${C.ink};">${escape(title)}</h1>
+<p style="margin:0 0 20px;font-size:15px;color:${C.muted};">Send them a calendar invite with the meeting link for this time.</p>
+${details(rows)}${button(d.adminUrl, "All demo requests")}`;
+  return {
+    subject: `Demo: ${d.company}, ${teamWhen}`,
+    text: [
+      title,
+      "",
+      `Name: ${d.name}`,
+      `Email: ${d.email}`,
+      `Company: ${d.company}`,
+      d.phone ? `Phone: ${d.phone}` : null,
+      `Team size: ${d.teamSize}`,
+      `When: ${teamWhen} (${d.teamTimezone}); ${when} for them (${d.timezone})`,
+      `Duration: ${d.minutes} minutes`,
+      d.useCase ? `\nWants to see:\n${d.useCase}` : null,
+      "",
+      `All demo requests: ${d.adminUrl}`,
+    ]
+      .filter((l): l is string => l !== null)
+      .join("\n"),
+    html: layout({ preheader: `${teamWhen}. ${d.email}`, accent: C.blueLine, header: brand("Avoxbot", "Team notification"), content, footer: "Sent when someone books a demo on the website." }),
+  };
+}
+
+/** To the visitor: their booked time in their own zone; the invite follows from the team. */
+export function demoConfirmationEmail(d: DemoBooking & { minutes: number; contactEmail: string | null }): RenderedEmail {
+  const when = meetingTime(d.startsAt, d.timezone);
+  const range = `${part(d.startsAt, d.timezone, { hour: "2-digit", minute: "2-digit", hour12: false })}–${part(demoEnd(d, d.minutes), d.timezone, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  const greeting = `Hi ${d.name},`;
+  const lead = "Thanks for booking a demo of Avoxbot. We will send a calendar invite with the meeting link shortly.";
+  const content = `<p style="margin:0 0 14px;">${pill("Demo booked", C.blue, C.blueBg)}</p>
+<p style="margin:0 0 6px;font-size:15px;color:${C.ink};">${escape(greeting)}</p>
+<p style="margin:0 0 22px;">${escape(lead)}</p>
+${details([
+  ["When", escape(when)],
+  ["Time", `${escape(range)} (${escape(d.timezone.replaceAll("_", " "))})`],
+  ["Duration", `${d.minutes} minutes`],
+])}
+${d.contactEmail ? `<p style="margin:0 0 14px;">Need another time? Write to <a href="mailto:${escape(d.contactEmail)}" style="color:${C.ink};">${escape(d.contactEmail)}</a> and we will move it.</p>` : ""}
+<p style="margin:10px 0 14px;color:${C.body};">The Avoxbot team</p>`;
+  return {
+    subject: `Your Avoxbot demo, ${when}`,
+    text: [greeting, "", lead, "", `When: ${when}`, `Time: ${range} (${d.timezone})`, `Duration: ${d.minutes} minutes`, "", ...(d.contactEmail ? [`Need another time? Write to ${d.contactEmail} and we will move it.`, ""] : []), "The Avoxbot team"].join("\n"),
+    html: layout({ preheader: `${when}. A calendar invite follows.`, accent: C.blueLine, header: brand("Avoxbot"), content, footer: "You get this because you booked a demo on the Avoxbot website." }),
   };
 }

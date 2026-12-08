@@ -52,6 +52,7 @@ import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } f
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
+import { demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
 import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
@@ -533,6 +534,8 @@ export async function buildApp(
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
   publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count });
+  // The public Book a demo page: no account; the team address and hours zone come from .env (never in test apps).
+  demoRoutes(app, { count: shared.count, mailer, timeZone: demoTimeZoneFromEnv(), notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, log: app.log });
   const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 
