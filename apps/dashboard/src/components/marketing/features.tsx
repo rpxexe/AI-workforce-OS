@@ -1,7 +1,6 @@
 import { BookOpen, Brain, CalendarCheck, Check, FileText, GitBranch, GitCommitVertical, Headset, Mail, Phone, ShieldCheck, Sparkles, Store, Webhook, Wrench, type LucideIcon } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { InTurn } from "@/components/marketing/in-turn";
-import { ScrollReveal } from "@/components/marketing/scroll-reveal";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
@@ -15,7 +14,7 @@ export const FEATURES: { id: string; icon: LucideIcon; title: string; text: stri
     text: "Write instructions, personality and goals. Every save is a new version; publishing moves the live one, and you can compare or roll back.",
     wide: true,
   },
-  { id: "knowledge", icon: BookOpen, title: "Your knowledge, with sources", text: "Upload PDFs, documents and spreadsheets. Answers cite the passages they came from." },
+  { id: "knowledge", icon: BookOpen, title: "Your knowledge, with sources", text: "Upload PDFs, documents and spreadsheets. Every answer records the passages it used, so your team can check it." },
   { id: "memory", icon: Brain, title: "Customer memory", text: "Preferences and facts carry across calls and chats. You can review, edit or clear what it remembers." },
   { id: "tools", icon: Wrench, title: "Tools", text: "Book meetings, send email, call your APIs and webhooks, with permissions, timeouts and an audit log.", wide: true },
   {
@@ -26,8 +25,8 @@ export const FEATURES: { id: string; icon: LucideIcon; title: string; text: stri
     wide: true,
   },
   { id: "quality", icon: ShieldCheck, title: "Quality checks", text: "Conversations are graded for accuracy, tone and policy, and failing patterns become suggested improvements." },
-  { id: "journeys", icon: GitBranch, title: "Journey builder", text: "Draw follow-ups visually: wait, call, message, branch on what the customer said." },
-  { id: "marketplace", icon: Store, title: "Marketplace", text: "Start from ready-made employees and journeys instead of a blank page.", wide: true },
+  { id: "journeys", icon: GitBranch, title: "Journey builder", text: "Draw follow-ups visually: wait, call, email, update your CRM, branch on what the customer said." },
+  { id: "marketplace", icon: Store, title: "Marketplace", text: "Start from ready-made employees instead of a blank page.", wide: true },
 ];
 
 // Small framed piece of UI inside the previews.
@@ -182,16 +181,16 @@ export function Features() {
     <section id="product" className="scroll-mt-24">
       <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-24">
         <h2 className="max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-5xl">Everything an AI employee needs to do real work</h2>
-        <ScrollReveal className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3">
           {FEATURES.map((f) => (
             <article
               key={f.id}
-              data-reveal
-              className={cn("group flex flex-col rounded-3xl border bg-card p-2 transition-colors duration-300 hover:border-foreground/20", f.wide && "lg:col-span-2")}
+             
+              className={cn("flex flex-col rounded-3xl border bg-card p-2", f.wide && "lg:col-span-2")}
             >
               <div
                 aria-hidden
-                className="flex h-60 items-center justify-center overflow-hidden rounded-2xl border bg-muted/40 p-6 transition-transform duration-500 ease-out group-hover:scale-[0.985] motion-reduce:transition-none"
+                className="flex h-60 items-center justify-center overflow-hidden rounded-2xl border bg-muted/40 p-6"
               >
                 {MOCKS[f.id]?.()}
               </div>
@@ -204,7 +203,7 @@ export function Features() {
               </div>
             </article>
           ))}
-        </ScrollReveal>
+        </div>
       </div>
     </section>
   );

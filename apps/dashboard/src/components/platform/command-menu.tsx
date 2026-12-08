@@ -4,6 +4,7 @@ import type { PlatformOrganizationPage } from "@workforce/shared";
 import { Building2, LogOut, Moon, Search, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { chooseTheme } from "@/lib/auto-theme";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -103,7 +104,7 @@ export function PlatformCommandMenu({ pages, onSignOut }: { pages: PlatformComma
 
           <CommandSeparator />
           <CommandGroup heading="Actions">
-            <CommandItem value="Toggle theme dark light mode" onSelect={run(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"))}>
+            <CommandItem value="Toggle theme dark light mode" onSelect={run(() => chooseTheme(setTheme, resolvedTheme === "dark" ? "light" : "dark"))}>
               <Moon aria-hidden />
               Switch to {resolvedTheme === "dark" ? "light" : "dark"} mode
             </CommandItem>

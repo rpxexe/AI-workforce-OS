@@ -2,7 +2,6 @@ import { ArrowRight, ArrowUpRight, Braces, Check, KeyRound, ShieldCheck, Termina
 import Link from "next/link";
 import { LogoMark } from "@/components/logo";
 import { InTurn } from "@/components/marketing/in-turn";
-import { ScrollReveal } from "@/components/marketing/scroll-reveal";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -89,7 +88,7 @@ export async function POST(req: Request) {
 const POINTS = [
   { icon: KeyRound, title: "Scoped API keys", text: "One key per workspace, limited to the scopes it needs." },
   { icon: Webhook, title: "Signed webhooks", text: "Every delivery is signed, and retried if your endpoint fails." },
-  { icon: Braces, title: "Typed SDK and OpenAPI", text: "A TypeScript SDK, and every route described in OpenAPI 3.1." },
+  { icon: Braces, title: "Typed SDK and OpenAPI", text: "A TypeScript SDK (coming to npm), and every route described in OpenAPI 3.1." },
 ];
 
 export function Developers() {
@@ -118,11 +117,11 @@ export function Developers() {
           </div>
         </div>
 
-        <ScrollReveal className="flex flex-col gap-4">
-          <Tabs data-reveal defaultValue={SNIPPETS[0]!.id} className="gap-0 rounded-3xl border bg-card p-2">
+        <div className="flex flex-col gap-4">
+          <Tabs defaultValue={SNIPPETS[0]!.id} className="gap-0 rounded-3xl border bg-card p-2">
             <TabsList className="m-2 mb-3 rounded-full">
               {SNIPPETS.map((s) => (
-                <TabsTrigger key={s.id} value={s.id} className="rounded-full">
+                <TabsTrigger key={s.id} value={s.id} className="rounded-full duration-300">
                   {s.label}
                 </TabsTrigger>
               ))}
@@ -155,7 +154,7 @@ export function Developers() {
 
           <div className="grid gap-4 sm:grid-cols-3">
             {POINTS.map((p) => (
-              <div key={p.title} data-reveal className="flex flex-col gap-3 rounded-3xl border bg-card p-6">
+              <div key={p.title} className="flex flex-col gap-3 rounded-3xl border bg-card p-6">
                 <span className="flex size-9 items-center justify-center rounded-xl border bg-muted">
                   <p.icon className="size-4" />
                 </span>
@@ -164,7 +163,7 @@ export function Developers() {
               </div>
             ))}
           </div>
-        </ScrollReveal>
+        </div>
       </div>
     </section>
   );

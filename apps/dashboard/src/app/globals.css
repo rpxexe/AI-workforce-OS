@@ -53,7 +53,7 @@
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
   --font-serif: Georgia, serif;
-  --radius: 1.5rem;
+  --radius: 0.75rem;
   --tracking-tighter: calc(var(--tracking-normal) - 0.05em);
   --tracking-tight: calc(var(--tracking-normal) - 0.025em);
   --tracking-wide: calc(var(--tracking-normal) + 0.025em);
@@ -109,7 +109,7 @@
   --chart-3: oklch(0.5495 0.2003 300.1164); /* violet */
   --chart-4: oklch(0.6806 0.1901 45.0513); /* orange */
   --chart-5: oklch(0.6198 0.2297 5.1656); /* pink */
-  --radius: 1.5rem;
+  --radius: 0.75rem;
   --sidebar: var(--muted);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -183,7 +183,7 @@
   --success: oklch(0.7650 0.1770 163.2230);
   --warning: oklch(0.8280 0.1890 84.4290);
   --info: oklch(0.7460 0.1600 232.6610);
-  --radius: 1.5rem;
+  --radius: 0.75rem;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-inter), ui-sans-serif, sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -292,14 +292,4 @@
   0% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(6%, -4%, 0) scale(1.08); }
   100% { transform: translate3d(-5%, 5%, 0) scale(0.95); }
-}
-
-/* The landing page's channel cards: the selected card's bar fills over one step (STEP_MS in channel-steps.tsx). */
-@keyframes channel-progress {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
 }

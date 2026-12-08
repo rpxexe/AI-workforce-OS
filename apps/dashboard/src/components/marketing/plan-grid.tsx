@@ -5,6 +5,7 @@ import { DemoButton } from "@/components/marketing/demo-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { planCards } from "@/lib/plan-cards";
 import { cn } from "@/lib/utils";
 
@@ -27,8 +28,39 @@ const FEATURED: PlanId = "growth";
 
 const n = (v: number) => v.toLocaleString("en-US");
 
-/** The four plan cards, shared by the landing page and /pricing. */
+type Region = "india" | "international";
+// shortcut: fixed rate rounded to the nearest ₹100; replace with real rupee prices once they exist in Stripe.
+const INR_PER_USD = 88;
+const price = (usd: number, region: Region) =>
+  region === "india" ? `₹${(Math.round((usd * INR_PER_USD) / 100) * 100).toLocaleString("en-IN")}` : `$${n(usd)}`;
+
+/** The four plan cards on /pricing, priced for India or everywhere else. */
 export function PlanGrid() {
+  return (
+    <Tabs defaultValue="india" className="gap-6">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <TabsList className="rounded-full">
+          <TabsTrigger value="india" className="rounded-full px-4">
+            India
+          </TabsTrigger>
+          <TabsTrigger value="international" className="rounded-full px-4">
+            International
+          </TabsTrigger>
+        </TabsList>
+      </div>
+      {(["india", "international"] as const).map((region) => (
+        <TabsContent key={region} value={region} className="flex flex-col gap-4 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
+          <Cards region={region} />
+          {region === "india" && (
+            <p className="text-xs text-muted-foreground">Rupee prices are converted from US dollars at ₹{INR_PER_USD} to $1. Checkout is billed in US dollars.</p>
+          )}
+        </TabsContent>
+      ))}
+    </Tabs>
+  );
+}
+
+function Cards({ region }: { region: Region }) {
   const cards = planCards();
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -41,7 +73,7 @@ export function PlanGrid() {
               <h3 className="font-semibold">{plan.name}</h3>
               <p className="min-h-10 text-sm text-muted-foreground">{TAGLINE[plan.id]}</p>
               <p className="flex items-baseline gap-1.5">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums">{monthly ? `$${n(monthly)}` : "Free"}</span>
+                <span className="text-4xl font-semibold tracking-tight tabular-nums">{monthly ? price(monthly, region) : "Free"}</span>
                 {monthly > 0 && <span className="text-sm text-muted-foreground">per month</span>}
               </p>
               <div className="flex flex-col gap-2">

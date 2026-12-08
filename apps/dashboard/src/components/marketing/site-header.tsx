@@ -4,7 +4,7 @@ import { Logo } from "@/components/logo";
 import { AccountButtons } from "@/components/marketing/account-buttons";
 import { DemoButton } from "@/components/marketing/demo-button";
 import { HeaderShell } from "@/components/marketing/header-shell";
-import { DevelopersPanel, FeaturesPanel, PANEL, ProductPanel } from "@/components/marketing/nav-menus";
+import { DevelopersPanel, FeaturesPanel, PANEL, ProductPanel, SolutionsPanel } from "@/components/marketing/nav-menus";
 import { Waveform } from "@/components/marketing/waveform";
 import { ThemeToggle } from "@/components/shell-parts";
 import { Button } from "@/components/ui/button";
@@ -22,15 +22,19 @@ import { cn } from "@/lib/utils";
 
 // "/#..." so the links also work from /status.
 export const SECTIONS = [
-  { href: "/#channels", label: "Channels" },
+  { href: "/#use-cases", label: "Use cases" },
   { href: "/#product", label: "Features" },
+  { href: "/#integrations", label: "Integrations" },
+  { href: "/#security", label: "Security" },
   { href: "/#developers", label: "Developers" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/#faq", label: "FAQ" },
 ];
 
 const MENUS = [
   { label: "Product", Panel: ProductPanel },
-  { label: "Features", Panel: FeaturesPanel },
+  { label: "Solutions", Panel: SolutionsPanel, wide: true },
+  { label: "Features", Panel: FeaturesPanel, wide: true },
   { label: "Developers", Panel: DevelopersPanel },
 ];
 
@@ -45,10 +49,10 @@ export function SiteHeader() {
       </Link>
       <NavigationMenu className="hidden lg:flex [&_[data-slot=navigation-menu-viewport]]:mt-3 [&_[data-slot=navigation-menu-viewport]]:rounded-2xl [&_[data-slot=navigation-menu-viewport]]:shadow-xl">
         <NavigationMenuList className="gap-0.5">
-          {MENUS.map(({ label, Panel }) => (
+          {MENUS.map(({ label, Panel, wide }) => (
             <NavigationMenuItem key={label} value={label}>
               <NavigationMenuTrigger className={TRIGGER}>{label}</NavigationMenuTrigger>
-              <NavigationMenuContent className={PANEL}>
+              <NavigationMenuContent className={cn(PANEL, wide && "md:w-[54rem]")}>
                 <Panel />
               </NavigationMenuContent>
             </NavigationMenuItem>

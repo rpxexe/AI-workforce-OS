@@ -5,6 +5,7 @@ import { ArrowUp, Bot, Check, Moon, Plus, Search, Settings, Sparkles, type Lucid
 import { useRouter } from "next/navigation";
 import { PAGE_TABS, switchTabInPlace, type TabbedPage } from "@/lib/tabs";
 import { useTheme } from "next-themes";
+import { chooseTheme } from "@/lib/auto-theme";
 import { useEffect, useState } from "react";
 import { AvoAnswer, useAvoChat } from "@/components/assistant";
 import { useRotatingExample } from "@/lib/rotating-example";
@@ -222,7 +223,7 @@ function Palette({ pages, close }: { pages: CommandPage[]; close: () => void }) 
               <Settings aria-hidden />
               Manage workspaces
             </CommandItem>
-            <CommandItem value="Toggle theme dark light mode" onSelect={run(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"))}>
+            <CommandItem value="Toggle theme dark light mode" onSelect={run(() => chooseTheme(setTheme, resolvedTheme === "dark" ? "light" : "dark"))}>
               <Moon aria-hidden />
               Switch to {resolvedTheme === "dark" ? "light" : "dark"} mode
             </CommandItem>

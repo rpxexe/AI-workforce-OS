@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { isPublicPath, skipsClerk } from "./public-paths.ts";
 
 test("isPublicPath: the landing page, status page, sign-in/up and platform are public", () => {
-  for (const path of ["/", "/status", "/pricing", "/sign-in", "/sign-in/factor-one", "/sign-up", "/platform", "/platform/login", "/api/platform/auth/me"])
+  for (const path of ["/", "/status", "/pricing", "/use-cases", "/sign-in", "/sign-in/factor-one", "/sign-up", "/platform", "/platform/login", "/api/platform/auth/me"])
     assert.equal(isPublicPath(path), true, path);
 });
 
 test("isPublicPath: the dashboard and lookalike paths stay protected; / is not a prefix", () => {
-  for (const path of ["/dashboard", "/employees", "/statusx", "/pricingx", "/sign-inx", "/platformx", "/api/other"])
+  for (const path of ["/dashboard", "/employees", "/statusx", "/pricingx", "/use-casesx", "/sign-inx", "/platformx", "/api/other"])
     assert.equal(isPublicPath(path), false, path);
 });
 
@@ -22,6 +22,7 @@ test("skipsClerk: only public marketing files for visitors with no Clerk cookie"
   assert.equal(skipsClerk("/status", ["theme"]), true);
   assert.equal(skipsClerk("/robots.txt", []), true);
   assert.equal(skipsClerk("/pricing", []), true);
+  assert.equal(skipsClerk("/use-cases", []), true);
   // A signed-in (or signing-in) visitor still goes through Clerk.
   assert.equal(skipsClerk("/", ["__client_uat_AbC123"]), false);
   assert.equal(skipsClerk("/", ["__session"]), false);
