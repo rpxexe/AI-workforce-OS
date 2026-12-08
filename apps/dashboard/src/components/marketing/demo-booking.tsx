@@ -6,11 +6,19 @@
 import {
   DEMO_SLOT_MINUTES,
   DEMO_TEAM_SIZES,
-  demoRequestSchema,
+  DEMO_USE_CASE_MAX,
+  demoRequestSchemaFor,
   type ApiError,
+  type DemoBooked,
   type DemoSlots,
 } from "@workforce/shared";
-import { ArrowLeft, ArrowRight, CalendarPlus, CircleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarPlus,
+  CircleAlert,
+  Video,
+} from "lucide-react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -52,12 +60,12 @@ const EMPTY: Details = {
 };
 const LABEL: Record<
   (typeof TEXT_FIELDS)[number],
-  { label: string; type: string; auto: string; optional?: boolean }
+  { label: string; type: string; auto: string; max: number; optional?: boolean }
 > = {
-  name: { label: "Full name", type: "text", auto: "name" },
-  email: { label: "Work email", type: "email", auto: "email" },
-  company: { label: "Company", type: "text", auto: "organization" },
-  phone: { label: "Phone", type: "tel", auto: "tel", optional: true },
+  name: { label: "Full name", type: "text", auto: "name", max: 120 },
+  email: { label: "Work email", type: "email", auto: "email", max: 200 },
+  company: { label: "Company", type: "text", auto: "organization", max: 160 },
+  phone: { label: "Phone", type: "tel", auto: "tel", max: 25, optional: true },
 };
 
 /** The visitor's calendar day of an instant, as YYYY-MM-DD (en-CA formats it that way). */
@@ -78,15 +86,17 @@ const shortDay = (d: Date) =>
   });
 /** "20261209T043000Z", the form Google Calendar links take. */
 const gcalTime = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
-const gcalLink = (iso: string) => {
+const gcalLink = (iso: string, meetingUrl: string | null) => {
   const start = new Date(iso);
   const end = new Date(start.getTime() + DEMO_SLOT_MINUTES * 60_000);
   const q = new URLSearchParams({
     action: "TEMPLATE",
     text: "Avoxbot demo",
     dates: `${gcalTime(start)}/${gcalTime(end)}`,
-    details:
-      "The meeting link comes in the calendar invite from the Avoxbot team.",
+    details: meetingUrl
+      ? `Join with Google Meet: ${meetingUrl}`
+      : "Avoxbot product demo.",
+    ...(meetingUrl ? { location: meetingUrl } : {}),
   });
   return `https://calendar.google.com/calendar/render?${q}`;
 };
@@ -124,6 +134,13 @@ export function DemoBooking() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [meetingUrl, setMeetingUrl] = useState<string | null>(null);
+  // The API says whether personal mailboxes (Gmail, Yahoo…) are refused, so the form and the API check the same rules.
+  const [workEmailOnly, setWorkEmailOnly] = useState(false);
+  const schema = useMemo(
+    () => demoRequestSchemaFor({ workEmailOnly }),
+    [workEmailOnly],
+  );
 
   useEffect(() => {
     let live = true;
@@ -132,6 +149,7 @@ export function DemoBooking() {
         if (!live) return;
         setLoadError(null);
         setSlots(data.slots);
+        setWorkEmailOnly(data.workEmailOnly);
         setDay(
           (current) =>
             current ?? (data.slots[0] ? new Date(data.slots[0]) : undefined),
@@ -165,27 +183,58 @@ export function DemoBooking() {
     return map;
   }, [slots]);
   const dayTimes = day ? (byDay.get(dayKey(day)) ?? []) : [];
-  const set = (key: keyof Details) => (value: string) =>
-    setDetails((d) => ({ ...d, [key]: value }));
+  /** The first problem with each field, or none. */
+  const problems = (values: Details) => {
+    const r = schema.safeParse({
+      ...values,
+      teamSize: values.teamSize || undefined,
+      startsAt,
+      timezone,
+    });
+    const out: Record<string, string> = {};
+    if (!r.success)
+      for (const i of r.error.issues) out[String(i.path[0])] ??= i.message;
+    return out;
+  };
+  /** Checks one field: on leaving it, and while typing once it showed an error (so the message clears as soon as it is fixed). */
+  const check = (key: keyof Details, values: Details) =>
+    setErrors((current) => {
+      const { [key]: _cleared, ...rest } = current; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const message = problems(values)[key];
+      return message ? { ...rest, [key]: message } : rest;
+    });
+  const set = (key: keyof Details) => (value: string) => {
+    const next = { ...details, [key]: value };
+    setDetails(next);
+    if (errors[key] || key === "teamSize") check(key, next);
+  };
+  const blur = (key: keyof Details) => () => {
+    if (details[key] || errors[key]) check(key, details);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const parsed = demoRequestSchema.safeParse({
+    const parsed = schema.safeParse({
       ...details,
       teamSize: details.teamSize || undefined,
       startsAt,
       timezone,
     });
     if (!parsed.success) {
-      setErrors(
-        Object.fromEntries(
-          parsed.error.issues.map((i) => [
-            String(i.path[0]),
-            i.path[0] === "teamSize" ? "Pick your team size" : i.message,
-          ]),
-        ),
+      const found = problems(details);
+      setErrors(found);
+      // Take the visitor to the first field to fix.
+      const first = [...TEXT_FIELDS, "teamSize", "useCase"].find(
+        (k) => found[k],
       );
+      document
+        .querySelector<HTMLElement>(
+          first === "teamSize"
+            ? "#demo-team-size-group button"
+            : `#demo-${first === "useCase" ? "use-case" : first}`,
+        )
+        ?.focus();
       return;
     }
     setErrors({});
@@ -196,12 +245,13 @@ export function DemoBooking() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      if (res.ok) return go(2);
-      const body = (await res
-        .json()
-        .catch(() => ({
-          error: "The booking did not go through. Try again.",
-        }))) as ApiError;
+      if (res.ok) {
+        setMeetingUrl(((await res.json()) as DemoBooked).meetingUrl);
+        return go(2);
+      }
+      const body = (await res.json().catch(() => ({
+        error: "The booking did not go through. Try again.",
+      }))) as ApiError;
       if (res.status === 409 || (res.status === 400 && !body.issues)) {
         // The time went meanwhile: back to the times, with what is still free.
         setStartsAt("");
@@ -304,7 +354,9 @@ export function DemoBooking() {
                         className="gap-1.5"
                       >
                         <FieldLabel htmlFor={`demo-${key}`}>
-                          {LABEL[key].label}
+                          {key === "email" && !workEmailOnly
+                            ? "Email"
+                            : LABEL[key].label}
                           {LABEL[key].optional && (
                             <span className="font-normal text-muted-foreground">
                               (optional)
@@ -317,11 +369,20 @@ export function DemoBooking() {
                           autoComplete={LABEL[key].auto}
                           value={details[key]}
                           onChange={(e) => set(key)(e.target.value)}
+                          onBlur={blur(key)}
                           aria-invalid={Boolean(errors[key])}
+                          aria-describedby={
+                            errors[key] ? `demo-${key}-error` : undefined
+                          }
+                          maxLength={LABEL[key].max}
                           required={!LABEL[key].optional}
                           autoFocus={i === 0}
                         />
-                        {errors[key] && <FieldError>{errors[key]}</FieldError>}
+                        {errors[key] && (
+                          <FieldError id={`demo-${key}-error`}>
+                            {errors[key]}
+                          </FieldError>
+                        )}
                       </Field>
                     ))}
                     <Field
@@ -334,6 +395,7 @@ export function DemoBooking() {
                       <ToggleGroup
                         type="single"
                         variant="outline"
+                        id="demo-team-size-group"
                         value={details.teamSize}
                         onValueChange={set("teamSize")}
                         aria-labelledby="demo-team-size"
@@ -354,7 +416,10 @@ export function DemoBooking() {
                         <FieldError>{errors.teamSize}</FieldError>
                       )}
                     </Field>
-                    <Field className="gap-1.5 sm:col-span-2">
+                    <Field
+                      data-invalid={Boolean(errors.useCase)}
+                      className="gap-1.5 sm:col-span-2"
+                    >
                       <FieldLabel htmlFor="demo-use-case">
                         What should the AI employee handle?{" "}
                         <span className="font-normal text-muted-foreground">
@@ -367,8 +432,19 @@ export function DemoBooking() {
                         className="min-h-0 resize-none"
                         value={details.useCase}
                         onChange={(e) => set("useCase")(e.target.value)}
+                        onBlur={blur("useCase")}
+                        aria-invalid={Boolean(errors.useCase)}
                         placeholder="For example: answer inbound sales calls and follow up on WhatsApp"
                       />
+                      {errors.useCase ? (
+                        <FieldError>{errors.useCase}</FieldError>
+                      ) : (
+                        details.useCase.length > DEMO_USE_CASE_MAX * 0.8 && (
+                          <span className="text-right text-xs text-muted-foreground tabular-nums">
+                            {details.useCase.length}/{DEMO_USE_CASE_MAX}
+                          </span>
+                        )
+                      )}
                     </Field>
                   </div>
                   {/* Honeypot: hidden from people and screen readers, filled by bots. */}
@@ -412,6 +488,7 @@ export function DemoBooking() {
                   email={details.email}
                   name={details.name}
                   h12={h12}
+                  meetingUrl={meetingUrl}
                 />
               )}
             </motion.div>
@@ -644,11 +721,13 @@ function Booked({
   email,
   name,
   h12,
+  meetingUrl,
 }: {
   startsAt: string;
   email: string;
   name: string;
   h12: boolean;
+  meetingUrl: string | null;
 }) {
   return (
     <div className="flex min-h-72 flex-col items-center justify-center gap-5 py-4 text-center">
@@ -688,9 +767,9 @@ function Booked({
         </h2>
         <p className="text-muted-foreground text-pretty">
           {dayLabel(new Date(startsAt))} at {timeLabel(startsAt, h12)}. The
-          confirmation is on its way to{" "}
-          <span className="font-medium text-foreground">{email}</span>, and the
-          calendar invite with the meeting link follows.
+          confirmation{meetingUrl ? " with your Google Meet link" : ""} is on
+          its way to{" "}
+          <span className="font-medium text-foreground">{email}</span>.
         </p>
       </motion.div>
       <motion.div
@@ -699,14 +778,26 @@ function Booked({
         transition={{ delay: 0.8, duration: 0.3 }}
         className="flex flex-wrap justify-center gap-3"
       >
-        <Button variant="outline" className="rounded-full" asChild>
-          <a href={gcalLink(startsAt)} target="_blank" rel="noreferrer">
+        <Button className="rounded-full" asChild>
+          <a
+            href={gcalLink(startsAt, meetingUrl)}
+            target="_blank"
+            rel="noreferrer"
+          >
             <CalendarPlus /> Add to Google Calendar
           </a>
         </Button>
-        <Button variant="ghost" className="rounded-full" asChild>
-          <Link href="/use-cases">See use cases</Link>
-        </Button>
+        {meetingUrl ? (
+          <Button variant="outline" className="rounded-full" asChild>
+            <a href={meetingUrl} target="_blank" rel="noreferrer">
+              <Video /> Google Meet link
+            </a>
+          </Button>
+        ) : (
+          <Button variant="ghost" className="rounded-full" asChild>
+            <Link href="/use-cases">See use cases</Link>
+          </Button>
+        )}
       </motion.div>
     </div>
   );
