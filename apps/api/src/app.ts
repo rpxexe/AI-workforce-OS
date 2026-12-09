@@ -22,6 +22,7 @@ import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import { aiRoutes, credentialsSecretFromEnv, modelRouter, previousSecretFromEnv, type Platform, type ProviderFactory } from "./ai.ts";
+import { speechTestRoutes } from "./speech-test.ts";
 import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
@@ -490,6 +491,7 @@ export async function buildApp(
   conversationRoutes(app, authenticate, ai);
   generatorRoutes(app, authenticate, ai, shared.count);
   assistantRoutes(app, authenticate, ai, shared.count);
+  speechTestRoutes(app, authenticate, providers, shared.count);
   const voiceConfig: VoiceConfig = {
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.

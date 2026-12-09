@@ -49,6 +49,8 @@ export type ProviderMeta = {
   docsUrl: string;
   /** Limits and assumptions an admin should know. */
   notes?: string;
+  /** Speech to text: list price per minute of recorded audio, for the speech comparison page. Left out when unconfirmed. */
+  pricePerMinuteUsd?: number;
 };
 
 const secret = (key: string, label: string, required = true, help?: string): ProviderField => ({ key, label, kind: "secret", required, help });
@@ -120,6 +122,8 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     credentialFields: speechKey,
     configFields: [text("model", "Model", false, { default: "nova-3" })],
     models: ["nova-3", "nova-2"],
+    // Prices below: vendors' public pages, read 2026-12-09. Google and Azure left out: their pages showed no confirmed figure.
+    pricePerMinuteUsd: 0.0043, // Nova-3 monolingual pay-as-you-go, pre-recorded (multilingual is $0.0052)
     docsUrl: "https://developers.deepgram.com/reference/speech-to-text-api/listen-streaming",
   },
   {
@@ -131,6 +135,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     credentialFields: speechKey,
     configFields: [],
     models: ["universal-streaming"],
+    pricePerMinuteUsd: 0.0025, // Universal-2 pre-recorded, $0.15/hr
     docsUrl: "https://www.assemblyai.com/docs/speech-to-text/universal-streaming",
   },
   {
@@ -142,6 +147,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     credentialFields: speechKey,
     configFields: [text("model", "Model", false, { default: "whisper-1" })],
     models: ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"],
+    pricePerMinuteUsd: 0.006, // whisper-1 and gpt-4o-transcribe; gpt-4o-mini-transcribe is $0.003
     docsUrl: "https://platform.openai.com/docs/api-reference/audio/createTranscription",
     notes: "Recorded audio only (voice notes); phone calls need a live provider.",
   },

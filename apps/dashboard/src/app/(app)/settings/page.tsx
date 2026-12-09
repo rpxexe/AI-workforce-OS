@@ -406,7 +406,12 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
                 <TabsContent value="llm">
                   <LlmProviders settings={settings} isAdmin={isAdmin} reload={providers.reload} />
                 </TabsContent>
-                <TabsContent value="stt">
+                <TabsContent value="stt" className="flex flex-col gap-4">
+                  <div>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href="/settings/speech-test">Compare providers on a recording</Link>
+                    </Button>
+                  </div>
                   <ProviderList type="stt" settings={settings} isAdmin={isAdmin} reload={providers.reload} />
                 </TabsContent>
                 <TabsContent value="tts">
