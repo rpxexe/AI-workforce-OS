@@ -1848,7 +1848,7 @@ model CallList {
   workspaceId          String
   employeeId           String
   employee             AiEmployee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  phoneNumberIds       String[] // the numbers calls rotate over; filled with all the employee's numbers when the list starts empty
+  phoneNumberIds       String[]        @default([]) // the numbers calls rotate over; filled with all the employee's numbers when the list starts empty
   maxAttempts          Int             @default(1)
   retryAfterMinutes    Int             @default(60)
   name                 String

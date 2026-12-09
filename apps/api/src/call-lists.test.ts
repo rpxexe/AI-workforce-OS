@@ -415,3 +415,16 @@ test("a list refuses numbers that are not the employee's", async () => {
   const res = await create({ phoneNumberIds: [other.numbers[0]!.id], rows: [{ row: 2, phone: "+919825000001" }] });
   assert.equal(res.statusCode, 400, res.payload);
 });
+
+test("a list with no saved numbers (as migrated) starts with the employee's numbers and is swept", async () => {
+  await stopAll();
+  const row = await prisma.callList.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, name: "Old", status: "DRAFT" } });
+  assert.deepEqual(row.phoneNumberIds, []);
+  await prisma.callListEntry.create({ data: { callListId: row.id, organizationId: orgA, workspaceId: ws, row: 2, phone: "+919826000001" } });
+  const started = (await call("POST", `/workspaces/${ws}/call-lists/${row.id}/start`)).json<CallListDetail>();
+  assert.deepEqual(started.phoneNumberIds, [(await prisma.phoneNumber.findUniqueOrThrow({ where: { number: OUR_NUMBER } })).id]);
+  const { placed, place } = fakePlace();
+  await runCallLists(place, quiet, OPEN);
+  assert.equal(placed.length, 1);
+  await stopAll();
+});

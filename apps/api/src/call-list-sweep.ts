@@ -76,8 +76,8 @@ export async function runCallLists(place: PlaceFn, log: Log, now = new Date()): 
       // shortcut: two sweeps at the same moment can each take the free slots and briefly exceed the cap (never a row twice); claim slots in one statement if that matters
       const numbers = owned.map((n) => ({ ...n, inFlight: 0, lastAt: 0 }));
       const [calling, lastPlaced] = await Promise.all([
-        prisma.callListEntry.findMany({ where: { status: "CALLING", callList: { status: "RUNNING" }, call: { from: { in: owned.map((n) => n.number) } } }, select: { call: { select: { from: true } } } }),
-        prisma.callListEntry.findMany({ where: { placedAt: { not: null }, call: { from: { in: owned.map((n) => n.number) } } }, orderBy: { placedAt: "desc" }, take: 200, select: { placedAt: true, call: { select: { from: true } } } }),
+        prisma.callListEntry.findMany({ where: { ...scope, status: "CALLING", callList: { status: "RUNNING" }, call: { from: { in: owned.map((n) => n.number) } } }, select: { call: { select: { from: true } } } }),
+        prisma.callListEntry.findMany({ where: { ...scope, placedAt: { not: null }, call: { from: { in: owned.map((n) => n.number) } } }, orderBy: { placedAt: "desc" }, take: 200, select: { placedAt: true, call: { select: { from: true } } } }),
       ]);
       for (const n of numbers) {
         n.inFlight = calling.filter((e) => e.call?.from === n.number).length;
