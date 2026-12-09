@@ -8,6 +8,7 @@ import {
   type ProviderConnectionInfo,
   type ProviderOverrides,
   type ProviderSettings,
+  type VoiceCloneInfo,
 } from "@workforce/shared";
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
@@ -24,6 +25,7 @@ import { ApiRequestError, useApi, useApiQuery } from "@/lib/api";
 // Radix Select has no empty value, so "inherit" and "platform" stand in for a missing key and a null connection.
 const INHERIT = "inherit";
 const PLATFORM = "platform";
+const OTHER_VOICE = "other";
 
 type Row = { target: string; model: string; voice: string };
 type Draft = Record<OverridableType, Row>;
@@ -92,6 +94,9 @@ function OverridesForm({
   onSaved: (saved: ProviderOverrides) => void;
 }) {
   const api = useApi();
+  // The workspace's cloned voices (admins only; anyone else gets none and the voice stays free text).
+  const workspace = path.match(/^\/workspaces\/([^/]+)/)?.[1];
+  const clones = useApiQuery<VoiceCloneInfo[]>(workspace ? `/workspaces/${workspace}/voices` : null).data ?? [];
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
@@ -186,6 +191,21 @@ function OverridesForm({
                   <Label htmlFor={`${id}-voice`} className="text-xs">
                     Voice <span className="font-normal text-muted-foreground">(optional; empty uses the connection&apos;s)</span>
                   </Label>
+                  {clones.length > 0 && (
+                    <Select value={clones.find((c) => c.providerVoiceId === row.voice)?.providerVoiceId ?? OTHER_VOICE} onValueChange={(v) => update(t, { voice: v === OTHER_VOICE ? "" : v })} disabled={disabled}>
+                      <SelectTrigger className="w-full" aria-label="Cloned voice">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={OTHER_VOICE}>Connection default or typed below</SelectItem>
+                        {clones.map((c) => (
+                          <SelectItem key={c.id} value={c.providerVoiceId}>
+                            {c.name} (cloned)
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Input
                     id={`${id}-voice`}
                     value={row.voice}

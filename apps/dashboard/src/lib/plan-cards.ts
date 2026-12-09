@@ -13,6 +13,7 @@ const LINES: Record<LimitKey, (v: number) => string> = {
   storageMb: (v) => (v >= 1000 ? `${n(v / 1000)} GB knowledge storage` : `${n(v)} MB knowledge storage`),
   aiUsageUsd: (v) => `Up to $${n(v)} of AI and provider usage per period`,
   toolCalls: (v) => `${n(v)} tool calls per period`,
+  voiceClones: (v) => `${n(v)} voice clone${v === 1 ? "" : "s"}`,
 };
 
 /** The pricing cards, straight from PLANS so the landing page never disagrees with billing. */

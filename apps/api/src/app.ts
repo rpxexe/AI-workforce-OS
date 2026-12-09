@@ -23,6 +23,7 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import { aiRoutes, credentialsSecretFromEnv, modelRouter, previousSecretFromEnv, type Platform, type ProviderFactory } from "./ai.ts";
 import { speechTestRoutes } from "./speech-test.ts";
+import { voiceCloneRoutes } from "./voices.ts";
 import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
@@ -112,6 +113,8 @@ export async function buildApp(
     byoProvider?: ProviderFactory;
     /** Phase 14: the network adapters built from organizations' connections use (vendors' fixed addresses, and typed addresses); tests pass fakes. */
     providerFetch?: { vendor?: typeof fetch; user?: typeof fetch };
+    /** The platform's ElevenLabs key for voice cloning; defaults to ELEVENLABS_API_KEY. */
+    elevenLabsKey?: string | null;
     /**
      * Background jobs: "bullmq" (on REDIS_URL) or "inline" (in this process), or a factory tests use to capture the
      * job definitions. Defaults to BullMQ when REDIS_URL is set (never for test apps).
@@ -492,6 +495,7 @@ export async function buildApp(
   generatorRoutes(app, authenticate, ai, shared.count);
   assistantRoutes(app, authenticate, ai, shared.count);
   speechTestRoutes(app, authenticate, providers, shared.count);
+  voiceCloneRoutes(app, authenticate, { providers, planLimits, platformKey: options.elevenLabsKey !== undefined ? options.elevenLabsKey : process.env.ELEVENLABS_API_KEY || null, fetch: options.providerFetch?.vendor });
   const voiceConfig: VoiceConfig = {
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.

@@ -29,6 +29,7 @@ export * from "./improvement.ts";
 export * from "./ai.ts";
 export * from "./providers.ts";
 export * from "./speech-test.ts";
+export * from "./voices.ts";
 export * from "./insights.ts";
 export * from "./billing.ts";
 export * from "./developer.ts";

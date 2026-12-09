@@ -49,7 +49,8 @@ const errorToast = (err: unknown) => {
  * `file` sends the file itself as the request body (uploads); otherwise `body` is sent as JSON.
  * Changes (anything but GET) show a toast when they fail, and a success toast when `toast` names one.
  */
-type Init = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; file?: File; toast?: ToastOption };
+/** `form` sends multipart; `blob` returns the response body as a Blob (audio) instead of JSON. */
+type Init = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; file?: File; form?: FormData; blob?: boolean; toast?: ToastOption };
 
 /** Calls the API as the signed-in user. The Clerk session token carries the active organization. */
 export function useApi() {
@@ -78,7 +79,7 @@ export function useApi() {
 function useRequest() {
   const { getToken } = useAuth();
   return useCallback(
-    async <T>(path: string, { method = "GET", body, file }: Init = {}): Promise<T> => {
+    async <T>(path: string, { method = "GET", body, file, form, blob }: Init = {}): Promise<T> => {
       // The platform area (Phase 19) signs in with its own cookie, never Clerk; every write carries the CSRF header.
       // Its calls go through the dashboard's own origin (next.config.ts rewrites), so the cookie stays same-site.
       const platform = path.startsWith("/platform/");
@@ -90,13 +91,14 @@ function useRequest() {
           headers: {
             ...(token && { authorization: `Bearer ${token}` }),
             ...(platform && { "x-platform-request": "1" }),
-            ...(file ? { "content-type": "application/octet-stream" } : body !== undefined && { "content-type": "application/json" }),
+            ...(form ? {} : file ? { "content-type": "application/octet-stream" } : body !== undefined && { "content-type": "application/json" }),
           },
-          body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
+          body: form ?? file ?? (body === undefined ? undefined : JSON.stringify(body)),
         });
       } catch {
         throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
       }
+      if (blob && res.ok) return (await res.blob()) as T;
       const data: unknown = await res.json().catch(() => null);
       if (!res.ok) {
         const error = new ApiRequestError(res.status, data as ApiError | null);

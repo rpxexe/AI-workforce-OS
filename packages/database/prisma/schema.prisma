@@ -1918,3 +1918,20 @@ model DemoRequest {
   @@index([createdAt])
   @@index([startsAt])
 }
+
+// A voice cloned on ElevenLabs for a workspace's employees. connectionId null: made on the platform's key (counts against the voiceClones plan limit).
+model VoiceClone {
+  id              String   @id @default(cuid())
+  organizationId  String
+  workspaceId     String
+  name            String
+  provider        String   @default("elevenlabs")
+  connectionId    String?
+  providerVoiceId String
+  consentText     String
+  consentBy       String
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  @@index([organizationId, workspaceId])
+}

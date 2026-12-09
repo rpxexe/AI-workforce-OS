@@ -3,6 +3,7 @@ import { elevenLabsProvider } from "./elevenlabs.ts";
 
 export * from "./types.ts";
 export { elevenLabsProvider } from "./elevenlabs.ts";
+export { elevenLabsVoices } from "./elevenlabs-voices.ts";
 export { openAISpeechProvider } from "./openai-speech.ts";
 export { googleTTSProvider } from "./google-tts.ts";
 export { azureTTSProvider } from "./azure-tts.ts";

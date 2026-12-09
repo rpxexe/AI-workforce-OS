@@ -24,6 +24,7 @@ const CELL: Record<LimitKey, (v: number) => string> = {
   storageMb: (v) => (v >= 1000 ? `${n(v / 1000)} GB` : `${n(v)} MB`),
   aiUsageUsd: (v) => `$${n(v)}`,
   toolCalls: n,
+  voiceClones: n,
 };
 
 // Every plan includes all of these: plans differ only in their limits (packages/shared/src/billing.ts).
