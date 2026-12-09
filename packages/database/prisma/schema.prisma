@@ -1848,7 +1848,9 @@ model CallList {
   workspaceId          String
   employeeId           String
   employee             AiEmployee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  phoneNumberId        String? // the calling number; set to the employee's first when the list starts
+  phoneNumberIds       String[] // the numbers calls rotate over; filled with all the employee's numbers when the list starts empty
+  maxAttempts          Int             @default(1)
+  retryAfterMinutes    Int             @default(60)
   name                 String
   status               String          @default("DRAFT") // DRAFT | RUNNING | PAUSED | COMPLETED | CANCELED
   pauseReason          String?
@@ -1876,13 +1878,15 @@ model CallListEntry {
   name           String?
   location       String?
   budget         String?
-  status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | NOT_REACHED | FAILED
+  status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | MESSAGE_LEFT | NOT_REACHED | FAILED
   skipReason     String? // called_before | duplicate | invalid_number
   previousCallId String?
   callId         String?   @unique
   call           Call?     @relation(fields: [callId], references: [id], onDelete: SetNull)
   error          String?
   attempts       Int       @default(0)
+  retryAt        DateTime? // a waiting row is dialed again from this time
+  reason         String? // why the last try did not connect: voicemail | busy | no_answer | no_result
   claimedAt      DateTime?
   placedAt       DateTime?
 

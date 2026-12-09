@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAYS, isWithinWorkingHours, normalizePhone } from "@workforce/shared";
+import { createCallListSchema, DAYS, isWithinWorkingHours, normalizePhone } from "@workforce/shared";
 
 test("normalizePhone turns sheet cells into E.164", () => {
   assert.equal(normalizePhone("98765 43210", "+91"), "+919876543210");
@@ -27,4 +27,12 @@ test("isWithinWorkingHours reads the employee's time zone", () => {
   assert.equal(isWithinWorkingHours(hours, new Date("2026-12-07T04:00:00Z")), true); // Mon 09:30 IST
   assert.equal(isWithinWorkingHours(hours, new Date("2026-12-07T12:30:00Z")), false); // Mon 18:00 IST
   assert.equal(isWithinWorkingHours(hours, new Date("2026-12-06T05:00:00Z")), false); // Sunday
+});
+
+test("the create schema defaults to one try an hour apart and refuses more than 10 tries", () => {
+  const base = { name: "L", employeeId: "e", rows: [{ row: 2, phone: "1" }] };
+  const parsed = createCallListSchema.parse(base);
+  assert.deepEqual([parsed.maxAttempts, parsed.retryAfterMinutes], [1, 60]);
+  assert.equal(createCallListSchema.safeParse({ ...base, maxAttempts: 11 }).success, false);
+  assert.equal(createCallListSchema.safeParse({ ...base, retryAfterMinutes: 4 }).success, false);
 });

@@ -26,10 +26,12 @@ const ENTRY: Record<CallEntryStatus, { label: string; tone: Tone }> = {
   PENDING: { label: "Waiting", tone: "muted" },
   CALLING: { label: "Calling", tone: "success" },
   REACHED: { label: "Reached", tone: "success" },
+  MESSAGE_LEFT: { label: "Message left", tone: "success" },
   NOT_REACHED: { label: "Not reached", tone: "warning" },
   FAILED: { label: "Failed", tone: "destructive" },
   SKIPPED: { label: "Skipped", tone: "muted" },
 };
+const REASON_LABEL: Record<string, string> = { voicemail: "Voicemail", busy: "Busy", no_answer: "No answer", no_result: "No result" };
 const SKIP_LABEL = { called_before: "Called before", duplicate: "Duplicate", invalid_number: "Invalid number" } as const;
 
 function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
@@ -42,7 +44,7 @@ function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
 }
 
 /** Rows that have an outcome (or will not be called), out of all rows. */
-const settled = (l: CallListSummary) => l.counts.REACHED + l.counts.NOT_REACHED + l.counts.FAILED + l.counts.SKIPPED;
+const settled = (l: CallListSummary) => l.counts.REACHED + l.counts.MESSAGE_LEFT + l.counts.NOT_REACHED + l.counts.FAILED + l.counts.SKIPPED;
 
 /** The Call lists tab: the lists, or one list when `?list=` is set. */
 export function CallLists({ workspaceId }: { workspaceId: string }) {
@@ -114,7 +116,7 @@ export function CallLists({ workspaceId }: { workspaceId: string }) {
                         </span>
                       </span>
                     </TableCell>
-                    <TableCell className="hidden tabular-nums lg:table-cell">{l.counts.REACHED}</TableCell>
+                    <TableCell className="hidden tabular-nums lg:table-cell">{l.counts.REACHED + l.counts.MESSAGE_LEFT}</TableCell>
                     <TableCell className="text-right text-muted-foreground">
                       <RelativeTime iso={l.createdAt} />
                     </TableCell>
@@ -142,7 +144,7 @@ type EntryFilter = "all" | "open" | "REACHED" | "NOT_REACHED" | "FAILED" | "SKIP
 const FILTERS: Record<EntryFilter, { label: string; keep: (e: CallListEntryInfo) => boolean }> = {
   all: { label: "All", keep: () => true },
   open: { label: "Waiting", keep: (e) => e.status === "PENDING" || e.status === "CALLING" },
-  REACHED: { label: "Reached", keep: (e) => e.status === "REACHED" },
+  REACHED: { label: "Reached", keep: (e) => e.status === "REACHED" || e.status === "MESSAGE_LEFT" },
   NOT_REACHED: { label: "Not reached", keep: (e) => e.status === "NOT_REACHED" },
   FAILED: { label: "Failed", keep: (e) => e.status === "FAILED" },
   SKIPPED: { label: "Skipped", keep: (e) => e.status === "SKIPPED" },
@@ -257,7 +259,7 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
       <section aria-label="Call list progress" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatTile label="Waiting" icon={Clock} value={list.counts.PENDING} />
         <StatTile label="Calling" icon={Phone} value={list.counts.CALLING} />
-        <StatTile label="Reached" icon={CircleCheck} value={list.counts.REACHED} />
+        <StatTile label="Reached" icon={CircleCheck} value={list.counts.REACHED + list.counts.MESSAGE_LEFT} />
         <StatTile label="Not reached" icon={PhoneMissed} value={list.counts.NOT_REACHED} />
         <StatTile label="Failed" icon={TriangleAlert} value={list.counts.FAILED} />
         <StatTile label="Skipped" icon={CircleSlash} value={list.counts.SKIPPED} />
@@ -314,6 +316,9 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
                         Open call
                       </Button>
                     )}
+                    {e.reason && e.status !== "REACHED" && <Badge variant="secondary">{REASON_LABEL[e.reason] ?? e.reason}</Badge>}
+                    {e.attempts > 1 || e.retryAt ? <span className="text-xs text-muted-foreground">Tries {e.attempts}/{list.maxAttempts}</span> : null}
+                    {e.status === "PENDING" && e.retryAt && <span className="text-xs text-muted-foreground">Next try {new Date(e.retryAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</span>}
                     {e.error && <span className="text-xs text-destructive">{e.error}</span>}
                   </span>
                 </TableCell>
