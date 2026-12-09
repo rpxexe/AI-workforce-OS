@@ -6,3 +6,4 @@ export { omnidimensionProvider } from "./omnidimension.ts";
 export { plivoProvider, plivoSignature, plivoV3Payload } from "./plivo.ts";
 export { telnyxFromEnv, telnyxProvider } from "./telnyx.ts";
 export { twilioFromEnv, twilioProvider, twilioSignature } from "./twilio.ts";
+export { webTelephony } from "./web.ts";

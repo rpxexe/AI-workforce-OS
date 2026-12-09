@@ -57,12 +57,16 @@ export type SessionDeps = {
   recordings?: (input: RecordingInput) => Promise<void>;
   /** Commands for this call (voicemail detection results, from the provider's webhook on any instance). */
   bus: CallBus;
+  /** Told once when the call has ended with its length; the caller decides whether it is billed here (browser calls only). */
+  onEnded?: (call: { id: string; organizationId: string; workspaceId: string; employeeId: string; workflowId: string | null; provider: string }, durationSec: number) => void;
 };
 
 /** How long a voicemail message waits for the provider to say the machine's greeting ended. */
 const BEEP_WAIT_MS = 30_000;
 /** How long a call placed with machine detection stays silent waiting to know who answered; then it goes on as with a person. */
 const HOLD_MS = 35_000;
+/** How long a browser call handed to a person waits for them to take over before it ends. */
+const WEB_HANDOFF_WAIT_MS = 60_000;
 
 // shortcut: fixed lines exist in English, Hindi and Hinglish; other languages hear English until they get their own
 const LINES_EN = {
@@ -246,6 +250,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
   const line = (speaker: "CUSTOMER" | "EMPLOYEE", text: string, offsetMs: number, interrupted = false) => {
     if (!text) return;
+    // Browser calls show the transcript live; phones have no screen.
+    if (telephony.name === "web") send(JSON.stringify({ event: "line", speaker, text }));
     prisma.callTranscript
       .create({ data: { callId: call.id, speaker, text, offsetMs, interrupted } })
       .catch((err: unknown) => log.error({ err, callId }, "Saving a transcript line failed"));
@@ -308,10 +314,21 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   // Live transfer: after a handoff the provider dials the employee's transfer number, which ends this stream.
   // How the dial ends comes to POST /voice/<provider>/transfer (routes.ts), which also plays the fallback.
-  const transferTo = employee.escalation.transferNumber;
+  // Browser calls have no phone leg: a person takes over in the browser instead (they stay connected, see handOver).
+  const web = telephony.name === "web";
+  const transferTo = web ? undefined : employee.escalation.transferNumber;
   let transferred = false;
+  /** Browser call handed to a person: the employee stays quiet and the call waits for them up to WEB_HANDOFF_WAIT_MS. */
+  let waitingForPerson = false;
+  let personTimer: NodeJS.Timeout | undefined;
   /** Hands the caller to a person; without a transfer number, or if the provider refuses, hangs up for a callback. */
   const handOver = async () => {
+    if (web) {
+      waitingForPerson = true;
+      clearTimeout(idleTimer);
+      personTimer = setTimeout(hangUp, WEB_HANDOFF_WAIT_MS);
+      return;
+    }
     if (!transferTo || !providerCallId) return hangUp();
     const handoff = conversationId ? await prisma.handoff.findFirst({ where: { conversationId, endedAt: null }, select: { id: true } }) : null;
     // The audit row exists before the provider is asked, so every attempt is on record.
@@ -415,6 +432,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         if (result.handoff) {
           handedOff = true;
           if (transferTo) speaker.push(` ${LINES.connecting}`);
+          else if (web) speaker.push(` ${LINES.withPerson}`);
         }
         if (!conversationId) {
           conversationId = result.conversation.id;
@@ -438,7 +456,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
 
   const onSpeech = (e: STTEvent) => {
-    if (finished || voicemail) return;
+    if (finished || voicemail || waitingForPerson) return;
     // Waiting to know who answered: what is said is kept, and becomes part of the first turn if a person answered.
     if (holding && e.type !== "error") {
       if (e.type === "turn") {
@@ -548,6 +566,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(holdTimer);
       clearTimeout(idleTimer);
       clearTimeout(maxTimer);
+      clearTimeout(personTimer);
       stt?.close();
       interrupt();
       mixer?.stop();
@@ -560,15 +579,17 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       try {
         const now = await prisma.call.findUnique({ where: { id: call.id }, select: { status: true, endedAt: true, durationSec: true } });
         if (!now) return;
+        const durationSec = now.durationSec ?? Math.round(offset() / 1000);
         await prisma.call.update({
           where: { id: call.id },
           data: {
             // The provider's status callback may already have said how it ended.
             status: ENDED_STATUSES.includes(now.status) ? now.status : "COMPLETED",
             endedAt: now.endedAt ?? new Date(),
-            durationSec: now.durationSec ?? Math.round(offset() / 1000),
+            durationSec,
           },
         });
+        deps.onEnded?.({ id: call.id, organizationId: call.organizationId, workspaceId: call.workspaceId, employeeId: call.employeeId, workflowId: call.workflowId, provider: call.provider }, durationSec);
       } catch (err) {
         log.error({ err, callId }, "Recording the end of the call failed");
       }

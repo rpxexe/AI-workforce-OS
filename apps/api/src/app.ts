@@ -190,7 +190,7 @@ export async function buildApp(
     delegator: (req, done) =>
       // Only the platform area sends a cookie (its session); every other route authenticates with a bearer token.
       // The public status routes are read by the landing page's badge and by anyone: any origin, no credentials.
-      done(null, { origin: req.url.startsWith("/chat/") ? true : req.url.startsWith("/status") ? "*" : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
+      done(null, { origin: req.url.startsWith("/chat/") || req.url.startsWith("/widget/") ? true : req.url.startsWith("/status") ? "*" : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
   });
   await app.register(websocket);
 
@@ -530,7 +530,7 @@ export async function buildApp(
     publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null),
     count: shared.count,
   });
-  webChatRoutes(app, channels, presence, visitors);
+  webChatRoutes(app, channels, presence, visitors, voice.webCall);
   inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);

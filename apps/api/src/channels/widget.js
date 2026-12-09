@@ -100,6 +100,13 @@
     header strong { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .close { border: 0; background: transparent; color: var(--muted-fg); width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
     .close:hover { background: var(--muted); color: var(--fg); }
+    header .actions { display: flex; align-items: center; gap: 4px; }
+    .call[hidden], .callbar[hidden] { display: none; }
+    .callbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--border); background: var(--muted); font-size: 13px; }
+    .callbar .status { flex: 1; font-variant-numeric: tabular-nums; }
+    .callbar button { border: 0; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--bg); color: var(--fg); border: 1px solid var(--border); }
+    .callbar button[aria-pressed="true"] { background: var(--primary); color: var(--primary-fg); }
+    .callbar .hangup { background: var(--err); color: #fff; border-color: var(--err); }
     .scroller { position: relative; flex: 1; min-height: 0; }
     .log { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 24px 16px; display: flex; flex-direction: column; gap: 16px; font-size: 14px; line-height: 1.55;
       /* Same as the dashboard's message list: a thin bar that shows only on hover, room kept for it, and the bottom edge fading out. */
@@ -214,13 +221,18 @@
     bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   };
   const CLOSE = '<path d="M18 6 6 18M6 6l12 12"/>';
+  const PHONE = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>';
+  const PHONE_OFF = '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="m22 2-20 20"/>';
+  const MIC = '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>';
+  const MIC_OFF = '<path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V5a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><path d="M12 19v3"/>';
 
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${css}</style>
     <div class="wrap">
       <section class="panel" id="workforce-chat-panel" role="dialog" aria-label="Chat" aria-hidden="true">
-        <header><strong class="title">Chat</strong><button type="button" class="close" aria-label="Close chat">${icon(CLOSE, 18)}</button></header>
+        <header><strong class="title">Chat</strong><span class="actions"><button type="button" class="close call" aria-label="Start a voice call" hidden>${icon(PHONE, 18)}</button><button type="button" class="close x" aria-label="Close chat">${icon(CLOSE, 18)}</button></span></header>
+        <div class="callbar" hidden><span class="status" role="status"></span><button type="button" class="mute" aria-label="Mute microphone" aria-pressed="false">${icon(MIC, 16)}</button><button type="button" class="hangup" aria-label="End call">${icon(PHONE_OFF, 16)}</button></div>
         <div class="scroller">
           <div class="log" role="log" aria-live="polite"></div>
           <button type="button" class="to-end" aria-label="Scroll to the latest message" hidden>${icon('<path d="M12 5v14M19 12l-7 7-7-7"/>', 16)}</button>
@@ -618,6 +630,76 @@
   };
   const close = () => setOpen(false);
 
+  // Voice calls: the Call button is there only when the channel has calls on. The call itself is the browser's media stream
+  // (voice-client.js, loaded on the first call); what is said shows in the chat as it happens.
+  const callButton = $(".call");
+  const callbar = $(".callbar");
+  const muteButton = $(".mute");
+  let voice = null;
+  let callTimer = null;
+  const clock = (since) => {
+    const s = Math.floor((Date.now() - since) / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
+  const loadVoiceClient = () =>
+    window.WorkforceVoice
+      ? Promise.resolve()
+      : new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = `${api}/voice-client.js`;
+          s.onload = resolve;
+          s.onerror = () => reject(new Error("Voice calls could not be loaded."));
+          document.head.appendChild(s);
+        });
+  const callEnded = () => {
+    clearInterval(callTimer);
+    voice = null;
+    callbar.hidden = true;
+    callButton.hidden = false;
+    muteButton.setAttribute("aria-pressed", "false");
+    muteButton.innerHTML = icon(MIC, 16);
+  };
+  const startCall = async () => {
+    if (voice) return;
+    callButton.hidden = true;
+    const status = $(".status");
+    status.textContent = "Connecting...";
+    callbar.hidden = false;
+    try {
+      if (!session) await start();
+      const res = await post("call", {}, session.token);
+      if (!res.ok) throw new Error(await errorOf(res));
+      const call = await res.json();
+      await loadVoiceClient();
+      let since = null;
+      voice = await window.WorkforceVoice.start({
+        streamUrl: call.streamUrl,
+        callId: call.callId,
+        token: call.token,
+        onState: (state) => {
+          if (state === "live") {
+            since = Date.now();
+            status.textContent = "0:00";
+            callTimer = setInterval(() => (status.textContent = clock(since)), 1000);
+          } else if (state === "ended") callEnded();
+        },
+        onLine: (line) => bubble(line.speaker === "CUSTOMER" ? "USER" : "ASSISTANT", line.text),
+      });
+    } catch (err) {
+      callEnded();
+      note(err && err.name === "NotAllowedError" ? "Allow microphone access to call." : err.message);
+    }
+  };
+  callButton.addEventListener("click", () => void startCall());
+  $(".hangup").addEventListener("click", () => voice && voice.hangUp());
+  muteButton.addEventListener("click", () => {
+    if (!voice) return;
+    const on = muteButton.getAttribute("aria-pressed") !== "true";
+    voice.mute(on);
+    muteButton.setAttribute("aria-pressed", String(on));
+    muteButton.innerHTML = icon(on ? MIC_OFF : MIC, 16);
+  });
+
   const send = async (text) => {
     let res = await post("messages", { message: text }, session && session.token);
     if (res.status === 401) {
@@ -731,7 +813,7 @@
     }
   });
   launcher.addEventListener("click", () => (isOpen ? close() : open()));
-  $(".close").addEventListener("click", close);
+  $(".x").addEventListener("click", close);
   root.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && isOpen) close();
   });
@@ -840,6 +922,7 @@
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         employeeName = (data && data.name) || null;
+        callButton.hidden = !(data && data.calls) || Boolean(voice);
         let preview = null;
         try {
           preview = script.dataset.look ? JSON.parse(script.dataset.look) : null;

@@ -20,7 +20,7 @@ import {
 } from "@workforce/providers";
 import { providerOverridesSchema, type CrmSync, type OverridableType, type ProviderOverrides, type ProviderType } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
-import type { TelephonyProvider } from "@workforce/telephony";
+import { webTelephony, type TelephonyProvider } from "@workforce/telephony";
 import { safeFetch } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger } from "fastify";
@@ -265,6 +265,7 @@ export function providerService(deps: ProviderServiceDeps) {
      * Webhooks name both in their path; an unknown or disabled connection is refused.
      */
     async telephony(name: string, connectionId: string | null): Promise<TelephonyProvider> {
+      if (name === "web" && !connectionId) return webTelephony(); // browser calls: no account behind them
       if (!connectionId) {
         const platform = deps.platform.telephony.find((p) => p.name === name);
         if (!platform) throw httpError(503, `The ${name} phone provider is not configured on the server`);

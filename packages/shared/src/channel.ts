@@ -72,6 +72,8 @@ export const channelConfigSchemas = {
       .default([]),
     /** Only visitors the website vouches for (customer + hash) may chat. */
     requireIdentity: z.boolean().default(false),
+    /** Visitors may talk to the employee by voice from the widget (a browser call). */
+    calls: z.boolean().default(false),
     appearance: widgetAppearanceSchema.default({}),
   }),
   // Settings saved before providers existed have no `provider`: they are Meta's.

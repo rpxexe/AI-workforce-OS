@@ -15,7 +15,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { EVALUATION_CHANNEL } from "@workforce/shared";
 
 /** USD unit prices for the platform's own providers when they report no cost; null: unknown (not billed). */
-export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; emailPerSend: number | null; smsPerSend: number | null };
+export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; emailPerSend: number | null; smsPerSend: number | null };
 export type MeterConfig = { markup: number; prices: UnitPrices };
 
 // A call's duration can still change right after it ends (the provider's billed length replaces our estimate).
@@ -25,6 +25,7 @@ const CALL_SETTLE_MS = 10 * 60_000;
 export async function meter(organizationId: string | null, since: Date, { markup, prices }: MeterConfig) {
   const org = (column: Prisma.Sql) => (organizationId ? Prisma.sql`AND ${column} = ${organizationId}` : Prisma.empty);
   const multiplier = 1 + markup;
+  const webCallPerMinute = prices.webCallPerMinute ?? 0;
   const columns = Prisma.sql`("id", "organizationId", "workspaceId", "kind", "quantity", "sourceType", "sourceId", "costUsd", "amountUsd", "detail", "occurredAt")`;
   const counts = await Promise.all([
     prisma.$executeRaw`
@@ -74,8 +75,8 @@ export async function meter(organizationId: string | null, since: Date, { markup
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
       SELECT 'call:' || c.id, c."organizationId", c."workspaceId", 'voice_minutes', m.minutes, 'call', c.id,
-             CASE WHEN c."connectionId" IS NULL THEN m.minutes * ${prices.callPerMinute}::float8 END,
-             CASE WHEN c."connectionId" IS NOT NULL THEN 0 ELSE m.minutes * ${prices.callPerMinute}::float8 * ${multiplier}::float8 END,
+             CASE WHEN c."connectionId" IS NULL THEN m.minutes * (CASE WHEN c.provider = 'web' THEN ${webCallPerMinute}::float8 ELSE ${prices.callPerMinute}::float8 END) END,
+             CASE WHEN c."connectionId" IS NOT NULL THEN 0 ELSE m.minutes * (CASE WHEN c.provider = 'web' THEN ${webCallPerMinute}::float8 ELSE ${prices.callPerMinute}::float8 END) * ${multiplier}::float8 END,
              jsonb_build_object('direction', c.direction, 'provider', c.provider, 'seconds', c."durationSec", 'connectionId', c."connectionId", 'employeeId', c."employeeId"),
              c."endedAt"
       FROM "Call" c
@@ -113,6 +114,7 @@ export function meterConfigFromEnv(env: Record<string, string | undefined> = pro
       sttPerMinute: num("BILLING_PRICE_STT_MINUTE"),
       ttsPer1kChars: num("BILLING_PRICE_TTS_1K_CHARS"),
       callPerMinute: num("BILLING_PRICE_CALL_MINUTE"),
+      webCallPerMinute: num("BILLING_PRICE_WEB_CALL_MIN") ?? 0,
       emailPerSend: num("BILLING_PRICE_EMAIL"),
       // about 0.25 rupees; the platform currency is USD
       smsPerSend: num("BILLING_PRICE_SMS") ?? 0.003,

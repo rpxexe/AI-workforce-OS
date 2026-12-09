@@ -55,6 +55,7 @@ type Draft = {
   greeting: string;
   origins: string;
   requireIdentity: boolean;
+  calls: boolean;
   appearance: WidgetAppearance;
   /** Starter questions as typed, one per line. */
   starters: string;
@@ -76,6 +77,7 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     greeting: text("greeting") || DEFAULT_CHAT_GREETING,
     origins: Array.isArray(config.allowedOrigins) ? (config.allowedOrigins as string[]).join("\n") : "",
     requireIdentity: config.requireIdentity === true,
+    calls: config.calls === true,
     appearance: (config.appearance ?? {}) as WidgetAppearance,
     starters: ((config.appearance as WidgetAppearance | undefined)?.suggestions ?? []).join("\n"),
     provider: (text("provider") || "meta") as WhatsAppProviderName,
@@ -93,6 +95,7 @@ const configOf = (kind: MessagingChannel, d: Draft) =>
         greeting: d.greeting.trim(),
         allowedOrigins: d.origins.split(/[\s,]+/).filter(Boolean),
         requireIdentity: d.requireIdentity,
+        calls: d.calls,
         appearance: cleanAppearance(d.appearance, d.starters),
       }
     : kind === "whatsapp"
@@ -519,6 +522,16 @@ function ChannelForm({
             checked={draft.requireIdentity}
             disabled={disabled}
             onChange={(requireIdentity) => update({ requireIdentity })}
+          />
+        )}
+        {kind === "web_chat" && (
+          <SwitchRow
+            id={id("calls")}
+            label="Voice calls"
+            hint="Shows a Call button in the widget: visitors talk to the employee from their browser. Counts toward voice minutes."
+            checked={draft.calls}
+            disabled={disabled}
+            onChange={(calls) => update({ calls })}
           />
         )}
         <SwitchRow
