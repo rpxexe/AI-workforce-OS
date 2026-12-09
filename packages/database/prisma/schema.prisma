@@ -608,6 +608,7 @@ model Call {
   answeredAt      DateTime?
   endedAt         DateTime?
   durationSec     Int?
+  machineDetection Boolean        @default(false) // placed asking the provider to detect a machine: the session waits to know who answered
   answeredBy      String? // answering machine detection: "human", "machine" or "unknown"; null when not asked for
   endReason       String? // why the employee ended the call: "voicemail" (hung up on a machine), "message_left"
   /// The lead's details sent with the call (call lists): { customer_name, location, budget }.

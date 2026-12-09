@@ -3,7 +3,8 @@
 import type { Broadcast } from "../shared.ts";
 
 export type CallCommand =
-  | { type: "answered_by"; result: "human" | "machine"; beepDone: boolean }
+  /** "unknown": the provider could not tell; the call goes on as with a person. */
+  | { type: "answered_by"; result: "human" | "machine" | "unknown"; beepDone: boolean }
   /** A monitor is open (heartbeat, every 10 s). */
   | { type: "watch" }
   /** base64 mu-law. */

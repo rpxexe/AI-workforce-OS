@@ -60,6 +60,8 @@ export type SessionDeps = {
 
 /** How long a voicemail message waits for the provider to say the machine's greeting ended. */
 const BEEP_WAIT_MS = 30_000;
+/** How long a call placed with machine detection stays silent waiting to know who answered; then it goes on as with a person. */
+const HOLD_MS = 35_000;
 
 // shortcut: fixed lines exist in English, Hindi and Hinglish; other languages hear English until they get their own
 const LINES_EN = {
@@ -257,6 +259,9 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   let turnSaved = false;
   /** Ends the wait for a machine's greeting to finish. */
   let beepDone: (() => void) | undefined;
+  /** Placed with machine detection: say nothing (no greeting, no reply) until the provider says who answered. */
+  let holding = call.machineDetection;
+  let holdTimer: NodeJS.Timeout | undefined;
   let idleStage = 0;
   let idleTimer: NodeJS.Timeout | undefined;
 
@@ -411,6 +416,14 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   const onSpeech = (e: STTEvent) => {
     if (finished || voicemail) return;
+    // Waiting to know who answered: what is said is kept, and becomes part of the first turn if a person answered.
+    if (holding && e.type !== "error") {
+      if (e.type === "turn") {
+        line("CUSTOMER", e.text, offset());
+        carried = joined(carried, e.text);
+      }
+      return;
+    }
     if (e.type === "partial") {
       heardCaller();
       // Real words, not noise, while the employee is talking or thinking: barge-in.
@@ -426,12 +439,28 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const endAs = (endReason: string) =>
     prisma.call.update({ where: { id: call.id }, data: { endReason } }).catch((err: unknown) => log.error({ err, callId }, "Saving why the call ended failed"));
 
+  /** A recorded call says so first. */
+  const greet = () =>
+    void speakLine(recorder ? joined(call.greeting, LINES.recorded) : call.greeting).then(() => {
+      if (!turn && !speaking()) waitForCaller();
+    });
+  /** Ends the wait to know who answered; false if it had already ended. */
+  const endHold = () => {
+    if (!holding) return false;
+    holding = false;
+    clearTimeout(holdTimer);
+    return true;
+  };
+
   /** A machine answered before the caller's first saved turn: hang up, or leave the employee's message once the greeting ends. */
   const onAnsweredBy = async (cmd: Extract<CallCommand, { type: "answered_by" }>) => {
-    if (cmd.result !== "machine" || finished) return;
+    if (finished) return;
+    if (cmd.result !== "machine") return endHold() ? greet() : undefined;
     if (voicemail) return cmd.beepDone ? beepDone?.() : undefined;
     const { action, message } = employee.calls.voicemail;
-    if (action === "continue" || turnSaved) return;
+    // The safety net: once a turn was saved this is a conversation, whatever the provider says.
+    if (action === "continue" || turnSaved) return endHold() ? greet() : undefined;
+    endHold();
     voicemail = true;
     clearTimeout(idleTimer);
     interrupt();
@@ -465,10 +494,18 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     void speakLine(LINES.cannotHear).then(hangUp);
   }
   const maxTimer = setTimeout(() => void speakLine(LINES.timeLimit).then(hangUp), Math.min(employee.calls.maxCallMinutes * 60_000, deps.limits.maxCallMs));
-  // A recorded call says so first.
-  void speakLine(recorder ? joined(call.greeting, LINES.recorded) : call.greeting).then(() => {
-    if (!turn && !speaking()) waitForCaller();
-  });
+  if (!holding) greet();
+  else {
+    holdTimer = setTimeout(() => endHold() && greet(), HOLD_MS);
+    // A result that came before this session subscribed. Its beep is unknown: a message waits for a later result or 30 s.
+    void prisma.call
+      .findUnique({ where: { id: call.id }, select: { answeredBy: true } })
+      .then((now) => {
+        const result = now?.answeredBy;
+        if (result === "human" || result === "machine" || result === "unknown") return onAnsweredBy({ type: "answered_by", result, beepDone: false });
+      })
+      .catch((err: unknown) => log.error({ err, callId }, "Reading who answered failed"));
+  }
 
   return {
     handle(e: MediaEvent) {
@@ -485,6 +522,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       finished = true;
       unsubscribe();
       beepDone?.();
+      clearTimeout(holdTimer);
       clearTimeout(idleTimer);
       clearTimeout(maxTimer);
       stt?.close();

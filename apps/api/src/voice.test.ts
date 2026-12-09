@@ -459,90 +459,142 @@ test("max call length: the employee's own limit applies when it is below the pla
   }
 });
 
-/** Places a call from the employee on `number` with Twilio call id `sid`; the callee answers and hears the greeting. */
-async function answeredOutbound(number: string, sid: string) {
+/** Places a call from the employee on `number` with Twilio call id `sid`. */
+async function placeFrom(number: string, sid: string) {
   const { employeeId } = await prisma.phoneNumber.findUniqueOrThrow({ where: { number } });
   outSid = sid;
   const res = await call("POST", `/workspaces/${ws}/employees/${employeeId}/calls`, { to: "+15551230000" });
   assert.equal(res.statusCode, 201, res.payload);
-  const request = placed.at(-1)!;
-  const phone = await phoneCall(sid, real.connectToStream("wss://x", request.parameters));
-  await greeted(phone);
-  return { request, phone, callId: res.json<CallSummary>().id };
+  return { request: placed.at(-1)!, callId: res.json<CallSummary>().id, sid };
+}
+const rowOf = (callId: string) => prisma.call.findUniqueOrThrow({ where: { id: callId } });
+/** The callee picks up: the stream starts and its session runs. */
+async function answer(placedCall: Awaited<ReturnType<typeof placeFrom>>) {
+  const phone = await phoneCall(placedCall.sid, real.connectToStream("wss://x", placedCall.request.parameters));
+  await until(async () => (await rowOf(placedCall.callId)).status === "IN_PROGRESS", "the session to start");
+  return phone;
+}
+/** Hangs up and waits for the session to record the end (before timers are mocked, its real timers must be cleared). */
+async function finishCall(phone: Awaited<ReturnType<typeof phoneCall>>) {
+  phone.hangUp();
+  await until(async () => (await rowOf(phone.callId)).status === "COMPLETED", "the call to end");
 }
 /** Twilio's asynchronous answering machine result for a placed call. */
 const amd = (callId: string, sid: string, answeredBy: string) =>
   webhook(`/voice/twilio/amd?callId=${callId}`, { CallSid: sid, AnsweredBy: answeredBy, AccountSid: "ACtest" });
 const ending = (callId: string) => prisma.call.findUniqueOrThrow({ where: { id: callId }, select: { answeredBy: true, endReason: true } });
+const OUTBOUND_GREETING = "Is now a good time to talk?";
 
-test("voicemail hang_up: detection is requested; a machine result ends the call with no reply", async () => {
+test("voicemail hang_up: silent until the result; a machine ends the call with no reply, though its greeting was transcribed", async () => {
   await employeeWithCalls("VmHang", "+15550005101", { ...defaultCallSettings(), voicemail: { action: "hang_up", message: "" } });
-  const { request, phone, callId } = await answeredOutbound("+15550005101", "CA-VM1");
-  assert.equal(request.machineDetection?.callbackUrl, `${PUBLIC}/voice/twilio/amd?callId=${callId}`);
-  assert.equal((await amd(callId, "CA-VM1", "machine_end_beep")).statusCode, 204);
-  await until(() => ended.includes("CA-VM1"), "the hang-up");
-  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: "voicemail" });
+  const placedCall = await placeFrom("+15550005101", "CA-VM1");
+  assert.equal(placedCall.request.machineDetection?.callbackUrl, `${PUBLIC}/voice/twilio/amd?callId=${placedCall.callId}`);
+  assert.equal((await rowOf(placedCall.callId)).machineDetection, true);
+  const phone = await answer(placedCall);
   caller?.({ type: "turn", text: "Please leave a message after the tone." });
-  await sleep(100);
+  await sleep(150);
+  assert.equal(phone.heard(), "", "no greeting before the result");
+  assert.equal((await amd(placedCall.callId, "CA-VM1", "machine_end_beep")).statusCode, 204);
+  await until(() => ended.includes("CA-VM1"), "the hang-up");
+  assert.deepEqual(await ending(placedCall.callId), { answeredBy: "machine", endReason: "voicemail" });
   assert.equal(requests.length, 0, "no reply is generated");
-  phone.hangUp();
+  assert.equal(phone.heard(), "");
+  assert.deepEqual((await transcript(placedCall.callId)).map((t) => [t.speaker, t.text]), [["CUSTOMER", "Please leave a message after the tone."]]);
+  await finishCall(phone);
 });
 
 test("voicemail leave_message: the filled message is spoken and kept in the transcript, then the call ends", async () => {
   await employeeWithCalls("VmMsg", "+15550005102", { ...defaultCallSettings(), voicemail: { action: "leave_message", message: "Hi {name}, call us back" } });
-  const { phone, callId } = await answeredOutbound("+15550005102", "CA-VM2");
+  const placedCall = await placeFrom("+15550005102", "CA-VM2");
+  const phone = await answer(placedCall);
   // DetectMessageEnd: Twilio's single result already comes after the beep.
-  await amd(callId, "CA-VM2", "machine_end_beep");
+  await amd(placedCall.callId, "CA-VM2", "machine_end_beep");
   await until(() => phone.heard().includes("Hi VmMsg, call us back"), "the message");
+  assert.ok(!phone.heard().includes(OUTBOUND_GREETING), "a machine is not greeted");
   assert.ok(!ended.includes("CA-VM2"), "not hung up before the message has played");
   await until(() => (phone.playAll(), ended.includes("CA-VM2")), "the hang-up");
-  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: "message_left" });
-  await until(async () => (await transcript(callId)).some((t) => t.speaker === "EMPLOYEE" && t.text === "Hi VmMsg, call us back"), "the message in the transcript");
+  assert.deepEqual(await ending(placedCall.callId), { answeredBy: "machine", endReason: "message_left" });
+  await until(async () => (await transcript(placedCall.callId)).some((t) => t.speaker === "EMPLOYEE" && t.text === "Hi VmMsg, call us back"), "the message in the transcript");
   assert.equal(requests.length, 0);
-  phone.hangUp();
+  await finishCall(phone);
 });
 
 test("voicemail leave_message: a result before the beep waits for a later end-of-message result, or 30 s at most", async () => {
   await employeeWithCalls("VmWait", "+15550005103", { ...defaultCallSettings(), voicemail: { action: "leave_message", message: "Hi {name}, call us back" } });
-  const first = await answeredOutbound("+15550005103", "CA-VM3");
+  const first = await placeFrom("+15550005103", "CA-VM3");
+  const firstPhone = await answer(first);
   await amd(first.callId, "CA-VM3", "machine_start");
   await sleep(200);
-  assert.ok(!first.phone.heard().includes("call us back"), "waits for the beep");
+  assert.ok(!firstPhone.heard().includes("call us back"), "waits for the beep");
   await amd(first.callId, "CA-VM3", "machine_end_silence");
-  await until(() => first.phone.heard().includes("Hi VmWait, call us back"), "the message after the beep");
-  first.phone.hangUp();
-  // Ended before timers are mocked: a mocked clearTimeout would leave this call's real timers keeping the process alive.
-  await until(async () => (await prisma.call.findUniqueOrThrow({ where: { id: first.callId } })).status === "COMPLETED", "the first call to end");
+  await until(() => firstPhone.heard().includes("Hi VmWait, call us back"), "the message after the beep");
+  await finishCall(firstPhone);
 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const second = await answeredOutbound("+15550005103", "CA-VM4");
+    const second = await placeFrom("+15550005103", "CA-VM4");
+    const phone = await answer(second);
     await amd(second.callId, "CA-VM4", "machine_start");
     mock.timers.tick(29_999);
     await sleep(50);
-    assert.ok(!second.phone.heard().includes("call us back"), "not yet at 29.999 s");
+    assert.ok(!phone.heard().includes("call us back"), "not yet at 29.999 s");
     mock.timers.tick(1);
-    await until(() => second.phone.heard().includes("Hi VmWait, call us back"), "the message after 30 s");
-    await until(() => (second.phone.playAll(), ended.includes("CA-VM4")), "the hang-up");
+    await until(() => phone.heard().includes("Hi VmWait, call us back"), "the message after 30 s");
+    await until(() => (phone.playAll(), ended.includes("CA-VM4")), "the hang-up");
     assert.deepEqual(await ending(second.callId), { answeredBy: "machine", endReason: "message_left" });
-    second.phone.hangUp();
+    await finishCall(phone);
   } finally {
     mock.timers.reset();
   }
 });
 
-test("voicemail: a machine result after the caller's first saved turn is stored but ignored", async () => {
+test("voicemail: a person answers: greeting, held speech joins the first turn; a later machine result is stored but ignored", async () => {
   await employeeWithCalls("VmLate", "+15550005104", { ...defaultCallSettings(), voicemail: { action: "hang_up", message: "" } });
-  const { phone, callId } = await answeredOutbound("+15550005104", "CA-VM5");
-  caller?.({ type: "turn", text: "Hello, who is this?" });
-  await until(() => phone.heard().includes("OK."), "the reply");
+  const placedCall = await placeFrom("+15550005104", "CA-VM5");
+  const phone = await answer(placedCall);
+  caller?.({ type: "turn", text: "Hello?" });
+  await sleep(150);
+  assert.equal(phone.heard(), "");
+  assert.equal(requests.length, 0, "no reply during the hold");
+  await amd(placedCall.callId, "CA-VM5", "human");
+  await until(() => phone.heard().includes(OUTBOUND_GREETING), "the greeting");
   phone.playAll();
-  await until(async () => (await transcript(callId)).length >= 3, "the saved turn");
-  await amd(callId, "CA-VM5", "machine_end_beep");
+  caller?.({ type: "turn", text: "Who is this?" });
+  await until(() => phone.heard().includes("OK."), "the reply");
+  assert.deepEqual(requests.at(-1)?.messages.at(-1), { role: "user", content: "Hello? Who is this?" });
+  phone.playAll();
+  await until(async () => (await transcript(placedCall.callId)).length >= 4, "the saved turn");
+  await amd(placedCall.callId, "CA-VM5", "machine_end_beep");
   await sleep(200);
   assert.ok(!ended.includes("CA-VM5"), "the call goes on");
-  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: null });
-  phone.hangUp();
+  assert.deepEqual(await ending(placedCall.callId), { answeredBy: "machine", endReason: null });
+  await finishCall(phone);
+});
+
+test("voicemail: with no result in 35 s the call goes on as with a person", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const placedCall = await placeFrom("+15550005101", "CA-VM6");
+    const phone = await answer(placedCall);
+    mock.timers.tick(34_999);
+    await sleep(50);
+    assert.equal(phone.heard(), "", "silent at 34.999 s");
+    mock.timers.tick(1);
+    await until(() => phone.heard().includes(OUTBOUND_GREETING), "the greeting at 35 s");
+    await finishCall(phone);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("voicemail: a result stored before the stream started is acted on when it starts", async () => {
+  const placedCall = await placeFrom("+15550005101", "CA-VM7");
+  assert.equal((await amd(placedCall.callId, "CA-VM7", "machine_end_beep")).statusCode, 204);
+  const phone = await phoneCall("CA-VM7", real.connectToStream("wss://x", placedCall.request.parameters));
+  await until(() => ended.includes("CA-VM7"), "the hang-up");
+  assert.deepEqual(await ending(placedCall.callId), { answeredBy: "machine", endReason: "voicemail" });
+  assert.equal(phone.heard(), "");
+  await finishCall(phone);
 });
 
 test("inbound webhooks: signatures are checked, unknown numbers and unpublished employees are turned away, retries make one call", async () => {
@@ -569,6 +621,7 @@ test("outbound calls: placed through the employee's number, status callbacks mov
   assert.equal(request?.statusCallbackUrl, `${PUBLIC}/voice/twilio/status?callId=${placedCall.id}`);
   assert.equal(request?.parameters.callId, placedCall.id);
   assert.equal(request?.machineDetection, undefined, "voicemail action continue: no detection");
+  assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: placedCall.id } })).machineDetection, false);
 
   await webhook("/voice/twilio/status", { CallSid: "CA-out-1", CallStatus: "ringing" });
   assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: placedCall.id } })).status, "RINGING");

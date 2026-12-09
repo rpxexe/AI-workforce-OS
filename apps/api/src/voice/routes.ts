@@ -474,7 +474,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       // The result must be about this call: a call id signed into one call's URL cannot steer another.
       if (call && detected && (!call.providerCallId || !detected.providerCallId || call.providerCallId === detected.providerCallId)) {
         await prisma.call.update({ where: { id: call.id }, data: { answeredBy: detected.result } });
-        if (detected.result !== "unknown") bus.command(call.id, { type: "answered_by", result: detected.result, beepDone: detected.beepDone });
+        bus.command(call.id, { type: "answered_by", result: detected.result, beepDone: detected.beepDone });
       }
       return reply.code(204).send();
     });
@@ -688,8 +688,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = fill(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version.name);
-    // Voicemail detection only when the employee does something about a machine (and the provider can detect one).
-    const detectVoicemail = configOf(version).calls.voicemail.action !== "continue";
+    // Voicemail detection only when the employee does something about a machine and the provider can detect one. Stored
+    // on the call, so its session waits to know who answered before it speaks.
+    const detectVoicemail = configOf(version).calls.voicemail.action !== "continue" && !!telephony.answeredByOf;
     const call = await prisma.call.create({
       data: {
         ...within(scope),
@@ -704,6 +705,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         connectionId: from.connectionId,
         workflowId: scope.workflowId ?? null,
         greeting,
+        machineDetection: detectVoicemail,
         createdBy: scope.createdBy,
         idempotencyKey: scope.idempotencyKey,
         ...(body.context && { context: body.context }),
