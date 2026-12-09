@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
+import { REGISTRY } from "@workforce/providers";
 import { defaultEmployeeConfig, normalizeForWer, wordErrorRate, type SpeechTestResult, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
@@ -25,7 +26,11 @@ let customId: string;
 
 const text = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 // The connection whose key says "bad" fails.
+/** The file each Whisper request carried. */
+const uploads: { type: string; head: string }[] = [];
 const vendor: typeof fetch = async (url, init) => {
+  const file = init?.body instanceof FormData ? init.body.get("file") : null;
+  if (file instanceof Blob) uploads.push({ type: file.type, head: Buffer.from(await file.slice(0, 12).arrayBuffer()).toString("latin1") });
   if (String(url).includes("googleapis.com")) return text({ results: [{ alternatives: [{ transcript: "main kal aunga" }] }] });
   return new Headers(init?.headers).get("authorization")?.includes("bad") ? text({ error: "down" }, 500) : text({ text: "main kal aunga" });
 };
@@ -107,7 +112,7 @@ test("speech test: no session is 401", async () => {
 });
 
 // A second workspace: the rate limit test above used up the first one's hour.
-test("speech test: no price gives no cost; call recordings; platform; providers that cannot transcribe", async () => {
+test("speech test: no price gives no cost; call recordings; platform; a platform provider that cannot transcribe", async () => {
   const ws2 = (await app.inject({ method: "POST", url: "/workspaces", headers: adminOf(orgA), payload: { name: "Second" } })).json<Workspace>().id;
   const google = (
     await app.inject({
@@ -137,6 +142,10 @@ test("speech test: no price gives no cost; call recordings; platform; providers 
   assert.equal(fromCall.statusCode, 200, fromCall.payload);
   const [r] = fromCall.json<SpeechTestResult[]>();
   assert.equal(r!.transcript, "main kal aunga");
+  const sent = uploads.at(-1)!;
+  assert.equal(sent.type, "audio/wav");
+  assert.equal(sent.head.slice(0, 4), "RIFF");
+  assert.equal(sent.head.slice(8, 12), "WAVE");
   assert.ok(Math.abs(r!.costUsd! - 0.006 / 60) < 1e-9, "priced by the recording's duration");
   const tooLong = await run(adminOf(orgA), { callId: long.id, providers: [whisperId], language: "hi-en" }, ws2);
   assert.equal(tooLong.statusCode, 400);
@@ -161,4 +170,27 @@ test("speech test: no price gives no cost; call recordings; platform; providers 
   const liveOnly = await withPlatform({ name: "live", open: () => ({ send() {}, close() {} }) }, ["platform"]);
   assert.equal(liveOnly.statusCode, 400);
   assert.match(liveOnly.payload, /Platform default/);
+});
+
+test("speech test: a named connection that cannot transcribe files is refused by its label", async () => {
+  const ws3 = (await app.inject({ method: "POST", url: "/workspaces", headers: adminOf(orgA), payload: { name: "Third" } })).json<Workspace>().id;
+  const res = await app.inject({
+    method: "POST",
+    url: "/providers/connections",
+    headers: adminOf(orgA),
+    payload: { providerType: "stt", providerId: "deepgram", displayName: "Live only", credentials: { apiKey: "dg-key-12345678" }, configuration: {} },
+  });
+  assert.equal(res.statusCode, 201, res.payload);
+  // Every catalog speech provider reads files, so the registry's adapter is swapped for one that only listens live.
+  const entry = REGISTRY.stt.deepgram!;
+  const build = entry.build;
+  entry.build = () => ({ name: "deepgram", open: () => ({ send() {}, close() {} }) });
+  try {
+    const refused = await run(adminOf(orgA), { ...audio(), providers: [whisperId, res.json<{ id: string }>().id] }, ws3);
+    assert.equal(refused.statusCode, 400);
+    assert.match(refused.payload, /Live only/);
+    assert.ok(!refused.payload.includes("Whisper"), "only the one that cannot is named");
+  } finally {
+    entry.build = build;
+  }
 });
