@@ -303,7 +303,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       idleStage++;
       if (idleStage === 1) void speakLine(LINES.stillThere).then(waitForCaller);
       else void speakLine(LINES.idleGoodbye).then(hangUp);
-    }, deps.limits.idleMs);
+    }, (idleStage === 0 ? employee.calls.silencePromptSec : employee.calls.silenceHangUpSec) * 1000);
   };
   const heardCaller = () => {
     idleStage = 0;
@@ -416,7 +416,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     log.error({ err, callId }, "Speech recognition could not start");
     void speakLine(LINES.cannotHear).then(hangUp);
   }
-  const maxTimer = setTimeout(() => void speakLine(LINES.timeLimit).then(hangUp), deps.limits.maxCallMs);
+  const maxTimer = setTimeout(() => void speakLine(LINES.timeLimit).then(hangUp), Math.min(employee.calls.maxCallMinutes * 60_000, deps.limits.maxCallMs));
   // A recorded call says so first.
   void speakLine(recorder ? joined(call.greeting, LINES.recorded) : call.greeting).then(() => {
     if (!turn && !speaking()) waitForCaller();

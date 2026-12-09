@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock, test } from "node:test";
 import { AIProviderError, type AIProvider, type CompletionRequest, type ToolCall } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
-import { defaultEmployeeConfig, type CallDetail, type CallPage, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { defaultCallSettings, defaultEmployeeConfig, type CallDetail, type CallPage, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import type { STTEvent, STTProvider } from "@workforce/stt";
 import { omnidimensionProvider, TelephonyError, telnyxProvider, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
 import { localTime } from "@workforce/tools";
@@ -414,17 +414,45 @@ test("error recovery: a failed reply is apologised for, lost speech recognition 
   assert.equal(forged.heard(), "");
 });
 
-test("silence: the employee checks in, then hangs up", async () => {
-  voice.limits.idleMs = 100;
+/** A published employee on its own number, with its call settings written straight to the version (below the API's minimums, to keep tests quick). */
+async function employeeWithCalls(name: string, number: string, calls: object) {
+  const id = (await call("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig(TZ), name, role: "Sales assistant" })).json<EmployeeDetail>().id;
+  assert.equal((await call("POST", `/workspaces/${ws}/employees/${id}/publish`, { version: 1 })).statusCode, 200);
+  await prisma.aiEmployeeVersion.updateMany({ where: { employeeId: id }, data: { calls } });
+  assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number, employeeId: id })).statusCode, 201);
+}
+
+test("silence: the check-in comes after the prompt delay, the hang-up a hang-up delay after the check-in has played", async () => {
+  await employeeWithCalls("Timer", "+15550005001", { ...defaultCallSettings(), silencePromptSec: 1, silenceHangUpSec: 2 });
+  const phone = await phoneCall("CA5", await inbound("CA5", CALLER, "+15550005001"));
+  await greeted(phone);
+  await until(() => (phone.playAll(), phone.heard().includes("Are you still there?")), "the check-in");
+  const played = Date.now();
+  await sleep(1200);
+  phone.playAll();
+  assert.ok(!phone.heard().includes("end the call now") && !ended.includes("CA5"), "no hang-up before the hang-up delay");
+  await until(() => (phone.playAll(), phone.heard().includes("end the call now")), "the goodbye");
+  assert.ok(Date.now() - played >= 1900, "the goodbye waited the full hang-up delay");
+  await until(() => (phone.playAll(), ended.includes("CA5")), "the hang-up");
+  phone.hangUp();
+});
+
+test("max call length: the employee's own limit applies when it is below the platform ceiling", async () => {
+  await employeeWithCalls("Short", "+15550005002", { ...defaultCallSettings(), maxCallMinutes: 1 });
+  mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const phone = await phoneCall("CA5", await inbound("CA5"));
+    const phone = await phoneCall("CA5b", await inbound("CA5b", CALLER, "+15550005002"));
     await greeted(phone);
-    await until(() => (phone.playAll(), phone.heard().includes("end the call now")), "the check-in, then the goodbye");
-    assert.match(phone.heard(), /Are you still there\?/);
-    await until(() => (phone.playAll(), ended.includes("CA5")), "the hang-up");
+    mock.timers.tick(59_999);
+    await sleep(50);
+    phone.playAll();
+    assert.ok(!phone.heard().includes("time limit"), "not yet at 59.999 s");
+    mock.timers.tick(1);
+    await until(() => (phone.playAll(), phone.heard().includes("time limit")), "the time-limit line");
+    await until(() => (phone.playAll(), ended.includes("CA5b")), "the hang-up");
     phone.hangUp();
   } finally {
-    voice.limits.idleMs = 60_000;
+    mock.timers.reset();
   }
 });
 
@@ -476,7 +504,7 @@ test("phone numbers and calls: admins configure, members read, other organizatio
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: NUMBER, employeeId: ava })).statusCode, 409);
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: "+15550003333", employeeId: ava }, memberOf(orgA))).statusCode, 403);
   assert.equal((await call("POST", `/workspaces/${wsB}/phone-numbers`, { number: "+15550004444", employeeId: ava }, adminOf(orgB))).statusCode, 404);
-  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 2);
+  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 4);
 
   const calls = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}&limit=100`, undefined, memberOf(orgA))).json<CallPage>().data;
   assert.ok(calls.length >= 5);
