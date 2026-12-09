@@ -89,6 +89,29 @@ test("POST /demo/requests books a free slot once; the slot leaves the list; a ta
   assert.equal((await app.inject({ method: "POST", url: "/demo/requests", payload: { ...form(slots[0]!, email), timezone: "Mars/Base" } })).statusCode, 400);
 });
 
+test("POST /demo/requests with capacity 2: a slot stays listed after one booking and fills at two, even in parallel", async () => {
+  const app2 = await buildApp({ authenticate: headerAuth, logger: false, demoCalendar: calendar, demoSlotCapacity: 2 });
+  try {
+    const { slots } = (await app2.inject({ method: "GET", url: "/demo/slots" })).json<DemoSlots>();
+    const slot = slots.at(-2)!; // not the one the test above fills
+    const book = (n: number) => {
+      const email = `demo-cap-${n}-${Date.now()}@example.com`;
+      emails.push(email);
+      // Each from its own address, clear of the per-network hourly limit the other tests use up.
+      return app2.inject({ method: "POST", url: "/demo/requests", payload: form(slot, email), remoteAddress: `198.51.100.${n}` });
+    };
+    assert.equal((await book(1)).statusCode, 201);
+    assert.ok((await app2.inject({ method: "GET", url: "/demo/slots" })).json<DemoSlots>().slots.includes(slot));
+    // Two at once for the last place: exactly one gets it.
+    const codes = (await Promise.all([book(2), book(3)])).map((r) => r.statusCode).sort();
+    assert.deepEqual(codes, [201, 409]);
+    assert.equal(await prisma.demoRequest.count({ where: { startsAt: new Date(slot) } }), 2);
+    assert.ok(!(await app2.inject({ method: "GET", url: "/demo/slots" })).json<DemoSlots>().slots.includes(slot));
+  } finally {
+    await app2.close();
+  }
+});
+
 test("POST /demo/requests: a filled honeypot looks booked but saves nothing", async () => {
   const { slots } = (await app.inject({ method: "GET", url: "/demo/slots" })).json<DemoSlots>();
   const email = `demo-bot-${Date.now()}@example.com`;

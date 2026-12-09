@@ -78,16 +78,19 @@ export function demoRoutes(
     workEmailOnly: boolean;
     notifyEmail: string | null;
     dashboardOrigin: string;
+    /** Demos the team can run at the same time (DEMO_SLOT_CAPACITY); a slot leaves the list once that many book it. */
+    capacity: number;
     log: FastifyBaseLogger;
   },
 ) {
-  const { count, mailer, calendar, timeZone, workEmailOnly, notifyEmail, dashboardOrigin, log } = deps;
+  const { count, mailer, calendar, timeZone, workEmailOnly, notifyEmail, dashboardOrigin, capacity, log } = deps;
   const schema = demoRequestSchemaFor({ workEmailOnly });
 
   app.get("/demo/slots", async (): Promise<DemoSlots> => {
     const now = new Date();
-    const booked = await prisma.demoRequest.findMany({ where: { startsAt: { gte: now } }, select: { startsAt: true } });
-    return { timezone: timeZone, workEmailOnly, slots: demoSlots(now, timeZone, new Set(booked.map((b) => b.startsAt.getTime()))).map((d) => d.toISOString()) };
+    const booked = await prisma.demoRequest.groupBy({ by: ["startsAt"], where: { startsAt: { gte: now } }, _count: { _all: true } });
+    const full = new Set(booked.filter((b) => b._count._all >= capacity).map((b) => b.startsAt.getTime()));
+    return { timezone: timeZone, workEmailOnly, slots: demoSlots(now, timeZone, full).map((d) => d.toISOString()) };
   });
 
   /** The event on the team calendar, with a Meet link. A failure is logged and the booking stands without one. */
@@ -123,13 +126,13 @@ export function demoRoutes(
     if (used > BOOKINGS_PER_HOUR) throw httpError(429, "Too many bookings from your network; try again in an hour");
     const startsAt = new Date(iso);
     if (!demoSlots(new Date(), timeZone).some((s) => s.getTime() === startsAt.getTime())) throw httpError(400, "That time is not available; pick another one");
-    let row: Row;
-    try {
-      row = await prisma.demoRequest.create({ data: { ...input, phone: phone || null, useCase: useCase || null, startsAt, ip: req.ip } });
-    } catch (err) {
-      if ((err as { code?: string }).code === "P2002") throw httpError(409, "Someone just booked that time; pick another one");
-      throw err;
-    }
+    // The lock (keyed on the start) makes count-then-insert atomic, so parallel bookings cannot overfill a slot.
+    let row = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BigInt(startsAt.getTime())})`;
+      if ((await tx.demoRequest.count({ where: { startsAt } })) >= capacity) return null;
+      return tx.demoRequest.create({ data: { ...input, phone: phone || null, useCase: useCase || null, startsAt, ip: req.ip } });
+    });
+    if (!row) throw httpError(409, "Someone just booked that time; pick another one");
     row = await addToCalendar(row);
     // shortcut: sent inline, not as a retried job; a failed send is logged and the booking still stands (it is in the platform list).
     const booking = { ...row, minutes: DEMO_SLOT_MINUTES };
@@ -159,3 +162,4 @@ export function demoRoutes(
 }
 
 export const demoTimeZoneFromEnv = () => process.env.DEMO_TIMEZONE || "Asia/Kolkata";
+export const demoCapacityFromEnv = () => Math.max(1, Math.floor(Number(process.env.DEMO_SLOT_CAPACITY)) || 1);

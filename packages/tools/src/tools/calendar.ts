@@ -1,7 +1,7 @@
 import { prisma } from "@workforce/database";
 import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
-import { defineTool, ToolError } from "../types.ts";
+import { defineTool, ToolError, type ToolContext } from "../types.ts";
 
 /** Milliseconds between `timeZone`'s wall clock and UTC at instant `at`. */
 const offsetMs = (at: Date, timeZone: string) => {
@@ -76,11 +76,27 @@ export function reminderAt(startsAt: Date, email: string | undefined, minutes: n
   return at > now ? new Date(at) : null;
 }
 
+/**
+ * Busy times overlapping [from, to), earliest first: the built-in calendar's live bookings (except `except`) and the
+ * workspace's connected Google Calendar (none when not connected or when Google fails).
+ */
+export async function busyTimes(ctx: ToolContext<unknown>, from: Date, to: Date, except?: string) {
+  const scope = { organizationId: ctx.organizationId, workspaceId: ctx.workspaceId };
+  const [own, external] = await Promise.all([
+    prisma.calendarEvent.findMany({
+      where: { workspaceId: ctx.workspaceId, canceledAt: null, startsAt: { lt: to }, endsAt: { gt: from }, ...(except ? { id: { not: except } } : {}) },
+      select: { startsAt: true, endsAt: true },
+    }),
+    ctx.services?.calendar?.busy(scope, from, to) ?? [],
+  ]);
+  return [...own, ...external].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+}
+
 export const calendarTool = defineTool({
   name: "calendar_book_meeting",
   title: "Calendar: book meetings",
   description:
-    "Book a meeting with the customer in the company calendar. Use it when the customer asks to book, schedule or set up a meeting or call. Give the date and time in the company's local time, worked out from the current date in your instructions (\"tomorrow at 3 PM\" is tomorrow's date and 15:00). If the time is taken, the result lists the busy slots: offer the customer another time.",
+    "Book a meeting with the customer in the company calendar. Use it when the customer asks to book, schedule or set up a meeting or call. Give the date and time in the company's local time, worked out from the current date in your instructions (\"tomorrow at 3 PM\" is tomorrow's date and 15:00). If the time is taken, the result lists the busy slots: offer the customer another time. If the result has a meetingUrl (a Google Meet link), give it to the customer.",
   input: z.object({
     title: z.string().trim().min(1).max(200).describe("Short title, e.g. 'Enterprise plan demo with Rahul'"),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").describe("Local date, YYYY-MM-DD"),
@@ -91,12 +107,13 @@ export const calendarTool = defineTool({
     notes: z.string().trim().max(2000).optional(),
   }),
   output: z.discriminatedUnion("status", [
-    z.object({ status: z.literal("booked"), eventId: z.string(), start: z.string(), end: z.string(), timezone: z.string() }),
+    z.object({ status: z.literal("booked"), eventId: z.string(), start: z.string(), end: z.string(), timezone: z.string(), meetingUrl: z.string().optional() }),
     z.object({ status: z.literal("conflict"), busy: z.array(slot), timezone: z.string() }),
   ]),
   config: toolConfigSchemas.calendar_book_meeting,
   permissions: ["calendar:write"],
-  timeoutMs: 5_000,
+  // Room for Google Calendar (sign-in, busy read, copy) when the workspace has one connected.
+  timeoutMs: 12_000,
   // Not repeated: a retry after a timeout could book twice.
   retry: { attempts: 1, backoffMs: 0 },
 
@@ -108,11 +125,7 @@ export const calendarTool = defineTool({
     const endsAt = new Date(startsAt.getTime() + input.durationMinutes * 60_000);
 
     // shortcut: two bookings for the same slot at the same instant can both pass this check; add an exclusion constraint when a real calendar is not used instead
-    const busy = await prisma.calendarEvent.findMany({
-      where: { workspaceId: ctx.workspaceId, canceledAt: null, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
-      orderBy: { startsAt: "asc" },
-      select: { startsAt: true, endsAt: true },
-    });
+    const busy = await busyTimes(ctx, startsAt, endsAt);
     if (busy.length > 0)
       return {
         status: "conflict" as const,
@@ -138,12 +151,22 @@ export const calendarTool = defineTool({
         reminderAt: reminderAt(startsAt, input.attendeeEmail, ctx.config.reminderMinutes),
       },
     });
+    const copy = await ctx.services?.calendar?.push(
+      { organizationId: ctx.organizationId, workspaceId: ctx.workspaceId },
+      { id: event.id, title: input.title, notes: input.notes, attendee: [input.attendeeName, input.attendeeEmail].filter(Boolean).join(", ") || null, startsAt, endsAt },
+    );
+    if (copy)
+      await prisma.calendarEvent.updateMany({
+        where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
+        data: { googleEventId: copy.googleEventId, meetingUrl: copy.meetingUrl },
+      });
     return {
       status: "booked" as const,
       eventId: event.id,
       start: localTime(startsAt, timezone),
       end: localTime(endsAt, timezone),
       timezone,
+      ...(copy?.meetingUrl ? { meetingUrl: copy.meetingUrl } : {}),
     };
   },
 });
