@@ -411,7 +411,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   let stt: STTStream | undefined;
   try {
-    stt = listener.open({ language: employee.language, onEvent: onSpeech });
+    stt = listener.open({ language: employee.language, keyterms: employee.calls.keyterms, onEvent: onSpeech });
   } catch (err) {
     log.error({ err, callId }, "Speech recognition could not start");
     void speakLine(LINES.cannotHear).then(hangUp);

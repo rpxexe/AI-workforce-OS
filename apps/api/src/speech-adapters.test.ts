@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ProviderError } from "@workforce/shared";
-import { assemblyAIProvider, azureTranscriber, googleTranscriber, openAITranscriber, type STTEvent, type STTProvider } from "@workforce/stt";
+import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, openAITranscriber, type STTEvent, type STTProvider } from "@workforce/stt";
 import { azureTTSProvider, cartesiaProvider, googleTTSProvider, muLawEncode, openAISpeechProvider, playHTProvider, wavToMulaw, type TTSProvider } from "@workforce/tts";
 import type { WebSocket as Socket, WebSocketServer as Server } from "ws";
 
@@ -377,4 +377,42 @@ test("AssemblyAI live batches 20 ms frames and emits one turn per turn", async (
   // The 20 ms left over is under AssemblyAI's 50 ms minimum, so it is dropped rather than sent.
   assert.equal(chunks.length, 3);
   server.close();
+});
+
+const TERMS = ["Avodah", "EMI plan"];
+
+async function liveUrl(make: (url: string) => STTProvider, keyterms?: string[]) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const connected = new Promise<string>((resolve) => server.on("connection", (_s, req) => resolve(req.url ?? "")));
+  const stream = make(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`).open!({ language: "en", onEvent: () => {}, ...(keyterms && { keyterms }) });
+  const url = await connected;
+  stream.close();
+  server.close();
+  return new URL(url, "http://x").searchParams;
+}
+
+test("Deepgram live sends keyterm per word for nova-3, keywords otherwise, nothing when empty", async () => {
+  assert.deepEqual((await liveUrl((url) => deepgramProvider({ apiKey: KEY, url }), TERMS)).getAll("keyterm"), TERMS);
+  const old = await liveUrl((url) => deepgramProvider({ apiKey: KEY, url, model: "nova-2" }), TERMS);
+  assert.deepEqual(old.getAll("keywords"), TERMS);
+  assert.equal(old.has("keyterm"), false);
+  for (const none of [undefined, []]) {
+    const q = await liveUrl((url) => deepgramProvider({ apiKey: KEY, url }), none);
+    assert.equal(q.has("keyterm") || q.has("keywords"), false);
+  }
+});
+
+test("Deepgram transcription carries the same words", async () => {
+  const fake = fakeFetch(json({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] } }), json({ results: {} }));
+  const stt = deepgramProvider({ apiKey: KEY, fetch: fake.fetch });
+  await stt.transcribe!(Buffer.from([1]), { mimeType: "audio/ogg", language: "en", keyterms: TERMS });
+  assert.deepEqual(new URL(fake.calls[0]!.url).searchParams.getAll("keyterm"), TERMS);
+  await stt.transcribe!(Buffer.from([1]), { mimeType: "audio/ogg", language: "en" });
+  assert.equal(new URL(fake.calls[1]!.url).searchParams.has("keyterm"), false);
+});
+
+test("AssemblyAI live sends keyterms_prompt as a JSON list, nothing when empty", async () => {
+  assert.equal((await liveUrl((streamingUrl) => assemblyAIProvider({ apiKey: KEY, streamingUrl }), TERMS)).get("keyterms_prompt"), JSON.stringify(TERMS));
+  assert.equal((await liveUrl((streamingUrl) => assemblyAIProvider({ apiKey: KEY, streamingUrl }), [])).has("keyterms_prompt"), false);
 });

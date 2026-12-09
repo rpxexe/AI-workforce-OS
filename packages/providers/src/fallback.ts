@@ -133,7 +133,7 @@ export function fallbackSTT(targets: Target<STTProvider>[], record: Recorder): S
   return {
     name: (live[0] ?? files[0])?.provider ?? "none",
     ...(live.length > 0 && {
-      open({ language, onEvent }): STTStream {
+      open({ language, onEvent, keyterms }): STTStream {
         const requestId = randomUUID();
         const started = Date.now();
         let index = 0;
@@ -164,6 +164,7 @@ export function fallbackSTT(targets: Target<STTProvider>[], record: Recorder): S
           bytes = 0;
           stream = live[at]!.value.open!({
             language,
+            keyterms,
             onEvent: (event: STTEvent) => {
               if (closed) return;
               if (event.type === "error") {

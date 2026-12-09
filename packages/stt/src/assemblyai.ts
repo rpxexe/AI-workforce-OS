@@ -30,8 +30,9 @@ export function assemblyAIProvider({
 }): STTProvider {
   return {
     name: "assemblyai",
-    open({ onEvent }) {
+    open({ onEvent, keyterms }) {
       const query = new URLSearchParams({ sample_rate: "8000", encoding: "pcm_mulaw", format_turns: "true" });
+      if (keyterms?.length) query.set("keyterms_prompt", JSON.stringify(keyterms));
       let socket: WebSocket;
       let closed = false;
       let failures = 0;

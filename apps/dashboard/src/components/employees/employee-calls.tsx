@@ -1,6 +1,6 @@
 "use client";
 
-import { VOICEMAIL_ACTIONS, type CallSettings } from "@workforce/shared";
+import { PROVIDER_CATALOG, VOICEMAIL_ACTIONS, type CallSettings } from "@workforce/shared";
 import { X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
+
+const KEYTERM_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("keyterms"))
+  .map((p) => p.name)
+  .join(", ");
 
 const VOICEMAIL_LABELS: Record<CallSettings["voicemail"]["action"], string> = {
   continue: "Keep talking (no detection)",
@@ -91,7 +95,7 @@ export function EmployeeCalls({ value, onChange, issues = {} }: { value: CallSet
           </Field>
         )}
 
-        <Field id="keyterm" label="Custom words" hint="Names and terms speech recognition should listen for (up to 50).">
+        <Field id="keyterm" label="Custom words" hint={`Names and terms speech recognition should listen for (up to 50). Used by: ${KEYTERM_PROVIDERS}.`}>
           <div className="flex gap-2">
             <Input
               id="keyterm"
