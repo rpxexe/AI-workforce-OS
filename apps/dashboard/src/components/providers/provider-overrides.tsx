@@ -213,6 +213,7 @@ function OverridesForm({
                     disabled={disabled}
                     className="font-mono text-sm"
                   />
+                  <p className="text-xs text-muted-foreground">Other voices: paste a voice ID from your ElevenLabs account</p>
                 </div>
               )}
             </li>

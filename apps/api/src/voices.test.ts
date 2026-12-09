@@ -150,3 +150,27 @@ test("voices: 503 without a platform key or own connection", async () => {
   assert.equal((await bare.inject({ method: "POST", url: `/workspaces/${w}/voices`, headers: { ...adminOf(orgOwn), ...headers }, payload })).statusCode, 503);
   await bare.close();
 });
+
+test("voices: upload limits and a deleted connection", async () => {
+  const w = await ws(orgOwn);
+  await plan(orgOwn, "scale");
+  const wav = (bytes: number) => ({ name: "a.wav", type: "audio/wav", data: Buffer.alloc(bytes) });
+  const MB = 1024 * 1024;
+  calls = [];
+  assert.equal((await clone(orgOwn, w, undefined, [wav(10 * MB + 10)])).statusCode, 413, "one file over 10 MB");
+  assert.equal((await clone(orgOwn, w, undefined, [wav(6 * MB), wav(6 * MB)])).statusCode, 413, "two files over 10 MB together");
+  assert.equal((await clone(orgOwn, w, undefined, Array.from({ length: 6 }, () => wav(10)))).statusCode, 400, "six files");
+  assert.equal((await clone(orgOwn, w, undefined, [wav(10), { name: "a.txt", type: "text/plain", data: Buffer.from("x") }])).statusCode, 400, "not audio");
+  assert.equal(calls.length, 0, "nothing reached ElevenLabs");
+
+  // A clone whose connection is gone can still be deleted (row only; the preview stays refused).
+  const conn = await app.inject({ method: "POST", url: "/providers/connections", headers: adminOf(orgOwn), payload: { providerType: "tts", providerId: "elevenlabs", displayName: "Gone", credentials: { apiKey: "own-key-87654321" }, configuration: {} } });
+  await app.inject({ method: "POST", url: `/providers/connections/${conn.json<{ id: string }>().id}/default`, headers: adminOf(orgOwn) });
+  const made = (await clone(orgOwn, w)).json<VoiceCloneInfo>();
+  await prisma.providerConnection.delete({ where: { id: conn.json<{ id: string }>().id } });
+  assert.equal((await app.inject({ method: "POST", url: `/workspaces/${w}/voices/${made.id}/preview`, headers: adminOf(orgOwn) })).statusCode, 409);
+  calls = [];
+  assert.equal((await app.inject({ method: "DELETE", url: `/workspaces/${w}/voices/${made.id}`, headers: adminOf(orgOwn) })).statusCode, 204);
+  assert.equal(calls.length, 0);
+  assert.equal(await prisma.voiceClone.count({ where: { id: made.id } }), 0);
+});

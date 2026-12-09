@@ -54,21 +54,31 @@ export function voiceCloneRoutes(
   });
 
   void app.register(async (upload) => {
-    await upload.register(multipart, { limits: { files: VOICE_CLONE_MAX_FILES, fileSize: VOICE_CLONE_MAX_BYTES, fields: 5 } });
+    await upload.register(multipart, { limits: { files: VOICE_CLONE_MAX_FILES + 1, fileSize: VOICE_CLONE_MAX_BYTES + 1, fields: 5 } });
     upload.post("/workspaces/:workspaceId/voices", async (req, reply) => {
       const scope = await inWorkspace(admin(req), params.parse(req.params).workspaceId);
       const fields: Record<string, string> = {};
       const files: { name: string; type: string; data: Buffer }[] = [];
+      let total = 0;
       for await (const part of req.parts()) {
-        if (part.type === "field") fields[part.fieldname] = String(part.value);
-        else {
-          if (!part.mimetype.startsWith("audio/")) throw httpError(400, "Upload audio files only");
-          files.push({ name: part.filename || "sample", type: part.mimetype, data: await part.toBuffer() });
+        if (part.type === "field") {
+          fields[part.fieldname] = String(part.value);
+          if (part.fieldname === "name" || part.fieldname === "consent") voiceCloneFieldsSchema.shape[part.fieldname].parse(fields[part.fieldname]);
+          continue;
         }
+        if (!part.mimetype.startsWith("audio/")) throw httpError(400, "Upload audio files only");
+        if (files.length >= VOICE_CLONE_MAX_FILES) throw httpError(400, `Upload at most ${VOICE_CLONE_MAX_FILES} audio samples`);
+        // Counted as it arrives, so an oversized upload stops at the limit instead of filling memory.
+        const chunks: Buffer[] = [];
+        for await (const chunk of part.file as AsyncIterable<Buffer>) {
+          total += chunk.length;
+          if (total > VOICE_CLONE_MAX_BYTES) throw httpError(413, "Samples can be at most 10 MB in total");
+          chunks.push(chunk);
+        }
+        files.push({ name: part.filename || "sample", type: part.mimetype, data: Buffer.concat(chunks) });
       }
       const { name } = voiceCloneFieldsSchema.parse(fields);
       if (files.length === 0) throw httpError(400, "Upload at least one audio sample");
-      if (files.reduce((sum, f) => sum + f.data.length, 0) > VOICE_CLONE_MAX_BYTES) throw httpError(413, "Samples can be at most 10 MB in total");
 
       const own = await providers.defaultOf(scope.organizationId, "tts");
       const connectionId = own?.providerId === "elevenlabs" ? own.id : null;
@@ -110,12 +120,16 @@ export function voiceCloneRoutes(
     const { workspaceId, voiceId } = cloneParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
     const clone = await find(scope.workspaceId, scope.organizationId, voiceId);
-    const apiKey = await keyOf(scope.organizationId, clone.connectionId);
-    try {
-      await elevenLabsVoices({ apiKey, fetch: deps.fetch }).remove(clone.providerVoiceId);
-    } catch (err) {
-      req.log.error({ err }, "Removing a voice failed");
-      throw httpError(502, err instanceof Error ? err.message : "ElevenLabs could not remove the voice");
+    // A clone whose connection was deleted cannot be removed at ElevenLabs from here; the row still goes.
+    const orphaned = clone.connectionId && !(await prisma.providerConnection.findFirst({ where: { id: clone.connectionId, organizationId: scope.organizationId }, select: { id: true } }));
+    if (!orphaned) {
+      const apiKey = await keyOf(scope.organizationId, clone.connectionId);
+      try {
+        await elevenLabsVoices({ apiKey, fetch: deps.fetch }).remove(clone.providerVoiceId);
+      } catch (err) {
+        req.log.error({ err }, "Removing a voice failed");
+        throw httpError(502, err instanceof Error ? err.message : "ElevenLabs could not remove the voice");
+      }
     }
     await prisma.$transaction(async (tx) => {
       // Employees speaking with this voice fall back to their connection's own voice.
