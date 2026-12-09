@@ -64,6 +64,7 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
+import { callBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -497,7 +498,7 @@ export async function buildApp(
     ...platformVoice,
     providers,
   };
-  const voice = voiceRoutes(app, authenticate, voiceConfig, ai);
+  const voice = voiceRoutes(app, authenticate, voiceConfig, ai, callBus(shared.broadcast));
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
   const dialCallLists = () => runCallLists(voice.placeCall, app.log);
 

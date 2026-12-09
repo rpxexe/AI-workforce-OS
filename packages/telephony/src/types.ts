@@ -46,6 +46,8 @@ export type DelegatedReport = { summary: string; turns: { speaker: "CUSTOMER" | 
 /** A delegated call's recording, downloaded from the provider, in the provider's own format. */
 export type DelegatedRecording = { audio: Buffer; contentType: string };
 
+export type AnsweredBy = { providerCallId: string; result: "human" | "machine" | "unknown"; beepDone: boolean };
+
 export interface TelephonyProvider {
   readonly name: string;
   /**
@@ -96,7 +98,14 @@ export interface TelephonyProvider {
     /** Delegated providers: the provider's id of the `from` number, and what the provider's agent is told. */
     fromNumberId?: string;
     context?: Record<string, string>;
+    /** Ask the provider to detect an answering machine and post its result here (POST /voice/<provider>/amd?callId=). */
+    machineDetection?: { callbackUrl: string };
   }): Promise<{ providerCallId: string | null }>; // null: learned from the first status callback
+  /**
+   * Reads an answering machine detection webhook (null: not one). `beepDone`: the machine's greeting has ended, so a
+   * message spoken now is recorded.
+   */
+  answeredByOf?(params: Record<string, string>): AnsweredBy | null;
   endCall(providerCallId: string): Promise<void>;
   /** Sends one text message. `dlt` is India's template registration: only providers that need it use it. */
   sendSms?(o: { from: string; to: string; text: string; dlt?: { entityId: string; templateId: string } }): Promise<{ messageId: string }>;

@@ -71,6 +71,20 @@ test("Plivo REST: calls carry the answer URL, transfers point at /dial, numbers 
   assert.ok(!api.calls.some((c) => c.method === "DELETE"), "never DELETE /Call/ without an id: that ends every call");
 });
 
+test("Plivo: voicemail detection posts to our URL; Machine=true|false reads as machine or human", async () => {
+  const api = fakeApi(() => ({ status: 201, body: { request_uuid: "r1" } }));
+  const plivo = plivoProvider({ authId: "MA1", authToken: "t" }, "https://api.plivo.test", api.fetch);
+  const base = { to: "+919800000001", from: "+14155550100", streamUrl: "", parameters: {}, statusCallbackUrl: "https://h.test/s", answerUrl: "https://h.test/a", timeLimitSec: 660 };
+  await plivo.placeCall({ ...base, machineDetection: { callbackUrl: "https://h.test/voice/plivo/amd?callId=c1" } });
+  await plivo.placeCall(base);
+  const [withAmd, without] = api.calls.map((c) => JSON.parse(c.body));
+  assert.deepEqual([withAmd.machine_detection, withAmd.machine_detection_url, withAmd.machine_detection_method], ["true", "https://h.test/voice/plivo/amd?callId=c1", "POST"]);
+  assert.equal("machine_detection" in without, false);
+  assert.deepEqual(plivo.answeredByOf?.({ CallUUID: "u1", Machine: "true" }), { providerCallId: "u1", result: "machine", beepDone: false });
+  assert.deepEqual(plivo.answeredByOf?.({ CallUUID: "u1", Machine: "false" }), { providerCallId: "u1", result: "human", beepDone: false });
+  assert.equal(plivo.answeredByOf?.({ CallUUID: "u1" }), null);
+});
+
 test("mu-law and PCM convert both ways within mu-law's precision", () => {
   for (const s of [0, 100, -100, 1000, -1000, 12345, -32768, 32767]) {
     const back = muLawToPcm(pcmToMuLaw(s));

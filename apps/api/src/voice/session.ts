@@ -17,6 +17,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { recordMessage } from "../channels/service.ts";
 import { configOf } from "../employees.ts";
+import type { CallBus, CallCommand } from "./bus.ts";
 import { CallRecorder, type RecordingInput } from "./recording.ts";
 import { Speaker } from "./speaker.ts";
 
@@ -53,7 +54,12 @@ export type SessionDeps = {
   log: FastifyBaseLogger;
   /** Stores a call's recording, for employees that record calls. Without it nothing is recorded. */
   recordings?: (input: RecordingInput) => Promise<void>;
+  /** Commands for this call (voicemail detection results, from the provider's webhook on any instance). */
+  bus: CallBus;
 };
+
+/** How long a voicemail message waits for the provider to say the machine's greeting ended. */
+const BEEP_WAIT_MS = 30_000;
 
 // shortcut: fixed lines exist in English, Hindi and Hinglish; other languages hear English until they get their own
 const LINES_EN = {
@@ -245,6 +251,12 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   /** What the caller said in a turn that was cut off before it was saved; prepended to the next. */
   let carried = "";
   let finished = false;
+  /** A machine answered: the caller's speech is no longer replied to. */
+  let voicemail = false;
+  /** Whether a caller turn was saved: from then on the call is a conversation and detection results are ignored. */
+  let turnSaved = false;
+  /** Ends the wait for a machine's greeting to finish. */
+  let beepDone: (() => void) | undefined;
   let idleStage = 0;
   let idleTimer: NodeJS.Timeout | undefined;
 
@@ -297,7 +309,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   const waitForCaller = () => {
     clearTimeout(idleTimer);
-    if (finished) return;
+    if (finished || voicemail) return;
     idleTimer = setTimeout(() => {
       if (turn || speaking()) return waitForCaller();
       idleStage++;
@@ -364,11 +376,13 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         replyText += result.text;
       } else if (result.type === "held") {
         current.saved = true;
+        turnSaved = true;
         handedOff = true;
         logTurn(userText, null, null, Date.now() - turnStarted);
         speaker.push(transferTo ? LINES.connecting : LINES.withPerson);
       } else if (result.type === "done") {
         current.saved = true;
+        turnSaved = true;
         endCall = !!result.endCall;
         if (result.handoff) {
           handedOff = true;
@@ -396,7 +410,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
 
   const onSpeech = (e: STTEvent) => {
-    if (finished) return;
+    if (finished || voicemail) return;
     if (e.type === "partial") {
       heardCaller();
       // Real words, not noise, while the employee is talking or thinking: barge-in.
@@ -408,6 +422,40 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       void speakLine(LINES.cannotHear).then(hangUp);
     }
   };
+
+  const endAs = (endReason: string) =>
+    prisma.call.update({ where: { id: call.id }, data: { endReason } }).catch((err: unknown) => log.error({ err, callId }, "Saving why the call ended failed"));
+
+  /** A machine answered before the caller's first saved turn: hang up, or leave the employee's message once the greeting ends. */
+  const onAnsweredBy = async (cmd: Extract<CallCommand, { type: "answered_by" }>) => {
+    if (cmd.result !== "machine" || finished) return;
+    if (voicemail) return cmd.beepDone ? beepDone?.() : undefined;
+    const { action, message } = employee.calls.voicemail;
+    if (action === "continue" || turnSaved) return;
+    voicemail = true;
+    clearTimeout(idleTimer);
+    interrupt();
+    carried = "";
+    if (action === "hang_up") {
+      await endAs("voicemail");
+      return hangUp();
+    }
+    if (!cmd.beepDone) {
+      let timer: NodeJS.Timeout | undefined;
+      await new Promise<void>((resolve) => {
+        beepDone = resolve;
+        timer = setTimeout(resolve, BEEP_WAIT_MS);
+      });
+      clearTimeout(timer);
+      if (finished) return;
+    }
+    await speakLine(message.replaceAll("{name}", employee.name));
+    await endAs("message_left");
+    hangUp();
+  };
+  const unsubscribe = deps.bus.onCommand(call.id, (cmd) => {
+    if (cmd.type === "answered_by") onAnsweredBy(cmd).catch((err: unknown) => log.error({ err, callId }, "Handling voicemail failed"));
+  });
 
   let stt: STTStream | undefined;
   try {
@@ -435,6 +483,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     async finish() {
       if (finished) return;
       finished = true;
+      unsubscribe();
+      beepDone?.();
       clearTimeout(idleTimer);
       clearTimeout(maxTimer);
       stt?.close();

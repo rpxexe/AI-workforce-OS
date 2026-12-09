@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { twimlStatusOf, xml } from "./twilio.ts";
+import { twimlAnsweredByOf, twimlMachineDetection, twimlStatusOf, xml } from "./twilio.ts";
 import { TelephonyError, type TelephonyProvider } from "./types.ts";
 
 type Credentials = {
@@ -81,7 +81,9 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
 
     statusOf: twimlStatusOf,
 
-    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec }) {
+    answeredByOf: twimlAnsweredByOf,
+
+    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection }) {
       const call = await request<{ sid?: string; call_sid?: string }>("POST", await calls(), {
         To: to,
         From: from,
@@ -91,6 +93,7 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
         StatusCallbackMethod: "POST",
         StatusCallbackEvent: "initiated ringing answered completed",
         TimeLimit: Math.min(Math.max(timeLimitSec, 30), 14_400),
+        ...(machineDetection && { ...twimlMachineDetection(withToken(machineDetection.callbackUrl)), AsyncAmd: true }),
       });
       // Telnyx's API reference shows no call id in this answer; then the first status callback supplies it.
       return { providerCallId: call.sid ?? call.call_sid ?? null };

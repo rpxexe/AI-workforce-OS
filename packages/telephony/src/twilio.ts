@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { TelephonyError, type CallStatus, type TelephonyProvider } from "./types.ts";
+import { TelephonyError, type AnsweredBy, type CallStatus, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
   queued: "QUEUED",
@@ -25,6 +25,24 @@ export function twimlStatusOf(params: Record<string, string>) {
     status: STATUS[params.CallStatus ?? ""] ?? null,
     durationSec: params.CallDuration !== undefined && Number.isFinite(duration) ? duration : null,
   };
+}
+
+/** Asynchronous AMD with DetectMessageEnd, in Twilio's form fields (Telnyx TeXML takes the same ones). */
+export const twimlMachineDetection = (callbackUrl: string) => ({
+  MachineDetection: "DetectMessageEnd",
+  AsyncAmd: "true",
+  AsyncAmdStatusCallback: callbackUrl,
+  AsyncAmdStatusCallbackMethod: "POST",
+});
+
+const MESSAGE_ENDED = ["machine_end_beep", "machine_end_silence", "machine_end_other"];
+
+/** An AsyncAmdStatusCallback's AnsweredBy: machine_end_* come after the greeting; machine_start and fax before it. */
+export function twimlAnsweredByOf(params: Record<string, string>): AnsweredBy | null {
+  const answeredBy = params.AnsweredBy;
+  const result =
+    answeredBy === "human" ? "human" : answeredBy === "unknown" ? "unknown" : answeredBy && (MESSAGE_ENDED.includes(answeredBy) || answeredBy === "machine_start" || answeredBy === "fax") ? "machine" : null;
+  return result && { providerCallId: params.CallSid ?? "", result, beepDone: MESSAGE_ENDED.includes(answeredBy!) };
 }
 
 /** X-Twilio-Signature: base64 HMAC-SHA1 of the URL followed by every parameter, sorted, as name+value. */
@@ -93,13 +111,16 @@ export function twilioProvider(
 
     statusOf: twimlStatusOf,
 
-    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec }) {
+    answeredByOf: twimlAnsweredByOf,
+
+    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection }) {
       const form = new URLSearchParams({
         To: to,
         From: from,
         Twiml: `<Response>${connect(streamUrl, parameters)}${fallback}</Response>`,
         StatusCallback: statusCallbackUrl,
         TimeLimit: String(timeLimitSec),
+        ...(machineDetection && twimlMachineDetection(machineDetection.callbackUrl)),
       });
       for (const event of ["initiated", "ringing", "answered", "completed"]) form.append("StatusCallbackEvent", event);
       const call = await request<{ sid: string }>("/Calls.json", form);

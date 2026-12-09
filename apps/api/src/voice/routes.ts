@@ -26,11 +26,12 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest }
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
-import { employeeParams, within } from "../employees.ts";
+import { configOf, employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeNames } from "../quality.ts";
+import type { CallBus } from "./bus.ts";
 import { extensionOf, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
@@ -144,7 +145,7 @@ function jsonParams(rawBody: string): Record<string, string> {
 /** What the caller hears when no one picked up the transferred call. */
 const TRANSFER_UNANSWERED = "Sorry, no one from our team could take your call right now. Someone will call you back shortly. Goodbye.";
 
-export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai) {
+export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
 
   /** The address and signing secret voice needs whoever's account carries the call, or 503 naming what is missing. */
@@ -173,6 +174,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           inboundUrl: `${publicUrl}${path}/inbound`,
           answerUrl: `${publicUrl}${path}/answer`,
           transferUrl: `${publicUrl}${path}/transfer`,
+          amdUrl: `${publicUrl}${path}/amd`,
         };
       },
     };
@@ -463,6 +465,20 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       return reply.code(204).send();
     });
 
+    // An answering machine detection result for a call we placed: stored, and sent to the call's session wherever it runs.
+    both("/amd", async (req, reply) => {
+      const { telephony, params, connectionId } = await verified(req);
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const detected = telephony.answeredByOf?.(params);
+      const call = detected ? await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND" } }) : null;
+      // The result must be about this call: a call id signed into one call's URL cannot steer another.
+      if (call && detected && (!call.providerCallId || !detected.providerCallId || call.providerCallId === detected.providerCallId)) {
+        await prisma.call.update({ where: { id: call.id }, data: { answeredBy: detected.result } });
+        if (detected.result !== "unknown") bus.command(call.id, { type: "answered_by", result: detected.result, beepDone: detected.beepDone });
+      }
+      return reply.code(204).send();
+    });
+
     // How a live transfer to a person ended (<Dial action>). Answered: the conversation is with people and the
     // call ends when they hang up. Not answered: the caller hears that someone will call back, and the
     // conversation stays in the inbox queue.
@@ -524,6 +540,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       };
       runCallSession(socket, {
         ...ai,
+        bus,
         telephony,
         connectionId: connection,
         speech: speechFor,
@@ -671,6 +688,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = fill(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version.name);
+    // Voicemail detection only when the employee does something about a machine (and the provider can detect one).
+    const detectVoicemail = configOf(version).calls.voicemail.action !== "continue";
     const call = await prisma.call.create({
       data: {
         ...within(scope),
@@ -707,6 +726,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         timeLimitSec: Math.round(voice.limits.maxCallMs / 1000) + 60,
         fromNumberId: from.providerNumberId,
         context: { employee_name: version.name, greeting, ...body.context },
+        ...(detectVoicemail && { machineDetection: { callbackUrl: `${urls.amdUrl}?callId=${call.id}` } }),
       });
       return await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
     } catch (err) {

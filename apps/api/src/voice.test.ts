@@ -93,12 +93,14 @@ let ended: string[] = [];
 let transfers: { sid: string; to: string; actionUrl: string }[] = [];
 let transferFails = false;
 let placeFails = false;
+/** The call id the next placed call gets (default CA-out-<n>): tests that place calls on other numbers avoid clashing ids. */
+let outSid: string | undefined;
 const telephony: TelephonyProvider = {
   ...real,
   async placeCall(options) {
     if (placeFails) throw new (await import("@workforce/telephony")).TelephonyError("Twilio answered 400: unverified number");
     placed.push(options);
-    return { providerCallId: `CA-out-${placed.length}` };
+    return { providerCallId: outSid ?? `CA-out-${placed.length}` };
   },
   async endCall(sid) {
     ended.push(sid);
@@ -264,6 +266,7 @@ beforeEach(() => {
   transfers = [];
   transferFails = false;
   placeFails = false;
+  outSid = undefined;
 });
 after(async () => {
   // Closing ends any call still open; let those sessions record their end before cleaning up.
@@ -456,6 +459,92 @@ test("max call length: the employee's own limit applies when it is below the pla
   }
 });
 
+/** Places a call from the employee on `number` with Twilio call id `sid`; the callee answers and hears the greeting. */
+async function answeredOutbound(number: string, sid: string) {
+  const { employeeId } = await prisma.phoneNumber.findUniqueOrThrow({ where: { number } });
+  outSid = sid;
+  const res = await call("POST", `/workspaces/${ws}/employees/${employeeId}/calls`, { to: "+15551230000" });
+  assert.equal(res.statusCode, 201, res.payload);
+  const request = placed.at(-1)!;
+  const phone = await phoneCall(sid, real.connectToStream("wss://x", request.parameters));
+  await greeted(phone);
+  return { request, phone, callId: res.json<CallSummary>().id };
+}
+/** Twilio's asynchronous answering machine result for a placed call. */
+const amd = (callId: string, sid: string, answeredBy: string) =>
+  webhook(`/voice/twilio/amd?callId=${callId}`, { CallSid: sid, AnsweredBy: answeredBy, AccountSid: "ACtest" });
+const ending = (callId: string) => prisma.call.findUniqueOrThrow({ where: { id: callId }, select: { answeredBy: true, endReason: true } });
+
+test("voicemail hang_up: detection is requested; a machine result ends the call with no reply", async () => {
+  await employeeWithCalls("VmHang", "+15550005101", { ...defaultCallSettings(), voicemail: { action: "hang_up", message: "" } });
+  const { request, phone, callId } = await answeredOutbound("+15550005101", "CA-VM1");
+  assert.equal(request.machineDetection?.callbackUrl, `${PUBLIC}/voice/twilio/amd?callId=${callId}`);
+  assert.equal((await amd(callId, "CA-VM1", "machine_end_beep")).statusCode, 204);
+  await until(() => ended.includes("CA-VM1"), "the hang-up");
+  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: "voicemail" });
+  caller?.({ type: "turn", text: "Please leave a message after the tone." });
+  await sleep(100);
+  assert.equal(requests.length, 0, "no reply is generated");
+  phone.hangUp();
+});
+
+test("voicemail leave_message: the filled message is spoken and kept in the transcript, then the call ends", async () => {
+  await employeeWithCalls("VmMsg", "+15550005102", { ...defaultCallSettings(), voicemail: { action: "leave_message", message: "Hi {name}, call us back" } });
+  const { phone, callId } = await answeredOutbound("+15550005102", "CA-VM2");
+  // DetectMessageEnd: Twilio's single result already comes after the beep.
+  await amd(callId, "CA-VM2", "machine_end_beep");
+  await until(() => phone.heard().includes("Hi VmMsg, call us back"), "the message");
+  assert.ok(!ended.includes("CA-VM2"), "not hung up before the message has played");
+  await until(() => (phone.playAll(), ended.includes("CA-VM2")), "the hang-up");
+  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: "message_left" });
+  await until(async () => (await transcript(callId)).some((t) => t.speaker === "EMPLOYEE" && t.text === "Hi VmMsg, call us back"), "the message in the transcript");
+  assert.equal(requests.length, 0);
+  phone.hangUp();
+});
+
+test("voicemail leave_message: a result before the beep waits for a later end-of-message result, or 30 s at most", async () => {
+  await employeeWithCalls("VmWait", "+15550005103", { ...defaultCallSettings(), voicemail: { action: "leave_message", message: "Hi {name}, call us back" } });
+  const first = await answeredOutbound("+15550005103", "CA-VM3");
+  await amd(first.callId, "CA-VM3", "machine_start");
+  await sleep(200);
+  assert.ok(!first.phone.heard().includes("call us back"), "waits for the beep");
+  await amd(first.callId, "CA-VM3", "machine_end_silence");
+  await until(() => first.phone.heard().includes("Hi VmWait, call us back"), "the message after the beep");
+  first.phone.hangUp();
+  // Ended before timers are mocked: a mocked clearTimeout would leave this call's real timers keeping the process alive.
+  await until(async () => (await prisma.call.findUniqueOrThrow({ where: { id: first.callId } })).status === "COMPLETED", "the first call to end");
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const second = await answeredOutbound("+15550005103", "CA-VM4");
+    await amd(second.callId, "CA-VM4", "machine_start");
+    mock.timers.tick(29_999);
+    await sleep(50);
+    assert.ok(!second.phone.heard().includes("call us back"), "not yet at 29.999 s");
+    mock.timers.tick(1);
+    await until(() => second.phone.heard().includes("Hi VmWait, call us back"), "the message after 30 s");
+    await until(() => (second.phone.playAll(), ended.includes("CA-VM4")), "the hang-up");
+    assert.deepEqual(await ending(second.callId), { answeredBy: "machine", endReason: "message_left" });
+    second.phone.hangUp();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("voicemail: a machine result after the caller's first saved turn is stored but ignored", async () => {
+  await employeeWithCalls("VmLate", "+15550005104", { ...defaultCallSettings(), voicemail: { action: "hang_up", message: "" } });
+  const { phone, callId } = await answeredOutbound("+15550005104", "CA-VM5");
+  caller?.({ type: "turn", text: "Hello, who is this?" });
+  await until(() => phone.heard().includes("OK."), "the reply");
+  phone.playAll();
+  await until(async () => (await transcript(callId)).length >= 3, "the saved turn");
+  await amd(callId, "CA-VM5", "machine_end_beep");
+  await sleep(200);
+  assert.ok(!ended.includes("CA-VM5"), "the call goes on");
+  assert.deepEqual(await ending(callId), { answeredBy: "machine", endReason: null });
+  phone.hangUp();
+});
+
 test("inbound webhooks: signatures are checked, unknown numbers and unpublished employees are turned away, retries make one call", async () => {
   const params = { CallSid: "CA6", From: CALLER, To: NUMBER, CallStatus: "ringing" };
   assert.equal((await webhook("/voice/twilio/inbound", params, "bad-signature")).statusCode, 403);
@@ -479,6 +568,7 @@ test("outbound calls: placed through the employee's number, status callbacks mov
   assert.equal(request?.streamUrl, "wss://voice.example.test/voice/twilio/stream");
   assert.equal(request?.statusCallbackUrl, `${PUBLIC}/voice/twilio/status?callId=${placedCall.id}`);
   assert.equal(request?.parameters.callId, placedCall.id);
+  assert.equal(request?.machineDetection, undefined, "voicemail action continue: no detection");
 
   await webhook("/voice/twilio/status", { CallSid: "CA-out-1", CallStatus: "ringing" });
   assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: placedCall.id } })).status, "RINGING");
@@ -504,7 +594,7 @@ test("phone numbers and calls: admins configure, members read, other organizatio
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: NUMBER, employeeId: ava })).statusCode, 409);
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: "+15550003333", employeeId: ava }, memberOf(orgA))).statusCode, 403);
   assert.equal((await call("POST", `/workspaces/${wsB}/phone-numbers`, { number: "+15550004444", employeeId: ava }, adminOf(orgB))).statusCode, 404);
-  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 4);
+  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 8);
 
   const calls = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}&limit=100`, undefined, memberOf(orgA))).json<CallPage>().data;
   assert.ok(calls.length >= 5);
