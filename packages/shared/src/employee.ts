@@ -149,7 +149,8 @@ export const employeeConfigSchema = z.object({
   avatar: z.enum(AVATARS),
   workingHours: workingHoursSchema,
   escalation: escalationSchema,
-  calls: callSettingsSchema,
+  /** Optional on input (API clients and templates written before call settings): defaults. */
+  calls: callSettingsSchema.default(defaultCallSettings()),
 });
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type WorkingHours = EmployeeConfig["workingHours"];

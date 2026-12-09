@@ -114,9 +114,16 @@ export function EmployeeCalls({ value, onChange, issues = {} }: { value: CallSet
               {value.keyterms.map((t) => (
                 <Badge key={t} variant="secondary" className="gap-1">
                   {t}
-                  <button type="button" aria-label={`Remove ${t}`} onClick={() => set({ keyterms: value.keyterms.filter((k) => k !== t) })}>
-                    <X className="size-3" />
-                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-4"
+                    aria-label={`Remove ${t}`}
+                    onClick={() => set({ keyterms: value.keyterms.filter((k) => k !== t) })}
+                  >
+                    <X aria-hidden />
+                  </Button>
                 </Badge>
               ))}
             </div>
