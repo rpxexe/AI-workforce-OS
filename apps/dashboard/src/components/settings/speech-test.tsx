@@ -79,7 +79,7 @@ export function SpeechTest({ workspaceId }: { workspaceId: string }) {
                 <TabsTrigger value="file">Upload a file</TabsTrigger>
               </TabsList>
               <TabsContent value="call" className="pt-3">
-                <Select value={callId} onValueChange={setCallId}>
+                <Select value={callId ?? ""} onValueChange={setCallId}>
                   <SelectTrigger className="w-full max-w-md">
                     <SelectValue placeholder={recorded.length === 0 ? "No recorded calls yet" : "Choose a call"} />
                   </SelectTrigger>
