@@ -4,6 +4,7 @@ import type { CallEntryStatus, CallListDetail, CallListEntryInfo, CallListStatus
 import { ArrowLeft, CircleCheck, CircleSlash, Clock, ListChecks, Pause, Phone, PhoneMissed, Play, Plus, RotateCcw, Trash2, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
+import { hoursSummary } from "@/components/employees/helpers";
 import { RelativeTime } from "@/components/customers/meta";
 import { EmptyState, ErrorState, LoadingState, StatTile } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -44,6 +45,9 @@ function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
 }
 
 /** Rows that have an outcome (or will not be called), out of all rows. */
+/** Where calls are allowed: the list's own window ("Sat 10:00–12:00 Asia/Kolkata"), else the employee's hours. */
+const windowText = (l: CallListSummary) =>
+  l.window ? `Calls ${hoursSummary(l.window.days).filter((h) => h.open).map((h) => `${h.days} ${h.hours}`).join(", ") || "never"} ${l.window.timezone}` : "Employee's working hours";
 const settled = (l: CallListSummary) => l.counts.REACHED + l.counts.MESSAGE_LEFT + l.counts.NOT_REACHED + l.counts.FAILED + l.counts.SKIPPED;
 
 /** The Call lists tab: the lists, or one list when `?list=` is set. */
@@ -206,7 +210,7 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
               {list.name} <Dot tone={LIST_TONE[list.status]}>{LIST_LABEL[list.status]}</Dot>
             </h2>
             <p className="text-sm text-muted-foreground">
-              {list.employeeName} · up to {list.maxConcurrent} at a time{list.skipCalledWithinDays ? ` · skips numbers answered in the last ${list.skipCalledWithinDays} days` : ""}
+              {list.employeeName} · {windowText(list)} · up to {list.maxConcurrent} at a time{list.skipCalledWithinDays ? ` · skips numbers answered in the last ${list.skipCalledWithinDays} days` : ""}
             </p>
           </div>
         </div>
@@ -252,7 +256,7 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
         <Alert>
           <Clock aria-hidden />
           <AlertTitle>Waiting for working hours</AlertTitle>
-          <AlertDescription>Calls go out only during {list.employeeName}&apos;s working hours, set on its Settings tab.</AlertDescription>
+          <AlertDescription>{list.window ? "Calls go out only during this list's calling window." : <>Calls go out only during {list.employeeName}&apos;s working hours, set on its Settings tab.</>}</AlertDescription>
         </Alert>
       )}
 

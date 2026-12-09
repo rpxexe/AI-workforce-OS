@@ -2,7 +2,7 @@
 // inside the employee's working hours and under the list's cap of calls in flight on its number. Each row is claimed
 // before dialing, so two sweeps or instances never dial one row twice.
 import { prisma } from "@workforce/database";
-import { isWithinWorkingHours } from "@workforce/shared";
+import { isWithinWorkingHours, type WorkingHours } from "@workforce/shared";
 import { answeredCallsTo, publishedHours } from "./call-lists.ts";
 
 const NO_RESULT_MS = 45 * 60_000;
@@ -62,7 +62,7 @@ export async function runCallLists(place: PlaceFn, log: Log, now = new Date()): 
   const lists = await prisma.callList.findMany({ where: { status: "RUNNING" }, orderBy: { createdAt: "asc" } });
   for (const list of lists) {
     try {
-      const hours = await publishedHours(list.employeeId);
+      const hours = (list.window as WorkingHours | null) ?? (await publishedHours(list.employeeId));
       if (hours && !isWithinWorkingHours(hours, now)) continue;
 
       // Only numbers that still belong to the employee are used; with none left a person must fix the list.

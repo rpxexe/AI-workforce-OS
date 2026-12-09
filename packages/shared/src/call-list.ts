@@ -1,5 +1,6 @@
 // Call lists: a sheet of leads an employee calls one by one (see docs/superpowers/specs/2026-12-05-call-lists-and-call-log-design.md).
 import { z } from "zod";
+import { workingHoursSchema, type WorkingHours } from "./employee.ts";
 import { e164, type CallStatus } from "./voice.ts";
 
 export const CALL_LIST_STATUSES = ["DRAFT", "RUNNING", "PAUSED", "COMPLETED", "CANCELED"] as const;
@@ -50,6 +51,8 @@ export const createCallListSchema = z.object({
   /** Tries per lead; a lead not reached is tried again `retryAfterMinutes` later until this many tries. */
   maxAttempts: z.number().int().min(1).max(10).default(1),
   retryAfterMinutes: z.number().int().min(5).max(1440).default(60),
+  /** Own calling window; null follows the employee's working hours. */
+  window: workingHoursSchema.nullable().default(null),
   defaultCountryCode: z.string().regex(/^\+[1-9]\d{0,3}$/).default("+91"),
   maxConcurrent: z.number().int().min(1).max(5).default(1),
   /** Skip numbers answered within this many days; null calls everyone. */
@@ -69,6 +72,7 @@ export type CallListSummary = {
   phoneNumberIds: string[];
   maxAttempts: number;
   retryAfterMinutes: number;
+  window: WorkingHours | null;
   status: CallListStatus;
   /** Why the list paused itself (plan limit, unpublished employee, …); null when paused by a person or running. */
   pauseReason: string | null;

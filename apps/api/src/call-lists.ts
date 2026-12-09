@@ -84,6 +84,7 @@ async function summariesOf(scope: Tenant, lists: ListRow[]): Promise<CallListSum
       phoneNumberIds: l.phoneNumberIds,
       maxAttempts: l.maxAttempts,
       retryAfterMinutes: l.retryAfterMinutes,
+      window: l.window as WorkingHours | null,
       status: l.status as CallListStatus,
       pauseReason: l.pauseReason,
       maxConcurrent: l.maxConcurrent,
@@ -113,7 +114,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     const [[summary], previous, hours] = await Promise.all([
       summariesOf(scope, [list]),
       previousIds.length > 0 ? prisma.call.findMany({ where: { id: { in: previousIds }, ...within(scope) }, select: { id: true, createdAt: true } }) : [],
-      list.status === "RUNNING" ? publishedHours(list.employeeId) : null,
+      list.status === "RUNNING" ? ((list.window as WorkingHours | null) ?? publishedHours(list.employeeId)) : null,
     ]);
     const previousAt = new Map(previous.map((c) => [c.id, c.createdAt.toISOString()]));
     return {
@@ -186,6 +187,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
           phoneNumberIds,
           maxAttempts: body.maxAttempts,
           retryAfterMinutes: body.retryAfterMinutes,
+          window: body.window ?? undefined,
           name: body.name,
           maxConcurrent: body.maxConcurrent,
           skipCalledWithinDays: body.skipCalledWithinDays,

@@ -428,3 +428,22 @@ test("a list with no saved numbers (as migrated) starts with the employee's numb
   assert.equal(placed.length, 1);
   await stopAll();
 });
+
+// ---- Calling window ----
+
+test("a list's own calling window replaces the employee's working hours", async () => {
+  await stopAll();
+  const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((day) => ({ day, enabled: day === "sat", start: "10:00", end: "12:00" }));
+  const window = { timezone: "Asia/Kolkata", days };
+  const res = await create({ window, skipCalledWithinDays: null, rows: [{ row: 2, phone: "+919827000001" }] });
+  assert.equal(res.statusCode, 201, res.payload);
+  const id = res.json<CallListDetail>().id;
+  assert.deepEqual(res.json<CallListDetail>().window, window);
+  assert.equal((await call("POST", `/workspaces/${ws}/call-lists/${id}/start`)).statusCode, 200);
+  const { placed, place } = fakePlace();
+  await runCallLists(place, quiet, OPEN); // Monday 10:30 IST: the employee works, the list does not
+  assert.equal(placed.length, 0);
+  await runCallLists(place, quiet, new Date("2026-12-12T05:00:00Z")); // Saturday 10:30 IST
+  assert.equal(placed.length, 1);
+  await stopAll();
+});

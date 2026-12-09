@@ -1,9 +1,10 @@
 "use client";
 
-import { normalizePhone, type CallListDetail, type CallListPreview, type CallListRow, type EmployeeSummary, type PhoneNumberInfo } from "@workforce/shared";
+import { DAYS, normalizePhone, type CallListDetail, type CallListPreview, type CallListRow, type EmployeeSummary, type PhoneNumberInfo, type WorkingHours } from "@workforce/shared";
 import { FileSpreadsheet, Scale } from "lucide-react";
 import { useState } from "react";
 import { SwitchRow } from "@/components/employees/employee-channels";
+import { WorkingHoursEditor } from "@/components/employees/working-hours-editor";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
   const [customWait, setCustomWait] = useState("30");
   const [maxConcurrent, setMaxConcurrent] = useState("1");
   const [skip, setSkip] = useState(true);
+  const [ownWindow, setOwnWindow] = useState<WorkingHours | null>(null); // null: the employee's working hours
   const [countryCode, setCountryCode] = useState("+91");
   const [columns, setColumns] = useState<ColumnMap>({});
   const [called, setCalled] = useState<CallListPreview>([]);
@@ -134,6 +136,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
           defaultCountryCode: countryCode,
           maxConcurrent: Number(maxConcurrent),
           skipCalledWithinDays: skip ? 30 : null,
+          window: ownWindow,
           rows: prepared.map((p) => p.row),
         },
         toast: start ? false : { loading: "Saving the list…", success: "Call list saved" },
@@ -148,7 +151,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     }
   };
 
-  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && waitValid && (off.length === 0 || off.length < theirNumbers.length) && /^\+[1-9]\d{0,3}$/.test(countryCode);
+  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && waitValid && (off.length === 0 || off.length < theirNumbers.length) && /^\+[1-9]\d{0,3}$/.test(countryCode) && (ownWindow?.days.every((d) => !d.enabled || d.start < d.end) ?? true);
 
   return (
     <Sheet open={open} onOpenChange={(o) => !o && close()}>
@@ -292,6 +295,15 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                 disabled={false}
                 onChange={setSkip}
               />
+              <SwitchRow
+                id="list-window"
+                label="Own calling window"
+                hint="Off: calls go out during the employee's working hours."
+                checked={ownWindow !== null}
+                disabled={false}
+                onChange={(on) => setOwnWindow(on ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, days: DAYS.map((day) => ({ day, enabled: day !== "sat" && day !== "sun", start: "09:00", end: "17:00" })) } : null)}
+              />
+              {ownWindow && <WorkingHoursEditor value={ownWindow} onChange={setOwnWindow} idPrefix="list-window-" />}
             </FieldGroup>
           )}
 

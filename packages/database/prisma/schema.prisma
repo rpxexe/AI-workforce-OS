@@ -1851,6 +1851,7 @@ model CallList {
   phoneNumberIds       String[]        @default([]) // the numbers calls rotate over; filled with all the employee's numbers when the list starts empty
   maxAttempts          Int             @default(1)
   retryAfterMinutes    Int             @default(60)
+  window               Json? // calling window ({ timezone, days } as the employee's working hours); null follows the employee's hours
   name                 String
   status               String          @default("DRAFT") // DRAFT | RUNNING | PAUSED | COMPLETED | CANCELED
   pauseReason          String?

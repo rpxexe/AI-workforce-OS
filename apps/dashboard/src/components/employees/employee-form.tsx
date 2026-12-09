@@ -3,8 +3,8 @@
 import { AVATARS, HANDOFF_RULE_OPERATORS, LANGUAGES, employeeConfigSchema, type EmployeeConfig, type HandoffRule } from "@workforce/shared";
 import { Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { AVATAR_ICONS, AVATAR_LABELS, DAY_LABELS } from "@/components/employees/meta";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { AVATAR_ICONS, AVATAR_LABELS } from "@/components/employees/meta";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { WorkingHoursEditor } from "@/components/employees/working-hours-editor";
 import { EmployeeCalls } from "@/components/employees/employee-calls";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { ApiRequestError } from "@/lib/api";
@@ -90,12 +91,6 @@ export function EmployeeForm({
   const [formError, setFormError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
-  const timeZones = useMemo(() => {
-    const zones = Intl.supportedValuesOf("timeZone");
-    // The saved zone may be an alias (e.g. "UTC") that the browser's list leaves out.
-    return zones.includes(initial.workingHours.timezone) ? zones : [initial.workingHours.timezone, ...zones];
-  }, [initial.workingHours.timezone]);
-
   const set = <K extends keyof EmployeeConfig>(key: K, value: EmployeeConfig[K]) => {
     const next = { ...form, [key]: value };
     setForm(next);
@@ -103,11 +98,6 @@ export function EmployeeForm({
   };
   const setEscalation = (patch: Partial<EmployeeConfig["escalation"]>) =>
     set("escalation", { ...form.escalation, ...patch });
-  const setDay = (index: number, patch: Partial<EmployeeConfig["workingHours"]["days"][number]>) =>
-    set("workingHours", {
-      ...form.workingHours,
-      days: form.workingHours.days.map((d, i) => (i === index ? { ...d, ...patch } : d)),
-    });
   const setGoal = (index: number, value: string) =>
     set(
       "goals",
@@ -319,67 +309,11 @@ export function EmployeeForm({
       </Section>
 
       <Section title="Working hours" description="When this employee is available. Outside these hours it is off duty.">
-        <Field id="timezone" label="Time zone" error={issues["workingHours.timezone"]} className="sm:max-w-xs">
-          <Select
-            value={form.workingHours.timezone}
-            onValueChange={(timezone) => set("workingHours", { ...form.workingHours, timezone })}
-          >
-            <SelectTrigger id="timezone" className="w-full" {...invalid("timezone", issues["workingHours.timezone"])}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {timeZones.map((zone) => (
-                <SelectItem key={zone} value={zone}>
-                  {zone.replaceAll("_", " ")}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-
-        <ul className="flex flex-col divide-y">
-          {form.workingHours.days.map((d, i) => {
-            const error = issues[`workingHours.days.${i}.end`] ?? issues[`workingHours.days.${i}.start`];
-            const label = DAY_LABELS[d.day];
-            return (
-              <li key={d.day} className="flex flex-col gap-1 py-2.5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="flex w-36 items-center gap-3">
-                    <Switch
-                      id={`day-${d.day}`}
-                      checked={d.enabled}
-                      onCheckedChange={(enabled) => setDay(i, { enabled })}
-                    />
-                    <Label htmlFor={`day-${d.day}`}>{label}</Label>
-                  </div>
-                  {d.enabled ? (
-                    <div className="flex items-center gap-2">
-                      <Input
-                        type="time"
-                        aria-label={`${label} start`}
-                        value={d.start}
-                        onChange={(e) => setDay(i, { start: e.target.value })}
-                        className="w-28"
-                      />
-                      <span className="text-sm text-muted-foreground">to</span>
-                      <Input
-                        type="time"
-                        aria-label={`${label} end`}
-                        value={d.end}
-                        onChange={(e) => setDay(i, { end: e.target.value })}
-                        className="w-28"
-                        aria-invalid={error ? true : undefined}
-                      />
-                    </div>
-                  ) : (
-                    <span className="text-sm text-muted-foreground">Off</span>
-                  )}
-                </div>
-                {error && <p className="text-sm text-destructive">{error}</p>}
-              </li>
-            );
-          })}
-        </ul>
+        <WorkingHoursEditor
+          value={form.workingHours}
+          onChange={(next) => set("workingHours", next)}
+          issues={Object.fromEntries(Object.entries(issues).filter(([k]) => k.startsWith("workingHours.")).map(([k, v]) => [k.slice("workingHours.".length), v]))}
+        />
       </Section>
 
       <Section title="Escalation" description="When and how this employee hands a conversation to a person.">
