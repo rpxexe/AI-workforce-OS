@@ -16,7 +16,9 @@ declare global {
   interface Window {
     /** voice-client.js, served by the API. */
     WorkforceVoice?: {
+      microphone: () => Promise<MediaStream>;
       start: (o: {
+        stream: MediaStream;
         streamUrl: string;
         callId: string;
         token: string;
@@ -35,6 +37,7 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
   const [state, setState] = useState<CallState>("idle");
   const [muted, setMuted] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [ready, setReady] = useState(typeof window !== "undefined" && !!window.WorkforceVoice);
   const [lines, setLines] = useState<Line[]>([]);
   const call = useRef<VoiceCall | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -50,12 +53,16 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
     setLines([]);
     setMuted(false);
     setState("connecting");
+    let stream: MediaStream | undefined;
     try {
+      // The microphone first: a refused one must not leave a call ringing on the server.
+      stream = await voice.microphone();
       const { callId, streamUrl, token } = await api<{ callId: string; streamUrl: string; token: string }>(
         `/workspaces/${workspaceId}/employees/${employeeId}/test-call`,
         { method: "POST", body: { version } },
       );
       call.current = await voice.start({
+        stream,
         streamUrl,
         callId,
         token,
@@ -68,6 +75,7 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
         onLine: (line) => setLines((all) => [...all, line]),
       });
     } catch (err) {
+      stream?.getTracks().forEach((t) => t.stop());
       setState("idle");
       if (err instanceof Error && err.name === "NotAllowedError") setDenied(true);
       // Other failures: the toast in useApi shows why.
@@ -81,7 +89,7 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
 
   return (
     <>
-      <Script src={`${API_URL}/voice-client.js`} strategy="afterInteractive" />
+      <Script src={`${API_URL}/voice-client.js`} strategy="afterInteractive" onReady={() => setReady(true)} onError={() => setReady(false)} />
       <Button variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
         <Phone aria-hidden />
         Test call
@@ -132,7 +140,7 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
               </Button>
             )}
             {state === "idle" ? (
-              <Button onClick={() => void start()}>
+              <Button onClick={() => void start()} disabled={!ready}>
                 <Phone aria-hidden />
                 Start call
               </Button>

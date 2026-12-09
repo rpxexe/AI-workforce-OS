@@ -53,6 +53,8 @@ export type VoiceConfig = {
   /** Signs media stream tokens; a provider secret by default. */
   secret: string | null;
   limits: VoiceLimits;
+  /** How long a browser call may wait for its media stream before it is ended unanswered (default 60 s). */
+  webRingMs?: number;
 };
 
 type Ai = {
@@ -802,6 +804,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
       },
     });
+    // A browser that never connects (microphone refused, tab closed) would leave the call ringing for ever.
+    // shortcut: the timer lives in this process and is lost on a restart; sweep stale RINGING web calls if that matters.
+    setTimeout(
+      () => void prisma.call.updateMany({ where: { id: call.id, status: "RINGING" }, data: { status: "NO_ANSWER", endedAt: new Date() } }).catch(() => {}),
+      voice.webRingMs ?? 60_000,
+    ).unref();
     return { callId: call.id, streamUrl: v.urls(telephony, null).streamUrl, token: streamToken(v.secret, call.id) };
   };
 

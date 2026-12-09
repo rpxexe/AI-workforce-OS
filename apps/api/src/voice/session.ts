@@ -198,15 +198,17 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const memory = deps.memory(scope);
 
   const answeredAt = call.answeredAt ?? new Date();
-  await prisma.call.update({
-    where: { id: call.id },
-    data: {
-      status: "IN_PROGRESS",
-      streamId: event.streamId,
-      answeredAt,
-      providerCallId: call.providerCallId ?? event.providerCallId,
-    },
-  });
+  const started = {
+    status: "IN_PROGRESS" as const,
+    streamId: event.streamId,
+    answeredAt,
+    providerCallId: call.providerCallId ?? event.providerCallId,
+  };
+  if (telephony.name === "web") {
+    // Browser streams are admitted once: the token is not a session, so a replay must not reopen an ended call or run beside it.
+    const { count } = await prisma.call.updateMany({ where: { id: call.id, status: "RINGING" }, data: started });
+    if (count === 0) throw new Error("Browser call already started or ended");
+  } else await prisma.call.update({ where: { id: call.id }, data: started });
   const providerCallId = call.providerCallId ?? event.providerCallId;
   const offset = () => Date.now() - answeredAt.getTime();
   /** Where an employee line goes in the transcript: when the caller started hearing it, not when it was asked for. */

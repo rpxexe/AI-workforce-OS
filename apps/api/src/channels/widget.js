@@ -659,20 +659,34 @@
     muteButton.setAttribute("aria-pressed", "false");
     muteButton.innerHTML = icon(MIC, 16);
   };
+  /** Set by Hang up while the call is still connecting: the setup stops at its next step. */
+  let cancelled = false;
   const startCall = async () => {
-    if (voice) return;
+    if (voice || callButton.hidden) return;
+    cancelled = false;
     callButton.hidden = true;
     const status = $(".status");
     status.textContent = "Connecting...";
     callbar.hidden = false;
+    let stream = null;
     try {
+      await loadVoiceClient();
+      // The microphone first: a refused one must not leave a call ringing on the server.
+      stream = await window.WorkforceVoice.microphone();
+      if (cancelled) throw new Error("cancelled");
       if (!session) await start();
-      const res = await post("call", {}, session.token);
+      let res = await post("call", {}, session.token);
+      if (res.status === 401) {
+        // The session expired: start again and ask once more, like a message does.
+        await start();
+        res = await post("call", {}, session.token);
+      }
       if (!res.ok) throw new Error(await errorOf(res));
       const call = await res.json();
-      await loadVoiceClient();
+      if (cancelled) throw new Error("cancelled");
       let since = null;
       voice = await window.WorkforceVoice.start({
+        stream,
         streamUrl: call.streamUrl,
         callId: call.callId,
         token: call.token,
@@ -685,13 +699,15 @@
         },
         onLine: (line) => bubble(line.speaker === "CUSTOMER" ? "USER" : "ASSISTANT", line.text),
       });
+      if (cancelled) voice.hangUp();
     } catch (err) {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
       callEnded();
-      note(err && err.name === "NotAllowedError" ? "Allow microphone access to call." : err.message);
+      if (!cancelled) note(err && err.name === "NotAllowedError" ? "Allow microphone access to call." : err.message);
     }
   };
   callButton.addEventListener("click", () => void startCall());
-  $(".hangup").addEventListener("click", () => voice && voice.hangUp());
+  $(".hangup").addEventListener("click", () => (voice ? voice.hangUp() : (cancelled = true)));
   muteButton.addEventListener("click", () => {
     if (!voice) return;
     const on = muteButton.getAttribute("aria-pressed") !== "true";

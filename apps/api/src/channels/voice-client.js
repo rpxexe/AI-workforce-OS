@@ -1,6 +1,7 @@
 // Browser side of a voice call, served at GET /voice-client.js. Plain JS, no build step.
 //
-//   const call = await WorkforceVoice.start({ streamUrl, callId, token, onState, onLine });
+//   const stream = await WorkforceVoice.microphone();   // ask first: no call is set up for a refused microphone
+//   const call = await WorkforceVoice.start({ stream, streamUrl, callId, token, onState, onLine });
 //   call.mute(true); call.hangUp();
 //
 // onState("connecting" | "live" | "ended"), onLine({ speaker: "CUSTOMER" | "EMPLOYEE", text }). start() rejects when the
@@ -72,12 +73,15 @@
   var moduleUrl = function (source) { return URL.createObjectURL(new Blob([source], { type: "application/javascript" })); };
 
   window.WorkforceVoice = {
+    microphone: function () {
+      return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    },
     start: async function (o) {
       var state = function (s) { if (o.onState) o.onState(s); };
       state("connecting");
-      var stream;
+      var stream = o.stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        if (!stream) stream = await window.WorkforceVoice.microphone();
       } catch (err) {
         state("ended");
         throw err;

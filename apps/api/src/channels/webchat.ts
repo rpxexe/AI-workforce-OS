@@ -34,6 +34,7 @@ const scriptFile = (file: URL) => {
 const widgetScript = scriptFile(new URL("./widget.js", import.meta.url));
 const voiceClientScript = scriptFile(new URL("./voice-client.js", import.meta.url));
 const SESSION_HOURS = 12;
+const CALLS_PER_MINUTE = 3;
 const keyParams = z.object({ key: z.string().min(1).max(100) });
 
 type Session = { c: string; u: string; x: string; e: number };
@@ -205,10 +206,13 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       if (!config.calls || !webCall) throw httpError(403, "Voice calls are not turned on for this chat");
       const session = readSession(channel.secret, channel.id, req.headers.authorization);
       if (!session) throw httpError(401, "Your chat session has expired. Reload the page to continue.");
-      if (await overLimit(channel.id, session.x)) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
+      // Calls write no channel messages, so `overLimit` cannot see them: count this visitor's recent calls instead.
+      const from = `web:${session.x.replace(/^visitor:/, "")}`;
+      const recent = await prisma.call.count({ where: { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web", from, createdAt: { gte: new Date(Date.now() - 60_000) } } });
+      if (recent >= CALLS_PER_MINUTE) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
       // Visitors the website vouches for are their customer; anonymous ones stay anonymous.
       const known = !session.x.startsWith("visitor:");
-      return webCall(channel, channel.employeeId, { version: "published", from: `web:${session.x.replace(/^visitor:/, "")}`, customerId: known ? session.u : null });
+      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null });
     });
 
   // One visitor message; the reply streams back as server-sent events, like test chat.

@@ -12,6 +12,7 @@ import { webTelephony } from "@workforce/telephony";
 import type { TTSProvider } from "@workforce/tts";
 import type WebSocket from "ws";
 import { buildApp } from "./app.ts";
+import { meter } from "./billing/meter.ts";
 import { streamToken } from "./voice/session.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
@@ -59,7 +60,7 @@ const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 40
 };
 
 before(async () => {
-  app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [], stt, tts, publicUrl: PUBLIC, secret: SECRET, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
+  app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [], stt, tts, publicUrl: PUBLIC, secret: SECRET, limits: { idleMs: 60_000, maxCallMs: 600_000 }, webRingMs: 1500 } });
   await app.ready();
   ws = (await api("GET", "/workspaces")).json<Workspace[]>()[0]?.id ?? "";
   ava = (await api("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("Asia/Kolkata"), name: "Ava", role: "Sales assistant" })).json<EmployeeDetail>().id;
@@ -124,6 +125,50 @@ test("a test call: the browser's stream drives a turn, hears the reply, and the 
   await sleep(300);
   const usage = await prisma.aiUsage.findMany({ where: { requestId: callId, providerType: "telephony" } });
   assert.deepEqual(usage.map((u) => [u.provider, u.seconds]), [["web", ended.durationSec]]);
+
+  // The token is not a session: reconnecting to the ended call is refused and bills nothing more.
+  const replay: WebSocket = await app.injectWS("/voice/web/stream");
+  const replayClosed = new Promise((resolve) => replay.on("close", resolve));
+  replay.send(JSON.stringify({ event: "start", callId, token }));
+  await replayClosed;
+  await sleep(200);
+  assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: callId } })).status, "COMPLETED");
+  assert.equal(await prisma.aiUsage.count({ where: { requestId: callId, providerType: "telephony" } }), 1);
+});
+
+test("two starts at once run one session; a call never streamed ends unanswered", async () => {
+  const { callId, token } = (await api("POST", `/workspaces/${ws}/employees/${ava}/test-call`, { version: "published" }, memberOf(org))).json<{ callId: string; token: string }>();
+  const open = async () => {
+    const socket: WebSocket = await app.injectWS("/voice/web/stream");
+    const state = { heard: false, closed: false };
+    socket.on("message", () => (state.heard = true));
+    socket.on("close", () => (state.closed = true));
+    return { socket, state };
+  };
+  const [a, b] = await Promise.all([open(), open()]);
+  const start = JSON.stringify({ event: "start", callId, token });
+  a.socket.send(start);
+  b.socket.send(start);
+  await until(() => a.state.closed || b.state.closed, "the second start to be refused");
+  await sleep(300);
+  assert.equal([a, b].filter((x) => x.state.heard).length, 1, "only one session talks");
+  assert.equal([a, b].filter((x) => x.state.closed).length, 1);
+  a.socket.close();
+  b.socket.close();
+
+  const idle = (await api("POST", `/workspaces/${ws}/employees/${ava}/test-call`, { version: "draft" }, memberOf(org))).json<{ callId: string }>();
+  assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: idle.callId } })).status, "RINGING");
+  await until(async () => (await prisma.call.findUniqueOrThrow({ where: { id: idle.callId } })).status === "NO_ANSWER", "the unanswered call to end", 4000);
+});
+
+test("web calls are priced per minute on their own rate", async () => {
+  const base = { organizationId: org, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND" as const, status: "COMPLETED" as const, greeting: "", to: "x", durationSec: 60, endedAt: new Date(Date.now() - 20 * 60_000) };
+  const web = await prisma.call.create({ data: { ...base, from: "web:m", provider: "web" } });
+  const phone = await prisma.call.create({ data: { ...base, from: "+1555000", provider: "twilio" } });
+  await meter(org, new Date(Date.now() - 3_600_000), { markup: 0, prices: { sttPerMinute: null, ttsPer1kChars: null, callPerMinute: 0.02, webCallPerMinute: 0.01, emailPerSend: null, smsPerSend: null } });
+  const amount = async (id: string) => (await prisma.usageEvent.findUniqueOrThrow({ where: { id: `call:${id}` } })).amountUsd;
+  assert.equal(await amount(web.id), 0.01);
+  assert.equal(await amount(phone.id), 0.02);
 });
 
 test("the widget's call: needs calls turned on and a session; a suspended organization is refused", async () => {
@@ -147,5 +192,8 @@ test("the widget's call: needs calls turned on and a session; a suspended organi
   } finally {
     await prisma.organization.update({ where: { id: org }, data: { status: "ACTIVE" } });
   }
+  // Calls write no channel messages: the limit counts this visitor's recent calls (3 a minute).
+  assert.equal((await call()).statusCode, 200);
+  assert.equal((await call()).statusCode, 429);
   assert.equal((await app.inject({ method: "GET", url: "/voice-client.js" })).statusCode, 200);
 });

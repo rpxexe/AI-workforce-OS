@@ -178,8 +178,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
               </div>
             </div>
 
+            {!isAdmin && !archived && real && <TestCall workspaceId={workspace.id} employeeId={id} />}
             {isAdmin && (
               <div className="flex flex-wrap items-center gap-2">
+                {!archived && real && <TestCall workspaceId={workspace.id} employeeId={id} />}
                 {!archived && (
                   <Button variant="outline" asChild>
                     <Link href={`/employees/${id}/chat`} data-tour="employee-test-chat">
@@ -188,7 +190,6 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                     </Link>
                   </Button>
                 )}
-                {!archived && real && <TestCall workspaceId={workspace.id} employeeId={id} />}
                 {hasUnpublishedChanges && !archived && (
                   <Button onClick={() => publish(latest.number)} data-tour="employee-publish">
                     <Rocket aria-hidden />
