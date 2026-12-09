@@ -47,6 +47,7 @@ export function calendarRoutes(app: FastifyInstance, authenticate: Authenticate)
         canceledAt: r.canceledAt?.toISOString() ?? null,
         callbackPhone: r.callbackPhone,
         callbackStatus: r.callbackStatus,
+        meetingUrl: r.meetingUrl,
       })),
     };
   });

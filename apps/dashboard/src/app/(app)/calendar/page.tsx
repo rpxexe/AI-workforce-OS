@@ -2,13 +2,14 @@
 
 import type { CalendarEventInfo } from "@workforce/shared";
 import { addMonths, format, isSameDay, isSameMonth, startOfDay, startOfMonth } from "date-fns";
-import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, PhoneCall, User } from "lucide-react";
+import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, PhoneCall, User, Video } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ErrorState, PageHeader, StatTile } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BookedDayButton } from "@/components/calendar/booked-day";
+import { GoogleCalendarCard } from "@/components/calendar/google-calendar";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -56,6 +57,8 @@ export default withWorkspace(function CalendarPage({ workspace }) {
           Today
         </Button>
       </PageHeader>
+
+      <GoogleCalendarCard workspaceId={workspace.id} onChange={reload} />
 
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
@@ -169,6 +172,12 @@ function Meeting({ e, past }: { e: CalendarEventInfo; past: boolean }) {
               <Mail className="size-3.5" aria-hidden />
               {e.attendeeEmail}
             </span>
+          )}
+          {e.meetingUrl && !e.canceledAt && (
+            <a href={e.meetingUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-primary underline-offset-4 hover:underline">
+              <Video className="size-3.5" aria-hidden />
+              Google Meet
+            </a>
           )}
           <span className="flex items-center gap-1.5">
             <Bot className="size-3.5" aria-hidden />

@@ -24,4 +24,16 @@ export type CalendarEventInfo = {
   callbackPhone: string | null;
   /** placed or failed once the sweep has handled a callback; null before. */
   callbackStatus: string | null;
+  /** The Google Meet link, when the booking was copied to the workspace's Google Calendar. */
+  meetingUrl: string | null;
 };
+
+/** `GET /workspaces/:id/calendar/google`: the workspace's Google Calendar connection. */
+export type GoogleCalendarStatus = {
+  /** False when the server has no Google OAuth client (GOOGLE_CALENDAR_CLIENT_ID/_SECRET) or no AI_CREDENTIALS_KEY. */
+  available: boolean;
+  connection: { email: string; connectedAt: string; lastError: string | null; lastErrorAt: string | null } | null;
+};
+
+/** `POST /calendar/google/finish`: what Google sent back to the dashboard's Calendar page. */
+export const googleCalendarFinishSchema = z.object({ code: z.string().min(1).max(2000), state: z.string().min(1).max(2000) });

@@ -31,6 +31,7 @@ import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
+import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { callListRoutes } from "./call-lists.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
@@ -52,7 +53,7 @@ import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } f
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
-import { demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
+import { demoCapacityFromEnv, demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
 import { demoCalendarFromEnv, type DemoCalendar } from "./google-calendar.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
 import { statusRoutes } from "./status/routes.ts";
@@ -96,6 +97,10 @@ export async function buildApp(
     email?: { resend: EmailProvider | null; from?: string };
     /** The team Google Calendar demo bookings go on (default from .env, GOOGLE_CALENDAR_*; never for test apps). */
     demoCalendar?: DemoCalendar | null;
+    /** Demos per slot (default from .env, DEMO_SLOT_CAPACITY; 1 for test apps). */
+    demoSlotCapacity?: number;
+    /** Workspaces' own Google Calendars: the OAuth client (default from .env, GOOGLE_CALENDAR_CLIENT_ID/_SECRET) and the network; tests pass fakes. */
+    googleCalendar?: { oauth?: { clientId: string; clientSecret: string } | null; fetch?: typeof fetch };
     /** WhatsApp providers; defaults to every one .env has credentials for. */
     whatsapp?: WhatsAppProvider[];
     aiTimeoutMs?: number;
@@ -282,6 +287,23 @@ export async function buildApp(
   const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
   const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
   const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
+  // Workspaces' own Google Calendars (calendar-sync.ts). Google sends people back to the dashboard's Calendar page.
+  // Test apps never reach Google unless they pass an OAuth client.
+  const googleClient =
+    options.googleCalendar?.oauth !== undefined
+      ? options.googleCalendar.oauth
+      : !options.authenticate && process.env.GOOGLE_CALENDAR_CLIENT_ID && process.env.GOOGLE_CALENDAR_CLIENT_SECRET
+        ? { clientId: process.env.GOOGLE_CALENDAR_CLIENT_ID, clientSecret: process.env.GOOGLE_CALENDAR_CLIENT_SECRET }
+        : null;
+  const googleConfig: CalendarSyncConfig = {
+    oauth: googleClient && { ...googleClient, redirectUri: `${dashboardOrigin.replace(/\/+$/, "")}/calendar` },
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    fetch: options.googleCalendar?.fetch,
+    log: app.log,
+  };
+  const googleSync = calendarSync(googleConfig);
+  calendarSyncRoutes(app, authenticate, googleConfig, googleSync);
   // Phase 14: organizations' own provider connections, resolved per request (workflow, employee, default, platform).
   const platformVoice = {
     telephony: [twilioFromEnv(), telnyxFromEnv()].filter((p): p is TelephonyProvider => p !== null),
@@ -395,6 +417,7 @@ export async function buildApp(
       sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
       syncCrm: providers.crm,
+      calendar: googleSync,
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,
@@ -538,7 +561,7 @@ export async function buildApp(
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
   publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
-  demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, log: app.log });
+  demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
   const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 

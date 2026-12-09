@@ -28,6 +28,7 @@ model Organization {
   customers  Customer[]
   toolExecutions ToolExecution[]
   calendarEvents CalendarEvent[]
+  googleCalendarConnections GoogleCalendarConnection[]
   phoneNumbers   PhoneNumber[]
   calls          Call[]
   workflows      Workflow[]
@@ -528,6 +529,10 @@ model CalendarEvent {
   /** null | placed | failed */
   callbackStatus String?
   callbackCallId String?
+  /** The copy on the workspace's Google Calendar, when one is connected; null when not copied. */
+  googleEventId  String?
+  /** The Google Meet link of that copy. */
+  meetingUrl     String?
   createdAt      DateTime     @default(now())
 
   @@index([workspaceId, startsAt])
@@ -1235,6 +1240,26 @@ model EmployeeRelease {
 // An organization's own key for a model provider (BYOAI). The key is sealed with AES-256-GCM under
 // AI_CREDENTIALS_KEY and never leaves the server: responses show only `keyHint`.
 // An organization's account with an outside provider (Phase 14; Phase 13's AiCredential rows became the "llm" ones, same ids).
+/// A workspace's Google Calendar (one per workspace): bookings are copied to it with a Meet link, and its busy
+/// times block slots for the calendar tools.
+model GoogleCalendarConnection {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String       @unique
+  /** The Google account that connected (shown in the dashboard). */
+  email          String
+  calendarId     String       @default("primary")
+  /** Sealed { refreshToken } (sealCredentials with AI_CREDENTIALS_KEY). */
+  encryptedToken String
+  /** The last Google failure (sign-in, read or write), cleared on the next success. */
+  lastError      String?
+  lastErrorAt    DateTime?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
+
 model ProviderConnection {
   id                   String       @id @default(cuid())
   organizationId       String
@@ -1870,7 +1895,8 @@ model DemoRequest {
   phone     String?
   teamSize  String
   useCase   String?
-  startsAt  DateTime @unique
+  /// Several bookings may share a start, up to DEMO_SLOT_CAPACITY (enforced in apps/api/src/demo.ts).
+  startsAt  DateTime
   /// The visitor's IANA time zone.
   timezone  String
   ip        String?
@@ -1881,4 +1907,5 @@ model DemoRequest {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+  @@index([startsAt])
 }

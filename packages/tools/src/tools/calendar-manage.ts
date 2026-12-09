@@ -3,11 +3,13 @@ import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
 import { defineTool, ToolError, type ToolContext } from "../types.ts";
 import { assertWorkingHours } from "./callback.ts";
-import { localTime, reminderAt, slot, workingSlots, zonedTime } from "./calendar.ts";
+import { busyTimes, localTime, reminderAt, slot, workingSlots, zonedTime } from "./calendar.ts";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour");
-const common = { retry: { attempts: 1, backoffMs: 0 }, timeoutMs: 5_000 } as const;
+// 12 s: room for Google Calendar (sign-in, busy read, update) when the workspace has one connected.
+const common = { retry: { attempts: 1, backoffMs: 0 }, timeoutMs: 12_000 } as const;
+const scopeOf = (ctx: ToolContext<unknown>) => ({ organizationId: ctx.organizationId, workspaceId: ctx.workspaceId });
 
 /** The customer's own live booking, by id or by local start time. Never another customer's. */
 async function findOwn(ctx: ToolContext<unknown>, input: { eventId?: string; date?: string; time?: string }) {
@@ -52,15 +54,14 @@ export const calendarAvailabilityTool = defineTool({
     const from = zonedTime(input.date, "00:00", timezone);
     const to = zonedTime(input.date, "23:59", timezone);
     if (!from || !to) throw new ToolError(`${input.date} is not a valid date in ${timezone}`);
-    const busy = await prisma.calendarEvent.findMany({
-      where: { workspaceId: ctx.workspaceId, canceledAt: null, startsAt: { lt: new Date(to.getTime() + 60_000) }, endsAt: { gt: from } },
-      orderBy: { startsAt: "asc" },
-      select: { startsAt: true, endsAt: true },
-    });
+    const dayEnd = new Date(to.getTime() + 60_000);
+    const busy = await busyTimes(ctx, from, dayEnd);
+    // Clipped to the day: a Google event can start the day before or run past midnight.
+    const hm = (at: Date) => localTime(at, timezone).slice(11);
     return {
       date: input.date,
       timezone,
-      busy: busy.map((b) => ({ start: localTime(b.startsAt, timezone).slice(11), end: localTime(b.endsAt, timezone).slice(11) })),
+      busy: busy.map((b) => ({ start: b.startsAt < from ? "00:00" : hm(b.startsAt), end: b.endsAt >= dayEnd ? "24:00" : hm(b.endsAt) })),
       free: ctx.workingHours ? workingSlots(input.date, ctx.workingHours, busy, input.durationMinutes) : [],
     };
   },
@@ -87,11 +88,7 @@ export const calendarRescheduleTool = defineTool({
     if (startsAt.getTime() < Date.now()) throw new ToolError(`${input.newDate} ${input.newTime} (${timezone}) is in the past`);
     const endsAt = new Date(startsAt.getTime() + (event.endsAt.getTime() - event.startsAt.getTime()));
     if (event.callbackPhone) assertWorkingHours(ctx.workingHours, input.newDate, input.newTime, endsAt, timezone);
-    const busy = await prisma.calendarEvent.findMany({
-      where: { workspaceId: ctx.workspaceId, id: { not: event.id }, canceledAt: null, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
-      orderBy: { startsAt: "asc" },
-      select: { startsAt: true, endsAt: true },
-    });
+    const busy = await busyTimes(ctx, startsAt, endsAt, event.id);
     if (busy.length > 0)
       return { status: "conflict" as const, busy: busy.map((b) => ({ start: localTime(b.startsAt, timezone), end: localTime(b.endsAt, timezone) })), timezone };
     // Same reminder lead time as the original booking.
@@ -100,6 +97,7 @@ export const calendarRescheduleTool = defineTool({
       where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
       data: { startsAt, endsAt, timezone, reminderAt: reminderAt(startsAt, event.attendeeEmail ?? undefined, lead), reminderSentAt: null },
     });
+    if (event.googleEventId) await ctx.services?.calendar?.move(scopeOf(ctx), event.googleEventId, startsAt, endsAt);
     return { status: "rescheduled" as const, eventId: event.id, start: localTime(startsAt, timezone), end: localTime(endsAt, timezone), timezone };
   },
 });
@@ -119,6 +117,7 @@ export const calendarCancelTool = defineTool({
       where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
       data: { canceledAt: new Date(), reminderAt: null },
     });
+    if (event.googleEventId) await ctx.services?.calendar?.cancel(scopeOf(ctx), event.googleEventId);
     return { status: "canceled" as const, eventId: event.id, start: localTime(event.startsAt, event.timezone), timezone: event.timezone };
   },
 });

@@ -258,6 +258,8 @@ export function meetingReminderEmail(m: {
   timezone: string;
   attendeeName?: string | null;
   notes?: string | null;
+  /** The Google Meet link, when the booking is on the workspace's Google Calendar. */
+  meetingUrl?: string | null;
   employeeName?: string;
   organizationName: string;
 }): RenderedEmail {
@@ -288,6 +290,7 @@ export function meetingReminderEmail(m: {
 <p style="margin:0 0 6px;font-size:15px;color:${C.ink};">${escape(greeting)}</p>
 <p style="margin:0 0 22px;">${escape(lead)}</p>
 ${summary}${details(rows)}
+${m.meetingUrl ? button(m.meetingUrl, "Join with Google Meet", C.blue) : ""}
 <p style="margin:0 0 14px;">If you can't make it, please let us know so we can find another time.</p>
 ${signature(m.employeeName, m.organizationName)}`;
   const footer = sentBy(m.employeeName, m.organizationName);
@@ -302,6 +305,7 @@ ${signature(m.employeeName, m.organizationName)}`;
       `When: ${when} (${m.timezone})`,
       `Duration: ${minutes} minutes`,
       m.notes ? `Notes: ${m.notes}` : null,
+      m.meetingUrl ? `Join: ${m.meetingUrl}` : null,
       "",
       "If you can't make it, please let us know so we can find another time.",
       "",

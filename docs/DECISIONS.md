@@ -757,3 +757,17 @@ The 2026-12-07 theme set `--radius: 1.5rem`. Every `rounded-*` class is a multip
 `rounded-2xl`/`3xl` panels 43-53px: corners cut into text. The owner chose to halve it everywhere (dashboard,
 platform, landing) in one place, `globals.css`, rather than fix classes page by page. Do not raise it back to make
 buttons softer: use `rounded-full` on the element instead.
+
+## Google Calendar per workspace: the dashboard receives Google's redirect, not the API (2026-12-09)
+
+Google sends the browser back to the dashboard's `/calendar` page, which posts the code and the signed state to the
+API as the signed-in user. The API accepts it only from the admin who started it, so a consent link someone else sends
+cannot attach the clicker's calendar to another workspace (OAuth login CSRF), and no public callback route or cookie
+is needed across the two origins. One redirect URI per environment: `DASHBOARD_ORIGIN/calendar`.
+Busy times are read with events.list, not freeBusy, so the copies of our own bookings (marked with the private
+extended property `workforceEventId`) can be left out: freeBusy merges intervals and cannot tell them apart, which
+would make a booking conflict with itself on reschedule. Revoking a refresh token ends the whole grant, every token of
+it, so a token replaced by reconnecting is never revoked, and Disconnect revokes only when no other workspace still
+uses the same Google account.
+Google failing never fails a calendar tool: the booking stands on the built-in calendar, nothing is retried later,
+and the error shows on the Calendar page's Google card until the next success.
