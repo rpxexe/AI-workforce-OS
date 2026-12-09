@@ -167,10 +167,15 @@ test("voices: upload limits and a deleted connection", async () => {
   const conn = await app.inject({ method: "POST", url: "/providers/connections", headers: adminOf(orgOwn), payload: { providerType: "tts", providerId: "elevenlabs", displayName: "Gone", credentials: { apiKey: "own-key-87654321" }, configuration: {} } });
   await app.inject({ method: "POST", url: `/providers/connections/${conn.json<{ id: string }>().id}/default`, headers: adminOf(orgOwn) });
   const made = (await clone(orgOwn, w)).json<VoiceCloneInfo>();
+  const orgId = (await prisma.workspace.findUniqueOrThrow({ where: { id: w } })).organizationId;
+  const { id: using } = await prisma.aiEmployee.create({
+    data: { organizationId: orgId, workspaceId: w, createdBy: "x", providerOverrides: { tts: { connectionId: null, voice: made.providerVoiceId }, stt: { connectionId: null } } },
+  });
   await prisma.providerConnection.delete({ where: { id: conn.json<{ id: string }>().id } });
   assert.equal((await app.inject({ method: "POST", url: `/workspaces/${w}/voices/${made.id}/preview`, headers: adminOf(orgOwn) })).statusCode, 409);
   calls = [];
   assert.equal((await app.inject({ method: "DELETE", url: `/workspaces/${w}/voices/${made.id}`, headers: adminOf(orgOwn) })).statusCode, 204);
   assert.equal(calls.length, 0);
   assert.equal(await prisma.voiceClone.count({ where: { id: made.id } }), 0);
+  assert.deepEqual((await prisma.aiEmployee.findUniqueOrThrow({ where: { id: using } })).providerOverrides, { tts: { connectionId: null }, stt: { connectionId: null } });
 });
