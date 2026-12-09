@@ -129,9 +129,11 @@ knowledge files (per employee, not versioned, like `recordCalls`).
 - `PhoneNumber` gains `via: "account" | "sip"` (default `account`). A SIP number skips `configureNumber` (the account
   does not own it); the Phone card shows the voice URL and status URL to put on the trunk instead.
 - **Proof of ownership** (owner's choice): a SIP number starts `verifiedAt = null` and can neither take nor place calls.
-  "Verify" places a call from the platform's account to the number; it arrives through the customer's trunk at our
-  webhook, which speaks a 6-digit code (twice, then hangs up); the admin types it in the dashboard (3 tries, code valid
-  10 minutes, 5 verification calls a day per number). Correct code sets `verifiedAt`. Inbound SIP calls whose `To` is
+  "Verify" opens a 10-minute window; the admin dials the number from any phone; the call reaches our webhook through
+  the customer's trunk, and our line reads a 6-digit code (twice, then hangs up); the admin types it in the dashboard
+  (3 tries, 5 windows a day per number). Correct code sets `verifiedAt`. This proves the number reaches the
+  customer's trunk and the trunk reaches us. (Calling the number ourselves would loop back through the trunk to us,
+  with nobody to hear a code.) Inbound SIP calls whose `To` is
   a SIP URI are read as the phone number in its user part.
 - Telephony connection config gains optional SIP settings: Twilio `byocTrunkSid` (outbound calls send `Byoc`), Telnyx
   `sipConnectionId` (outbound through that connection). Outbound calls from a SIP number use them. Inbound needs no new
@@ -148,8 +150,8 @@ knowledge files (per employee, not versioned, like `recordCalls`).
   there?" prompt, not from the caller's last words (builder's call).
 - Ambient sound: `Speaker` output and silence are mixed with a loop at `ambientVolume` and sent as a steady stream
   (20 ms frames) while the call is up, so the caller hears the room between sentences too. `room` and `office` are
-  built in: `room` is generated soft noise; `office` is a short CC0 loop committed to the repo (the builder picks one
-  with a clear licence and records the source). Barge-in `clear` drops speech only; the ambient stream keeps going.
+  built in: `room` is generated soft noise; `office` is generated too (noise shaped like a room plus faint, random
+  keyboard-like clicks), so no audio file or licence is needed (planner's call). Barge-in `clear` drops speech only; the ambient stream keeps going.
   Recordings keep what the caller heard.
 - **Call window per list**: `CallList.window` (optional, `workingHoursSchema`). When set the sweep uses it instead of
   the employee's working hours.
