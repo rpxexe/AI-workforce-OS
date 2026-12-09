@@ -163,6 +163,24 @@ test("speech synthesis falls back only before any audio was played, and records 
   assert.deepEqual(calls, ["a"], "auth errors do not fall back");
 });
 
+test("fallbackSTT hands keyterms to the live provider and to file transcription", async () => {
+  let seen: string[] | undefined;
+  let seenFile: string[] | undefined;
+  const fake: STTProvider = {
+    name: "f",
+    open({ keyterms }) {
+      seen = keyterms;
+      return { send() {}, close() {} };
+    },
+    transcribe: async (_a, { keyterms }) => ((seenFile = keyterms), "x"),
+  };
+  const stt = fallbackSTT([tgt("f", fake, "f")], () => {});
+  stt.open!({ language: "en", keyterms: ["Avodah"], onEvent: () => {} }).close();
+  await stt.transcribe!(Buffer.from("x"), { mimeType: "audio/ogg", language: "en", keyterms: ["Avodah"] });
+  assert.deepEqual(seen, ["Avodah"]);
+  assert.deepEqual(seenFile, ["Avodah"]);
+});
+
 test("live recognition falls back when a stream fails before hearing anything; transcribe-only providers never take calls", async () => {
   const opened: string[] = [];
   const live = (name: string, fail: boolean): STTProvider => ({

@@ -127,7 +127,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     type: "stt",
     name: "AssemblyAI",
     status: "supported",
-    capabilities: ["live", "transcribe", "keyterms"],
+    capabilities: ["live", "transcribe", "keyterms_live"],
     credentialFields: speechKey,
     configFields: [],
     models: ["universal-streaming"],

@@ -12,8 +12,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 
-const KEYTERM_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("keyterms"))
-  .map((p) => p.name)
+// "keyterms_live": honoured on calls only, not when transcribing recorded voice notes.
+const KEYTERM_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.type === "stt")
+  .flatMap((p) => (p.capabilities.includes("keyterms") ? [p.name] : p.capabilities.includes("keyterms_live") ? [`${p.name} (calls only)`] : []))
   .join(", ");
 
 const VOICEMAIL_LABELS: Record<CallSettings["voicemail"]["action"], string> = {
