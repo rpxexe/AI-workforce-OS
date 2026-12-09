@@ -164,6 +164,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         include: {
           knowledgeSources: { select: { sourceId: true } },
           tools: { select: { tool: true } },
+          ambientAudio: { select: { audio: true } },
         },
       },
     },
@@ -224,7 +225,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       send(telephony.clearMessage(event.streamId));
     },
   };
-  const loop = ambientLoop(employee.calls.ambient, call.employee.ambientAudio);
+  const loop = ambientLoop(employee.calls.ambient, call.employee.ambientAudio?.audio ?? null);
   /** Starts when the employee first speaks, so a machine being detected (the voicemail hold) hears nothing at all. */
   let mixer: PacedMixer | undefined;
   const out = loop

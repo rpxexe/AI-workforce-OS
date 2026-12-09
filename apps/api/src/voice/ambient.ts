@@ -1,7 +1,7 @@
 // Ambient sound on calls: a quiet background loop under everything the employee says, so the line never goes dead.
 // The built-in sounds are generated here (no audio files to license); "custom" is an uploaded WAV loop per employee.
 import { muLawToPcm, pcmToMuLaw } from "@workforce/telephony";
-import { wavFileToMulaw } from "@workforce/tts";
+import { wavData, wavFileToMulaw } from "@workforce/tts";
 import { SAMPLE_RATE } from "./recording.ts";
 
 /** 20 ms of call audio. */
@@ -56,16 +56,26 @@ export function officeTone(seconds: number, seed = 1): Buffer {
   return encode(pcm);
 }
 
-/** An uploaded loop: a 16-bit PCM WAV (any rate, any channels) as 8 kHz mono mu-law, at most 60 s. */
+const NOT_PCM16 = "Upload a 16-bit PCM WAV file";
+
+/** An uploaded loop: a 16-bit PCM WAV (mono or stereo, 8 to 48 kHz) as 8 kHz mono mu-law, at most 60 s. */
 export function loopFromWav(wav: Buffer): Buffer {
-  let loop: Buffer;
+  let format;
+  let data;
   try {
-    loop = wavFileToMulaw(wav);
+    ({ format, data } = wavData(wav));
   } catch {
-    throw new AmbientError("Upload a 16-bit PCM WAV file");
+    throw new AmbientError(NOT_PCM16);
   }
+  const { rate, channels, bits } = format;
+  if (format.format !== 1 || bits !== 16) throw new AmbientError(NOT_PCM16);
+  if (channels < 1 || channels > 2) throw new AmbientError("Upload a mono or stereo WAV file");
+  if (rate < 8000 || rate > 48000) throw new AmbientError("Upload a WAV file sampled at 8 to 48 kHz");
+  // Checked from the header, before converting: the conversion's size follows from it.
+  const seconds = data.length / (rate * channels * 2);
+  if (seconds > AMBIENT_MAX_SECONDS) throw new AmbientError(`The sound can be at most ${AMBIENT_MAX_SECONDS} seconds long`);
+  const loop = wavFileToMulaw(wav);
   if (loop.length === 0) throw new AmbientError("The WAV file has no sound");
-  if (loop.length > AMBIENT_MAX_SECONDS * SAMPLE_RATE) throw new AmbientError(`The sound can be at most ${AMBIENT_MAX_SECONDS} seconds long`);
   return loop;
 }
 

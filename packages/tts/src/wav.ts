@@ -18,7 +18,8 @@ export function stripWavHeader(first: Buffer) {
   return data === -1 ? first : first.subarray(data + 8);
 }
 
-type Format = { format: number; channels: number; rate: number; bits: number };
+export type WavFormat = { format: number; channels: number; rate: number; bits: number };
+type Format = WavFormat;
 
 // A header bigger than this is not a speech WAV; stops an endpoint from making us buffer forever.
 const MAX_HEADER_BYTES = 1 << 20;
@@ -58,8 +59,10 @@ function parseHeader(head: Buffer): { format: Format; offset: number } | undefin
 /** Turns a stream of WAV bytes into mu-law, keeping partial frames and the resampling position between chunks. */
 function converter({ format, channels, rate, bits }: Format): (bytes: Buffer) => Buffer {
   if (format === 7 && rate === 8000 && channels === 1) return (bytes) => bytes;
-  if (format !== 1 || bits !== 16 || channels < 1 || rate < 1)
+  if (format !== 1 || bits !== 16 || channels < 1)
     throw new ProviderError("invalid", `Speech audio must be 16-bit PCM WAV, not format ${format} with ${bits} bits`);
+  // A tiny rate would make each input sample thousands of output samples: a few bytes could fill memory.
+  if (rate < 8000 || rate > 48000) throw new ProviderError("invalid", `Speech audio must be sampled at 8 to 48 kHz, not ${rate} Hz`);
   const frame = 2 * channels;
   const step = rate / 8000; // source samples per output sample
   let rest = Buffer.alloc(0);
@@ -111,11 +114,17 @@ export async function* wavToMulaw(chunks: AsyncIterable<Uint8Array>): AsyncGener
   if (!convert) throw new ProviderError("invalid", "The speech audio ended before its WAV header did");
 }
 
-/** 8 kHz mono mu-law from a whole 16-bit PCM WAV file (any rate, any channel count). Throws ProviderError otherwise. */
-export function wavFileToMulaw(wav: Buffer): Buffer {
+/** A whole WAV file's format and its samples. Throws ProviderError when it is not a WAV file. */
+export function wavData(wav: Buffer): { format: WavFormat; data: Buffer } {
   const parsed = parseHeader(wav);
   if (!parsed) throw new ProviderError("invalid", "The WAV file ended before its header did");
   // A file states its data size (0 when written as a stream); chunks after the samples (LIST, id3) are not audio.
   const size = wav.readUInt32LE(parsed.offset - 4);
-  return converter(parsed.format)(wav.subarray(parsed.offset, size ? Math.min(wav.length, parsed.offset + size) : wav.length));
+  return { format: parsed.format, data: wav.subarray(parsed.offset, size ? Math.min(wav.length, parsed.offset + size) : wav.length) };
+}
+
+/** 8 kHz mono mu-law from a whole 16-bit PCM WAV file (any rate from 8 to 48 kHz, any channel count). Throws ProviderError otherwise. */
+export function wavFileToMulaw(wav: Buffer): Buffer {
+  const { format, data } = wavData(wav);
+  return converter(format)(data);
 }

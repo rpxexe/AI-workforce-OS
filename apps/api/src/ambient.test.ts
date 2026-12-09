@@ -47,6 +47,12 @@ test("loopFromWav: any rate and channel count to 8 kHz mono; only 16-bit PCM, at
   assert.throws(() => loopFromWav(Buffer.from("not a wav file at all")), AmbientError);
   assert.throws(() => loopFromWav(wav({ seconds: 61 })), AmbientError);
   assert.throws(() => loopFromWav(wav({ seconds: 0 })), AmbientError);
+  // A tiny sample rate would turn each input sample into thousands of output samples: refused from the header.
+  const started = Date.now();
+  assert.throws(() => loopFromWav(wav({ rate: 1, seconds: 10_000 })), AmbientError);
+  assert.throws(() => loopFromWav(wav({ rate: 96_000 })), AmbientError);
+  assert.throws(() => loopFromWav(wav({ channels: 3 })), AmbientError);
+  assert.ok(Date.now() - started < 200, "refused before converting");
 });
 
 test("PacedMixer: one 160-byte frame every 20 ms; speech goes out in order, its mark after its bytes", () => {
@@ -153,11 +159,21 @@ test("ambient upload: admins only, WAV only, 2 MB at most, stored as mu-law; mem
   const ok = await upload(wav({ rate: 16000, seconds: 2 }));
   assert.equal(ok.statusCode, 200, ok.payload);
   assert.deepEqual(ok.json<AmbientAudio>(), { seconds: 2 });
-  const row = await prisma.aiEmployee.findUniqueOrThrow({ where: { id: employeeId }, select: { ambientAudio: true } });
-  assert.equal(row.ambientAudio?.length, 16000);
-  assert.deepEqual((await app.inject({ method: "GET", url: path, headers: memberOf(orgA) })).json(), { seconds: 2 });
+  const row = await prisma.employeeAmbientAudio.findUniqueOrThrow({ where: { employeeId } });
+  assert.equal(row.audio.length, 16000);
+  assert.equal(row.organizationId, (await prisma.aiEmployee.findUniqueOrThrow({ where: { id: employeeId } })).organizationId);
+
+  // Near the 2 MB cap: about 1.5 MB of 44.1 kHz mono, 17 s.
+  const big = wav({ rate: 44100, seconds: 17 });
+  assert.ok(big.length > 1.4 * 1024 * 1024);
+  const large = await upload(big);
+  assert.equal(large.statusCode, 200, large.payload);
+  assert.deepEqual(large.json<AmbientAudio>(), { seconds: 17 });
+  assert.equal((await upload(wav({ rate: 1, seconds: 10_000 }))).statusCode, 400);
+  assert.deepEqual((await app.inject({ method: "GET", url: path, headers: memberOf(orgA) })).json(), { seconds: 17 });
 
   assert.equal((await app.inject({ method: "DELETE", url: path, headers: memberOf(orgA) })).statusCode, 403);
   assert.equal((await app.inject({ method: "DELETE", url: path, headers: adminOf(orgA) })).statusCode, 204);
+  assert.equal(await prisma.employeeAmbientAudio.count({ where: { employeeId } }), 0);
   assert.deepEqual((await app.inject({ method: "GET", url: path, headers: memberOf(orgA) })).json(), { seconds: null });
 });

@@ -101,8 +101,8 @@ model AiEmployee {
   providerOverrides Json        @default("{}")
   // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
   recordCalls    Boolean        @default(false)
-  // The uploaded background loop for calls (ambient "custom"): 8 kHz mono mu-law, at most 60 s. Not versioned.
-  ambientAudio   Bytes?
+  // The uploaded background loop for calls (ambient "custom"). Its own table, so employee queries never load the audio.
+  ambientAudio   EmployeeAmbientAudio?
 
   // The version serving production. Editing never changes it; only publishing moves this pointer.
   publishedVersionId String?            @unique
@@ -627,6 +627,18 @@ model Call {
 
 // The audio of a call: the caller and the employee mixed on one timeline, 8 kHz mu-law (the phone's own format; the API
 // serves it as WAV). Kept in the organization's storage (storageKey) when it has one, else here (content).
+/// An employee's background loop for calls (ambient "custom"): 8 kHz mono mu-law, at most 60 s. Not versioned.
+model EmployeeAmbientAudio {
+  employeeId     String     @id
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  organizationId String
+  workspaceId    String
+  audio          Bytes
+  createdAt      DateTime   @default(now())
+
+  @@index([organizationId, workspaceId])
+}
+
 model CallRecording {
   id                  String   @id @default(cuid())
   organizationId      String

@@ -864,13 +864,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
   // The employee's own background loop, for ambient "custom". Takes effect on the next call; not versioned.
   const ambientPath = "/workspaces/:workspaceId/employees/:id/ambient";
-  const secondsOf = (audio: Uint8Array | null): AmbientAudio => ({ seconds: audio ? Math.round((audio.length / SAMPLE_RATE) * 10) / 10 : null });
+  const secondsOf = (bytes: number | null): AmbientAudio => ({ seconds: bytes === null ? null : Math.round((bytes / SAMPLE_RATE) * 10) / 10 });
   app.get(ambientPath, async (req): Promise<AmbientAudio> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
-    const employee = await prisma.aiEmployee.findFirst({ where: { id, ...within(scope) }, select: { ambientAudio: true } });
-    if (!employee) throw httpError(404, "Employee not found");
-    return secondsOf(employee.ambientAudio);
+    const employee = await employeeOf(scope, id);
+    const row = await prisma.employeeAmbientAudio.findFirst({ where: { employeeId: employee.id, ...within(scope) }, select: { audio: true } });
+    return secondsOf(row ? row.audio.length : null);
   });
   void app.register(async (upload) => {
     await upload.register(multipart, { limits: { files: 1, fileSize: AMBIENT_MAX_BYTES + 1, fields: 0 } });
@@ -895,14 +895,16 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         if (err instanceof AmbientError) throw httpError(400, err.message);
         throw err;
       }
-      await prisma.aiEmployee.update({ where: { id: employee.id }, data: { ambientAudio: new Uint8Array(loop) } });
-      return secondsOf(loop);
+      const audio = new Uint8Array(loop);
+      await prisma.employeeAmbientAudio.upsert({ where: { employeeId: employee.id }, create: { ...within(scope), employeeId: employee.id, audio }, update: { audio, createdAt: new Date() } });
+      return secondsOf(loop.length);
     });
   });
   app.delete(ambientPath, async (req, reply) => {
     const { workspaceId, id } = employeeParams.parse(req.params);
-    const employee = await employeeOf(await inWorkspace(admin(req), workspaceId), id);
-    await prisma.aiEmployee.update({ where: { id: employee.id }, data: { ambientAudio: null } });
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const employee = await employeeOf(scope, id);
+    await prisma.employeeAmbientAudio.deleteMany({ where: { employeeId: employee.id, ...within(scope) } });
     return reply.code(204).send();
   });
 
