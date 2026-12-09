@@ -1,7 +1,7 @@
 "use client";
 
-import { PROVIDER_CATALOG, VOICEMAIL_ACTIONS, type CallSettings } from "@workforce/shared";
-import { X } from "lucide-react";
+import { PROVIDER_CATALOG, VOICEMAIL_ACTIONS, type AmbientAudio, type CallSettings } from "@workforce/shared";
+import { Trash2, Upload, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
+import { useApi, useApiQuery } from "@/lib/api";
 
 // "keyterms_live": honoured on calls only, not when transcribing recorded voice notes.
 const KEYTERM_PROVIDERS = PROVIDER_CATALOG.filter((p) => p.type === "stt")
@@ -22,8 +23,7 @@ const VOICEMAIL_LABELS: Record<CallSettings["voicemail"]["action"], string> = {
   hang_up: "Hang up",
   leave_message: "Leave a message",
 };
-// "custom" needs an uploaded loop (arrives with the upload control), so it is not offered yet.
-const AMBIENT_LABELS: Record<Exclude<CallSettings["ambient"], "custom">, string> = { none: "None", room: "Room", office: "Office" };
+const AMBIENT_LABELS: Record<CallSettings["ambient"], string> = { none: "None", room: "Room", office: "Office", custom: "Your own sound" };
 
 function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
   return (
@@ -35,8 +35,77 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
   );
 }
 
-/** "Call behaviour": silence timers, call length, voicemail, custom words and background sound. */
-export function EmployeeCalls({ value, onChange, issues = {} }: { value: CallSettings; onChange: (next: CallSettings) => void; issues?: Record<string, string> }) {
+/** The employee's own background loop (admins only): one WAV file, not versioned, used from the next call. */
+function CustomAmbient({ path }: { path: string }) {
+  const api = useApi();
+  const current = useApiQuery<AmbientAudio>(path);
+  const [file, setFile] = useState<File | null>(null);
+  // Changing the key empties the file input after an upload.
+  const [picker, setPicker] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const seconds = current.data?.seconds ?? null;
+
+  const run = async (action: () => Promise<AmbientAudio>) => {
+    setBusy(true);
+    try {
+      current.setData(await action());
+      setFile(null);
+      setPicker((n) => n + 1);
+    } catch {
+      // The toast in useApi shows why it failed.
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upload = (picked: File) => {
+    const form = new FormData();
+    form.append("file", picked);
+    return run(() => api<AmbientAudio>(path, { method: "PUT", form, toast: { loading: "Uploading the sound…", success: "Background sound uploaded" } }));
+  };
+  const remove = () =>
+    run(async () => {
+      await api(path, { method: "DELETE", toast: "Background sound removed" });
+      return { seconds: null };
+    });
+
+  return (
+    <Field
+      id="ambientFile"
+      label="Your sound"
+      hint={`${seconds === null ? "Nothing uploaded yet: calls play no background sound until you upload one." : `A ${seconds}-second loop is uploaded.`} A 16-bit PCM WAV file, up to 2 MB and 60 seconds. Used from the next call; saving a version is not needed.`}
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input key={picker} id="ambientFile" type="file" accept=".wav,audio/wav" className="max-w-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <Button type="button" variant="outline" disabled={!file || busy} onClick={() => file && void upload(file)}>
+          <Upload aria-hidden />
+          Upload
+        </Button>
+        {seconds !== null && (
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => void remove()}>
+            <Trash2 aria-hidden />
+            Remove
+          </Button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+/**
+ * "Call behaviour": silence timers, call length, voicemail, custom words and background sound.
+ * `ambientPath`: the employee's ambient upload route; without it (a new employee) "Your own sound" is not offered.
+ */
+export function EmployeeCalls({
+  value,
+  onChange,
+  issues = {},
+  ambientPath,
+}: {
+  value: CallSettings;
+  onChange: (next: CallSettings) => void;
+  issues?: Record<string, string>;
+  ambientPath?: string;
+}) {
   const [term, setTerm] = useState("");
   const set = (patch: Partial<CallSettings>) => onChange({ ...value, ...patch });
   const num = (key: "silencePromptSec" | "silenceHangUpSec" | "maxCallMinutes") => (e: { target: { value: string } }) => set({ [key]: Number(e.target.value) || 0 });
@@ -142,12 +211,13 @@ export function EmployeeCalls({ value, onChange, issues = {} }: { value: CallSet
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(AMBIENT_LABELS) as (keyof typeof AMBIENT_LABELS)[]).map((a) => (
-                  <SelectItem key={a} value={a}>
-                    {AMBIENT_LABELS[a]}
-                  </SelectItem>
-                ))}
-                {value.ambient === "custom" && <SelectItem value="custom">Custom</SelectItem>}
+                {(Object.keys(AMBIENT_LABELS) as (keyof typeof AMBIENT_LABELS)[])
+                  .filter((a) => a !== "custom" || ambientPath || value.ambient === "custom")
+                  .map((a) => (
+                    <SelectItem key={a} value={a}>
+                      {AMBIENT_LABELS[a]}
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
           </Field>
@@ -155,6 +225,7 @@ export function EmployeeCalls({ value, onChange, issues = {} }: { value: CallSet
             <Slider id="ambientVolume" min={0} max={100} step={1} value={[value.ambientVolume]} disabled={value.ambient === "none"} onValueChange={([v]) => set({ ambientVolume: v ?? 0 })} />
           </Field>
         </div>
+        {value.ambient === "custom" && ambientPath && <CustomAmbient path={ambientPath} />}
       </CardContent>
     </Card>
   );

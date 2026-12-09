@@ -85,6 +85,11 @@ export type CallPage = CursorPage<CallSummary>;
 export const callRecordingSettingSchema = z.object({ enabled: z.boolean() });
 export type CallRecordingSetting = z.infer<typeof callRecordingSettingSchema>;
 
+/** An employee's uploaded background loop for calls (ambient "custom"); `seconds` is null when none is uploaded. */
+export type AmbientAudio = { seconds: number | null };
+/** Largest WAV file accepted as a background loop. */
+export const AMBIENT_MAX_BYTES = 2 * 1024 * 1024;
+
 /** One live transfer of a call to a person after a handoff (the audit log). */
 export type CallTransferRecord = {
   id: string;

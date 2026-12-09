@@ -571,6 +571,34 @@ test("voicemail: a person answers: greeting, held speech joins the first turn; a
   await finishCall(phone);
 });
 
+test("ambient: nothing during the voicemail hold; then 20 ms frames with the speech in them, ambient between, all recorded", async () => {
+  await employeeWithCalls("Amb", "+15550005110", { ...defaultCallSettings(), ambient: "room", ambientVolume: 0, voicemail: { action: "hang_up", message: "" } });
+  const { employeeId } = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: "+15550005110" } });
+  await prisma.aiEmployee.update({ where: { id: employeeId }, data: { recordCalls: true } });
+  const placedCall = await placeFrom("+15550005110", "CA-AMB");
+  const phone = await answer(placedCall);
+  await sleep(150);
+  assert.equal(phone.got.filter((m) => m.event === "media").length, 0, "a machine being detected hears nothing");
+  await amd(placedCall.callId, "CA-AMB", "human");
+  const media = () => phone.got.filter((m) => m.event === "media").map((m) => Buffer.from(m.media?.payload ?? "", "base64"));
+  // Volume 0 keeps the speech bytes as they were, so the text can be read back.
+  await until(() => Buffer.concat(media()).includes(OUTBOUND_GREETING), "the greeting");
+  assert.ok(media().every((f) => f.length === 160), "paced 160-byte frames");
+  await until(() => phone.got.some((m) => m.event === "mark"), "the greeting's mark, after its audio");
+  phone.playAll();
+  const after = media().length;
+  await sleep(200);
+  assert.ok(media().length >= after + 5, "frames keep coming while nobody speaks");
+  await finishCall(phone);
+  const sent = media().length;
+  await sleep(100);
+  assert.equal(media().length, sent, "the ambient stops when the call ends");
+  await until(async () => (await prisma.callRecording.count({ where: { callId: placedCall.callId } })) === 1, "the recording to be saved");
+  const recording = await prisma.callRecording.findUniqueOrThrow({ where: { callId: placedCall.callId } });
+  assert.ok(Buffer.from(recording.content!).includes(OUTBOUND_GREETING), "the recording has what the caller heard");
+  await prisma.aiEmployee.update({ where: { id: employeeId }, data: { recordCalls: false } });
+});
+
 test("voicemail: with no result in 35 s the call goes on as with a person", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
@@ -647,7 +675,7 @@ test("phone numbers and calls: admins configure, members read, other organizatio
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: NUMBER, employeeId: ava })).statusCode, 409);
   assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers`, { number: "+15550003333", employeeId: ava }, memberOf(orgA))).statusCode, 403);
   assert.equal((await call("POST", `/workspaces/${wsB}/phone-numbers`, { number: "+15550004444", employeeId: ava }, adminOf(orgB))).statusCode, 404);
-  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 8);
+  assert.equal((await call("GET", `/workspaces/${ws}/phone-numbers`, undefined, memberOf(orgA))).json<unknown[]>().length, 9);
 
   const calls = (await call("GET", `/workspaces/${ws}/calls?employeeId=${ava}&limit=100`, undefined, memberOf(orgA))).json<CallPage>().data;
   assert.ok(calls.length >= 5);

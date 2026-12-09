@@ -101,6 +101,8 @@ model AiEmployee {
   providerOverrides Json        @default("{}")
   // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
   recordCalls    Boolean        @default(false)
+  // The uploaded background loop for calls (ambient "custom"): 8 kHz mono mu-law, at most 60 s. Not versioned.
+  ambientAudio   Bytes?
 
   // The version serving production. Editing never changes it; only publishing moves this pointer.
   publishedVersionId String?            @unique

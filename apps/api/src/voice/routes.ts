@@ -1,9 +1,12 @@
+import multipart from "@fastify/multipart";
 import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
 import { factWrites, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
+  AMBIENT_MAX_BYTES,
+  type AmbientAudio,
   DEFAULT_INBOUND_GREETING,
   DEFAULT_OUTBOUND_GREETING,
   placeCallSchema,
@@ -31,8 +34,9 @@ import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeNames } from "../quality.ts";
+import { AmbientError, loopFromWav } from "./ambient.ts";
 import type { CallBus } from "./bus.ts";
-import { extensionOf, saveRecording, wavFromMuLaw } from "./recording.ts";
+import { extensionOf, SAMPLE_RATE, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
@@ -856,6 +860,50 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const employee = await employeeOf(scope, id);
     await prisma.aiEmployee.update({ where: { id: employee.id }, data: { recordCalls: enabled } });
     return { enabled };
+  });
+
+  // The employee's own background loop, for ambient "custom". Takes effect on the next call; not versioned.
+  const ambientPath = "/workspaces/:workspaceId/employees/:id/ambient";
+  const secondsOf = (audio: Uint8Array | null): AmbientAudio => ({ seconds: audio ? Math.round((audio.length / SAMPLE_RATE) * 10) / 10 : null });
+  app.get(ambientPath, async (req): Promise<AmbientAudio> => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const scope = await inWorkspace(member(req), workspaceId);
+    const employee = await prisma.aiEmployee.findFirst({ where: { id, ...within(scope) }, select: { ambientAudio: true } });
+    if (!employee) throw httpError(404, "Employee not found");
+    return secondsOf(employee.ambientAudio);
+  });
+  void app.register(async (upload) => {
+    await upload.register(multipart, { limits: { files: 1, fileSize: AMBIENT_MAX_BYTES + 1, fields: 0 } });
+    upload.put(ambientPath, async (req): Promise<AmbientAudio> => {
+      const { workspaceId, id } = employeeParams.parse(req.params);
+      const scope = await inWorkspace(admin(req), workspaceId);
+      const employee = await employeeOf(scope, id);
+      const part = await req.file();
+      if (!part) throw httpError(400, "Upload a WAV file");
+      // Counted as it arrives, so an oversized upload stops at the limit instead of filling memory.
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of part.file as AsyncIterable<Buffer>) {
+        total += chunk.length;
+        if (total > AMBIENT_MAX_BYTES) throw httpError(413, "The WAV file can be at most 2 MB");
+        chunks.push(chunk);
+      }
+      let loop: Buffer;
+      try {
+        loop = loopFromWav(Buffer.concat(chunks));
+      } catch (err) {
+        if (err instanceof AmbientError) throw httpError(400, err.message);
+        throw err;
+      }
+      await prisma.aiEmployee.update({ where: { id: employee.id }, data: { ambientAudio: new Uint8Array(loop) } });
+      return secondsOf(loop);
+    });
+  });
+  app.delete(ambientPath, async (req, reply) => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const employee = await employeeOf(await inWorkspace(admin(req), workspaceId), id);
+    await prisma.aiEmployee.update({ where: { id: employee.id }, data: { ambientAudio: null } });
+    return reply.code(204).send();
   });
 
   return { placeCall };

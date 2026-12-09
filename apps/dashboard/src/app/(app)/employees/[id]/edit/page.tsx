@@ -63,6 +63,7 @@ export default withWorkspace(function EditEmployeePage({ workspace }) {
               : `Saving creates a new version. Version ${live} stays live until you publish.`
           }
           cancelHref={`/employees/${id}`}
+          ambientPath={`${path}/ambient`}
           onSubmit={async (next) => {
             await api<EmployeeDetail>(path, { method: "PUT", body: next, toast: `Version ${number + 1} saved` });
             router.push(`/employees/${id}`);

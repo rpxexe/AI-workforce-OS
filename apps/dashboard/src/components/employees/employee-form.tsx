@@ -76,6 +76,7 @@ export function EmployeeForm({
   cancelHref,
   onSubmit,
   onEdit,
+  ambientPath,
 }: {
   initial: EmployeeConfig;
   submitLabel: string;
@@ -85,6 +86,8 @@ export function EmployeeForm({
   onSubmit: (config: EmployeeConfig) => Promise<void>;
   /** Called on every change the admin makes, with the form as it now is (e.g. to warn before replacing it). */
   onEdit?: (form: EmployeeConfig) => void;
+  /** The employee's background-sound upload route; only an existing employee has one. */
+  ambientPath?: string;
 }) {
   const [form, setForm] = useState(initial);
   const [issues, setIssues] = useState<Issues>({});
@@ -551,7 +554,7 @@ export function EmployeeForm({
         )}
       </Section>
 
-      <EmployeeCalls value={form.calls} onChange={(calls) => set("calls", calls)} issues={issues} />
+      <EmployeeCalls value={form.calls} onChange={(calls) => set("calls", calls)} issues={issues} ambientPath={ambientPath} />
 
       <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6">
         <p className={cn("mr-auto text-sm", formError ? "text-destructive" : "text-muted-foreground")} role="status">

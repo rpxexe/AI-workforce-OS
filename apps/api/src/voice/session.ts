@@ -17,6 +17,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { recordMessage } from "../channels/service.ts";
 import { configOf } from "../employees.ts";
+import { officeTone, PacedMixer, roomTone } from "./ambient.ts";
 import type { CallBus, CallCommand } from "./bus.ts";
 import { CallRecorder, type RecordingInput } from "./recording.ts";
 import { Speaker } from "./speaker.ts";
@@ -111,6 +112,14 @@ const tokenValid = (secret: string, callId: string, token: string) => {
 
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" ");
 
+/** The background loop a call plays, or null for none. "custom" without an uploaded loop plays nothing. */
+function ambientLoop(ambient: string, uploaded: Uint8Array | null): Buffer | null {
+  if (ambient === "room") return roomTone(10);
+  if (ambient === "office") return officeTone(20);
+  if (ambient === "custom" && uploaded?.length) return Buffer.from(uploaded);
+  return null;
+}
+
 export function runCallSession(socket: WebSocket, deps: SessionDeps) {
   const { telephony, log } = deps;
   let live: Awaited<ReturnType<typeof startCall>> | undefined;
@@ -203,7 +212,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
   // Both sides of the call, when the employee records calls; what the caller hears is exactly what is kept.
   const recorder = call.employee.recordCalls && deps.recordings ? new CallRecorder(deps.limits.maxCallMs) : null;
-  const out = {
+  // The one place the employee's audio leaves the session, after any ambient is mixed in: recordings keep what the caller heard.
+  const phone = {
     audio: (chunk: Buffer) => {
       recorder?.employeeAudio(chunk);
       send(telephony.audioMessage(event.streamId, chunk));
@@ -214,6 +224,18 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       send(telephony.clearMessage(event.streamId));
     },
   };
+  const loop = ambientLoop(employee.calls.ambient, call.employee.ambientAudio);
+  /** Starts when the employee first speaks, so a machine being detected (the voicemail hold) hears nothing at all. */
+  let mixer: PacedMixer | undefined;
+  const out = loop
+    ? {
+        audio: (chunk: Buffer) => {
+          if (!finished) (mixer ??= new PacedMixer(phone, loop, employee.calls.ambientVolume)).audio(chunk);
+        },
+        mark: (name: string) => (mixer ? mixer.mark(name) : phone.mark(name)),
+        clear: () => (mixer ? mixer.clear() : phone.clear()),
+      }
+    : phone;
   const speakers = new Set<Speaker>();
   const newSpeaker = () => {
     const speaker = new Speaker(tts, employee.language, out, (err) => log.warn({ err, callId }, "Speech synthesis failed"));
@@ -527,6 +549,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(maxTimer);
       stt?.close();
       interrupt();
+      mixer?.stop();
       if (recorder && recorder.durationMs > 0)
         await deps.recordings!({ ...scope, callId: call.id, audio: recorder.mix(), durationMs: recorder.durationMs }).catch((err: unknown) =>
           log.error({ err, callId }, "Saving the call recording failed"),

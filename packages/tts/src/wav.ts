@@ -110,3 +110,12 @@ export async function* wavToMulaw(chunks: AsyncIterable<Uint8Array>): AsyncGener
   }
   if (!convert) throw new ProviderError("invalid", "The speech audio ended before its WAV header did");
 }
+
+/** 8 kHz mono mu-law from a whole 16-bit PCM WAV file (any rate, any channel count). Throws ProviderError otherwise. */
+export function wavFileToMulaw(wav: Buffer): Buffer {
+  const parsed = parseHeader(wav);
+  if (!parsed) throw new ProviderError("invalid", "The WAV file ended before its header did");
+  // A file states its data size (0 when written as a stream); chunks after the samples (LIST, id3) are not audio.
+  const size = wav.readUInt32LE(parsed.offset - 4);
+  return converter(parsed.format)(wav.subarray(parsed.offset, size ? Math.min(wav.length, parsed.offset + size) : wav.length));
+}
