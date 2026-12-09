@@ -6,6 +6,10 @@ export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use internatio
 /** "{name}" is replaced with the employee's name when the call starts. */
 const greeting = z.string().trim().min(1).max(300);
 
+/** The voice session's idle and maximum call length defaults (the API's VoiceLimits); also the defaults of an employee's call settings. */
+export const DEFAULT_IDLE_SEC = 15;
+export const DEFAULT_MAX_CALL_MIN = 30;
+
 export const DEFAULT_INBOUND_GREETING = "Hi, this is {name}. How can I help you today?";
 export const DEFAULT_OUTBOUND_GREETING = "Hi, this is {name}. Is now a good time to talk?";
 

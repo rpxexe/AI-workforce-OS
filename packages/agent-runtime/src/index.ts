@@ -15,6 +15,7 @@ import { retrieve } from "@workforce/knowledge";
 import type { MemoryService } from "@workforce/memory";
 import {
   AI_ANSWERS,
+  defaultCallSettings,
   defaultEscalation,
   type ConversationMessage,
   type ConversationStatus,
@@ -160,7 +161,7 @@ const MESSAGES: Record<Extract<TurnEvent, { type: "error" }>["kind"], string> = 
 /** A message safe to show for an error a provider call threw. */
 export const errorMessage = (err: unknown) => MESSAGES[err instanceof AIProviderError ? err.kind : "internal"];
 
-// workingHours and escalation are JSON columns; employeeConfigSchema validated them on the way in.
+// workingHours, escalation and calls are JSON columns; employeeConfigSchema validated them on the way in.
 /** The configuration stored in an employee version row. */
 export const configOf = (v: Prisma.AiEmployeeVersionGetPayload<object>) =>
   ({
@@ -175,6 +176,7 @@ export const configOf = (v: Prisma.AiEmployeeVersionGetPayload<object>) =>
     workingHours: v.workingHours,
     // Versions saved before a setting existed get its default.
     escalation: { ...defaultEscalation(), ...(v.escalation as object) },
+    calls: { ...defaultCallSettings(), ...(v.calls as object) },
   }) as EmployeeConfig;
 
 export const toMessage = (m: Prisma.ConversationMessageGetPayload<object>): ConversationMessage => ({

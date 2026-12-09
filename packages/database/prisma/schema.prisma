@@ -150,6 +150,7 @@ model AiEmployeeVersion {
   avatar             String
   workingHours       Json
   escalation         Json
+  calls              Json @default("{}") // call behaviour; versions saved before it read as {} and get defaults
 
   evaluations Evaluation[]
   evalRuns    EvalRun[]
