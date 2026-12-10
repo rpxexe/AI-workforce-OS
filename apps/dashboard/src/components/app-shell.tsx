@@ -8,7 +8,6 @@ import {
   ChartColumn,
   Check,
   ChevronRight,
-  ChevronUp,
   ChevronsUpDown,
   CreditCard,
   Ellipsis,
@@ -38,6 +37,7 @@ import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
 import { ErrorState } from "@/components/states";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { clearApiCache, useApiQuery, useRefreshing } from "@/lib/api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -226,25 +226,23 @@ function WorkspaceSwitcher() {
 const PINNED_KEY = "nav-pinned";
 
 /**
- * The "More" row stays right under the menu, closed on every load; open, it shrinks to a small "Less"
- * button and lists the unpinned advanced pages below it, each with a pin.
+ * The "More" row stays right under the menu, closed on every load; open, it reads "Less" and the unpinned
+ * advanced pages slide open below it, each with a pin. The row keeps its size so only the list moves.
  */
 function MoreToggle({ on, count, onToggle }: { on: boolean; count: number; onToggle: () => void }) {
-  const label = on ? "Less" : "More";
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         data-tour="nav-show-all"
         aria-expanded={on}
         aria-label={on ? "Hide advanced pages" : `Show ${count} more pages`}
-        tooltip={label}
-        size={on ? "sm" : "default"}
+        tooltip={on ? "Less" : "More"}
         onClick={onToggle}
-        className={cn("text-sidebar-foreground/70", !on && "h-8")}
+        className="h-8 text-sidebar-foreground/70"
       >
-        {on ? <ChevronUp aria-hidden /> : <Ellipsis aria-hidden />}
-        <span>{label}</span>
-        {!on && <ChevronRight className="ml-auto" aria-hidden />}
+        <Ellipsis aria-hidden />
+        <span>{on ? "Less" : "More"}</span>
+        <ChevronRight className={cn("ml-auto transition-transform duration-200", on && "rotate-90")} aria-hidden />
       </SidebarMenuButton>
     </SidebarMenuItem>
   );
@@ -347,16 +345,24 @@ function AppSidebar() {
         ))}
         {more.length > 0 && (
           <SidebarGroup className="py-0.5">
-            <SidebarMenu className="gap-0.5">
-              {collapsed ? (
+            {collapsed ? (
+              <SidebarMenu className="gap-0.5">
                 <MoreMenu items={more} />
-              ) : (
-                <MoreToggle on={showMore} count={more.length} onToggle={() => setShowMore((v) => !v)} />
-              )}
-              {showMore &&
-                !collapsed &&
-                more.map((item) => <NavLink key={item.href} {...item} pin={{ on: false, toggle: () => togglePin(item.href) }} />)}
-            </SidebarMenu>
+              </SidebarMenu>
+            ) : (
+              <Collapsible open={showMore} onOpenChange={setShowMore}>
+                <SidebarMenu className="gap-0.5">
+                  <MoreToggle on={showMore} count={more.length} onToggle={() => setShowMore((v) => !v)} />
+                </SidebarMenu>
+                <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+                  <SidebarMenu className="gap-0.5 pt-0.5">
+                    {more.map((item) => (
+                      <NavLink key={item.href} {...item} pin={{ on: false, toggle: () => togglePin(item.href) }} />
+                    ))}
+                  </SidebarMenu>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </SidebarGroup>
         )}
       </SidebarContent>
