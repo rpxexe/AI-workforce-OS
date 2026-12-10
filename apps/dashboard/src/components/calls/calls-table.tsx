@@ -2,6 +2,7 @@
 
 import { CALL_STATUSES, type CallPage, type CallStatus, type CallSummary, type EmployeeSummary } from "@workforce/shared";
 import { AudioLines, ListChecks, PhoneCall, Search, SearchX } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { RelativeTime } from "@/components/customers/meta";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -35,7 +36,9 @@ function rangeStart(range: Range, now = new Date()): string | null {
 export function CallsTable({ workspaceId }: { workspaceId: string }) {
   const base = `/workspaces/${workspaceId}`;
   const employees = useApiQuery<EmployeeSummary[]>(`${base}/employees`);
-  const [employeeId, setEmployeeId] = useState<string>(ALL);
+  // "See all calls" from an employee's Phone tab arrives with ?employeeId=. The page wraps this table in Suspense.
+  const params = useSearchParams();
+  const [employeeId, setEmployeeId] = useState<string>(() => params.get("employeeId") ?? ALL);
   const [direction, setDirection] = useState<Direction>(ALL);
   const [status, setStatus] = useState<typeof ALL | CallStatus>(ALL);
   const [range, setRange] = useState<Range>(ALL);
@@ -43,11 +46,6 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
   const [search, setSearch] = useState("");
   const [openCall, setOpenCall] = useOpenCall();
 
-  // "See all calls" from an employee's Phone tab arrives with ?employeeId=.
-  useEffect(() => {
-    const given = new URLSearchParams(window.location.search).get("employeeId");
-    if (given) setEmployeeId(given);
-  }, []);
   // Wait for a pause in typing before asking the server.
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.replace(/\D/g, "")), 300);

@@ -56,6 +56,40 @@ const WITH_PEOPLE: ConversationStatus[] = ["WAITING_FOR_HUMAN", "HUMAN_ACTIVE"];
 /** Regression replays are not customer conversations: no inbox, no analytics. */
 const REAL = { channel: { not: EVALUATION_CHANNEL } } satisfies Prisma.ConversationWhereInput;
 
+type ConversationKey = { id: string; organizationId: string; workspaceId: string };
+
+/**
+ * Takes a conversation over (`accept`: that person answers now) or assigns it (null: back to the queue). False if
+ * someone else changed it first. The inbox and a live call's takeover (voice/session.ts) both use it.
+ */
+export async function assignConversation(where: ConversationKey, withPeople: boolean, assignedTo: string | null, accept: boolean, reason: string, now = new Date()) {
+  if (!withPeople) return !!(await startHandoff(where, { trigger: "agent", reason }, { assignedTo, accept }));
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.conversation.updateMany({
+      where: { ...where, status: { in: WITH_PEOPLE } },
+      // Unassigning puts it back in the queue, waiting.
+      data: { assignedTo, ...(accept ? { status: "HUMAN_ACTIVE" } : assignedTo === null && { status: "WAITING_FOR_HUMAN" }) },
+    });
+    if (count === 0) return false;
+    await tx.handoff.updateMany({ where: { conversationId: where.id, endedAt: null }, data: { assignedTo } });
+    if (accept) await tx.handoff.updateMany({ where: { conversationId: where.id, endedAt: null, acceptedAt: null }, data: { acceptedAt: now } });
+    return true;
+  });
+}
+
+/** Gives a conversation people have back to the AI; false if people did not have it. */
+export async function returnToAi(where: ConversationKey, now = new Date()) {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.conversation.updateMany({
+      where: { ...where, status: { in: WITH_PEOPLE } },
+      data: { status: "AI_ACTIVE", assignedTo: null, failedTurns: 0 },
+    });
+    if (count === 0) return false;
+    await tx.handoff.updateMany({ where: { conversationId: where.id, endedAt: null }, data: { endedAt: now, outcome: "returned_to_ai" } });
+    return true;
+  });
+}
+
 const viewWhere = (view: InboxView, userId: string): Prisma.ConversationWhereInput =>
   ({
     queue: { status: "WAITING_FOR_HUMAN", assignedTo: null },
@@ -403,37 +437,16 @@ export function inboxRoutes(
       case "assign": {
         const assignedTo = body.action === "take_over" ? scope.userId : body.userId;
         const accept = body.action === "take_over";
-        if (!withPeople) {
-          const reason = accept ? "Taken over from the inbox" : "Assigned from the inbox";
-          if (!(await startHandoff(where, { trigger: "agent", reason }, { assignedTo, accept }))) throw conflict();
-          break;
-        }
-        await prisma.$transaction(async (tx) => {
-          const { count } = await tx.conversation.updateMany({
-            where: { ...where, status: { in: WITH_PEOPLE } },
-            // Unassigning puts it back in the queue, waiting.
-            data: { assignedTo, ...(accept ? { status: "HUMAN_ACTIVE" } : assignedTo === null && { status: "WAITING_FOR_HUMAN" }) },
-          });
-          if (count === 0) throw conflict();
-          await tx.handoff.updateMany({ where: { conversationId: conversation.id, endedAt: null }, data: { assignedTo } });
-          if (accept) await tx.handoff.updateMany({ where: { conversationId: conversation.id, endedAt: null, acceptedAt: null }, data: { acceptedAt: now } });
-        });
+        const reason = accept ? "Taken over from the inbox" : "Assigned from the inbox";
+        if (!(await assignConversation(where, withPeople, assignedTo, accept, reason, now))) throw conflict();
         break;
       }
       case "resolve":
         if (!(await resolveConversation(where, now))) throw conflict();
         break;
-      case "return_to_ai": {
-        await prisma.$transaction(async (tx) => {
-          const { count } = await tx.conversation.updateMany({
-            where: { ...where, status: { in: WITH_PEOPLE } },
-            data: { status: "AI_ACTIVE", assignedTo: null, failedTurns: 0 },
-          });
-          if (count === 0) throw conflict();
-          await tx.handoff.updateMany({ where: { conversationId: conversation.id, endedAt: null }, data: { endedAt: now, outcome: "returned_to_ai" } });
-        });
+      case "return_to_ai":
+        if (!(await returnToAi(where, now))) throw conflict();
         break;
-      }
       case "reopen": {
         const { count } = await prisma.conversation.updateMany({ where: { ...where, status: "RESOLVED" }, data: { status: "REOPENED", resolvedAt: null } });
         if (count === 0) throw conflict();

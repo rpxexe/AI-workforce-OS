@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import {
+  defaultCallSettings,
   defaultEmployeeConfig,
   type ApiError,
   type EmployeeConfig,
@@ -255,6 +256,25 @@ test("list: the whole tab newest change first, archived on its own tab, and noth
   assert.deepEqual(await (await call("GET", `${employees(wsB)}?archived=true&limit=5`, adminOf(orgB))).json<EmployeePage>(), { data: [], nextCursor: null, prevCursor: null });
   assert.equal((await call("GET", employees(ws), adminOf(orgB))).statusCode, 404);
   assert.deepEqual((await call("GET", employees(wsB), adminOf(orgB))).json<EmployeeSummary[]>(), []);
+});
+
+test("a version saved before call settings existed reads back with the defaults", async () => {
+  const { id } = await createEmployee();
+  const { calls: _omitted, ...old } = config();
+  void _omitted;
+  await prisma.aiEmployeeVersion.create({ data: { ...old, employeeId: id, number: 2, createdBy: "user_admin" } }); // the column default {}
+  await prisma.aiEmployeeVersion.create({ data: { ...old, calls: { silencePromptSec: 30 }, employeeId: id, number: 3, createdBy: "user_admin" } });
+  const read = (await call("GET", `${employees(wsA)}/${id}`, memberOf(orgA))).json<EmployeeDetail>();
+  assert.deepEqual(read.versions.find((v) => v.number === 2)?.calls, defaultCallSettings());
+  assert.deepEqual(read.versions.find((v) => v.number === 3)?.calls, { ...defaultCallSettings(), silencePromptSec: 30 });
+});
+
+test("a config posted without calls is accepted and stores the defaults", async () => {
+  const { calls: _omitted, ...old } = config({ name: "NoCalls" });
+  void _omitted;
+  const res = await call("POST", employees(wsA), adminOf(orgA), old);
+  assert.equal(res.statusCode, 201);
+  assert.deepEqual(res.json<EmployeeDetail>().versions[0]?.calls, defaultCallSettings());
 });
 
 test("database: version numbers are unique per employee, and deleting an organization removes its data", async () => {

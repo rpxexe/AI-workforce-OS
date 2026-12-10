@@ -65,10 +65,10 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
   for (const llm of ["groq", "mistral", "deepseek", "xai", "together", "fireworks", "huggingface"]) assert.ok(ids("llm").includes(llm), llm);
   assert.deepEqual(
     PROVIDER_CATALOG.filter((p) => p.status === "coming_soon").map((p) => p.id),
-    ["vonage", "sip"],
+    [],
   );
   // Live phone-call recognition is a capability: transcribe-only providers cannot take calls.
-  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai"]);
+  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai", "indic_stt"]);
 });
 
 // ---- Sealing and redaction ----
@@ -161,6 +161,24 @@ test("speech synthesis falls back only before any audio was played, and records 
   calls.length = 0;
   await assert.rejects(read(fallbackTTS([tgt("a", speaker("a", "auth", calls)), tgt("b", speaker("b", "ok", calls))], () => {})), /bad key/);
   assert.deepEqual(calls, ["a"], "auth errors do not fall back");
+});
+
+test("fallbackSTT hands keyterms to the live provider and to file transcription", async () => {
+  let seen: string[] | undefined;
+  let seenFile: string[] | undefined;
+  const fake: STTProvider = {
+    name: "f",
+    open({ keyterms }) {
+      seen = keyterms;
+      return { send() {}, close() {} };
+    },
+    transcribe: async (_a, { keyterms }) => ((seenFile = keyterms), "x"),
+  };
+  const stt = fallbackSTT([tgt("f", fake, "f")], () => {});
+  stt.open!({ language: "en", keyterms: ["Avodah"], onEvent: () => {} }).close();
+  await stt.transcribe!(Buffer.from("x"), { mimeType: "audio/ogg", language: "en", keyterms: ["Avodah"] });
+  assert.deepEqual(seen, ["Avodah"]);
+  assert.deepEqual(seenFile, ["Avodah"]);
 });
 
 test("live recognition falls back when a stream fails before hearing anything; transcribe-only providers never take calls", async () => {
@@ -408,7 +426,9 @@ test("connections: admins connect, secrets are sealed and never returned, fields
   assert.deepEqual(missing.json<{ issues: { path: string }[] }>().issues.map((i) => i.path), ["configuration.region"]);
   const unknownField = await connect(adminOf(orgA), { ...deepgram, displayName: "X", credentials: { apiKey: "k-12345678", token: "y" } });
   assert.equal(unknownField.statusCode, 400);
-  assert.match((await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} })).payload, /coming soon/);
+  const vonageMissing = await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} });
+  assert.equal(vonageMissing.statusCode, 400);
+  assert.deepEqual(vonageMissing.json<{ issues: { path: string }[] }>().issues.map((i) => i.path).sort(), ["credentials.applicationId", "credentials.privateKey", "credentials.signatureSecret"]);
   assert.equal((await connect(adminOf(orgA), { providerType: "stt", providerId: "nope", displayName: "N", credentials: {}, configuration: {} })).statusCode, 400);
 
   // Typed addresses must be public https: the server calls them.

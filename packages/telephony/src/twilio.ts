@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { TelephonyError, type CallStatus, type TelephonyProvider } from "./types.ts";
+import { TelephonyError, type AnsweredBy, type CallStatus, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
   queued: "QUEUED",
@@ -27,6 +27,24 @@ export function twimlStatusOf(params: Record<string, string>) {
   };
 }
 
+/** Asynchronous AMD with DetectMessageEnd, in Twilio's form fields (Telnyx TeXML takes the same ones). */
+export const twimlMachineDetection = (callbackUrl: string) => ({
+  MachineDetection: "DetectMessageEnd",
+  AsyncAmd: "true",
+  AsyncAmdStatusCallback: callbackUrl,
+  AsyncAmdStatusCallbackMethod: "POST",
+});
+
+const MESSAGE_ENDED = ["machine_end_beep", "machine_end_silence", "machine_end_other"];
+
+/** An AsyncAmdStatusCallback's AnsweredBy: machine_end_* come after the greeting; machine_start and fax before it. */
+export function twimlAnsweredByOf(params: Record<string, string>): AnsweredBy | null {
+  const answeredBy = params.AnsweredBy;
+  const result =
+    answeredBy === "human" ? "human" : answeredBy === "unknown" ? "unknown" : answeredBy && (MESSAGE_ENDED.includes(answeredBy) || answeredBy === "machine_start" || answeredBy === "fax") ? "machine" : null;
+  return result && { providerCallId: params.CallSid ?? "", result, beepDone: MESSAGE_ENDED.includes(answeredBy!) };
+}
+
 /** X-Twilio-Signature: base64 HMAC-SHA1 of the URL followed by every parameter, sorted, as name+value. */
 export function twilioSignature(authToken: string, url: string, params: Record<string, string>) {
   const payload = url + Object.keys(params).sort().map((k) => k + params[k]).join("");
@@ -38,13 +56,15 @@ type Credentials = {
   authToken: string;
   /** Signs webhooks when it is not the auth token (SignalWire's signing key). */
   signingKey?: string;
+  /** BYOC trunk that outbound calls from SIP numbers go through (the `Byoc` parameter of Calls). */
+  byocTrunkSid?: string;
   /** "signalwire" for SignalWire's Twilio-compatible LaML API. */
   name?: string;
 };
 
 /** Twilio over its REST API and Media Streams. Plain fetch: no SDK. */
 export function twilioProvider(
-  { accountSid, authToken, signingKey, name = "twilio" }: Credentials,
+  { accountSid, authToken, signingKey, byocTrunkSid, name = "twilio" }: Credentials,
   api = "https://api.twilio.com",
   http: typeof fetch = fetch,
 ): TelephonyProvider {
@@ -93,13 +113,18 @@ export function twilioProvider(
 
     statusOf: twimlStatusOf,
 
-    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec }) {
+    answeredByOf: twimlAnsweredByOf,
+
+    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection, sip }) {
+      if (sip && !byocTrunkSid) throw new TelephonyError("Add the BYOC trunk SID to this Twilio connection to call from SIP numbers");
       const form = new URLSearchParams({
         To: to,
         From: from,
         Twiml: `<Response>${connect(streamUrl, parameters)}${fallback}</Response>`,
         StatusCallback: statusCallbackUrl,
         TimeLimit: String(timeLimitSec),
+        ...(sip && byocTrunkSid && { Byoc: byocTrunkSid }),
+        ...(machineDetection && twimlMachineDetection(machineDetection.callbackUrl)),
       });
       for (const event of ["initiated", "ringing", "answered", "completed"]) form.append("StatusCallbackEvent", event);
       const call = await request<{ sid: string }>("/Calls.json", form);
@@ -183,5 +208,5 @@ export function twilioFromEnv(env: Record<string, string | undefined> = process.
   const accountSid = env.TWILIO_ACCOUNT_SID;
   const authToken = env.TWILIO_AUTH_TOKEN;
   if (!accountSid || !authToken) return null;
-  return twilioProvider({ accountSid, authToken });
+  return twilioProvider({ accountSid, authToken, byocTrunkSid: env.TWILIO_BYOC_TRUNK_SID || undefined });
 }

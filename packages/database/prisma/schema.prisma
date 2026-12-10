@@ -101,6 +101,8 @@ model AiEmployee {
   providerOverrides Json        @default("{}")
   // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
   recordCalls    Boolean        @default(false)
+  // The uploaded background loop for calls (ambient "custom"). Its own table, so employee queries never load the audio.
+  ambientAudio   EmployeeAmbientAudio?
 
   // The version serving production. Editing never changes it; only publishing moves this pointer.
   publishedVersionId String?            @unique
@@ -150,6 +152,7 @@ model AiEmployeeVersion {
   avatar             String
   workingHours       Json
   escalation         Json
+  calls              Json @default("{}") // call behaviour; versions saved before it read as {} and get defaults
 
   evaluations Evaluation[]
   evalRuns    EvalRun[]
@@ -556,6 +559,14 @@ model PhoneNumber {
   greeting         String
   createdBy        String // Clerk user id
   createdAt        DateTime     @default(now())
+  // "sip": the number lives on the customer's own carrier and reaches us through a SIP trunk; it works once verified.
+  via              String       @default("account")
+  verifiedAt       DateTime?
+  verifyCodeSealed String? // the 6-digit code, sealed: any instance may take the verification call and read it out
+  verifyExpiresAt  DateTime?
+  verifyTries      Int          @default(0)
+  verifyWindows    Int          @default(0)
+  verifyDay        String? // UTC date the windows are counted for
 
   @@index([organizationId, workspaceId])
 }
@@ -607,6 +618,9 @@ model Call {
   answeredAt      DateTime?
   endedAt         DateTime?
   durationSec     Int?
+  machineDetection Boolean        @default(false) // placed asking the provider to detect a machine: the session waits to know who answered
+  answeredBy      String? // answering machine detection: "human", "machine" or "unknown"; null when not asked for
+  endReason       String? // why the employee ended the call: "voicemail" (hung up on a machine), "message_left"
   /// The lead's details sent with the call (call lists): { customer_name, location, budget }.
   context         Json?
 
@@ -615,12 +629,25 @@ model Call {
   transfers    CallTransfer[]
   recording    CallRecording?
   callListEntry CallListEntry?
+  monitors     CallMonitorSession[]
 
   @@index([organizationId, workspaceId, createdAt])
 }
 
 // The audio of a call: the caller and the employee mixed on one timeline, 8 kHz mu-law (the phone's own format; the API
 // serves it as WAV). Kept in the organization's storage (storageKey) when it has one, else here (content).
+/// An employee's background loop for calls (ambient "custom"): 8 kHz mono mu-law, at most 60 s. Not versioned.
+model EmployeeAmbientAudio {
+  employeeId     String     @id
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  organizationId String
+  workspaceId    String
+  audio          Bytes
+  createdAt      DateTime   @default(now())
+
+  @@index([organizationId, workspaceId])
+}
+
 model CallRecording {
   id                  String   @id @default(cuid())
   organizationId      String
@@ -642,6 +669,23 @@ model CallRecording {
 enum CallParticipantRole {
   CUSTOMER
   EMPLOYEE
+  AGENT // a person who took the call over (transcript lines only)
+}
+
+// A member listening to a live call (Live panel), and whether they took it over ("browser" or "phone").
+model CallMonitorSession {
+  id             String    @id @default(cuid())
+  organizationId String
+  workspaceId    String
+  callId         String
+  call           Call      @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId         String
+  startedAt      DateTime  @default(now())
+  endedAt        DateTime?
+  tookOver       Boolean   @default(false)
+  mode           String?
+
+  @@index([organizationId, workspaceId, callId])
 }
 
 model CallParticipant {
@@ -1844,7 +1888,10 @@ model CallList {
   workspaceId          String
   employeeId           String
   employee             AiEmployee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  phoneNumberId        String? // the calling number; set to the employee's first when the list starts
+  phoneNumberIds       String[]        @default([]) // the numbers calls rotate over; filled with all the employee's numbers when the list starts empty
+  maxAttempts          Int             @default(1)
+  retryAfterMinutes    Int             @default(60)
+  window               Json? // calling window ({ timezone, days } as the employee's working hours); null follows the employee's hours
   name                 String
   status               String          @default("DRAFT") // DRAFT | RUNNING | PAUSED | COMPLETED | CANCELED
   pauseReason          String?
@@ -1872,13 +1919,15 @@ model CallListEntry {
   name           String?
   location       String?
   budget         String?
-  status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | NOT_REACHED | FAILED
+  status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | MESSAGE_LEFT | NOT_REACHED | FAILED
   skipReason     String? // called_before | duplicate | invalid_number
   previousCallId String?
   callId         String?   @unique
   call           Call?     @relation(fields: [callId], references: [id], onDelete: SetNull)
   error          String?
   attempts       Int       @default(0)
+  retryAt        DateTime? // a waiting row is dialed again from this time
+  reason         String? // why the last try did not connect: voicemail | busy | no_answer | no_result
   claimedAt      DateTime?
   placedAt       DateTime?
 
@@ -1908,4 +1957,21 @@ model DemoRequest {
 
   @@index([createdAt])
   @@index([startsAt])
+}
+
+// A voice cloned on ElevenLabs for a workspace's employees. connectionId null: made on the platform's key (counts against the voiceClones plan limit).
+model VoiceClone {
+  id              String   @id @default(cuid())
+  organizationId  String
+  workspaceId     String
+  name            String
+  provider        String   @default("elevenlabs")
+  connectionId    String?
+  providerVoiceId String
+  consentText     String
+  consentBy       String
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  @@index([organizationId, workspaceId])
 }

@@ -72,6 +72,7 @@ export function billingService(config: MeterConfig & { enforced: boolean }, log:
     const out = {} as Record<LimitKey, number>;
     for (const key of keys) {
       if (key === "employees") out[key] = await prisma.aiEmployee.count({ where: { organizationId, status: { not: "ARCHIVED" } } });
+      else if (key === "voiceClones") out[key] = await prisma.voiceClone.count({ where: { organizationId, connectionId: null } });
       else if (key === "storageMb") {
         const { _sum } = await prisma.knowledgeDocument.aggregate({ where: { organizationId }, _sum: { sizeBytes: true } });
         out[key] = (_sum.sizeBytes ?? 0) / 1_048_576;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { e164 } from "./voice.ts";
+import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, e164 } from "./voice.ts";
 import type { ChannelKind } from "./channel.ts";
 import type { ToolName } from "./tool.ts";
 
@@ -100,6 +100,43 @@ export const escalationSchema = z
     message: "Add a contact email, or turn escalation off",
   });
 
+export const VOICEMAIL_ACTIONS = ["continue", "hang_up", "leave_message"] as const;
+export const AMBIENT_SOUNDS = ["none", "room", "office", "custom"] as const;
+
+/** How phone calls behave: silence timers, call length, voicemail, background sound and words speech recognition should favour. */
+export const callSettingsSchema = z.object({
+  /** Silence before the employee asks "are you still there?". */
+  silencePromptSec: z.number().int().min(5, "Use at least 5 seconds").max(120, "Use at most 120 seconds"),
+  /** Silence after that prompt before the employee hangs up. */
+  silenceHangUpSec: z.number().int().min(5, "Use at least 5 seconds").max(300, "Use at most 300 seconds"),
+  maxCallMinutes: z.number().int().min(1, "Use at least 1 minute").max(120, "Use at most 120 minutes"),
+  ambient: z.enum(AMBIENT_SOUNDS),
+  ambientVolume: z.number().int().min(0).max(100),
+  voicemail: z
+    .object({
+      action: z.enum(VOICEMAIL_ACTIONS),
+      /** "{name}" is replaced with the employee's name. */
+      message: z.string().trim().max(500),
+    })
+    .refine((v) => v.action !== "leave_message" || v.message !== "", { path: ["message"], message: "Write the message to leave" }),
+  /** Names and terms speech recognition should favour. */
+  keyterms: z
+    .array(z.string().trim().min(1, "Term cannot be empty").max(50))
+    .max(50)
+    .transform((terms) => [...new Set(terms)]),
+});
+export type CallSettings = z.infer<typeof callSettingsSchema>;
+
+export const defaultCallSettings = (limits?: { idleMs: number; maxCallMs: number }): CallSettings => ({
+  silencePromptSec: (limits?.idleMs ?? DEFAULT_IDLE_SEC * 1000) / 1000,
+  silenceHangUpSec: (limits?.idleMs ?? DEFAULT_IDLE_SEC * 1000) / 1000,
+  maxCallMinutes: (limits?.maxCallMs ?? DEFAULT_MAX_CALL_MIN * 60_000) / 60_000,
+  ambient: "none",
+  ambientVolume: 15,
+  voicemail: { action: "continue", message: "" },
+  keyterms: [],
+});
+
 /** Everything about an employee that is versioned. Shared by the dashboard form and the API. */
 export const employeeConfigSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(80),
@@ -112,6 +149,8 @@ export const employeeConfigSchema = z.object({
   avatar: z.enum(AVATARS),
   workingHours: workingHoursSchema,
   escalation: escalationSchema,
+  /** Optional on input (API clients and templates written before call settings): defaults. */
+  calls: callSettingsSchema.default(defaultCallSettings()),
 });
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type WorkingHours = EmployeeConfig["workingHours"];
@@ -142,6 +181,7 @@ export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
     days: DAYS.map((day, i) => ({ day, enabled: i < 5, start: "09:00", end: "17:00" })),
   },
   escalation: defaultEscalation(),
+  calls: defaultCallSettings(),
 });
 
 /** Also fills in settings added after a version was saved. */

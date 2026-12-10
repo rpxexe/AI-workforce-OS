@@ -6,7 +6,8 @@
   "exports": "./src/index.ts",
   "dependencies": {
     "ws": "8.23.0",
-    "@workforce/shared": "workspace:*"
+    "@workforce/shared": "workspace:*",
+    "@workforce/telephony": "workspace:*"
   },
   "devDependencies": {
     "@types/ws": "8.18.2"

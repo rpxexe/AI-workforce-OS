@@ -17,11 +17,13 @@ import { sttFromEnv } from "@workforce/stt";
 import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce/telephony";
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
-import { HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
+import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
 import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import { aiRoutes, credentialsSecretFromEnv, modelRouter, previousSecretFromEnv, type Platform, type ProviderFactory } from "./ai.ts";
+import { speechTestRoutes } from "./speech-test.ts";
+import { voiceCloneRoutes } from "./voices.ts";
 import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
@@ -64,6 +66,7 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
+import { callBus, type CallBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -110,6 +113,8 @@ export async function buildApp(
     byoProvider?: ProviderFactory;
     /** Phase 14: the network adapters built from organizations' connections use (vendors' fixed addresses, and typed addresses); tests pass fakes. */
     providerFetch?: { vendor?: typeof fetch; user?: typeof fetch };
+    /** The platform's ElevenLabs key for voice cloning; defaults to ELEVENLABS_API_KEY. */
+    elevenLabsKey?: string | null;
     /**
      * Background jobs: "bullmq" (on REDIS_URL) or "inline" (in this process), or a factory tests use to capture the
      * job definitions. Defaults to BullMQ when REDIS_URL is set (never for test apps).
@@ -117,6 +122,8 @@ export async function buildApp(
     jobs?: "bullmq" | "inline" | ((definitions: JobDefinitions, schedules: Schedule[]) => Jobs);
     /** The live event bus behind GET /workspaces/:workspaceId/events (default: shared.ts, Redis when REDIS_URL is set); tests pass one to see what was published. */
     live?: LiveBus;
+    /** Commands to and events from live calls (default: on shared.ts's broadcast); tests pass one to see what was published. */
+    callBus?: CallBus;
     /** The workflow runner: how often it looks for due runs, and how often a Voice Call step checks its call. Tests that give this get a runner. */
     workflows?: { intervalMs?: number; callPollMs?: number };
     /**
@@ -185,7 +192,7 @@ export async function buildApp(
     delegator: (req, done) =>
       // Only the platform area sends a cookie (its session); every other route authenticates with a bearer token.
       // The public status routes are read by the landing page's badge and by anyone: any origin, no credentials.
-      done(null, { origin: req.url.startsWith("/chat/") ? true : req.url.startsWith("/status") ? "*" : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
+      done(null, { origin: req.url.startsWith("/chat/") || req.url.startsWith("/widget/") ? true : req.url.startsWith("/status") ? "*" : dashboardOrigin, credentials: req.url.startsWith("/platform/"), methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] }),
   });
   await app.register(websocket);
 
@@ -489,15 +496,18 @@ export async function buildApp(
   conversationRoutes(app, authenticate, ai);
   generatorRoutes(app, authenticate, ai, shared.count);
   assistantRoutes(app, authenticate, ai, shared.count);
+  speechTestRoutes(app, authenticate, providers, shared.count);
+  voiceCloneRoutes(app, authenticate, { providers, planLimits, platformKey: options.elevenLabsKey !== undefined ? options.elevenLabsKey : process.env.ELEVENLABS_API_KEY || null, fetch: options.providerFetch?.vendor });
   const voiceConfig: VoiceConfig = {
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.
     secret: process.env.TWILIO_AUTH_TOKEN || process.env.TELNYX_API_KEY || credentialsKey,
-    limits: { idleMs: 15_000, maxCallMs: 30 * 60_000 },
+    credentialsKey,
+    limits: { idleMs: DEFAULT_IDLE_SEC * 1000, maxCallMs: DEFAULT_MAX_CALL_MIN * 60_000 },
     ...platformVoice,
     providers,
   };
-  const voice = voiceRoutes(app, authenticate, voiceConfig, ai);
+  const voice = voiceRoutes(app, authenticate, voiceConfig, ai, options.callBus ?? callBus(shared.broadcast));
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
   const dialCallLists = () => runCallLists(voice.placeCall, app.log);
 
@@ -523,7 +533,7 @@ export async function buildApp(
     publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null),
     count: shared.count,
   });
-  webChatRoutes(app, channels, presence, visitors);
+  webChatRoutes(app, channels, presence, visitors, voice.webCall);
   inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);

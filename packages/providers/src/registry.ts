@@ -4,8 +4,9 @@
 import { AIProviderError, createProvider, VENDOR_BASE_URLS, type AIProvider } from "@workforce/ai-provider";
 import { metaWhatsApp, resendEmail, telnyxWhatsApp, twilioWhatsApp, type WhatsAppProvider } from "@workforce/channels";
 import { kindOfStatus, PROVIDER_CATALOG, ProviderError, type ProviderMeta, type ProviderType, type TestConnectionResult } from "@workforce/shared";
-import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, openAITranscriber, type STTProvider } from "@workforce/stt";
-import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, type TelephonyProvider } from "@workforce/telephony";
+import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, indicProvider, openAITranscriber, type STTProvider } from "@workforce/stt";
+import { publicLookup } from "@workforce/tools";
+import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, vonageJwt, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import {
   azureTTSProvider,
   cartesiaProvider,
@@ -177,6 +178,13 @@ const STT: Record<string, Entry<"stt">> = {
     build: (c) => azureTranscriber({ apiKey: c.credentials.apiKey ?? "", region: str(c, "region"), fetch: c.fetch }),
     test: azureTokenTest,
   },
+  indic_stt: {
+    build: (c) => indicProvider({ baseUrl: trimSlash(str(c, "baseUrl")), apiKey: c.credentials.apiKey || undefined, fetch: c.userFetch, lookup: publicLookup }),
+    test: async (c, signal) => {
+      await getJson(c.userFetch, `${trimSlash(str(c, "baseUrl"))}/health`, openAIKey(c), signal);
+      return {};
+    },
+  },
   custom_stt: {
     build: (c) => openAITranscriber({ name: "custom_stt", baseUrl: trimSlash(str(c, "baseUrl")), apiKey: c.credentials.apiKey || undefined, model: str(c, "model", "whisper-1"), fetch: c.userFetch }),
     test: async (c, signal) => {
@@ -268,7 +276,7 @@ const exotelHost = (c: Conn) => (str(c, "host") === "api.in.exotel.com" ? "api.i
 
 const TELEPHONY: Record<string, Entry<"telephony">> = {
   twilio: {
-    build: (c) => twilioProvider({ accountSid: c.credentials.accountSid ?? "", authToken: c.credentials.authToken ?? "" }, undefined, c.fetch),
+    build: (c) => twilioProvider({ accountSid: c.credentials.accountSid ?? "", authToken: c.credentials.authToken ?? "", byocTrunkSid: str(c, "byocTrunkSid") || undefined }, undefined, c.fetch),
     test: async (c, signal) => {
       const sid = c.credentials.accountSid ?? "";
       await getJson(c.fetch, `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}.json`, { authorization: basic(sid, c.credentials.authToken ?? "") }, signal);
@@ -276,7 +284,7 @@ const TELEPHONY: Record<string, Entry<"telephony">> = {
     },
   },
   telnyx: {
-    build: (c) => telnyxProvider({ apiKey: c.credentials.apiKey ?? "", applicationId: str(c, "applicationId"), accountSid: str(c, "accountSid") || undefined }, undefined, c.fetch),
+    build: (c) => telnyxProvider({ apiKey: c.credentials.apiKey ?? "", applicationId: str(c, "applicationId"), accountSid: str(c, "accountSid") || undefined, sipConnectionId: str(c, "sipConnectionId") || undefined }, undefined, c.fetch),
     test: async (c, signal) => {
       // Proves the key and that the TeXML application exists in this account.
       await getJson(c.fetch, `https://api.telnyx.com/v2/texml_applications/${encodeURIComponent(str(c, "applicationId"))}`, { authorization: `Bearer ${c.credentials.apiKey ?? ""}` }, signal);
@@ -313,6 +321,29 @@ const TELEPHONY: Record<string, Entry<"telephony">> = {
     test: async (c, signal) => {
       // No account lookup is documented; the balance proves the key, the token and the SID on this cluster.
       await getJson(c.fetch, `https://${exotelHost(c)}/v1/Accounts/${encodeURIComponent(str(c, "accountSid"))}/Balance.json`, { authorization: basic(c.credentials.apiKey ?? "", c.credentials.apiToken ?? "") }, signal);
+      return {};
+    },
+  },
+  vonage: {
+    build: (c) =>
+      vonageProvider({
+        applicationId: c.credentials.applicationId ?? "",
+        privateKey: c.credentials.privateKey ?? "",
+        signatureSecret: c.credentials.signatureSecret ?? "",
+        apiKey: c.credentials.apiKey || undefined,
+        apiSecret: c.credentials.apiSecret || undefined,
+        fetch: c.fetch,
+      }),
+    test: async (c, signal) => {
+      // Proves the application id and that the private key signs for it.
+      const id = c.credentials.applicationId ?? "";
+      let jwt: string;
+      try {
+        jwt = vonageJwt(id, c.credentials.privateKey ?? "");
+      } catch {
+        throw new ProviderError("config", "The private key is not a valid PEM key");
+      }
+      await getJson(c.fetch, `https://api.nexmo.com/v2/applications/${encodeURIComponent(id)}`, { authorization: `Bearer ${jwt}` }, signal);
       return {};
     },
   },

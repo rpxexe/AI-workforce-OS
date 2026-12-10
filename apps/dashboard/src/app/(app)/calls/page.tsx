@@ -1,8 +1,9 @@
 "use client";
 
+import { Suspense } from "react";
 import { CallLists } from "@/components/calls/call-lists";
 import { CallsTable } from "@/components/calls/calls-table";
-import { PageHeader } from "@/components/states";
+import { LoadingState, PageHeader } from "@/components/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePageTab } from "@/lib/tabs";
 import { withWorkspace } from "@/lib/workspace";
@@ -21,7 +22,10 @@ export default withWorkspace(function CallsPage({ workspace }) {
           <TabsTrigger value="lists">Call lists</TabsTrigger>
         </TabsList>
         <TabsContent value="calls">
-          <CallsTable workspaceId={workspace.id} />
+          {/* The table reads ?employeeId= with useSearchParams, which needs a Suspense boundary to prerender. */}
+          <Suspense fallback={<LoadingState />}>
+            <CallsTable workspaceId={workspace.id} />
+          </Suspense>
         </TabsContent>
         <TabsContent value="lists">
           <CallLists workspaceId={workspace.id} />

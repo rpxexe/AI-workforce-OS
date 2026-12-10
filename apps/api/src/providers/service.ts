@@ -20,7 +20,7 @@ import {
 } from "@workforce/providers";
 import { providerOverridesSchema, type CrmSync, type OverridableType, type ProviderOverrides, type ProviderType } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
-import type { TelephonyProvider } from "@workforce/telephony";
+import { webTelephony, type TelephonyProvider } from "@workforce/telephony";
 import { safeFetch } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger } from "fastify";
@@ -185,6 +185,18 @@ export function providerService(deps: ProviderServiceDeps) {
       return targets.length > 0 ? fallbackSTT(targets, recorder(scope, "stt", task)) : null;
     },
 
+    /** One speech connection of the organization (or "platform") on its own, no fallback: for comparing providers. null: not found or disabled. */
+    async sttById(scope: ProviderScope, id: string, task: string): Promise<{ label: string; providerId: string; stt: STTProvider } | null> {
+      if (id === "platform") {
+        const p = deps.platform.stt;
+        return p && { label: "Platform default", providerId: p.name, stt: fallbackSTT([{ key: "platform", provider: p.name, connectionId: null, value: p }], recorder(scope, "stt", task)) };
+      }
+      const row = await active(scope.organizationId, "stt", id);
+      const entry = row && registryEntry("stt", row.providerId);
+      if (!row || !entry) return null;
+      return { label: row.displayName, providerId: row.providerId, stt: fallbackSTT([targetOf(row, (c) => entry.build(c), configString(row, "model"))], recorder(scope, "stt", task)) };
+    },
+
     /** Speech synthesis for a request, with fallback before the first audio. null: none configured. */
     async tts(scope: ProviderScope, task = "voice"): Promise<TTSProvider | null> {
       const targets: Target<TTSProvider>[] = [];
@@ -253,6 +265,7 @@ export function providerService(deps: ProviderServiceDeps) {
      * Webhooks name both in their path; an unknown or disabled connection is refused.
      */
     async telephony(name: string, connectionId: string | null): Promise<TelephonyProvider> {
+      if (name === "web" && !connectionId) return webTelephony(); // browser calls: no account behind them
       if (!connectionId) {
         const platform = deps.platform.telephony.find((p) => p.name === name);
         if (!platform) throw httpError(503, `The ${name} phone provider is not configured on the server`);

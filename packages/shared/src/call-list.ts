@@ -1,10 +1,11 @@
 // Call lists: a sheet of leads an employee calls one by one (see docs/superpowers/specs/2026-12-05-call-lists-and-call-log-design.md).
 import { z } from "zod";
+import { workingHoursSchema, type WorkingHours } from "./employee.ts";
 import { e164, type CallStatus } from "./voice.ts";
 
 export const CALL_LIST_STATUSES = ["DRAFT", "RUNNING", "PAUSED", "COMPLETED", "CANCELED"] as const;
 export type CallListStatus = (typeof CALL_LIST_STATUSES)[number];
-export const CALL_ENTRY_STATUSES = ["PENDING", "SKIPPED", "CALLING", "REACHED", "NOT_REACHED", "FAILED"] as const;
+export const CALL_ENTRY_STATUSES = ["PENDING", "SKIPPED", "CALLING", "REACHED", "MESSAGE_LEFT", "NOT_REACHED", "FAILED"] as const;
 export type CallEntryStatus = (typeof CALL_ENTRY_STATUSES)[number];
 export type SkipReason = "called_before" | "duplicate" | "invalid_number";
 
@@ -45,8 +46,16 @@ const skipDays = z.number().int().min(1).max(365);
 export const createCallListSchema = z.object({
   name: z.string().trim().min(1).max(120),
   employeeId: z.string().min(1),
-  /** One of the employee's numbers; defaults to its first when the list starts. */
-  phoneNumberId: z.string().min(1).optional(),
+  /** Calls rotate over these numbers of the employee; defaults to all of them when the list starts. */
+  phoneNumberIds: z.array(z.string().min(1)).min(1).max(20).optional(),
+  /** Tries per lead; a lead not reached is tried again `retryAfterMinutes` later until this many tries. */
+  maxAttempts: z.number().int().min(1).max(10).default(1),
+  retryAfterMinutes: z.number().int().min(5).max(1440).default(60),
+  /** Own calling window; null follows the employee's working hours. */
+  window: workingHoursSchema
+    .refine((w) => w.days.some((d) => d.enabled), { path: ["days"], message: "Turn on at least one day, or the list never calls" })
+    .nullable()
+    .default(null),
   defaultCountryCode: z.string().regex(/^\+[1-9]\d{0,3}$/).default("+91"),
   maxConcurrent: z.number().int().min(1).max(5).default(1),
   /** Skip numbers answered within this many days; null calls everyone. */
@@ -63,7 +72,10 @@ export type CallListSummary = {
   name: string;
   employeeId: string;
   employeeName: string;
-  phoneNumberId: string | null;
+  phoneNumberIds: string[];
+  maxAttempts: number;
+  retryAfterMinutes: number;
+  window: WorkingHours | null;
   status: CallListStatus;
   /** Why the list paused itself (plan limit, unpublished employee, …); null when paused by a person or running. */
   pauseReason: string | null;
@@ -89,6 +101,9 @@ export type CallListEntryInfo = {
   callId: string | null;
   error: string | null;
   attempts: number;
+  retryAt: string | null;
+  /** Why the last try did not connect. */
+  reason: string | null;
 };
 
 export type CallListDetail = CallListSummary & { waitingForHours: boolean; entries: CallListEntryInfo[] };

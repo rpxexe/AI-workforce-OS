@@ -10,7 +10,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { runTurn } from "@workforce/agent-runtime";
-import { prisma } from "@workforce/database";
+import { prisma, type Prisma } from "@workforce/database";
 import { identifyCustomer } from "@workforce/memory";
 import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCustomerId, widgetAppearanceSchema, type ChatStreamEvent } from "@workforce/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -18,18 +18,25 @@ import { z } from "zod";
 import { httpError } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import type { CustomerPresence, Presence } from "../live.ts";
+import type { WebCall } from "../voice/routes.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
-const WIDGET_FILE = new URL("./widget.js", import.meta.url);
-let widget = { tag: "", body: "" };
-/** The widget script, read again when the file changes: `node --watch` restarts only for imported modules, not this file. */
-const widgetScript = () => {
-  const { mtimeMs, size } = statSync(WIDGET_FILE);
-  const tag = `"${mtimeMs.toString(36)}-${size.toString(36)}"`;
-  if (tag !== widget.tag) widget = { tag, body: readFileSync(WIDGET_FILE, "utf8") };
-  return widget;
+/** A script served to browsers, read again when the file changes: `node --watch` restarts only for imported modules, not this file. */
+const scriptFile = (file: URL) => {
+  let cached = { tag: "", body: "" };
+  return () => {
+    const { mtimeMs, size } = statSync(file);
+    const tag = `"${mtimeMs.toString(36)}-${size.toString(36)}"`;
+    if (tag !== cached.tag) cached = { tag, body: readFileSync(file, "utf8") };
+    return cached;
+  };
 };
+const widgetScript = scriptFile(new URL("./widget.js", import.meta.url));
+const voiceClientScript = scriptFile(new URL("./voice-client.js", import.meta.url));
 const SESSION_HOURS = 12;
+const CALLS_PER_MINUTE = 3;
+/** Live browser calls one chat's employee may have at once: visitor ids are free to mint, so the per-visitor limit alone does not bound cost. */
+const LIVE_CALLS_PER_CHAT = 5;
 const keyParams = z.object({ key: z.string().min(1).max(100) });
 
 type Session = { c: string; u: string; x: string; e: number };
@@ -61,7 +68,7 @@ const frame = (event: ChatStreamEvent | { type: "tool"; tool: string; status: st
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** `visitors`: the widget's requests mark its visitor online, for the dot in the inbox. */
-export function webChatRoutes(app: FastifyInstance, service: ChannelService, presence: Presence, visitors?: CustomerPresence) {
+export function webChatRoutes(app: FastifyInstance, service: ChannelService, presence: Presence, visitors?: CustomerPresence, webCall?: WebCall) {
   /** The enabled web chat channel with this key, if the page asking is allowed to show it. */
   const channelFor = async (req: FastifyRequest) => {
     const { key } = keyParams.parse(req.params);
@@ -79,19 +86,20 @@ export function webChatRoutes(app: FastifyInstance, service: ChannelService, pre
   };
 
   // Revalidated on each page load (a 304 when unchanged), so a new widget reaches websites at once.
-  app.get("/widget.js", async (req, reply) => {
-    const { tag, body } = widgetScript();
-    reply.header("cache-control", "public, no-cache").header("etag", tag);
-    if (req.headers["if-none-match"] === tag) return reply.code(304).send();
-    return reply.type("application/javascript; charset=utf-8").send(body);
-  });
+  for (const [path, script] of [["/widget.js", widgetScript], ["/voice-client.js", voiceClientScript]] as const)
+    app.get(path, async (req, reply) => {
+      const { tag, body } = script();
+      reply.header("cache-control", "public, no-cache").header("etag", tag);
+      if (req.headers["if-none-match"] === tag) return reply.code(304).send();
+      return reply.type("application/javascript; charset=utf-8").send(body);
+    });
 
   // The widget's look, read on page load before any session (which only starts when the visitor opens the chat).
   app.get("/chat/:key/config", async (req, reply) => {
     const { channel, config } = await channelFor(req);
     const live = await liveEmployee(channel.employeeId);
     reply.header("cache-control", "public, max-age=60");
-    return { name: live?.version.name ?? null, greeting: config.greeting, appearance: config.appearance };
+    return { name: live?.version.name ?? null, greeting: config.greeting, appearance: config.appearance, calls: config.calls };
   });
 
   // A page on the API that shows the widget, for trying the channel without a website.
@@ -191,6 +199,29 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
     // The person answering (first name and whether they are typing), once they have written or typed in the inbox.
     return { status: conversation?.status ?? "AI_ACTIVE", messages, agent: presence.of(conversationId) };
   });
+
+  // A browser call: the widget's Call button. Same origin, session and rate limit as a message; the call itself is
+  // set up by the voice routes (plan minutes, suspension) and the browser then opens the media stream they name.
+  for (const prefix of ["/chat", "/widget"])
+    app.post(`${prefix}/:key/call`, async (req) => {
+      const { channel, config } = await channelFor(req);
+      if (!config.calls || !webCall) throw httpError(403, "Voice calls are not turned on for this chat");
+      const session = readSession(channel.secret, channel.id, req.headers.authorization);
+      if (!session) throw httpError(401, "Your chat session has expired. Reload the page to continue.");
+      // Calls write no channel messages, so `overLimit` cannot see them: count this visitor's recent calls instead.
+      const from = `web:${session.x.replace(/^visitor:/, "")}`;
+      const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web" };
+      // Checked inside the call's own transaction, under its lock: a burst of parallel requests is counted one by one.
+      const limit = async (tx: Prisma.TransactionClient) => {
+        const recent = await tx.call.count({ where: { ...scope, from, createdAt: { gte: new Date(Date.now() - 60_000) } } });
+        if (recent >= CALLS_PER_MINUTE) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
+        const live = await tx.call.count({ where: { ...scope, employeeId: channel.employeeId, status: { in: ["RINGING", "IN_PROGRESS"] } } });
+        if (live >= LIVE_CALLS_PER_CHAT) throw httpError(429, "Too many calls are in progress right now. Try again in a few minutes.");
+      };
+      // Visitors the website vouches for are their customer; anonymous ones stay anonymous.
+      const known = !session.x.startsWith("visitor:");
+      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null, limit });
+    });
 
   // One visitor message; the reply streams back as server-sent events, like test chat.
   app.post("/chat/:key/messages", async (req, reply) => {

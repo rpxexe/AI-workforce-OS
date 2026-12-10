@@ -1,9 +1,12 @@
+import multipart from "@fastify/multipart";
 import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
 import { factWrites, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
+  AMBIENT_MAX_BYTES,
+  type AmbientAudio,
   DEFAULT_INBOUND_GREETING,
   DEFAULT_OUTBOUND_GREETING,
   placeCallSchema,
@@ -18,20 +21,25 @@ import {
   toTransferRecord,
   type UsageLimiter,
 } from "@workforce/shared";
+import { openKey, sealKey } from "@workforce/providers";
 import type { STTProvider } from "@workforce/stt";
-import { dialResultOf, ENDED_STATUSES, HANG_UP, TelephonyError, type DelegatedReport, type TelephonyProvider } from "@workforce/telephony";
+import { dialResultOf, ENDED_STATUSES, HANG_UP, numberFromSipUri, TelephonyError, type DelegatedReport, type TelephonyProvider } from "@workforce/telephony";
 import type { ToolExecutor } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
-import { employeeParams, within } from "../employees.ts";
+import { configOf, employeeParams, within } from "../employees.ts";
 import type { WebSocket } from "ws";
 import type { ProviderService } from "../providers/service.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeNames } from "../quality.ts";
-import { extensionOf, saveRecording, wavFromMuLaw } from "./recording.ts";
+import { AmbientError, loopFromWav } from "./ambient.ts";
+import type { CallBus } from "./bus.ts";
+import { extensionOf, SAMPLE_RATE, saveRecording, wavFromMuLaw } from "./recording.ts";
+import { monitorRoutes } from "./monitor.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
@@ -47,7 +55,11 @@ export type VoiceConfig = {
   publicUrl: string | null;
   /** Signs media stream tokens; a provider secret by default. */
   secret: string | null;
+  /** Seals what must be read back later (SIP verification codes): AI_CREDENTIALS_KEY. */
+  credentialsKey?: string | null;
   limits: VoiceLimits;
+  /** How long a browser call may wait for its media stream before it is ended unanswered (default 60 s). */
+  webRingMs?: number;
 };
 
 type Ai = {
@@ -67,6 +79,7 @@ const workspaceParams = z.object({ workspaceId: z.string().min(1) });
 const providerParams = z.object({ provider: z.string().min(1), connection: z.string().min(1).optional() });
 const numberParams = workspaceParams.extend({ numberId: z.string().min(1) });
 const callParams = workspaceParams.extend({ callId: z.string().min(1) });
+const testCallSchema = z.object({ version: z.enum(["draft", "published"]).default("published") });
 const statusQuery = z.object({ callId: z.string().min(1).optional() });
 
 type Tenant = { organizationId: string; workspaceId: string };
@@ -75,12 +88,22 @@ class AlreadySaved extends Error {}
 
 const fill = (template: string, name: string) => template.replaceAll("{name}", name);
 
-const toNumber = (n: Prisma.PhoneNumberGetPayload<object>): PhoneNumberInfo => ({
+const SIP_PROVIDERS = ["twilio", "telnyx"];
+const VERIFY_WINDOW_MS = 10 * 60_000;
+const VERIFY_WINDOWS_PER_DAY = 5;
+const VERIFY_TRIES = 3;
+const REFUSE_UNVERIFIED = "Verify this SIP number before it makes calls";
+
+const toNumber = (n: Prisma.PhoneNumberGetPayload<object>, sipUrls?: PhoneNumberInfo["sipUrls"]): PhoneNumberInfo => ({
   id: n.id,
   number: n.number,
   employeeId: n.employeeId,
   greeting: n.greeting,
   createdAt: n.createdAt.toISOString(),
+  via: n.via === "sip" ? "sip" : "account",
+  verified: n.via !== "sip" || !!n.verifiedAt,
+  ...(n.via === "sip" && n.verifyExpiresAt && n.verifyExpiresAt > new Date() && { verifyExpiresAt: n.verifyExpiresAt.toISOString() }),
+  ...(sipUrls && { sipUrls }),
 });
 
 /** Call context keys remembered on the customer: memory category and key. */
@@ -144,8 +167,12 @@ function jsonParams(rawBody: string): Record<string, string> {
 /** What the caller hears when no one picked up the transferred call. */
 const TRANSFER_UNANSWERED = "Sorry, no one from our team could take your call right now. Someone will call you back shortly. Goodbye.";
 
-export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai) {
+/** Starts a browser call: the call's id, the media stream's address and the token it presents. */
+export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> }) => Promise<{ callId: string; streamUrl: string; token: string }>;
+
+export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
+  monitorRoutes(app, authenticate, voice, bus);
 
   /** The address and signing secret voice needs whoever's account carries the call, or 503 naming what is missing. */
   const ready = () => {
@@ -173,6 +200,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           inboundUrl: `${publicUrl}${path}/inbound`,
           answerUrl: `${publicUrl}${path}/answer`,
           transferUrl: `${publicUrl}${path}/transfer`,
+          amdUrl: `${publicUrl}${path}/amd`,
         };
       },
     };
@@ -184,6 +212,29 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const [stt, tts] = await Promise.all([voice.providers.stt(scope), voice.providers.tts(scope)]);
     return { stt, tts };
   };
+
+  /** A finished call's length as usage of its telephony provider ("web": browser calls, which have no provider webhook). */
+  const recordCallUsage = (
+    call: { id: string; organizationId: string; workspaceId: string; employeeId: string; workflowId: string | null; direction: string },
+    provider: string,
+    connectionId: string | null,
+    seconds: number,
+    success: boolean,
+  ) =>
+    voice.providers.recorder({ organizationId: call.organizationId, workspaceId: call.workspaceId, employeeId: call.employeeId, workflowId: call.workflowId }, "telephony", "voice")({
+      requestId: call.id,
+      attempt: 1,
+      provider,
+      model: call.direction.toLowerCase(),
+      connectionId,
+      operation: "call",
+      latencyMs: 0,
+      success,
+      errorKind: null,
+      error: null,
+      seconds,
+      costUsd: null,
+    });
 
   /**
    * A delegated call's recording, copied from the provider when the employee records calls. The provider may still be
@@ -310,10 +361,21 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    * what the caller should hear instead. The number must be on the account the call came in on.
    */
   const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: { id: string } }> => {
+    to = numberFromSipUri(to);
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
     // The number must be on the account that called: another organization's connection cannot ring it.
     if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId) return { refused: "This number is not in service." };
     if (await suspended(number.organizationId)) return { refused: "Sorry, this service is unavailable." };
+    // A SIP number takes no calls until verified; the one call it takes meanwhile reads out the code.
+    if (number.via === "sip" && !number.verifiedAt) {
+      if (!number.verifyCodeSealed || !number.verifyExpiresAt || number.verifyExpiresAt <= new Date() || !voice.credentialsKey) return { refused: "This number is not in service." };
+      try {
+        const spaced = openKey(number.verifyCodeSealed, voice.credentialsKey).split("").join(" ");
+        return { refused: `Your verification code is ${spaced}. Again: ${spaced}.` };
+      } catch {
+        return { refused: "This number is not in service." }; // sealed under another key: the window is unusable
+      }
+    }
     const version = await liveVersion(number.employeeId, from);
     if (!version) return { refused: "Sorry, no one is available to take your call right now. Please try again later." };
     const speech = await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null });
@@ -378,7 +440,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
     both("/inbound", async (req, reply) => {
       const { v, telephony, params, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { providerCallId, from, to } = telephony.inboundOf?.(params) ?? { providerCallId: params.CallSid ?? "", from: params.From ?? "", to: params.To ?? "" };
       const admitted = await admit(telephony, connectionId, providerCallId, from, to);
       if ("refused" in admitted) return telephony.sayAndHangUp(admitted.refused);
@@ -388,7 +450,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // Providers that fetch an outbound call's markup when it is answered (Plivo): connects it to the stream.
     both("/answer", async (req, reply) => {
       const { v, telephony, params, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
       const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND" } });
       if (!call || ENDED_STATUSES.includes(call.status)) return telephony.sayAndHangUp("Goodbye.");
@@ -400,7 +462,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // Providers whose transfer fetches markup from a URL (Plivo): the dial for a transfer in progress.
     both("/dial", async (req, reply) => {
       const { v, telephony, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
       const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId }, include: { call: { select: { provider: true, connectionId: true } } } });
       if (!attempt || attempt.status !== "INITIATED" || attempt.call.provider !== telephony.name || (attempt.call.connectionId ?? null) !== connectionId || !telephony.dialMarkup)
@@ -426,21 +488,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         if (placed) call = await prisma.call.update({ where: { id: placed.id }, data: { providerCallId } });
       }
       // The billed length, once: call minutes are usage of the telephony provider (Phase 14).
-      if (call && durationSec !== null && call.durationSec === null)
-        voice.providers.recorder({ organizationId: call.organizationId, workspaceId: call.workspaceId, employeeId: call.employeeId, workflowId: call.workflowId }, "telephony", "voice")({
-          requestId: call.id,
-          attempt: 1,
-          provider: telephony.name,
-          model: call.direction.toLowerCase(),
-          connectionId,
-          operation: "call",
-          latencyMs: 0,
-          success: status !== "FAILED",
-          errorKind: null,
-          error: null,
-          seconds: durationSec,
-          costUsd: null,
-        });
+      if (call && durationSec !== null && call.durationSec === null) recordCallUsage(call, telephony.name, connectionId, durationSec, status !== "FAILED");
       if (call && status && !ENDED_STATUSES.includes(call.status)) {
         const ended = ENDED_STATUSES.includes(status);
         await prisma.call.update({
@@ -463,14 +511,31 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       return reply.code(204).send();
     });
 
+    // An answering machine detection result for a call we placed: stored, and sent to the call's session wherever it runs.
+    both("/amd", async (req, reply) => {
+      const { telephony, params, connectionId } = await verified(req);
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const detected = telephony.answeredByOf?.(params);
+      const call = detected ? await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND" } }) : null;
+      // The result must be about this call: a call id signed into one call's URL cannot steer another.
+      if (call && detected && (!call.providerCallId || !detected.providerCallId || call.providerCallId === detected.providerCallId)) {
+        await prisma.call.update({ where: { id: call.id }, data: { answeredBy: detected.result } });
+        bus.command(call.id, { type: "answered_by", result: detected.result, beepDone: detected.beepDone });
+      }
+      return reply.code(204).send();
+    });
+
     // How a live transfer to a person ended (<Dial action>). Answered: the conversation is with people and the
     // call ends when they hang up. Not answered: the caller hears that someone will call back, and the
     // conversation stays in the inbox queue.
     both("/transfer", async (req, reply) => {
       const { telephony, params } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
-      const { status, talkSec } = (telephony.dialResultOf ?? dialResultOf)(params);
+      const result = (telephony.dialResultOf ?? dialResultOf)(params);
+      // Not the end of the dial yet (Vonage reports each state): nothing changes and nothing is said.
+      if (!result) return reply.code(204).send();
+      const { status, talkSec } = result;
       const now = new Date();
       const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId } });
       // A retried webhook changes nothing.
@@ -487,7 +552,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           ]);
         }
       }
-      if ((attempt?.status === "INITIATED" ? status : attempt?.status) === "COMPLETED") return HANG_UP;
+      if ((attempt?.status === "INITIATED" ? status : attempt?.status) === "COMPLETED") return telephony.hangUp ?? HANG_UP;
       return telephony.sayAndHangUp(TRANSFER_UNANSWERED);
     });
   });
@@ -524,6 +589,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       };
       runCallSession(socket, {
         ...ai,
+        bus,
         telephony,
         connectionId: connection,
         speech: speechFor,
@@ -532,6 +598,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         limits: voice.limits,
         log: req.log,
         recordings: (input) => saveRecording((organizationId) => voice.providers.storage(organizationId), input),
+        // Phone calls are billed from the provider's status webhook; browser calls have none, so the session reports them.
+        onEnded: (c, durationSec) => c.provider === "web" && recordCallUsage({ ...c, direction: "INBOUND" }, "web", null, durationSec, true),
         ...(telephony.answersByStream && { admit: admitByStream }),
       });
       for (const data of early) socket.emit("message", data);
@@ -554,11 +622,19 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     throw err;
   };
 
+  /** What to give the trunk: our webhook addresses, with the provider's token where it needs one. */
+  const sipUrlsOf = async (n: { provider: string; connectionId: string | null }) => {
+    const telephony = await providerOf(n.provider, n.connectionId);
+    const urls = ready().urls(telephony, n.connectionId);
+    const given = telephony.webhookUrl ?? ((url: string) => url);
+    return { voiceUrl: given(urls.inboundUrl), statusUrl: given(urls.statusUrl) };
+  };
+
   app.get("/workspaces/:workspaceId/phone-numbers", async (req): Promise<PhoneNumberInfo[]> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
     const numbers = await prisma.phoneNumber.findMany({ where: within(scope), orderBy: { createdAt: "asc" } });
-    return numbers.map(toNumber);
+    return Promise.all(numbers.map(async (n) => toNumber(n, n.via === "sip" ? await sipUrlsOf(n) : undefined)));
   });
 
   // Assigns a number the provider account owns to an employee, and points the number at us.
@@ -575,14 +651,24 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       ? await prisma.providerConnection.findFirst({ where: { id: body.connectionId, organizationId: scope.organizationId, providerType: "telephony", status: "active" } })
       : await voice.providers.defaultOf(scope.organizationId, "telephony");
     if (body.connectionId && !chosen) throw httpError(400, "Unknown phone connection");
-    const candidates: { telephony: TelephonyProvider; connectionId: string | null }[] = chosen
+    const sip = body.via === "sip";
+    // A SIP number is not checked against the provider account, so on the platform's account it could claim anyone's number.
+    if (sip && !chosen) throw httpError(400, "SIP numbers need your own Twilio or Telnyx connection: connect one in Settings");
+    const candidates: { telephony: TelephonyProvider; connectionId: string | null }[] = (chosen
       ? [{ telephony: await providerOf(chosen.providerId, chosen.id), connectionId: chosen.id }]
-      : voice.telephony.map((telephony) => ({ telephony, connectionId: null }));
+      : voice.telephony.map((telephony) => ({ telephony, connectionId: null }))
+    ).filter((c) => !sip || SIP_PROVIDERS.includes(c.telephony.name));
+    if (sip && candidates.length === 0) throw httpError(400, "SIP numbers need a Twilio or Telnyx connection");
     if (candidates.length === 0) throw httpError(503, "No phone provider: connect one in Settings, or configure one in the server's .env");
     let owner: { telephony: TelephonyProvider; connectionId: string | null; providerNumberId: string } | undefined;
     const refusals: string[] = [];
     for (const { telephony, connectionId } of candidates) {
       const urls = v.urls(telephony, connectionId);
+      if (sip) {
+        // The number is on the customer's carrier: nothing to point at us on the provider's side.
+        owner = { telephony, connectionId, providerNumberId: "sip" };
+        break;
+      }
       try {
         const { providerNumberId } = await telephony.configureNumber(body.number, { voiceUrl: urls.inboundUrl, statusCallbackUrl: urls.statusUrl });
         owner = { telephony, connectionId, providerNumberId };
@@ -603,10 +689,54 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         providerNumberId: owner.providerNumberId,
         greeting: body.greeting ?? DEFAULT_INBOUND_GREETING,
         createdBy: scope.userId,
+        via: body.via,
       },
     });
     reply.code(201);
-    return toNumber(created);
+    return toNumber(created, sip ? await sipUrlsOf(created) : undefined);
+  });
+
+  // Opens a verification window: the caller phones the number and our line reads out a fresh code.
+  app.post("/workspaces/:workspaceId/phone-numbers/:numberId/verify", async (req) => {
+    const { workspaceId, numberId } = numberParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope), via: "sip" } });
+    if (!number) throw httpError(404, "SIP number not found");
+    ready();
+    if (!voice.credentialsKey) throw httpError(503, "Voice verification needs AI_CREDENTIALS_KEY");
+    if (number.verifiedAt) throw httpError(409, "This number is already verified");
+    const day = new Date().toISOString().slice(0, 10);
+    const windows = number.verifyDay === day ? number.verifyWindows : 0;
+    if (windows >= VERIFY_WINDOWS_PER_DAY) throw httpError(429, "Too many verification attempts today. Try again tomorrow.");
+    const expiresAt = new Date(Date.now() + VERIFY_WINDOW_MS);
+    // Compare-and-swap on the day's counter: two requests at once cannot both take the last window.
+    const { count } = await prisma.phoneNumber.updateMany({
+      where: { id: number.id, verifyWindows: number.verifyWindows, verifyDay: number.verifyDay },
+      data: { verifyCodeSealed: sealKey(String(randomInt(0, 1_000_000)).padStart(6, "0"), voice.credentialsKey), verifyExpiresAt: expiresAt, verifyTries: 0, verifyWindows: windows + 1, verifyDay: day },
+    });
+    if (count === 0) throw httpError(429, "Too many verification attempts today. Try again tomorrow.");
+    return { expiresAt: expiresAt.toISOString() };
+  });
+
+  app.post("/workspaces/:workspaceId/phone-numbers/:numberId/verify/confirm", async (req): Promise<PhoneNumberInfo> => {
+    const { workspaceId, numberId } = numberParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const { code } = z.object({ code: z.string().trim().min(1).max(12) }).parse(req.body);
+    const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope), via: "sip" } });
+    if (!number) throw httpError(404, "SIP number not found");
+    ready();
+    if (number.verifiedAt) return toNumber(number, await sipUrlsOf(number));
+    if (!voice.credentialsKey) throw httpError(503, "Voice verification needs AI_CREDENTIALS_KEY");
+    const restart = "Start the verification again";
+    if (!number.verifyCodeSealed || !number.verifyExpiresAt || number.verifyExpiresAt <= new Date() || number.verifyTries > VERIFY_TRIES - 1) throw httpError(410, restart);
+    // Counted before it is checked, so concurrent guesses cannot beat the limit.
+    const { count } = await prisma.phoneNumber.updateMany({ where: { id: number.id, verifyTries: number.verifyTries }, data: { verifyTries: { increment: 1 } } });
+    if (count === 0) throw httpError(409, "Try again");
+    const given = Buffer.from(code);
+    const want = Buffer.from(openKey(number.verifyCodeSealed, voice.credentialsKey));
+    if (given.length !== want.length || !timingSafeEqual(given, want)) throw httpError(400, "Wrong code");
+    const done = await prisma.phoneNumber.update({ where: { id: number.id }, data: { verifiedAt: new Date(), verifyCodeSealed: null, verifyExpiresAt: null, verifyTries: 0 } });
+    return toNumber(done, await sipUrlsOf(done));
   });
 
   // Points the number at the current PUBLIC_URL again (a new ngrok address, for example).
@@ -615,6 +745,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(admin(req), workspaceId);
     const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) } });
     if (!number) throw httpError(404, "Phone number not found");
+    if (number.via === "sip") return toNumber(number, await sipUrlsOf(number));
     const v = ready();
     const telephony = await providerOf(number.provider, number.connectionId);
     const urls = v.urls(telephony, number.connectionId);
@@ -650,11 +781,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     await employeeIn(scope, id);
     const version = await liveVersion(id, body.to);
     if (!version) throw httpError(409, "Publish this employee and make sure it is active before it makes calls");
-    const from = await prisma.phoneNumber.findFirst({
-      where: { employeeId: id, ...within(scope), ...(body.phoneNumberId && { id: body.phoneNumberId }) },
-      orderBy: { createdAt: "asc" },
-    });
+    const mine = { employeeId: id, ...within(scope), ...(body.phoneNumberId && { id: body.phoneNumberId }) };
+    // The default is the oldest number that may call; unverified SIP numbers only when nothing else exists (then they are refused below).
+    const from =
+      (!body.phoneNumberId && (await prisma.phoneNumber.findFirst({ where: { ...mine, OR: [{ via: "account" }, { verifiedAt: { not: null } }] }, orderBy: { createdAt: "asc" } }))) ||
+      (await prisma.phoneNumber.findFirst({ where: mine, orderBy: { createdAt: "asc" } }));
     if (!from) throw httpError(400, "Give this employee a phone number before it makes calls");
+    if (from.via === "sip" && !from.verifiedAt) throw httpError(409, REFUSE_UNVERIFIED);
     const v = ready();
     const telephony = await providerOf(from.provider, from.connectionId);
     const urls = v.urls(telephony, from.connectionId);
@@ -671,6 +804,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = fill(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version.name);
+    // Voicemail detection only when the employee does something about a machine and the provider can detect one. Stored
+    // on the call, so its session waits to know who answered before it speaks.
+    const detectVoicemail = configOf(version).calls.voicemail.action !== "continue" && !!telephony.answeredByOf;
     const call = await prisma.call.create({
       data: {
         ...within(scope),
@@ -685,6 +821,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         connectionId: from.connectionId,
         workflowId: scope.workflowId ?? null,
         greeting,
+        machineDetection: detectVoicemail,
         createdBy: scope.createdBy,
         idempotencyKey: scope.idempotencyKey,
         ...(body.context && { context: body.context }),
@@ -706,7 +843,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         answerUrl: `${urls.answerUrl}?callId=${call.id}`,
         timeLimitSec: Math.round(voice.limits.maxCallMs / 1000) + 60,
         fromNumberId: from.providerNumberId,
+        ...(from.via === "sip" && { sip: true as const }),
         context: { employee_name: version.name, greeting, ...body.context },
+        ...(detectVoicemail && { machineDetection: { callbackUrl: `${urls.amdUrl}?callId=${call.id}` } }),
       });
       return await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
     } catch (err) {
@@ -725,6 +864,66 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const placed = await placeCall({ ...within(scope), createdBy: scope.userId }, id, body);
     reply.code(201);
     return toSummary(placed);
+  });
+
+  /**
+   * A browser call (widget Call button, dashboard Test call): the Call row and the token the browser's media stream
+   * presents. No phone leg, so `admit` is not used: its plan and suspension checks are repeated here.
+   * `draft` runs the employee's latest saved version, which need not be published.
+   */
+  // `limit` runs inside the transaction that creates the call, under a lock per employee, so parallel requests are
+  // counted one after another and none slips past it.
+  const webCall = async (
+    scope: Tenant,
+    employeeId: string,
+    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> },
+  ) => {
+    const v = ready();
+    await employeeIn(scope, employeeId);
+    if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
+    const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
+    if (refused) throw httpError(402, refused);
+    const version =
+      o.version === "draft"
+        ? await prisma.aiEmployeeVersion.findFirst({ where: { employeeId }, orderBy: { number: "desc" } })
+        : await liveVersion(employeeId, o.from);
+    if (!version) throw httpError(409, "Publish this employee and make sure it is active before it takes calls");
+    const speech = await speechFor({ ...within(scope), employeeId, workflowId: null });
+    if (!speech.stt?.open || !speech.tts) throw httpError(503, "No live speech recognition or speech synthesis is configured: connect them in Settings, or in the server's .env");
+    const telephony = await providerOf("web", null);
+    const call = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`web-call:${employeeId}`}))`;
+      await o.limit?.(tx);
+      return tx.call.create({
+      data: {
+        ...within(scope),
+        employeeId,
+        employeeVersion: version.number,
+        customerId: o.customerId,
+        direction: "INBOUND",
+        status: "RINGING",
+        from: o.from,
+        to: "web",
+        provider: "web",
+        greeting: fill(DEFAULT_INBOUND_GREETING, version.name),
+        participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
+      },
+      });
+    });
+    // A browser that never connects (microphone refused, tab closed) would leave the call ringing for ever.
+    // shortcut: the timer lives in this process and is lost on a restart; sweep stale RINGING web calls if that matters.
+    setTimeout(
+      () => void prisma.call.updateMany({ where: { id: call.id, status: "RINGING" }, data: { status: "NO_ANSWER", endedAt: new Date() } }).catch(() => {}),
+      voice.webRingMs ?? 60_000,
+    ).unref();
+    return { callId: call.id, streamUrl: v.urls(telephony, null).streamUrl, token: streamToken(v.secret, call.id) };
+  };
+
+  app.post("/workspaces/:workspaceId/employees/:id/test-call", async (req) => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const scope = await inWorkspace(member(req), workspaceId);
+    const { version } = testCallSchema.parse(req.body);
+    return webCall(within(scope), id, { version, from: `web:${scope.userId}`, customerId: null });
   });
 
   app.get("/workspaces/:workspaceId/calls", async (req): Promise<CallPage> => {
@@ -836,5 +1035,51 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return { enabled };
   });
 
-  return { placeCall };
+  // The employee's own background loop, for ambient "custom". Takes effect on the next call; not versioned.
+  const ambientPath = "/workspaces/:workspaceId/employees/:id/ambient";
+  const secondsOf = (bytes: number | null): AmbientAudio => ({ seconds: bytes === null ? null : Math.round((bytes / SAMPLE_RATE) * 10) / 10 });
+  app.get(ambientPath, async (req): Promise<AmbientAudio> => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const scope = await inWorkspace(member(req), workspaceId);
+    const employee = await employeeOf(scope, id);
+    const row = await prisma.employeeAmbientAudio.findFirst({ where: { employeeId: employee.id, ...within(scope) }, select: { audio: true } });
+    return secondsOf(row ? row.audio.length : null);
+  });
+  void app.register(async (upload) => {
+    await upload.register(multipart, { limits: { files: 1, fileSize: AMBIENT_MAX_BYTES + 1, fields: 0 } });
+    upload.put(ambientPath, async (req): Promise<AmbientAudio> => {
+      const { workspaceId, id } = employeeParams.parse(req.params);
+      const scope = await inWorkspace(admin(req), workspaceId);
+      const employee = await employeeOf(scope, id);
+      const part = await req.file();
+      if (!part) throw httpError(400, "Upload a WAV file");
+      // Counted as it arrives, so an oversized upload stops at the limit instead of filling memory.
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of part.file as AsyncIterable<Buffer>) {
+        total += chunk.length;
+        if (total > AMBIENT_MAX_BYTES) throw httpError(413, "The WAV file can be at most 2 MB");
+        chunks.push(chunk);
+      }
+      let loop: Buffer;
+      try {
+        loop = loopFromWav(Buffer.concat(chunks));
+      } catch (err) {
+        if (err instanceof AmbientError) throw httpError(400, err.message);
+        throw err;
+      }
+      const audio = new Uint8Array(loop);
+      await prisma.employeeAmbientAudio.upsert({ where: { employeeId: employee.id }, create: { ...within(scope), employeeId: employee.id, audio }, update: { audio, createdAt: new Date() } });
+      return secondsOf(loop.length);
+    });
+  });
+  app.delete(ambientPath, async (req, reply) => {
+    const { workspaceId, id } = employeeParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const employee = await employeeOf(scope, id);
+    await prisma.employeeAmbientAudio.deleteMany({ where: { employeeId: employee.id, ...within(scope) } });
+    return reply.code(204).send();
+  });
+
+  return { placeCall, webCall };
 }

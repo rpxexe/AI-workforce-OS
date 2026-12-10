@@ -15,6 +15,7 @@
   "dependencies": {
     "@clerk/fastify": "^3.1.100",
     "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.9",
     "@fastify/websocket": "^11.3.7",
     "@workforce/agent-runtime": "workspace:*",
     "@workforce/ai-provider": "workspace:*",

@@ -353,6 +353,7 @@ export function validateDraft(raw: unknown, catalog: GeneratorCatalog, timezone:
   // Field by field: a bad field falls back to its default instead of losing the whole draft.
   const config = { ...base } as Record<string, unknown>;
   for (const key of Object.keys(shape) as (keyof EmployeeConfig)[]) {
+    if (key === "calls") continue; // the model does not write call settings: defaults
     let value = o[key];
     if (key === "workingHours" && isRecord(value)) value = { ...base.workingHours, ...value };
     if (key === "escalation") {

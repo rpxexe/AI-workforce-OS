@@ -49,6 +49,8 @@ export type ProviderMeta = {
   docsUrl: string;
   /** Limits and assumptions an admin should know. */
   notes?: string;
+  /** Speech to text: list price per minute of recorded audio, for the speech comparison page. Left out when unconfirmed. */
+  pricePerMinuteUsd?: number;
 };
 
 const secret = (key: string, label: string, required = true, help?: string): ProviderField => ({ key, label, kind: "secret", required, help });
@@ -73,18 +75,6 @@ const llm = (id: string, name: string, docsUrl: string, models: string[] = [], e
   models,
   docsUrl,
   ...extra,
-});
-const soon = (id: string, type: ProviderType, name: string, docsUrl: string, notes: string): ProviderMeta => ({
-  id,
-  type,
-  name,
-  status: "coming_soon",
-  capabilities: [],
-  credentialFields: [],
-  configFields: [],
-  models: [],
-  docsUrl,
-  notes,
 });
 const s3Keys = [secret("accessKeyId", "Access key ID"), secret("secretAccessKey", "Secret access key")];
 const speechKey = [apiKey];
@@ -116,10 +106,12 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     type: "stt",
     name: "Deepgram",
     status: "supported",
-    capabilities: ["live", "transcribe"],
+    capabilities: ["live", "transcribe", "keyterms"],
     credentialFields: speechKey,
     configFields: [text("model", "Model", false, { default: "nova-3" })],
     models: ["nova-3", "nova-2"],
+    // Prices below: vendors' public pages, read 2026-12-09. Google and Azure left out: their pages showed no confirmed figure.
+    pricePerMinuteUsd: 0.0043, // Nova-3 monolingual pay-as-you-go, pre-recorded (multilingual is $0.0052)
     docsUrl: "https://developers.deepgram.com/reference/speech-to-text-api/listen-streaming",
   },
   {
@@ -127,10 +119,11 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     type: "stt",
     name: "AssemblyAI",
     status: "supported",
-    capabilities: ["live", "transcribe"],
+    capabilities: ["live", "transcribe", "keyterms_live"],
     credentialFields: speechKey,
     configFields: [],
     models: ["universal-streaming"],
+    pricePerMinuteUsd: 0.0025, // Universal-2 pre-recorded, $0.15/hr
     docsUrl: "https://www.assemblyai.com/docs/speech-to-text/universal-streaming",
   },
   {
@@ -142,6 +135,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     credentialFields: speechKey,
     configFields: [text("model", "Model", false, { default: "whisper-1" })],
     models: ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"],
+    pricePerMinuteUsd: 0.006, // whisper-1 and gpt-4o-transcribe; gpt-4o-mini-transcribe is $0.003
     docsUrl: "https://platform.openai.com/docs/api-reference/audio/createTranscription",
     notes: "Recorded audio only (voice notes); phone calls need a live provider.",
   },
@@ -168,6 +162,18 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     models: [],
     docsUrl: "https://learn.microsoft.com/azure/ai-services/speech-service/rest-speech-to-text-short",
     notes: "Recorded audio up to 60 seconds. Live phone-call transcription needs Azure's Speech SDK: coming soon.",
+  },
+  {
+    id: "indic_stt",
+    type: "stt",
+    name: "Indic STT (self-hosted IndicConformer)",
+    status: "supported",
+    capabilities: ["live", "transcribe"],
+    credentialFields: [optionalKey],
+    configFields: [url("baseUrl", "Base URL", "Your own server (workers/indic-stt) behind TLS, e.g. https://indic-stt.example.com")],
+    models: [],
+    docsUrl: "https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual",
+    notes: "Hindi and Hinglish (decoded as Hindi); no English and no custom words. Public https only.",
   },
   {
     id: "custom_stt",
@@ -295,9 +301,10 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     status: "supported",
     capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
     credentialFields: [secret("accountSid", "Account SID"), secret("authToken", "Auth token")],
-    configFields: [],
+    configFields: [text("byocTrunkSid", "BYOC trunk SID", false, { help: "BYOC trunk SID for SIP numbers, BY…" })],
     models: [],
     docsUrl: "https://www.twilio.com/docs/voice/media-streams",
+    notes: "SIP numbers: create a BYOC trunk in the Twilio console, point its Voice URL and status callback at the URLs shown when you add the number, allow your carrier's IPs, and paste the trunk SID here.",
   },
   {
     id: "telnyx",
@@ -306,9 +313,10 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     status: "supported",
     capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
     credentialFields: [apiKey],
-    configFields: [text("applicationId", "TeXML Application ID", true), text("accountSid", "Account SID", false, { help: "Empty: looked up from the API key" })],
+    configFields: [text("applicationId", "TeXML Application ID", true), text("accountSid", "Account SID", false, { help: "Empty: looked up from the API key" }), text("sipConnectionId", "SIP connection ID", false, { help: "Connection used for SIP numbers" })],
     models: [],
     docsUrl: "https://developers.telnyx.com/docs/voice/programmable-voice/texml-setup",
+    notes: "SIP numbers: create a SIP connection in Telnyx Mission Control (your carrier sends calls to it and the TeXML application answers them), then paste its ID here.",
   },
   {
     id: "signalwire",
@@ -365,8 +373,25 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     notes:
       "In Exotel, build a flow: a Voicebot applet with the stream URL shown on this connection, then a Hangup applet; attach your ExoPhone to it, and use its App ID here for outbound calls. Exotel has no transfer API, so handoffs end with a callback promise. Not yet tried against the real API.",
   },
-  soon("vonage", "telephony", "Vonage", "https://developer.vonage.com/en/voice/voice-api/overview", "Vonage streams 16 kHz linear PCM over its own WebSocket protocol; coming soon."),
-  soon("sip", "telephony", "SIP / custom", "https://datatracker.ietf.org/doc/html/rfc3261", "Direct SIP trunks need a media server (RTP); coming soon."),
+  {
+    id: "vonage",
+    type: "telephony",
+    name: "Vonage",
+    status: "supported",
+    capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
+    credentialFields: [
+      text("applicationId", "Application ID", true),
+      secret("privateKey", "Private key"),
+      secret("signatureSecret", "Signature secret"),
+      secret("apiKey", "API key", false, "Optional: with the API secret, adding a number checks the account owns it"),
+      secret("apiSecret", "API secret", false),
+    ],
+    configFields: [],
+    models: [],
+    docsUrl: "https://developer.vonage.com/en/voice/voice-api/overview",
+    notes:
+      "Create a Voice application in Vonage with answer and event URLs (POST) set to the voice and status URLs shown here, and link your numbers to it in Vonage's dashboard: Vonage has no per-number URL API, so adding a number here only records it. Signed webhooks need the application's signature secret. Vonage streams 16 kHz linear PCM, converted at our edge. Not yet tried against the real API.",
+  },
 
   // ---- Messaging ----
   {

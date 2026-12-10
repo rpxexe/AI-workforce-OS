@@ -15,6 +15,17 @@ export type MediaEvent =
   | { type: "stop" }
   | { type: "other" };
 
+/** The number in a SIP request URI (`sip:+919811000001@x.y;transport=udp`); anything else is returned unchanged. */
+export const numberFromSipUri = (to: string) => {
+  if (!/^sips?:/i.test(to)) return to;
+  const user = to.replace(/^sips?:/i, "").split(/[@;?]/)[0] ?? "";
+  try {
+    return decodeURIComponent(user);
+  } catch {
+    return user; // malformed % escape: the number will not match any of ours
+  }
+};
+
 export class TelephonyError extends Error {}
 
 export type DialResult = "COMPLETED" | "NO_ANSWER" | "BUSY" | "CANCELED" | "FAILED";
@@ -46,6 +57,11 @@ export type DelegatedReport = { summary: string; turns: { speaker: "CUSTOMER" | 
 /** A delegated call's recording, downloaded from the provider, in the provider's own format. */
 export type DelegatedRecording = { audio: Buffer; contentType: string };
 
+export type AnsweredBy = { providerCallId: string; result: "human" | "machine" | "unknown"; beepDone: boolean };
+
+/** What goes over the media socket. */
+export type Outgoing = string | Buffer | (string | Buffer)[];
+
 export interface TelephonyProvider {
   readonly name: string;
   /**
@@ -59,12 +75,18 @@ export interface TelephonyProvider {
    * provider is still preparing it. `readyAt` is when the provider says it can be downloaded.
    */
   recordingOf?(params: Record<string, string>): { readyAt: Date | null; download: () => Promise<DelegatedRecording> } | null;
+  /** The address to give the provider for one of our webhooks, when it needs more than the plain URL (Telnyx: a secret token). */
+  webhookUrl?(url: string): string;
   /** Whether a webhook really came from the provider. */
   verifyWebhook(webhook: Webhook): boolean;
   /** An inbound call webhook's call id and numbers (+digits); without it, Twilio's CallSid, From and To. */
   inboundOf?(params: Record<string, string>): { providerCallId: string; from: string; to: string };
-  /** How a transfer's dial ended; without it, Twilio's fields (`dialResultOf`). */
-  dialResultOf?(params: Record<string, string>): { status: DialResult; talkSec: number | null };
+  /** How a transfer's dial ended; without it, Twilio's fields (`dialResultOf`). null: an event that is not the end yet (the dial is still ringing). */
+  dialResultOf?(params: Record<string, string>): { status: DialResult; talkSec: number | null } | null;
+  /** What ends a call after a transfer talked; the TwiML `HANG_UP` without it. */
+  readonly hangUp?: string;
+  /** The media stream's start event carries no call id (Vonage): the signed stream token alone admits it. */
+  readonly startsWithoutCallId?: boolean;
   /**
    * Providers whose transfer takes a URL rather than markup (Plivo): the markup that URL answers, dialing `to` and
    * posting the result to `actionUrl`. Served by POST /voice/<provider>/dial.
@@ -96,7 +118,16 @@ export interface TelephonyProvider {
     /** Delegated providers: the provider's id of the `from` number, and what the provider's agent is told. */
     fromNumberId?: string;
     context?: Record<string, string>;
+    /** Ask the provider to detect an answering machine and post its result here (POST /voice/<provider>/amd?callId=). */
+    machineDetection?: { callbackUrl: string };
+    /** The `from` number is a SIP number: the call goes out through the customer's trunk. */
+    sip?: true;
   }): Promise<{ providerCallId: string | null }>; // null: learned from the first status callback
+  /**
+   * Reads an answering machine detection webhook (null: not one). `beepDone`: the machine's greeting has ended, so a
+   * message spoken now is recorded.
+   */
+  answeredByOf?(params: Record<string, string>): AnsweredBy | null;
   endCall(providerCallId: string): Promise<void>;
   /** Sends one text message. `dlt` is India's template registration: only providers that need it use it. */
   sendSms?(o: { from: string; to: string; text: string; dlt?: { entityId: string; templateId: string } }): Promise<{ messageId: string }>;
@@ -108,10 +139,18 @@ export interface TelephonyProvider {
   transferCall(providerCallId: string, to: string, actionUrl: string): Promise<void>;
   /** Points a number the account owns at our webhooks. Fails if the account does not own it. */
   configureNumber(number: string, urls: { voiceUrl: string; statusCallbackUrl: string }): Promise<{ providerNumberId: string }>;
-  parseMedia(message: string): MediaEvent;
-  /** Messages to send; a provider that needs larger chunks may buffer and return none until it has enough. */
-  audioMessage(streamId: string, audio: Buffer): string | string[];
-  markMessage(streamId: string, name: string): string | string[];
+  /** `binary` is set (and `message` empty) only for a binary frame, which only Vonage sends; the rest is text. */
+  parseMedia(message: string, binary?: Buffer): MediaEvent;
+  /** Messages to send (text, or a Buffer for a binary frame); a provider that needs larger chunks may buffer and return none until it has enough. */
+  audioMessage(streamId: string, audio: Buffer): Outgoing;
+  markMessage(streamId: string, name: string): Outgoing;
   /** Drops audio not yet played: how barge-in stops the employee mid-sentence. */
-  clearMessage(streamId: string): string | string[];
+  clearMessage(streamId: string): Outgoing;
+  /**
+   * Providers that send on their own clock (Vonage paces audio and emits marks locally, its socket has neither):
+   * called when the stream starts with a way to send on the socket and to report events; returns a cleanup.
+   */
+  attach?(streamId: string, io: { send(message: string | Buffer): void; emit(event: MediaEvent): void }): () => void;
+  /** Content type of the markup webhooks answer; text/xml without it. */
+  readonly markupType?: string;
 }

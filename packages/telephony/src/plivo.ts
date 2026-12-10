@@ -119,7 +119,14 @@ export function plivoProvider({ authId, authToken }: { authId: string; authToken
     dialMarkup: (to, actionUrl) =>
       `<?xml version="1.0" encoding="UTF-8"?><Response><Dial action="${xml(actionUrl)}" method="POST" timeout="25"><Number>${xml(digits(to))}</Number></Dial></Response>`,
 
-    async placeCall({ to, from, answerUrl, statusCallbackUrl, timeLimitSec }) {
+    // shortcut: Plivo's docs list no fields for this callback; Machine=true|false is assumed, and no end-of-greeting
+    // signal, so the session waits 30 s before leaving a message. Check against a live call.
+    answeredByOf: (params) =>
+      params.Machine === "true" || params.Machine === "false"
+        ? { providerCallId: params.CallUUID ?? "", result: params.Machine === "true" ? "machine" : "human", beepDone: false }
+        : null,
+
+    async placeCall({ to, from, answerUrl, statusCallbackUrl, timeLimitSec, machineDetection }) {
       if (!answerUrl) throw new TelephonyError("Plivo needs an answer URL to place a call");
       await request("POST", "/Call/", {
         from: digits(from),
@@ -131,6 +138,7 @@ export function plivoProvider({ authId, authToken }: { authId: string; authToken
         ring_url: statusCallbackUrl,
         ring_method: "POST",
         time_limit: Math.min(Math.max(timeLimitSec, 30), 14_400),
+        ...(machineDetection && { machine_detection: "true", machine_detection_url: machineDetection.callbackUrl, machine_detection_method: "POST" }),
       });
       // The answer is a request_uuid, not the call's CallUUID: the answer and status callbacks (which carry our
       // callId) name it.

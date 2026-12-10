@@ -4,6 +4,7 @@
 // mu-law, so audio is converted both ways and buffered into whole chunks. There is no transfer API, and closing the
 // stream moves the flow on (end it with a Hangup applet), which is how we hang up.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { fromPcm, toPcm } from "./pcm.ts";
 import { TelephonyError, type CallStatus, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
@@ -16,35 +17,6 @@ const STATUS: Record<string, CallStatus> = {
   "no-answer": "NO_ANSWER",
   failed: "FAILED",
   canceled: "CANCELED",
-};
-
-/** G.711 mu-law byte to a 16-bit sample. */
-export function muLawToPcm(u: number) {
-  const x = ~u & 0xff;
-  const t = (((x & 0x0f) << 3) + 0x84) << ((x & 0x70) >> 4);
-  return x & 0x80 ? 0x84 - t : t - 0x84;
-}
-
-/** A 16-bit sample to a G.711 mu-law byte. */
-export function pcmToMuLaw(sample: number) {
-  let s = Math.max(-32768, Math.min(32767, sample));
-  const sign = s < 0 ? 0x80 : 0;
-  if (sign) s = -s;
-  s = Math.min(s, 32635) + 0x84;
-  let exponent = 7;
-  for (let mask = 0x4000; (s & mask) === 0 && exponent > 0; exponent--, mask >>= 1);
-  return ~(sign | (exponent << 4) | ((s >> (exponent + 3)) & 0x0f)) & 0xff;
-}
-
-const toPcm = (ulaw: Buffer) => {
-  const out = Buffer.alloc(ulaw.length * 2);
-  for (let i = 0; i < ulaw.length; i++) out.writeInt16LE(muLawToPcm(ulaw[i]!), i * 2);
-  return out;
-};
-const fromPcm = (pcm: Buffer) => {
-  const out = Buffer.alloc(pcm.length >> 1);
-  for (let i = 0; i < out.length; i++) out[i] = pcmToMuLaw(pcm.readInt16LE(i * 2));
-  return out;
 };
 
 /** 20 ms and 100 ms of 8 kHz audio, in samples: Exotel wants multiples of the first, at least the second. */

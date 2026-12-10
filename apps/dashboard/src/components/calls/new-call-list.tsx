@@ -1,12 +1,14 @@
 "use client";
 
-import { normalizePhone, type CallListDetail, type CallListPreview, type CallListRow, type EmployeeSummary, type PhoneNumberInfo } from "@workforce/shared";
+import { DAYS, normalizePhone, type CallListDetail, type CallListPreview, type CallListRow, type EmployeeSummary, type PhoneNumberInfo, type WorkingHours } from "@workforce/shared";
 import { FileSpreadsheet, Scale } from "lucide-react";
 import { useState } from "react";
 import { SwitchRow } from "@/components/employees/employee-channels";
+import { WorkingHoursEditor } from "@/components/employees/working-hours-editor";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -19,6 +21,8 @@ import { guessColumns, readSheet, type ColumnMap } from "./sheet-import";
 const MAX_ROWS = 5000;
 const PREVIEW_ROWS = 200;
 const NONE = "none";
+const CUSTOM = "custom";
+const WAITS = [["15", "15 minutes"], ["60", "1 hour"], ["240", "4 hours"], ["1440", "24 hours"]] as const;
 const FIELDS: { key: keyof ColumnMap; label: string; required?: boolean }[] = [
   { key: "phone", label: "Phone", required: true },
   { key: "name", label: "Name" },
@@ -39,9 +43,13 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
   const [fileError, setFileError] = useState<string>();
   const [name, setName] = useState("");
   const [employeeId, setEmployeeId] = useState<string>();
-  const [phoneNumberId, setPhoneNumberId] = useState<string>();
+  const [off, setOff] = useState<string[]>([]); // the employee's numbers left unchecked
+  const [attempts, setAttempts] = useState("1");
+  const [wait, setWait] = useState("60");
+  const [customWait, setCustomWait] = useState("30");
   const [maxConcurrent, setMaxConcurrent] = useState("1");
   const [skip, setSkip] = useState(true);
+  const [ownWindow, setOwnWindow] = useState<WorkingHours | null>(null); // null: the employee's working hours
   const [countryCode, setCountryCode] = useState("+91");
   const [columns, setColumns] = useState<ColumnMap>({});
   const [called, setCalled] = useState<CallListPreview>([]);
@@ -49,6 +57,8 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
 
   const live = (employees.data ?? []).filter((e) => e.status === "ACTIVE" && e.publishedVersion !== null);
   const theirNumbers = (numbers.data ?? []).filter((n) => n.employeeId === employeeId);
+  const waitMinutes = wait === CUSTOM ? Number(customWait) : Number(wait);
+  const waitValid = Number.isInteger(waitMinutes) && waitMinutes >= 5 && waitMinutes <= 1440;
   const header = rows[0] ?? [];
   const body = rows.slice(1, MAX_ROWS + 1);
 
@@ -119,10 +129,14 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
         body: {
           name: name.trim(),
           employeeId,
-          ...(phoneNumberId && { phoneNumberId }),
+          // Only when some are unchecked: otherwise the list uses all of them, also numbers added later.
+          ...(off.length > 0 && { phoneNumberIds: theirNumbers.filter((n) => !off.includes(n.id)).map((n) => n.id) }),
+          maxAttempts: Number(attempts),
+          retryAfterMinutes: waitMinutes,
           defaultCountryCode: countryCode,
           maxConcurrent: Number(maxConcurrent),
           skipCalledWithinDays: skip ? 30 : null,
+          window: ownWindow,
           rows: prepared.map((p) => p.row),
         },
         toast: start ? false : { loading: "Saving the list…", success: "Call list saved" },
@@ -137,7 +151,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     }
   };
 
-  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && /^\+[1-9]\d{0,3}$/.test(countryCode);
+  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && waitValid && (off.length === 0 || off.length < theirNumbers.length) && /^\+[1-9]\d{0,3}$/.test(countryCode) && (ownWindow?.days.every((d) => !d.enabled || d.start < d.end) ?? true);
 
   return (
     <Sheet open={open} onOpenChange={(o) => !o && close()}>
@@ -174,7 +188,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                   value={employeeId}
                   onValueChange={(v) => {
                     setEmployeeId(v);
-                    setPhoneNumberId(undefined);
+                    setOff([]);
                   }}
                 >
                   <SelectTrigger id="list-employee" className="w-full">
@@ -194,20 +208,20 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
               </Field>
               {employeeId && (
                 <Field>
-                  <FieldLabel htmlFor="list-number">Calling number</FieldLabel>
-                  <Select value={phoneNumberId ?? NONE} onValueChange={(v) => setPhoneNumberId(v === NONE ? undefined : v)}>
-                    <SelectTrigger id="list-number" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>The employee&apos;s first number</SelectItem>
-                      {theirNumbers.map((n) => (
-                        <SelectItem key={n.id} value={n.id}>
-                          {n.number}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <FieldLabel>Calling numbers</FieldLabel>
+                  {theirNumbers.map((n) => (
+                    <Field key={n.id} orientation="horizontal">
+                      <Checkbox
+                        id={`list-number-${n.id}`}
+                        checked={!off.includes(n.id)}
+                        onCheckedChange={(on) => setOff((o) => (on ? o.filter((x) => x !== n.id) : [...o, n.id]))}
+                      />
+                      <FieldLabel htmlFor={`list-number-${n.id}`} className="font-mono font-normal">
+                        {n.number}
+                      </FieldLabel>
+                    </Field>
+                  ))}
+                  {theirNumbers.length > 1 && <FieldDescription>Calls take turns across the checked numbers.</FieldDescription>}
                   {theirNumbers.length === 0 && <FieldDescription className="text-destructive">This employee has no phone number yet: add one in its Phone tab.</FieldDescription>}
                 </Field>
               )}
@@ -232,6 +246,47 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                   <Input id="list-country" value={countryCode} onChange={(e) => setCountryCode(e.target.value.trim())} maxLength={5} className="font-mono" />
                 </Field>
               </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="list-attempts">Tries per number</FieldLabel>
+                  <Select value={attempts} onValueChange={setAttempts}>
+                    <SelectTrigger id="list-attempts" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: 10 }, (_, i) => String(i + 1)).map((n) => (
+                        <SelectItem key={n} value={n}>
+                          {n}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {attempts !== "1" && (
+                  <Field>
+                    <FieldLabel htmlFor="list-wait">Wait between tries</FieldLabel>
+                    <Select value={wait} onValueChange={setWait}>
+                      <SelectTrigger id="list-wait" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WAITS.map(([v, label]) => (
+                          <SelectItem key={v} value={v}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value={CUSTOM}>Custom minutes</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {wait === CUSTOM && (
+                      <>
+                        <Input type="number" min={5} max={1440} value={customWait} onChange={(e) => setCustomWait(e.target.value)} aria-label="Minutes between tries" />
+                        {!waitValid && <FieldDescription className="text-destructive">Between 5 and 1440 minutes.</FieldDescription>}
+                      </>
+                    )}
+                  </Field>
+                )}
+              </div>
               <SwitchRow
                 id="list-skip"
                 label="Skip numbers answered in the last 30 days"
@@ -240,6 +295,15 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                 disabled={false}
                 onChange={setSkip}
               />
+              <SwitchRow
+                id="list-window"
+                label="Own calling window"
+                hint="Off: calls go out during the employee's working hours."
+                checked={ownWindow !== null}
+                disabled={false}
+                onChange={(on) => setOwnWindow(on ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, days: DAYS.map((day) => ({ day, enabled: day !== "sat" && day !== "sun", start: "09:00", end: "17:00" })) } : null)}
+              />
+              {ownWindow && <WorkingHoursEditor value={ownWindow} onChange={setOwnWindow} idPrefix="list-window-" />}
             </FieldGroup>
           )}
 

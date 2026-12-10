@@ -7,7 +7,8 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ProviderError } from "@workforce/shared";
-import { assemblyAIProvider, azureTranscriber, googleTranscriber, openAITranscriber, type STTEvent, type STTProvider } from "@workforce/stt";
+import { publicLookup } from "@workforce/tools";
+import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, indicProvider, openAITranscriber, type STTEvent, type STTProvider } from "@workforce/stt";
 import { azureTTSProvider, cartesiaProvider, googleTTSProvider, muLawEncode, openAISpeechProvider, playHTProvider, wavToMulaw, type TTSProvider } from "@workforce/tts";
 import type { WebSocket as Socket, WebSocketServer as Server } from "ws";
 
@@ -376,5 +377,120 @@ test("AssemblyAI live batches 20 ms frames and emits one turn per turn", async (
   await waitFor(() => texts.includes(JSON.stringify({ type: "Terminate" })));
   // The 20 ms left over is under AssemblyAI's 50 ms minimum, so it is dropped rather than sent.
   assert.equal(chunks.length, 3);
+  server.close();
+});
+
+const TERMS = ["Avodah", "EMI plan"];
+
+async function liveUrl(make: (url: string) => STTProvider, keyterms?: string[]) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const connected = new Promise<string>((resolve) => server.on("connection", (_s, req) => resolve(req.url ?? "")));
+  const stream = make(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`).open!({ language: "en", onEvent: () => {}, ...(keyterms && { keyterms }) });
+  const url = await connected;
+  stream.close();
+  server.close();
+  return new URL(url, "http://x").searchParams;
+}
+
+test("Deepgram live sends keyterm per word for nova-3, keywords otherwise, nothing when empty", async () => {
+  assert.deepEqual((await liveUrl((url) => deepgramProvider({ apiKey: KEY, url }), TERMS)).getAll("keyterm"), TERMS);
+  const old = await liveUrl((url) => deepgramProvider({ apiKey: KEY, url, model: "nova-2" }), TERMS);
+  assert.deepEqual(old.getAll("keywords"), TERMS);
+  assert.equal(old.has("keyterm"), false);
+  for (const none of [undefined, []]) {
+    const q = await liveUrl((url) => deepgramProvider({ apiKey: KEY, url }), none);
+    assert.equal(q.has("keyterm") || q.has("keywords"), false);
+  }
+});
+
+test("Deepgram transcription carries the same words", async () => {
+  const fake = fakeFetch(json({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] } }), json({ results: {} }));
+  const stt = deepgramProvider({ apiKey: KEY, fetch: fake.fetch });
+  await stt.transcribe!(Buffer.from([1]), { mimeType: "audio/ogg", language: "en", keyterms: TERMS });
+  assert.deepEqual(new URL(fake.calls[0]!.url).searchParams.getAll("keyterm"), TERMS);
+  await stt.transcribe!(Buffer.from([1]), { mimeType: "audio/ogg", language: "en" });
+  assert.equal(new URL(fake.calls[1]!.url).searchParams.has("keyterm"), false);
+});
+
+test("AssemblyAI live sends keyterms_prompt as a JSON list, nothing when empty", async () => {
+  assert.equal((await liveUrl((streamingUrl) => assemblyAIProvider({ apiKey: KEY, streamingUrl }), TERMS)).get("keyterms_prompt"), JSON.stringify(TERMS));
+  assert.equal((await liveUrl((streamingUrl) => assemblyAIProvider({ apiKey: KEY, streamingUrl }), [])).has("keyterms_prompt"), false);
+});
+
+test("Indic STT live sends PCM16 16 kHz with a bearer key and maps partial and final", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const chunks: Buffer[] = [];
+  const connected = new Promise<{ socket: Socket; url: string; auth: string | undefined }>((resolve) =>
+    server.on("connection", (socket, req) => {
+      socket.on("message", (data, isBinary) => isBinary && chunks.push(Buffer.from(data as Buffer)));
+      resolve({ socket, url: req.url ?? "", auth: req.headers.authorization });
+    }),
+  );
+  const events: STTEvent[] = [];
+  const stt = indicProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, apiKey: KEY, allowInsecure: true });
+  assert.equal(stt.name, "indic_stt");
+  const stream = stt.open!({ language: "hi-en", onEvent: (event) => events.push(event) });
+  stream.send(Buffer.alloc(160, 0xff)); // 20 ms of mu-law silence, sent while connecting
+  const { socket, url, auth } = await connected;
+  assert.equal(auth, `Bearer ${KEY}`);
+  assert.equal(url, "/v1/stream?language=hi-en");
+  stream.send(Buffer.alloc(160, 0xff));
+  await waitFor(() => chunks.length === 2);
+  assert.deepEqual(
+    chunks.map((c) => c.length),
+    [640, 640],
+  );
+
+  socket.send(JSON.stringify({ type: "partial", text: "nama" }));
+  socket.send(JSON.stringify({ type: "final", text: "namaste" }));
+  await waitFor(() => events.length === 2);
+  assert.deepEqual(events, [
+    { type: "partial", text: "nama" },
+    { type: "turn", text: "namaste" },
+  ]);
+  stream.close();
+  for (const client of server.clients) client.terminate();
+  server.close();
+});
+
+test("Indic STT transcribe posts multipart and returns the text", async () => {
+  const fake = fakeFetch(json({ text: "namaste" }));
+  const stt = indicProvider({ baseUrl: "https://stt.example.com", apiKey: KEY, fetch: fake.fetch });
+  assert.equal(await stt.transcribe!(Buffer.from([1, 2, 3]), { mimeType: "audio/ogg", language: "hi" }), "namaste");
+  assert.equal(fake.calls[0]?.url, "https://stt.example.com/v1/transcribe");
+  assert.equal(headersOf(fake.calls[0]).get("authorization"), `Bearer ${KEY}`);
+  const form = fake.calls[0]?.init.body as FormData;
+  assert.equal(form.get("language"), "hi");
+  assert.equal((form.get("file") as File).size, 3);
+  await assertErrorKinds((fetch) => indicProvider({ baseUrl: "https://stt.example.com", fetch }));
+});
+
+test("Indic STT live refuses ws://, a private address, and does not retry an unsupported language", async () => {
+  assert.throws(() => indicProvider({ baseUrl: "http://stt.example.com" }).open!({ language: "hi", onEvent: () => {} }), /https/);
+
+  // wss://localhost resolves to loopback: the pinning lookup refuses it at connect, with no retries.
+  const events: STTEvent[] = [];
+  const started = Date.now();
+  indicProvider({ baseUrl: "https://localhost:9", lookup: publicLookup }).open!({ language: "hi", onEvent: (e) => events.push(e) });
+  await waitFor(() => events.length === 1);
+  assert.equal(events[0]?.type, "error");
+  assert.match((events[0] as { error: Error }).error.message, /private address/);
+  assert.ok(Date.now() - started < 1000);
+
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  let connections = 0;
+  server.on("connection", (socket) => {
+    connections++;
+    socket.close(4400, "language not supported");
+  });
+  const seen: STTEvent[] = [];
+  indicProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, allowInsecure: true }).open!({ language: "en", onEvent: (e) => seen.push(e) });
+  await waitFor(() => seen.length === 1);
+  assert.match((seen[0] as { error: Error }).error.message, /does not support en/);
+  await sleep(400);
+  assert.equal(connections, 1);
   server.close();
 });

@@ -9,9 +9,11 @@ import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "./employee-channels";
+import { SipNumber } from "./sip-number";
 import { useApi, useApiQuery } from "@/lib/api";
 
 /** The phone-account select's value for "no connectionId": the organization's default, else the platform's accounts. */
@@ -40,6 +42,7 @@ export function EmployeePhone({
   const phoneAccounts = (providers.data?.connections ?? []).filter((c) => c.providerType === "telephony" && c.status === "active");
   const [account, setAccount] = useState(ORG_DEFAULT);
   const [newNumber, setNewNumber] = useState("");
+  const [via, setVia] = useState<"account" | "sip">("account");
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState<"add" | "call" | string>();
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
@@ -67,7 +70,7 @@ export function EmployeePhone({
     void run("add", async () => {
       await api(`${base}/phone-numbers`, {
         method: "POST",
-        body: { number, employeeId, ...(account !== ORG_DEFAULT && { connectionId: account }) },
+        body: { number, employeeId, via, ...(account !== ORG_DEFAULT && { connectionId: account }) },
         toast: { loading: `Connecting ${number}…`, success: `${number} connected` },
       });
       setNewNumber("");
@@ -123,13 +126,18 @@ export function EmployeePhone({
         ) : (
           <ul className="flex flex-col gap-2">
             {mine.map((n) => (
-              <li key={n.id} className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-sm tabular-nums">{n.number}</span>
+              <li key={n.id} className="flex flex-wrap items-start justify-between gap-2">
+                <span className="flex flex-col gap-1">
+                  <span className="font-mono text-sm tabular-nums">{n.number}</span>
+                  {n.via === "sip" && <SipNumber base={base} number={n} canEdit={canEdit} onChanged={numbers.reload} />}
+                </span>
                 {canEdit && (
                   <span className="flex gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => reconnect(n)} disabled={busy !== undefined}>
-                      Reconnect
-                    </Button>
+                    {n.via !== "sip" && (
+                      <Button size="sm" variant="ghost" onClick={() => reconnect(n)} disabled={busy !== undefined}>
+                        Reconnect
+                      </Button>
+                    )}
                     <Button size="sm" variant="ghost" onClick={() => remove(n)} disabled={busy !== undefined}>
                       Remove
                     </Button>
@@ -141,6 +149,16 @@ export function EmployeePhone({
         )}
         {canEdit && (
           <form onSubmit={add} className="flex flex-wrap items-end gap-2">
+            <RadioGroup value={via} onValueChange={(v) => setVia(v as "account" | "sip")} className="w-full">
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="account" id="via-account" />
+                <Label htmlFor="via-account">Number on my Twilio/Telnyx account</Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="sip" id="via-sip" />
+                <Label htmlFor="via-sip">Number on my own carrier (SIP trunk)</Label>
+              </div>
+            </RadioGroup>
             <div className="flex min-w-48 flex-1 flex-col gap-1.5 sm:max-w-xs">
               <Label htmlFor="phone-number" className="text-xs">
                 Add a number

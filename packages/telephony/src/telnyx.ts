@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { twimlStatusOf, xml } from "./twilio.ts";
+import { twimlAnsweredByOf, twimlMachineDetection, twimlStatusOf, xml } from "./twilio.ts";
 import { TelephonyError, type TelephonyProvider } from "./types.ts";
 
 type Credentials = {
@@ -8,13 +8,15 @@ type Credentials = {
   accountSid?: string;
   /** The TeXML Application our numbers and outbound calls use. */
   applicationId: string;
+  /** The SIP connection outbound calls from SIP numbers go through. */
+  sipConnectionId?: string;
 };
 
 /**
  * Telnyx over TeXML, its Twilio-compatible markup: the same webhooks, form fields and statuses as
  * Twilio, a slightly different media stream message format. Plain fetch: no SDK.
  */
-export function telnyxProvider({ apiKey, accountSid, applicationId }: Credentials, api = "https://api.telnyx.com", http: typeof fetch = fetch): TelephonyProvider {
+export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectionId }: Credentials, api = "https://api.telnyx.com", http: typeof fetch = fetch): TelephonyProvider {
   // Telnyx does not document signing TeXML's voice URL request, so every webhook URL we hand out
   // carries this secret, and a webhook without it is refused.
   const webhookToken = createHmac("sha256", apiKey).update("telnyx-webhook").digest("hex");
@@ -68,6 +70,8 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
   return {
     name: "telnyx",
 
+    webhookUrl: withToken,
+
     verifyWebhook({ url }) {
       // shortcut: the URL token only; also check Telnyx's Ed25519 headers once a real call shows what TeXML signs
       const given = Buffer.from(new URL(url).searchParams.get("token") ?? "");
@@ -81,16 +85,21 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
 
     statusOf: twimlStatusOf,
 
-    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec }) {
+    answeredByOf: twimlAnsweredByOf,
+
+    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection, sip }) {
+      if (sip && !sipConnectionId) throw new TelephonyError("Add the SIP connection ID to this Telnyx connection to call from SIP numbers");
       const call = await request<{ sid?: string; call_sid?: string }>("POST", await calls(), {
         To: to,
         From: from,
-        ApplicationSid: applicationId,
+        // unconfirmed from the docs: a SIP connection id in ApplicationSid is how SIP numbers are assumed to route out
+        ApplicationSid: sip ? sipConnectionId : applicationId,
         Texml: `<Response>${connect(streamUrl, parameters)}${fallback}</Response>`,
         StatusCallback: withToken(statusCallbackUrl),
         StatusCallbackMethod: "POST",
         StatusCallbackEvent: "initiated ringing answered completed",
         TimeLimit: Math.min(Math.max(timeLimitSec, 30), 14_400),
+        ...(machineDetection && { ...twimlMachineDetection(withToken(machineDetection.callbackUrl)), AsyncAmd: true }),
       });
       // Telnyx's API reference shows no call id in this answer; then the first status callback supplies it.
       return { providerCallId: call.sid ?? call.call_sid ?? null };
@@ -179,5 +188,5 @@ export function telnyxProvider({ apiKey, accountSid, applicationId }: Credential
 export function telnyxFromEnv(env: Record<string, string | undefined> = process.env) {
   const { TELNYX_API_KEY: apiKey, TELNYX_ACCOUNT_SID: accountSid, TELNYX_APP_ID: applicationId } = env;
   if (!apiKey || !applicationId) return null;
-  return telnyxProvider({ apiKey, accountSid: accountSid || undefined, applicationId });
+  return telnyxProvider({ apiKey, accountSid: accountSid || undefined, applicationId, sipConnectionId: env.TELNYX_SIP_CONNECTION_ID || undefined });
 }

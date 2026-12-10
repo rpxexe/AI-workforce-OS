@@ -201,7 +201,7 @@ export function channelService(deps: {
   };
 
   /** Turns the files in a message into text the employee can read: voice notes transcribed, documents extracted, the rest described. */
-  const readMedia = async (channel: ChannelRow, inbound: InboundMessage, language: string) => {
+  const readMedia = async (channel: ChannelRow, inbound: InboundMessage, language: string, keyterms: string[]) => {
     const provider = await whatsappOf(channel);
     const stt = inbound.media.some((m) => m.kind === "audio") ? await deps.stt(employeeScope(channel)) : null;
     const parts: string[] = [];
@@ -219,7 +219,7 @@ export function channelService(deps: {
           } else {
             const file = await provider.downloadMedia(m, channel.address, MAX_UPLOAD_BYTES);
             record.sizeBytes = file.data.length;
-            const transcript = await stt.transcribe(file.data, { mimeType: file.mimeType, language });
+            const transcript = await stt.transcribe(file.data, { mimeType: file.mimeType, language, keyterms });
             record.note = transcript ? `Transcript: ${transcript}` : "No words were heard";
             parts.push(transcript ? `[Voice message${caption}, transcribed]: ${transcript}` : "[The customer sent a voice message with no audible words.]");
           }
@@ -330,7 +330,7 @@ export function channelService(deps: {
       await send(channel, inbound.from, LINES.unsupported, reply);
       return reject(`Unsupported message type: ${inbound.unsupported}`);
     }
-    const { text, media } = await readMedia(channel, inbound, live.version.language);
+    const { text, media } = await readMedia(channel, inbound, live.version.language, configOf(live.version).calls.keyterms);
     if (media.length > 0) await updateMessage(log, rowId, { media: media as Prisma.InputJsonValue });
     if (!text.trim()) return reject("The message was empty");
 

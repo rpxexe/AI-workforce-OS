@@ -81,7 +81,10 @@ async function summariesOf(scope: Tenant, lists: ListRow[]): Promise<CallListSum
       name: l.name,
       employeeId: l.employeeId,
       employeeName: nameOf(l.employeeId),
-      phoneNumberId: l.phoneNumberId,
+      phoneNumberIds: l.phoneNumberIds,
+      maxAttempts: l.maxAttempts,
+      retryAfterMinutes: l.retryAfterMinutes,
+      window: l.window as WorkingHours | null,
       status: l.status as CallListStatus,
       pauseReason: l.pauseReason,
       maxConcurrent: l.maxConcurrent,
@@ -111,7 +114,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     const [[summary], previous, hours] = await Promise.all([
       summariesOf(scope, [list]),
       previousIds.length > 0 ? prisma.call.findMany({ where: { id: { in: previousIds }, ...within(scope) }, select: { id: true, createdAt: true } }) : [],
-      list.status === "RUNNING" ? publishedHours(list.employeeId) : null,
+      list.status === "RUNNING" ? ((list.window as WorkingHours | null) ?? publishedHours(list.employeeId)) : null,
     ]);
     const previousAt = new Map(previous.map((c) => [c.id, c.createdAt.toISOString()]));
     return {
@@ -130,6 +133,8 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
         callId: e.callId,
         error: e.error,
         attempts: e.attempts,
+        retryAt: e.retryAt?.toISOString() ?? null,
+        reason: e.reason,
       })),
     };
   };
@@ -159,8 +164,9 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     const scope = within(caller);
     const body = createCallListSchema.parse(req.body);
     if (!(await prisma.aiEmployee.findFirst({ where: { id: body.employeeId, ...scope }, select: { id: true } }))) throw httpError(404, "Employee not found");
-    if (body.phoneNumberId && !(await prisma.phoneNumber.findFirst({ where: { id: body.phoneNumberId, employeeId: body.employeeId, ...scope }, select: { id: true } })))
-      throw httpError(404, "Phone number not found");
+    const phoneNumberIds = [...new Set(body.phoneNumberIds)];
+    if (phoneNumberIds.length > 0 && (await prisma.phoneNumber.count({ where: { id: { in: phoneNumberIds }, employeeId: body.employeeId, ...scope } })) !== phoneNumberIds.length)
+      throw httpError(400, "Every calling number must be one of this employee's numbers");
 
     // The server decides what is skipped; the dashboard's flags are only a preview.
     const phones = body.rows.map((r) => normalizePhone(r.phone, body.defaultCountryCode));
@@ -178,7 +184,10 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
         data: {
           ...scope,
           employeeId: body.employeeId,
-          phoneNumberId: body.phoneNumberId ?? null,
+          phoneNumberIds,
+          maxAttempts: body.maxAttempts,
+          retryAfterMinutes: body.retryAfterMinutes,
+          window: body.window ?? undefined,
           name: body.name,
           maxConcurrent: body.maxConcurrent,
           skipCalledWithinDays: body.skipCalledWithinDays,
@@ -213,12 +222,14 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     if (list.status !== "DRAFT" && list.status !== "PAUSED") throw httpError(409, "Only a draft or paused list can be started");
     const employee = await prisma.aiEmployee.findUnique({ where: { id: list.employeeId }, select: { status: true, publishedVersionId: true } });
     if (employee?.status !== "ACTIVE" || !employee.publishedVersionId) throw httpError(409, NOT_PUBLISHED);
-    // The saved number may have been removed or moved since: fall back to the employee's first number.
-    const numberOf = (id?: string) =>
-      prisma.phoneNumber.findFirst({ where: { employeeId: list.employeeId, ...scope, ...(id && { id }) }, orderBy: { createdAt: "asc" }, select: { id: true } });
-    const number = (list.phoneNumberId && (await numberOf(list.phoneNumberId))) || (await numberOf());
-    if (!number) throw httpError(409, NO_NUMBER);
-    await transition(scope, id, ["DRAFT", "PAUSED"], "RUNNING", { phoneNumberId: number.id, pauseReason: null, startedAt: list.startedAt ?? new Date() });
+    // Saved numbers may have been removed or moved since: keep the ones still the employee's, else use all its numbers.
+    const owned = await prisma.phoneNumber.findMany({ where: { employeeId: list.employeeId, ...scope }, orderBy: { createdAt: "asc" }, select: { id: true, via: true, verifiedAt: true } });
+    if (owned.length === 0) throw httpError(409, NO_NUMBER);
+    const kept = list.phoneNumberIds.flatMap((id) => owned.filter((n) => n.id === id));
+    // An unverified SIP number cannot place calls.
+    const phoneNumberIds = (kept.length > 0 ? kept : owned).filter((n) => n.via !== "sip" || n.verifiedAt).map((n) => n.id);
+    if (phoneNumberIds.length === 0) throw httpError(409, "Verify this list's SIP numbers before starting");
+    await transition(scope, id, ["DRAFT", "PAUSED"], "RUNNING", { phoneNumberIds, pauseReason: null, startedAt: list.startedAt ?? new Date() });
     return detailOf(scope, id);
   });
 
@@ -243,7 +254,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     const list = await findList(scope, id);
     if (list.status === "CANCELED") throw httpError(409, "A canceled list cannot run again");
     await prisma.$transaction([
-      prisma.callListEntry.updateMany({ where: { callListId: id, status: { in: ["NOT_REACHED", "FAILED"] } }, data: { status: "PENDING", error: null, claimedAt: null } }),
+      prisma.callListEntry.updateMany({ where: { callListId: id, status: { in: ["NOT_REACHED", "FAILED"] } }, data: { status: "PENDING", error: null, claimedAt: null, retryAt: null } }),
       prisma.callList.updateMany({ where: { id, status: "COMPLETED" }, data: { status: "RUNNING", completedAt: null } }),
     ]);
     return detailOf(scope, id);

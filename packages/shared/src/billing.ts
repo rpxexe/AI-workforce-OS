@@ -8,7 +8,7 @@ import type { WorkflowExecutionStatus } from "./workflow.ts";
 export const PLAN_IDS = ["free", "starter", "growth", "scale"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const LIMIT_KEYS = ["employees", "conversations", "messages", "voiceMinutes", "storageMb", "aiUsageUsd", "toolCalls"] as const;
+export const LIMIT_KEYS = ["employees", "conversations", "messages", "voiceMinutes", "storageMb", "aiUsageUsd", "toolCalls", "voiceClones"] as const;
 export type LimitKey = (typeof LIMIT_KEYS)[number];
 export type PlanLimits = Record<LimitKey, number>;
 
@@ -20,6 +20,7 @@ export const LIMIT_LABELS: Record<LimitKey, string> = {
   storageMb: "Knowledge storage (MB)",
   aiUsageUsd: "AI and provider usage per period (USD)",
   toolCalls: "Tool calls per period",
+  voiceClones: "Voice clones",
 };
 
 /**
@@ -28,21 +29,21 @@ export const LIMIT_LABELS: Record<LimitKey, string> = {
  */
 // shortcut: plan names, prices and limits are placeholders in code; move them to the database when sales needs custom plans
 export const PLANS: Record<PlanId, { name: string; monthlyUsd: number; limits: PlanLimits }> = {
-  free: { name: "Free", monthlyUsd: 0, limits: { employees: 1, conversations: 100, messages: 500, voiceMinutes: 30, storageMb: 50, aiUsageUsd: 5, toolCalls: 200 } },
+  free: { name: "Free", monthlyUsd: 0, limits: { employees: 1, conversations: 100, messages: 500, voiceMinutes: 30, storageMb: 50, aiUsageUsd: 5, toolCalls: 200, voiceClones: 0 } },
   starter: {
     name: "Starter",
     monthlyUsd: 49,
-    limits: { employees: 3, conversations: 1_000, messages: 5_000, voiceMinutes: 300, storageMb: 500, aiUsageUsd: 50, toolCalls: 2_000 },
+    limits: { employees: 3, conversations: 1_000, messages: 5_000, voiceMinutes: 300, storageMb: 500, aiUsageUsd: 50, toolCalls: 2_000, voiceClones: 1 },
   },
   growth: {
     name: "Growth",
     monthlyUsd: 199,
-    limits: { employees: 10, conversations: 10_000, messages: 50_000, voiceMinutes: 2_000, storageMb: 5_000, aiUsageUsd: 300, toolCalls: 20_000 },
+    limits: { employees: 10, conversations: 10_000, messages: 50_000, voiceMinutes: 2_000, storageMb: 5_000, aiUsageUsd: 300, toolCalls: 20_000, voiceClones: 3 },
   },
   scale: {
     name: "Scale",
     monthlyUsd: 799,
-    limits: { employees: 50, conversations: 100_000, messages: 500_000, voiceMinutes: 10_000, storageMb: 50_000, aiUsageUsd: 2_000, toolCalls: 200_000 },
+    limits: { employees: 50, conversations: 100_000, messages: 500_000, voiceMinutes: 10_000, storageMb: 50_000, aiUsageUsd: 2_000, toolCalls: 200_000, voiceClones: 10 },
   },
 };
 

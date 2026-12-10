@@ -16,7 +16,7 @@ export interface STTProvider {
   readonly name: string;
   /** `language` is an ISO 639-1 code such as "en". */
   /** Live transcription of a phone call. Providers that only read recorded files leave it out. */
-  open?(options: { language: string; onEvent: (event: STTEvent) => void }): STTStream;
+  open?(options: { language: string; onEvent: (event: STTEvent) => void; /** Names and terms to listen for. */ keyterms?: string[] }): STTStream;
   /** Transcribes a recorded file (a WhatsApp voice note, for example) in any format the provider reads. */
-  transcribe?(audio: Buffer, options: { mimeType: string; language: string; signal?: AbortSignal }): Promise<string>;
+  transcribe?(audio: Buffer, options: { mimeType: string; language: string; signal?: AbortSignal; keyterms?: string[] }): Promise<string>;
 }

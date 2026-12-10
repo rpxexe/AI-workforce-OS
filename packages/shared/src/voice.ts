@@ -6,6 +6,10 @@ export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use internatio
 /** "{name}" is replaced with the employee's name when the call starts. */
 const greeting = z.string().trim().min(1).max(300);
 
+/** The voice session's idle and maximum call length defaults (the API's VoiceLimits); also the defaults of an employee's call settings. */
+export const DEFAULT_IDLE_SEC = 15;
+export const DEFAULT_MAX_CALL_MIN = 30;
+
 export const DEFAULT_INBOUND_GREETING = "Hi, this is {name}. How can I help you today?";
 export const DEFAULT_OUTBOUND_GREETING = "Hi, this is {name}. Is now a good time to talk?";
 
@@ -15,6 +19,8 @@ export const addPhoneNumberSchema = z.object({
   greeting: greeting.optional(),
   /** The organization's phone connection that owns the number (Phase 14); default: its default connection, else the platform's accounts. */
   connectionId: z.string().min(1).optional(),
+  /** "sip": the number is on the customer's own carrier and reaches us through a SIP trunk (Twilio BYOC / Telnyx SIP connection). */
+  via: z.enum(["account", "sip"]).default("account"),
 });
 export type AddPhoneNumber = z.infer<typeof addPhoneNumberSchema>;
 
@@ -33,7 +39,20 @@ export type PlaceCall = z.infer<typeof placeCallSchema>;
 
 // ---- API responses (dates are ISO strings) ----
 
-export type PhoneNumberInfo = { id: string; number: string; employeeId: string; greeting: string; createdAt: string };
+export type PhoneNumberInfo = {
+  id: string;
+  number: string;
+  employeeId: string;
+  greeting: string;
+  createdAt: string;
+  via: "account" | "sip";
+  /** SIP numbers take and place calls only once verified; account numbers are always true. */
+  verified: boolean;
+  /** SIP numbers: when the open verification window ends. */
+  verifyExpiresAt?: string;
+  /** SIP numbers: what to point the trunk at. */
+  sipUrls?: { voiceUrl: string; statusUrl: string };
+};
 
 export type CallStatus = "QUEUED" | "RINGING" | "IN_PROGRESS" | "COMPLETED" | "BUSY" | "NO_ANSWER" | "FAILED" | "CANCELED";
 
@@ -81,6 +100,11 @@ export type CallPage = CursorPage<CallSummary>;
 export const callRecordingSettingSchema = z.object({ enabled: z.boolean() });
 export type CallRecordingSetting = z.infer<typeof callRecordingSettingSchema>;
 
+/** An employee's uploaded background loop for calls (ambient "custom"); `seconds` is null when none is uploaded. */
+export type AmbientAudio = { seconds: number | null };
+/** Largest WAV file accepted as a background loop. */
+export const AMBIENT_MAX_BYTES = 2 * 1024 * 1024;
+
 /** One live transfer of a call to a person after a handoff (the audit log). */
 export type CallTransferRecord = {
   id: string;
@@ -107,8 +131,9 @@ export const toTransferRecord = (t: { id: string; callId: string; to: string; st
 export type CallDetail = CallSummary & {
   transfers: CallTransferRecord[];
   employeeVersion: number;
-  participants: { role: "CUSTOMER" | "EMPLOYEE"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
-  transcript: { speaker: "CUSTOMER" | "EMPLOYEE"; text: string; offsetMs: number; interrupted: boolean }[];
+  participants: { role: "CUSTOMER" | "EMPLOYEE" | "AGENT"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
+  /** AGENT: a person who took the call over. */
+  transcript: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string; offsetMs: number; interrupted: boolean }[];
   /** What the call was about, when a summary was made. */
   summary: string | null;
 };

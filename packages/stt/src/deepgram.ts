@@ -5,6 +5,9 @@ import type { STTEvent, STTProvider } from "./types.ts";
 // Hinglish callers switch language mid-sentence: Nova-3's "multi" follows Hindi and English together.
 const listenFor = (language: string) => (isMixedLanguage(language) ? "multi" : language);
 
+// Nova-3 takes `keyterm`; older models only know `keywords`.
+const termsFor = (model: string, keyterms: string[] = []): [string, string][] => keyterms.map((t) => [model.startsWith("nova-3") ? "keyterm" : "keywords", t]);
+
 type Message = {
   type?: string;
   is_final?: boolean;
@@ -34,7 +37,7 @@ export function deepgramProvider({
 }): STTProvider {
   return {
     name: "deepgram",
-    open({ language, onEvent }) {
+    open({ language, onEvent, keyterms }) {
       const query = new URLSearchParams({
         model,
         language: listenFor(language),
@@ -48,6 +51,7 @@ export function deepgramProvider({
         smart_format: "true",
         punctuate: "true",
       });
+      for (const [k, v] of termsFor(model, keyterms)) query.append(k, v);
       let socket: WebSocket;
       let closed = false;
       let failures = 0;
@@ -130,8 +134,9 @@ export function deepgramProvider({
       };
     },
 
-    async transcribe(audio, { mimeType, language, signal }) {
+    async transcribe(audio, { mimeType, language, signal, keyterms }) {
       const query = new URLSearchParams({ model, language: listenFor(language), smart_format: "true", punctuate: "true" });
+      for (const [k, v] of termsFor(model, keyterms)) query.append(k, v);
       const res = await fetchImpl(`${url.replace(/^ws/, "http")}?${query}`, {
         method: "POST",
         headers: { authorization: `Token ${apiKey}`, "content-type": mimeType },

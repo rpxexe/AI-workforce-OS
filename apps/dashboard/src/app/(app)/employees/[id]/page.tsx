@@ -20,6 +20,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { ChannelLog } from "@/components/employees/channel-log";
 import { EmployeeChannels } from "@/components/employees/employee-channels";
+import { TestCall } from "@/components/employees/test-call";
 import { EmployeeKnowledge } from "@/components/employees/employee-knowledge";
 import { EmployeePhone } from "@/components/employees/employee-phone";
 import { EmployeeReleases } from "@/components/employees/employee-releases";
@@ -177,8 +178,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
               </div>
             </div>
 
+            {!isAdmin && !archived && real && <TestCall workspaceId={workspace.id} employeeId={id} />}
             {isAdmin && (
               <div className="flex flex-wrap items-center gap-2">
+                {!archived && real && <TestCall workspaceId={workspace.id} employeeId={id} />}
                 {!archived && (
                   <Button variant="outline" asChild>
                     <Link href={`/employees/${id}/chat`} data-tour="employee-test-chat">
