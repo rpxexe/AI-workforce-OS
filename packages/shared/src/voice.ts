@@ -116,8 +116,9 @@ export const toTransferRecord = (t: { id: string; callId: string; to: string; st
 export type CallDetail = CallSummary & {
   transfers: CallTransferRecord[];
   employeeVersion: number;
-  participants: { role: "CUSTOMER" | "EMPLOYEE"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
-  transcript: { speaker: "CUSTOMER" | "EMPLOYEE"; text: string; offsetMs: number; interrupted: boolean }[];
+  participants: { role: "CUSTOMER" | "EMPLOYEE" | "AGENT"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
+  /** AGENT: a person who took the call over. */
+  transcript: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string; offsetMs: number; interrupted: boolean }[];
   /** What the call was about, when a summary was made. */
   summary: string | null;
 };

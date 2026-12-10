@@ -17,8 +17,9 @@ import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { recordMessage } from "../channels/service.ts";
 import { configOf } from "../employees.ts";
+import { assignConversation, returnToAi } from "../inbox.ts";
 import { officeTone, PacedMixer, roomTone } from "./ambient.ts";
-import type { CallBus, CallCommand } from "./bus.ts";
+import type { CallBus, CallCommand, CallEvent } from "./bus.ts";
 import { CallRecorder, type RecordingInput } from "./recording.ts";
 import { Speaker } from "./speaker.ts";
 
@@ -67,6 +68,10 @@ const BEEP_WAIT_MS = 30_000;
 const HOLD_MS = 35_000;
 /** How long a browser call handed to a person waits for them to take over before it ends. */
 const WEB_HANDOFF_WAIT_MS = 60_000;
+/** A monitor's `watch` (sent every 10 s) keeps the call publishing lines and audio this long. */
+const WATCH_MS = 25_000;
+/** Monitors get each side's audio in batches this long. */
+const TAP_MS = 100;
 
 // shortcut: fixed lines exist in English, Hindi and Hinglish; other languages hear English until they get their own
 const LINES_EN = {
@@ -217,12 +222,33 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const send = (messages: string | string[]) => {
     for (const message of [messages].flat()) if (message && socket.readyState === socket.OPEN) socket.send(message);
   };
+  /** Until when a monitor is watching: lines, audio and state are published only while one is. */
+  let watchedUntil = 0;
+  const watched = () => Date.now() < watchedUntil;
+  const publish = (event: CallEvent) => {
+    if (watched()) deps.bus.publish(call.id, event);
+  };
+  const tap = { caller: [] as Buffer[], employee: [] as Buffer[] };
+  let tapTimer: NodeJS.Timeout | undefined;
+  /** Audio for monitors, batched per side. */
+  const listenIn = (side: "caller" | "employee", chunk: Buffer) => {
+    if (!watched()) return;
+    tap[side].push(chunk);
+    tapTimer ??= setTimeout(() => {
+      tapTimer = undefined;
+      for (const s of ["caller", "employee"] as const) {
+        if (tap[s].length) publish({ type: "audio", side: s, audio: Buffer.concat(tap[s]).toString("base64") });
+        tap[s] = [];
+      }
+    }, TAP_MS);
+  };
   // Both sides of the call, when the employee records calls; what the caller hears is exactly what is kept.
   const recorder = call.employee.recordCalls && deps.recordings ? new CallRecorder(deps.limits.maxCallMs) : null;
   // The one place the employee's audio leaves the session, after any ambient is mixed in: recordings keep what the caller heard.
   const phone = {
     audio: (chunk: Buffer) => {
       recorder?.employeeAudio(chunk);
+      listenIn("employee", chunk);
       send(telephony.audioMessage(event.streamId, chunk));
     },
     mark: (name: string) => send(telephony.markMessage(event.streamId, name)),
@@ -250,8 +276,9 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     void speaker.played.then(() => speakers.delete(speaker));
     return speaker;
   };
-  const line = (speaker: "CUSTOMER" | "EMPLOYEE", text: string, offsetMs: number, interrupted = false) => {
+  const line = (speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT", text: string, offsetMs: number, interrupted = false) => {
     if (!text) return;
+    publish({ type: "line", speaker, text, offsetMs });
     // Browser calls show the transcript live; phones have no screen.
     if (telephony.name === "web") send(JSON.stringify({ event: "line", speaker, text }));
     prisma.callTranscript
@@ -295,6 +322,10 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   let holdTimer: NodeJS.Timeout | undefined;
   let idleStage = 0;
   let idleTimer: NodeJS.Timeout | undefined;
+  /** A person took the call over from a monitor: the employee stays quiet until it is handed back. */
+  let person: "browser" | "phone" | null = null;
+  /** The supervisor's speech, in a browser takeover: their turns are the transcript's AGENT lines. */
+  let supervisorStt: STTStream | undefined;
 
   const speaking = () => [...speakers].some((s) => s.active);
 
@@ -324,25 +355,25 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   let waitingForPerson = false;
   let personTimer: NodeJS.Timeout | undefined;
   /** Hands the caller to a person; without a transfer number, or if the provider refuses, hangs up for a callback. */
-  const handOver = async () => {
+  const handOver = async (to = transferTo) => {
     if (web) {
       waitingForPerson = true;
       clearTimeout(idleTimer);
       personTimer = setTimeout(hangUp, WEB_HANDOFF_WAIT_MS);
       return;
     }
-    if (!transferTo || !providerCallId) return hangUp();
+    if (!to || !providerCallId) return hangUp();
     const handoff = conversationId ? await prisma.handoff.findFirst({ where: { conversationId, endedAt: null }, select: { id: true } }) : null;
     // The audit row exists before the provider is asked, so every attempt is on record.
     const attempt = await prisma.callTransfer.create({
-      data: { ...scope, callId: call.id, conversationId, handoffId: handoff?.id, to: transferTo },
+      data: { ...scope, callId: call.id, conversationId, handoffId: handoff?.id, to },
       select: { id: true },
     });
     log.info({ callId, transferId: attempt.id }, "Transferring the call");
     // Set first: the provider may close our stream before its API call returns, and finish() must not end the call.
     transferred = true;
     try {
-      await telephony.transferCall(providerCallId, transferTo, `${deps.publicUrl}/voice/${telephony.name}${deps.connectionId ? `/c/${deps.connectionId}` : ""}/transfer?transferId=${attempt.id}`);
+      await telephony.transferCall(providerCallId, to, `${deps.publicUrl}/voice/${telephony.name}${deps.connectionId ? `/c/${deps.connectionId}` : ""}/transfer?transferId=${attempt.id}`);
     } catch (err) {
       transferred = false;
       log.error({ err, callId, transferId: attempt.id }, "Transferring the call failed");
@@ -356,7 +387,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   const waitForCaller = () => {
     clearTimeout(idleTimer);
-    if (finished || voicemail) return;
+    // Idle prompts are paused while a person has the call.
+    if (finished || voicemail || person) return;
     idleTimer = setTimeout(() => {
       if (turn || speaking()) return waitForCaller();
       idleStage++;
@@ -459,6 +491,16 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   const onSpeech = (e: STTEvent) => {
     if (finished || voicemail || waitingForPerson) return;
+    // A person has the call: the caller is transcribed and logged, never answered by the employee.
+    if (person) {
+      if (e.type === "turn") {
+        heardCaller();
+        line("CUSTOMER", e.text, offset());
+        logTurn(e.text, null, null, 0);
+      } else if (e.type === "partial") heardCaller();
+      else log.warn({ err: e.error, callId }, "Speech recognition failed while a person has the call");
+      return;
+    }
     // Waiting to know who answered: what is said is kept, and becomes part of the first turn if a person answered.
     if (holding && e.type !== "error") {
       if (e.type === "turn") {
@@ -525,8 +567,58 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     await endAs("message_left");
     hangUp();
   };
+
+  const onSupervisorSpeech = (e: STTEvent) => {
+    if (e.type === "turn" && e.text) {
+      line("AGENT", e.text, offset());
+      const base = { ...scope, employeeId: call.employeeId, channel: "voice", customerId: call.customerId, conversationId };
+      void recordMessage(log, { ...base, direction: "OUTBOUND", status: "SENT", from: ourNumber, to: callerNumber, text: e.text, attempts: 1 });
+    } else if (e.type === "error") log.warn({ err: e.error, callId }, "The supervisor's speech recognition failed");
+  };
+  /** A monitor takes the call: in their browser (they talk through it), or on a phone the call is transferred to. */
+  const takeOver = async (cmd: Extract<CallCommand, { type: "take_over" }>) => {
+    if (finished || person || transferred) return;
+    // Exotel and browser calls have no transfer to a number.
+    if (cmd.mode === "phone" && (web || telephony.name === "exotel")) return publish({ type: "state", state: "transfer_unavailable" });
+    person = cmd.mode;
+    endHold();
+    interrupt();
+    clearTimeout(idleTimer);
+    if (cmd.mode === "phone") return handOver(cmd.to);
+    // A browser call waiting for a person after a handoff: this is the person, so it no longer ends at the wait's end.
+    waitingForPerson = false;
+    clearTimeout(personTimer);
+    try {
+      supervisorStt = listener.open?.({ language: employee.language, keyterms: employee.calls.keyterms, onEvent: onSupervisorSpeech });
+    } catch (err) {
+      log.error({ err, callId }, "The supervisor's speech recognition could not start");
+    }
+    publish({ type: "state", state: "supervisor" });
+    if (!conversationId) return;
+    // As the inbox's take-over: from the AI (a new handoff), or from people who already have it.
+    const where = { id: conversationId, ...scope };
+    const reason = "Taken over on a live call";
+    if (!(await assignConversation(where, false, cmd.by, true, reason))) await assignConversation(where, true, cmd.by, true, reason);
+  };
+  const handBack = async () => {
+    if (person !== "browser" || finished) return;
+    person = null;
+    supervisorStt?.close();
+    supervisorStt = undefined;
+    if (conversationId) await returnToAi({ id: conversationId, ...scope });
+    publish({ type: "state", state: "ai" });
+    waitForCaller();
+  };
   const unsubscribe = deps.bus.onCommand(call.id, (cmd) => {
     if (cmd.type === "answered_by") onAnsweredBy(cmd).catch((err: unknown) => log.error({ err, callId }, "Handling voicemail failed"));
+    else if (cmd.type === "watch") watchedUntil = Date.now() + WATCH_MS;
+    else if (cmd.type === "take_over") takeOver(cmd).catch((err: unknown) => log.error({ err, callId }, "Taking the call over failed"));
+    else if (cmd.type === "hand_back") handBack().catch((err: unknown) => log.error({ err, callId }, "Handing the call back failed"));
+    else if (cmd.type === "supervisor_audio" && person === "browser" && !finished) {
+      const audio = Buffer.from(cmd.audio, "base64");
+      out.audio(audio);
+      supervisorStt?.send(audio);
+    }
   });
 
   let stt: STTStream | undefined;
@@ -554,6 +646,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     handle(e: MediaEvent) {
       if (e.type === "audio") {
         recorder?.caller(e.audio);
+        listenIn("caller", e.audio);
         stt?.send(e.audio);
       }
       else if (e.type === "mark") for (const speaker of speakers) speaker.heard(e.name);
@@ -569,7 +662,10 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(idleTimer);
       clearTimeout(maxTimer);
       clearTimeout(personTimer);
+      clearTimeout(tapTimer);
       stt?.close();
+      supervisorStt?.close();
+      publish({ type: "state", state: "ended" });
       interrupt();
       mixer?.stop();
       if (recorder && recorder.durationMs > 0)

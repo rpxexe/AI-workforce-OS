@@ -15,6 +15,7 @@ import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "./call-format";
+import { LiveMonitor } from "./live-monitor";
 import { CallStatusBadge, DirectionIcon, otherParty } from "./call-meta";
 import { Recording } from "./recording";
 
@@ -89,6 +90,8 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
         )}
       </div>
 
+      {call.status === "IN_PROGRESS" && <LiveMonitor workspaceId={workspaceId} callId={callId} onEnded={detail.reload} />}
+
       {call.error && (
         <Alert variant="destructive">
           <AlertTitle>The call failed</AlertTitle>
@@ -124,7 +127,7 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
               <li key={i} className={cn("flex max-w-[85%] flex-col gap-1", caller ? "self-start" : "items-end self-end")}>
                 <span className={cn("rounded-lg px-3 py-2", caller ? "bg-muted" : "bg-primary/10")}>{t.text}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {caller ? (call.customerName ?? "Caller") : call.employeeName} · {formatDuration(Math.round(t.offsetMs / 1000))}
+                  {caller ? (call.customerName ?? "Caller") : t.speaker === "AGENT" ? "Agent" : call.employeeName} · {formatDuration(Math.round(t.offsetMs / 1000))}
                   {t.interrupted && " · interrupted"}
                 </span>
               </li>

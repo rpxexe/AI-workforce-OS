@@ -140,5 +140,95 @@
         },
       };
     },
+
+    // Listens to a live call (both sides) from a monitor URL (POST /workspaces/:ws/calls/:id/monitor), and takes it over.
+    //   const m = await WorkforceVoice.monitor({ url, onLine, onState, onLevel });
+    //   await m.takeOver("browser"); m.takeOver("phone", "+15550001111"); m.handBack(); m.stop();
+    // onState("connecting" | "live" | "ai" | "supervisor" | "transfer_unavailable" | "ended"), onLine({ speaker, text })
+    // with speaker "CUSTOMER" | "EMPLOYEE" | "AGENT", onLevel(0..1): the microphone while in control.
+    // takeOver("browser") rejects when the microphone is refused (error.name "NotAllowedError").
+    monitor: async function (o) {
+      var state = function (s) { if (o.onState) o.onState(s); };
+      state("connecting");
+      var context = new (window.AudioContext || window.webkitAudioContext)();
+      var urls = [moduleUrl(CAPTURE), moduleUrl(PLAYBACK)];
+      await context.audioWorklet.addModule(urls[0]);
+      await context.audioWorklet.addModule(urls[1]);
+      urls.forEach(function (u) { URL.revokeObjectURL(u); });
+      // One player per side, so both play at once and the speakers mix them.
+      var player = function () {
+        var node = new AudioWorkletNode(context, "wf-playback", { numberOfInputs: 0, outputChannelCount: [1] });
+        node.connect(context.destination);
+        return node;
+      };
+      var players = { caller: player(), employee: player() };
+
+      var socket = new WebSocket(o.url);
+      var send = function (m) { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m)); };
+      var mic = null; // { stream, timer } while this monitor talks on the call
+      var ended = false;
+      var stopMic = function () {
+        if (!mic) return;
+        mic.stream.getTracks().forEach(function (t) { t.stop(); });
+        clearInterval(mic.timer);
+        mic = null;
+        if (o.onLevel) o.onLevel(0);
+      };
+      var finish = function () {
+        if (ended) return;
+        ended = true;
+        stopMic();
+        context.close().catch(function () {});
+        state("ended");
+      };
+      socket.onopen = function () { state("live"); };
+      socket.onmessage = function (e) {
+        var m = JSON.parse(e.data);
+        // In control, the call's own side is our voice: not played back.
+        if (m.type === "audio" && players[m.side] && !(mic && m.side === "employee")) players[m.side].port.postMessage({ audio: unb64(m.audio) });
+        else if (m.type === "line" && o.onLine) o.onLine({ speaker: m.speaker, text: m.text });
+        else if (m.type === "state") {
+          if (m.state === "ai") stopMic();
+          if (m.state === "ended") socket.close();
+          state(m.state);
+        }
+      };
+      socket.onclose = finish;
+      socket.onerror = finish;
+
+      return {
+        takeOver: async function (mode, to) {
+          if (mode === "browser" && !mic) {
+            var stream = await window.WorkforceVoice.microphone();
+            var source = context.createMediaStreamSource(stream);
+            var capture = new AudioWorkletNode(context, "wf-capture");
+            var silent = context.createGain();
+            silent.gain.value = 0;
+            source.connect(capture);
+            capture.connect(silent).connect(context.destination);
+            capture.port.onmessage = function (e) { send({ type: "audio", audio: b64(e.data) }); };
+            var analyser = context.createAnalyser();
+            var samples = new Float32Array(analyser.fftSize);
+            source.connect(analyser);
+            var timer = setInterval(function () {
+              analyser.getFloatTimeDomainData(samples);
+              var sum = 0;
+              for (var i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+              if (o.onLevel) o.onLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4));
+            }, 100);
+            mic = { stream: stream, timer: timer };
+          }
+          send(mode === "phone" ? { type: "take_over", mode: mode, to: to } : { type: "take_over", mode: mode });
+        },
+        handBack: function () {
+          send({ type: "hand_back" });
+          stopMic();
+        },
+        stop: function () {
+          socket.close();
+          finish();
+        },
+      };
+    },
   };
 })();

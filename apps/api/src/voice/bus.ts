@@ -16,7 +16,7 @@ export type CallEvent =
   | { type: "line"; speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string; offsetMs: number }
   /** base64 mu-law, batched 100 ms. */
   | { type: "audio"; side: "caller" | "employee"; audio: string }
-  | { type: "state"; state: "ai" | "supervisor" | "ended" };
+  | { type: "state"; state: "ai" | "supervisor" | "ended" | "transfer_unavailable" };
 
 export type CallBus = {
   command(callId: string, cmd: CallCommand): void;

@@ -37,6 +37,7 @@ import { employeeNames } from "../quality.ts";
 import { AmbientError, loopFromWav } from "./ambient.ts";
 import type { CallBus } from "./bus.ts";
 import { extensionOf, SAMPLE_RATE, saveRecording, wavFromMuLaw } from "./recording.ts";
+import { monitorRoutes } from "./monitor.ts";
 import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
@@ -157,6 +158,7 @@ export type WebCall = (scope: { organizationId: string; workspaceId: string }, e
 
 export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
+  monitorRoutes(app, authenticate, voice, bus);
 
   /** The address and signing secret voice needs whoever's account carries the call, or 503 naming what is missing. */
   const ready = () => {

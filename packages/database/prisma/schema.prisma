@@ -621,6 +621,7 @@ model Call {
   transfers    CallTransfer[]
   recording    CallRecording?
   callListEntry CallListEntry?
+  monitors     CallMonitorSession[]
 
   @@index([organizationId, workspaceId, createdAt])
 }
@@ -660,6 +661,23 @@ model CallRecording {
 enum CallParticipantRole {
   CUSTOMER
   EMPLOYEE
+  AGENT // a person who took the call over (transcript lines only)
+}
+
+// A member listening to a live call (Live panel), and whether they took it over ("browser" or "phone").
+model CallMonitorSession {
+  id             String    @id @default(cuid())
+  organizationId String
+  workspaceId    String
+  callId         String
+  call           Call      @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId         String
+  startedAt      DateTime  @default(now())
+  endedAt        DateTime?
+  tookOver       Boolean   @default(false)
+  mode           String?
+
+  @@index([organizationId, workspaceId, callId])
 }
 
 model CallParticipant {

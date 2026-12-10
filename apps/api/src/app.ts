@@ -66,7 +66,7 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
-import { callBus } from "./voice/bus.ts";
+import { callBus, type CallBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
 import { workspaceRoutes } from "./workspaces.ts";
@@ -122,6 +122,8 @@ export async function buildApp(
     jobs?: "bullmq" | "inline" | ((definitions: JobDefinitions, schedules: Schedule[]) => Jobs);
     /** The live event bus behind GET /workspaces/:workspaceId/events (default: shared.ts, Redis when REDIS_URL is set); tests pass one to see what was published. */
     live?: LiveBus;
+    /** Commands to and events from live calls (default: on shared.ts's broadcast); tests pass one to see what was published. */
+    callBus?: CallBus;
     /** The workflow runner: how often it looks for due runs, and how often a Voice Call step checks its call. Tests that give this get a runner. */
     workflows?: { intervalMs?: number; callPollMs?: number };
     /**
@@ -504,7 +506,7 @@ export async function buildApp(
     ...platformVoice,
     providers,
   };
-  const voice = voiceRoutes(app, authenticate, voiceConfig, ai, callBus(shared.broadcast));
+  const voice = voiceRoutes(app, authenticate, voiceConfig, ai, options.callBus ?? callBus(shared.broadcast));
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
   const dialCallLists = () => runCallLists(voice.placeCall, app.log);
 
