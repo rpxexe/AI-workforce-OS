@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { vonageJwt, vonageProvider, type MediaEvent } from "@workforce/telephony";
+import { muLawToPcm, pcmToMuLaw, vonageJwt, vonageProvider, type MediaEvent } from "@workforce/telephony";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
 
@@ -74,6 +74,10 @@ test("Vonage status and dial results: the status table and duration", () => {
   assert.deepEqual(vonage.dialResultOf?.({ status: "completed", duration: "30" }), { status: "COMPLETED", talkSec: 30 });
   assert.equal(vonage.dialResultOf?.({ status: "timeout" })?.status, "NO_ANSWER");
   assert.equal(vonage.dialResultOf?.({ status: "busy" })?.status, "BUSY");
+  // Only the final status is a result: the legs's started, ringing and answered events are not.
+  for (const status of ["started", "ringing", "answered"]) assert.equal(vonage.dialResultOf?.({ status }), null, status);
+  assert.equal(vonage.hangUp, "[]");
+  assert.equal(vonage.startsWithoutCallId, true);
 });
 
 test("Vonage media: the connected message starts the stream; a 640 byte L16 frame is 160 bytes of mu-law", () => {
@@ -161,4 +165,31 @@ test("Vonage REST: placeCall body, transfer NCCO, hang up, number ownership", as
   const checking = vonageProvider({ applicationId: "app-1", privateKey, signatureSecret: "s", apiKey: "k", apiSecret: "sec", fetch: api.fetch });
   assert.deepEqual(await checking.configureNumber("+919800000001", { voiceUrl: "x", statusCallbackUrl: "y" }), { providerNumberId: "919800000001" });
   await assert.rejects(checking.configureNumber("+14155550199", { voiceUrl: "x", statusCallbackUrl: "y" }), /not a number in this Vonage account/);
+});
+
+test("Vonage audio: samples survive mu-law and L16 16 kHz both ways; chunk boundaries are interpolated; a detached stream keeps no state", async () => {
+  const vonage = make();
+  const sent: Buffer[] = [];
+  const detach = vonage.attach!("c1", { send: (m) => sent.push(m as Buffer), emit: () => {} });
+  // A ramp, then a jump: 160 samples rising to 3000, then 160 samples of 6000, in chunks that split frames.
+  const ulaw = Buffer.from([...Array.from({ length: 160 }, (_, i) => pcmToMuLaw(i * 19)), ...Array.from({ length: 160 }, () => pcmToMuLaw(6000))]);
+  vonage.audioMessage("c1", ulaw.subarray(0, 100));
+  vonage.audioMessage("c1", ulaw.subarray(100));
+  await sleep(80);
+  assert.equal(sent.length, 2);
+  const pcm16 = Buffer.concat(sent);
+  const at = (i: number) => pcm16.readInt16LE(i * 2);
+  // Every second output sample is an input sample (16 kHz carries the 8 kHz samples unchanged).
+  for (let i = 0; i < 320; i++) assert.equal(at(i * 2 + 1), muLawToPcm(ulaw[i]!), `sample ${i}`);
+  // The chunk boundary (input sample 100) lies halfway between its neighbours, not repeated from the chunk before.
+  assert.equal(at(200), (muLawToPcm(ulaw[99]!) + muLawToPcm(ulaw[100]!)) >> 1);
+  // And back: a received frame is the same audio at 8 kHz.
+  const back = (vonage.parseMedia("", sent[0]!) as { audio: Buffer }).audio;
+  assert.equal(back.length, 160);
+  for (let i = 1; i < 160; i++) assert.ok(Math.abs(muLawToPcm(back[i]!) - muLawToPcm(ulaw[i]!)) <= 400, `round trip ${i}`);
+
+  detach();
+  assert.deepEqual([vonage.audioMessage("c1", Buffer.alloc(160)), vonage.markMessage("c1", "m"), vonage.clearMessage("c1")], [[], [], []]);
+  await sleep(40);
+  assert.equal(sent.length, 2, "nothing is sent for a detached stream");
 });

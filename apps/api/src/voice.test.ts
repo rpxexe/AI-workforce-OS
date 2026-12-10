@@ -2,7 +2,7 @@
 // A simulated Twilio connects over a real WebSocket and speaks Twilio's message format; the
 // Twilio REST calls, speech recognition, speech synthesis and the model are faked.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, beforeEach, mock, test } from "node:test";
 import { AIProviderError, type AIProvider, type CompletionRequest, type ToolCall } from "@workforce/ai-provider";
@@ -10,7 +10,7 @@ import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
 import { defaultCallSettings, defaultEmployeeConfig, type CallDetail, type CallPage, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import type { STTEvent, STTProvider } from "@workforce/stt";
-import { omnidimensionProvider, TelephonyError, telnyxProvider, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
+import { omnidimensionProvider, TelephonyError, telnyxProvider, twilioProvider, twilioSignature, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import { localTime } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type WebSocket from "ws";
@@ -132,6 +132,19 @@ const telnyx: TelephonyProvider = {
     return { providerNumberId: "tn-1" };
   },
 };
+// Vonage's real webhook check and NCCO answers; only the transfer route is exercised here.
+const vonage: TelephonyProvider = {
+  ...vonageProvider({ applicationId: "app-1", privateKey: "unused", signatureSecret: "vonage-secret" }),
+  // Records any number without credentials; here it must not claim the numbers other tests expect to be unowned.
+  configureNumber: async (number) => Promise.reject(new TelephonyError(`${number} is not a number in this Vonage account`)),
+};
+const vonageHook = (path: string, body: object, secret = "vonage-secret") => {
+  const raw = JSON.stringify(body);
+  const h = Buffer.from('{"alg":"HS256","typ":"JWT"}').toString("base64url");
+  const p = Buffer.from(JSON.stringify({ iat: Math.floor(Date.now() / 1000), payload_hash: createHash("sha256").update(raw).digest("hex") })).toString("base64url");
+  const sig = createHmac("sha256", secret).update(`${h}.${p}`).digest("base64url");
+  return app.inject({ method: "POST", url: path, headers: { "content-type": "application/json", authorization: `Bearer ${h}.${p}.${sig}` }, payload: raw });
+};
 // OmniDimension's real requests, webhook check and report parsing; its REST API is faked.
 type Dispatch = {
   agent_id: number;
@@ -150,7 +163,7 @@ const omnidimension = omnidimensionProvider({ apiKey: "omni-test-key", agentId: 
   if (url.endsWith("/calls/dispatch")) return Response.json({ success: true, status: "dispatched", requestId: 3166940 });
   return Response.json({ error: "not_found" }, { status: 404 });
 }) as unknown as typeof fetch);
-const voice: Omit<VoiceConfig, "providers"> = { telephony: [telephony, telnyx, omnidimension], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000 } };
+const voice: Omit<VoiceConfig, "providers"> = { telephony: [telephony, telnyx, omnidimension, vonage], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000 } };
 
 // ---- Helpers ----
 
@@ -975,6 +988,35 @@ test("live transfer: a handoff on a call puts the caller through to a person, wi
   const refused = await prisma.callTransfer.findFirstOrThrow({ where: { callId: third.callId } });
   assert.deepEqual([refused.status, refused.error], ["FAILED", "Twilio answered 400: cannot dial that number"]);
   third.hangUp();
+});
+
+test("Vonage transfer: only the leg's final status decides it; every answer is a JSON NCCO", async () => {
+  const sid = "CA-V1";
+  await inbound(sid);
+  const row = await prisma.call.findFirstOrThrow({ where: { providerCallId: sid } });
+  const attempt = await prisma.callTransfer.create({ data: { organizationId: row.organizationId, workspaceId: row.workspaceId, callId: row.id, to: "+15550006002" } });
+  const path = `/voice/vonage/transfer?transferId=${attempt.id}`;
+  const state = async () => (await prisma.callTransfer.findUniqueOrThrow({ where: { id: attempt.id } }));
+
+  assert.equal((await vonageHook(path, { status: "started", uuid: "v1" }, "wrong")).statusCode, 403);
+  for (const status of ["started", "ringing", "answered"]) {
+    const res = await vonageHook(path, { status, uuid: "v1" });
+    assert.equal(res.statusCode, 204, status);
+    assert.equal((await state()).status, "INITIATED", `${status} leaves the attempt open`);
+  }
+  const done = await vonageHook(path, { status: "completed", uuid: "v1", duration: "75" });
+  assert.equal(done.statusCode, 200);
+  assert.match(String(done.headers["content-type"]), /application\/json/);
+  assert.deepEqual(JSON.parse(done.payload), []);
+  const final = await state();
+  assert.deepEqual([final.status, final.talkSec], ["COMPLETED", 75]);
+
+  // A retried event changes nothing and still answers an NCCO; an unanswered dial says the fallback line as a talk action.
+  assert.deepEqual(JSON.parse((await vonageHook(path, { status: "completed", uuid: "v1", duration: "75" })).payload), []);
+  const missed = await prisma.callTransfer.create({ data: { organizationId: row.organizationId, workspaceId: row.workspaceId, callId: row.id, to: "+15550006002" } });
+  const fallback = await vonageHook(`/voice/vonage/transfer?transferId=${missed.id}`, { status: "timeout", uuid: "v1" });
+  assert.equal(JSON.parse(fallback.payload)[0].action, "talk");
+  assert.equal((await prisma.callTransfer.findUniqueOrThrow({ where: { id: missed.id } })).status, "NO_ANSWER");
 });
 
 test("recorder: both sides on one timeline; barge-in drops what was queued but not heard", () => {

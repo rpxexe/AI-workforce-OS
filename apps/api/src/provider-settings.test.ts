@@ -426,7 +426,9 @@ test("connections: admins connect, secrets are sealed and never returned, fields
   assert.deepEqual(missing.json<{ issues: { path: string }[] }>().issues.map((i) => i.path), ["configuration.region"]);
   const unknownField = await connect(adminOf(orgA), { ...deepgram, displayName: "X", credentials: { apiKey: "k-12345678", token: "y" } });
   assert.equal(unknownField.statusCode, 400);
-  assert.equal((await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} })).statusCode, 400, "Vonage needs its credentials");
+  const vonageMissing = await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} });
+  assert.equal(vonageMissing.statusCode, 400);
+  assert.deepEqual(vonageMissing.json<{ issues: { path: string }[] }>().issues.map((i) => i.path).sort(), ["credentials.applicationId", "credentials.privateKey", "credentials.signatureSecret"]);
   assert.equal((await connect(adminOf(orgA), { providerType: "stt", providerId: "nope", displayName: "N", credentials: {}, configuration: {} })).statusCode, 400);
 
   // Typed addresses must be public https: the server calls them.

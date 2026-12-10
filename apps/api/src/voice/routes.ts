@@ -532,7 +532,10 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       const { telephony, params } = await verified(req);
       reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
-      const { status, talkSec } = (telephony.dialResultOf ?? dialResultOf)(params);
+      const result = (telephony.dialResultOf ?? dialResultOf)(params);
+      // Not the end of the dial yet (Vonage reports each state): nothing changes and nothing is said.
+      if (!result) return reply.code(204).send();
+      const { status, talkSec } = result;
       const now = new Date();
       const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId } });
       // A retried webhook changes nothing.
@@ -549,7 +552,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           ]);
         }
       }
-      if ((attempt?.status === "INITIATED" ? status : attempt?.status) === "COMPLETED") return HANG_UP;
+      if ((attempt?.status === "INITIATED" ? status : attempt?.status) === "COMPLETED") return telephony.hangUp ?? HANG_UP;
       return telephony.sayAndHangUp(TRANSFER_UNANSWERED);
     });
   });

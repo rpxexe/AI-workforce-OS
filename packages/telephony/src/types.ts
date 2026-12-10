@@ -81,8 +81,12 @@ export interface TelephonyProvider {
   verifyWebhook(webhook: Webhook): boolean;
   /** An inbound call webhook's call id and numbers (+digits); without it, Twilio's CallSid, From and To. */
   inboundOf?(params: Record<string, string>): { providerCallId: string; from: string; to: string };
-  /** How a transfer's dial ended; without it, Twilio's fields (`dialResultOf`). */
-  dialResultOf?(params: Record<string, string>): { status: DialResult; talkSec: number | null };
+  /** How a transfer's dial ended; without it, Twilio's fields (`dialResultOf`). null: an event that is not the end yet (the dial is still ringing). */
+  dialResultOf?(params: Record<string, string>): { status: DialResult; talkSec: number | null } | null;
+  /** What ends a call after a transfer talked; the TwiML `HANG_UP` without it. */
+  readonly hangUp?: string;
+  /** The media stream's start event carries no call id (Vonage): the signed stream token alone admits it. */
+  readonly startsWithoutCallId?: boolean;
   /**
    * Providers whose transfer takes a URL rather than markup (Plivo): the markup that URL answers, dialing `to` and
    * posting the result to `actionUrl`. Served by POST /voice/<provider>/dial.

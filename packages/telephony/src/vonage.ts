@@ -18,7 +18,7 @@ const STATUS: Record<string, CallStatus> = {
   rejected: "FAILED",
   cancelled: "CANCELED",
 };
-const DIAL: Record<string, DialResult> = { completed: "COMPLETED", answered: "COMPLETED", busy: "BUSY", timeout: "NO_ANSWER", unanswered: "NO_ANSWER", cancelled: "CANCELED" };
+const DIAL: Record<string, DialResult> = { completed: "COMPLETED", busy: "BUSY", timeout: "NO_ANSWER", unanswered: "NO_ANSWER", cancelled: "CANCELED" };
 
 /** 20 ms of 16 kHz 16-bit audio, and its length in ms (640 bytes at 32 bytes per ms). */
 const FRAME_BYTES = 640;
@@ -73,11 +73,11 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
   };
 
   /** Per stream: audio not yet a whole frame, frames and marks waiting to go out, and the clock they are paced on. */
-  type Stream = { rest: Buffer; queue: (Buffer | string)[]; io?: Parameters<NonNullable<TelephonyProvider["attach"]>>[1]; timer?: NodeJS.Timeout; t0: number; sent: number };
+  type Stream = { last: number; rest: Buffer; queue: (Buffer | string)[]; io?: Parameters<NonNullable<TelephonyProvider["attach"]>>[1]; timer?: NodeJS.Timeout; t0: number; sent: number };
   const streams = new Map<string, Stream>();
   const stateOf = (id: string) => {
     let s = streams.get(id);
-    if (!s) streams.set(id, (s = { rest: Buffer.alloc(0), queue: [], t0: 0, sent: 0 }));
+    if (!s) streams.set(id, (s = { last: 0, rest: Buffer.alloc(0), queue: [], t0: 0, sent: 0 }));
     return s;
   };
 
@@ -142,7 +142,15 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
 
     statusOf: (params) => ({ providerCallId: params.uuid ?? "", status: STATUS[(params.status ?? "").toLowerCase()] ?? null, durationSec: num(params.duration) }),
 
-    dialResultOf: (params) => ({ status: DIAL[(params.status ?? "").toLowerCase()] ?? "FAILED", talkSec: num(params.duration) }),
+    // Only the leg's final status is a result: started, ringing and answered say the dial is still going.
+    dialResultOf(params) {
+      const status = (params.status ?? "").toLowerCase();
+      if (status === "started" || status === "ringing" || status === "answered") return null;
+      return { status: DIAL[status] ?? "FAILED", talkSec: num(params.duration) };
+    },
+
+    hangUp: "[]",
+    startsWithoutCallId: true,
 
     async placeCall({ to, from, answerUrl, statusCallbackUrl, timeLimitSec }) {
       if (!answerUrl) throw new TelephonyError("Vonage needs an answer URL to place a call");
@@ -205,9 +213,14 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
       return { type: "start", streamId: parameters.callId ?? "", providerCallId: "", parameters };
     },
 
+    // Audio, marks and clears for a stream that is not attached (not yet, or already ended) are dropped, so a late
+    // reply after the call ended leaves no state behind.
     audioMessage(streamId, audio) {
-      const s = stateOf(streamId);
-      s.rest = Buffer.concat([s.rest, upsample(toPcm(audio))]);
+      const s = streams.get(streamId);
+      if (!s || audio.length === 0) return [];
+      const pcm = toPcm(audio);
+      s.rest = Buffer.concat([s.rest, upsample(pcm, s.last)]);
+      s.last = pcm.readInt16LE(pcm.length - 2);
       const whole = s.rest.length - (s.rest.length % FRAME_BYTES);
       for (let i = 0; i < whole; i += FRAME_BYTES) s.queue.push(s.rest.subarray(i, i + FRAME_BYTES));
       s.rest = Buffer.from(s.rest.subarray(whole));
@@ -217,7 +230,8 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
 
     /** A sentence ended: what is left goes out padded with silence to a whole frame, then the mark. */
     markMessage(streamId, name) {
-      const s = stateOf(streamId);
+      const s = streams.get(streamId);
+      if (!s) return [];
       if (s.rest.length > 0) {
         s.queue.push(Buffer.concat([s.rest, Buffer.alloc(FRAME_BYTES - s.rest.length)]));
         s.rest = Buffer.alloc(0);
@@ -228,7 +242,8 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
     },
 
     clearMessage(streamId) {
-      const s = stateOf(streamId);
+      const s = streams.get(streamId);
+      if (!s) return [];
       s.queue = [];
       s.rest = Buffer.alloc(0);
       return [];

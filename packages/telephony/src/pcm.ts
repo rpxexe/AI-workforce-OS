@@ -32,15 +32,15 @@ export const fromPcm = (pcm: Buffer) => {
   return out;
 };
 
-/** 8 kHz PCM to 16 kHz by linear interpolation (the last sample of a chunk is repeated). */
-export function upsample(pcm8: Buffer) {
+/** 8 kHz PCM to 16 kHz by linear interpolation; `prev` is the last sample of the chunk before, so chunk boundaries have no step. */
+export function upsample(pcm8: Buffer, prev = 0) {
   const n = pcm8.length >> 1;
   const out = Buffer.alloc(n * 4);
   for (let i = 0; i < n; i++) {
-    const a = pcm8.readInt16LE(i * 2);
-    const b = i + 1 < n ? pcm8.readInt16LE((i + 1) * 2) : a;
-    out.writeInt16LE(a, i * 4);
-    out.writeInt16LE((a + b) >> 1, i * 4 + 2);
+    const b = pcm8.readInt16LE(i * 2);
+    const a = i > 0 ? pcm8.readInt16LE((i - 1) * 2) : prev;
+    out.writeInt16LE((a + b) >> 1, i * 4);
+    out.writeInt16LE(b, i * 4 + 2);
   }
   return out;
 }

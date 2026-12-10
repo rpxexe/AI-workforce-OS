@@ -180,8 +180,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     },
   });
   if (!call) throw new Error(`Call ${callId} not found`);
-  // Providers whose start event carries no call id (Vonage) are checked by the signed token alone.
-  if (call.providerCallId && event.providerCallId && call.providerCallId !== event.providerCallId) throw new Error("Stream belongs to another call");
+  // Providers whose start event carries no call id (Vonage) are admitted by the signed token alone.
+  if (!telephony.startsWithoutCallId && call.providerCallId && call.providerCallId !== event.providerCallId) throw new Error("Stream belongs to another call");
   if ((call.connectionId ?? null) !== deps.connectionId) throw new Error("Stream came in on another phone connection");
   // The version that was live when the call came in.
   const version = await prisma.aiEmployeeVersion.findUnique({
@@ -224,6 +224,9 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const send = (messages: Outgoing) => {
     for (const message of [messages].flat()) if (message?.length &&  socket.readyState === socket.OPEN) socket.send(message);
   };
+  // Providers that pace audio and emit marks themselves (Vonage) send and report through the session; attached before
+  // the first audio so none is dropped, and detached when the call ends.
+  const detach = telephony.attach?.(event.streamId, { send, emit: (e) => session.handle(e) });
   /** Until when a monitor is watching: lines, audio and state are published only while one is. */
   let watchedUntil = 0;
   const watched = () => Date.now() < watchedUntil;
@@ -674,7 +677,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       .catch((err: unknown) => log.error({ err, callId }, "Reading who answered failed"));
   }
 
-  let detach: (() => void) | undefined;
   const session = {
     handle(e: MediaEvent) {
       if (e.type === "audio") {
@@ -728,7 +730,5 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       }
     },
   };
-  // Providers that pace audio and emit marks themselves (Vonage) send and report through the session.
-  detach = telephony.attach?.(event.streamId, { send, emit: session.handle });
   return session;
 }
