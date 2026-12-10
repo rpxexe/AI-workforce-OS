@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 
 // Shared by the organization app shell and the platform shell, so both frames look the same.
 
-// Active item is solid primary in light mode and a gray fill in dark mode, as in the shadcn Mail example.
+// Active item is a soft primary tint in light mode (solid primary is kept for the Quick create button) and a gray fill in dark mode.
 export const NAV_ITEM_CLASS =
-  "h-8 font-medium data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:hover:bg-primary/90 data-[active=true]:hover:text-primary-foreground dark:data-[active=true]:bg-sidebar-accent dark:data-[active=true]:text-sidebar-accent-foreground dark:data-[active=true]:hover:bg-sidebar-accent";
+  "h-8 font-medium data-[active=true]:bg-primary/10 data-[active=true]:text-primary data-[active=true]:hover:bg-primary/15 data-[active=true]:hover:text-primary dark:data-[active=true]:bg-sidebar-accent dark:data-[active=true]:text-sidebar-accent-foreground dark:data-[active=true]:hover:bg-sidebar-accent";
 
 /** One click flips light and dark. The label is fixed: resolvedTheme is unknown on the server, so a label built from it would not hydrate. */
 export function ThemeToggle() {

@@ -19,10 +19,9 @@ import {
   PhoneCall,
   Pin,
   PinOff,
-  Plus,
+  UserRoundPlus,
   Route,
   Settings,
-  Sparkles,
   ShieldAlert,
   ShieldCheck,
   Store,
@@ -116,7 +115,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings };
 const BILLING: NavItem = { href: "/billing", label: "Billing", icon: CreditCard };
 /** The describe-to-create page: reached from the Quick create button and Ctrl+K, not from the menu. */
-const HOME: NavItem = { href: "/create", label: "Quick create", icon: Sparkles };
+const HOME: NavItem = { href: "/create", label: "Quick create", icon: UserRoundPlus };
 const NAV = [HOME, ...NAV_GROUPS.flatMap((group) => group.items), BILLING, SETTINGS];
 
 
@@ -296,9 +295,8 @@ function QuickCreate() {
         )}
       >
         <Link href={HOME.href} onClick={() => setOpenMobile(false)} aria-current={here ? "page" : undefined}>
-          <Sparkles aria-hidden />
+          <UserRoundPlus aria-hidden />
           <span>Quick create</span>
-          <Plus className="ml-auto opacity-80 group-data-[collapsible=icon]:hidden" aria-hidden />
         </Link>
       </SidebarMenuButton>
     </SidebarMenuItem>
