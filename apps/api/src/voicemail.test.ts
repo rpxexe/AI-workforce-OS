@@ -15,7 +15,7 @@ test("call bus: a command reaches only its call's listeners, and unsubscribing s
   assert.deepEqual(got, [{ type: "answered_by", result: "machine", beepDone: true }]);
   assert.deepEqual(other, []);
   stop();
-  bus.command("c1", { type: "hand_back" });
+  bus.command("c1", { type: "hand_back", monitor: "m" });
   assert.equal(got.length, 1);
 
   const events: unknown[] = [];

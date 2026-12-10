@@ -2,7 +2,7 @@
 // phone, and hands it back. Needs the database from .env to be running. Telephony, speech and the model are faked.
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
@@ -80,6 +80,8 @@ const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 40
   }
 };
 const b64 = (s: string) => Buffer.from(s).toString("base64");
+/** Whether a state event is about this monitor's own takeover. */
+const mine = (m: object) => (m as { mine?: boolean }).mine;
 
 /** A phone call in progress on the fake provider; `got` is what the caller's side received. */
 async function phoneCall() {
@@ -257,7 +259,66 @@ test("take over on a phone: transferred to the given number; browser calls canno
   await until(async () => (await prisma.callMonitorSession.count({ where: { callId } })) === 1, "the monitor session");
   web.send({ type: "take_over", mode: "phone", to: "+15550009999" });
   await until(() => web.got.some((m) => m.type === "state" && m.state === "transfer_unavailable"), "the refusal");
+  await sleep(100);
+  assert.equal((await prisma.callMonitorSession.findFirstOrThrow({ where: { callId } })).tookOver, false, "a refused takeover is not recorded");
   assert.equal(transfers.length, 1);
   web.socket.terminate();
   browser.close();
+});
+
+test("a second monitor cannot take a held call, talk on it, or hand it back by leaving", async () => {
+  const c = await phoneCall();
+  c.caller().onEvent({ type: "turn", text: "Hello" });
+  await until(async () => (await employeeLines(c.id)) === 2, "the first reply");
+  const a = await watch(await ticketUrl(c.id));
+  const b = await watch(await ticketUrl(c.id, adminOf(org)));
+  await until(async () => (await prisma.callMonitorSession.count({ where: { callId: c.id } })) === 2, "both monitor sessions");
+  a.send({ type: "take_over", mode: "browser" });
+  await until(() => a.got.some((m) => m.type === "state" && m.state === "supervisor" && mine(m) === true), "A holds the call");
+  assert.ok(b.got.some((m) => m.type === "state" && m.state === "supervisor" && mine(m) === false), "B sees that someone holds it");
+
+  b.send({ type: "take_over", mode: "browser" });
+  await until(() => b.got.some((m) => m.type === "state" && m.state === "taken"), "B refused");
+  assert.equal(a.got.some((m) => m.state === "taken"), false, "the refusal is B's alone");
+  b.send({ type: "audio", audio: b64("intruder") });
+  a.send({ type: "audio", audio: b64("holder") });
+  await until(() => c.heard("holder"), "A's audio");
+  assert.equal(c.heard("intruder"), false);
+  b.socket.terminate();
+  await until(async () => (await prisma.callMonitorSession.findFirstOrThrow({ where: { callId: c.id, userId: "user_admin" } })).endedAt !== null, "B's session to end");
+  assert.equal((await prisma.callMonitorSession.findFirstOrThrow({ where: { callId: c.id, userId: "user_admin" } })).tookOver, false);
+
+  // A still holds the call: the caller is not answered by the employee.
+  c.caller().onEvent({ type: "turn", text: "Still there?" });
+  await until(async () => (await prisma.callTranscript.count({ where: { callId: c.id, speaker: "CUSTOMER", text: "Still there?" } })) === 1, "the caller's line");
+  await sleep(300);
+  assert.equal(await employeeLines(c.id), 2);
+  assert.equal(a.got.some((m) => m.type === "state" && m.state === "ai"), false);
+  a.socket.terminate();
+  c.socket.close();
+});
+
+test("a supervisor who stops watching hands the call back once the watch lapses", async () => {
+  const c = await phoneCall();
+  c.caller().onEvent({ type: "turn", text: "Hello" });
+  await until(async () => (await employeeLines(c.id)) === 2, "the first reply");
+  const { conversationId } = await prisma.call.findUniqueOrThrow({ where: { id: c.id } });
+  // A monitor that takes over and then vanishes (a crashed instance): no watch, no hand_back, ever.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    bus.command(c.id, { type: "take_over", monitor: "vanished", by: "user_member", mode: "browser" });
+    for (let i = 0; i < 500 && (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId! } })).status !== "HUMAN_ACTIVE"; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+    c.caller().onEvent({ type: "turn", text: "Anyone?" });
+    mock.timers.tick(24_999);
+    assert.equal((await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId! } })).status, "HUMAN_ACTIVE");
+    mock.timers.tick(1);
+  } finally {
+    mock.timers.reset();
+  }
+  await until(async () => (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId! } })).status === "AI_ACTIVE", "the call back with the AI");
+  assert.equal(await employeeLines(c.id), 2, "nobody answered while it was held");
+  c.caller().onEvent({ type: "turn", text: "Hello again" });
+  await until(async () => (await employeeLines(c.id)) === 3, "the AI's reply");
+  c.socket.close();
 });

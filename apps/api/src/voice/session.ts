@@ -324,6 +324,10 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   let idleTimer: NodeJS.Timeout | undefined;
   /** A person took the call over from a monitor: the employee stays quiet until it is handed back. */
   let person: "browser" | "phone" | null = null;
+  /** The monitor holding the call; only its audio and hand_back count. */
+  let supervisor: string | undefined;
+  /** Hands a browser takeover back when its monitor stops watching (a closed laptop, a crashed instance). */
+  let supervisorTimer: NodeJS.Timeout | undefined;
   /** The supervisor's speech, in a browser takeover: their turns are the transcript's AGENT lines. */
   let supervisorStt: STTStream | undefined;
 
@@ -577,14 +581,28 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   };
   /** A monitor takes the call: in their browser (they talk through it), or on a phone the call is transferred to. */
   const takeOver = async (cmd: Extract<CallCommand, { type: "take_over" }>) => {
-    if (finished || person || transferred) return;
-    // Exotel and browser calls have no transfer to a number.
-    if (cmd.mode === "phone" && (web || telephony.name === "exotel")) return publish({ type: "state", state: "transfer_unavailable" });
+    if (finished || transferred) return;
+    const refuse = (state: "taken" | "transfer_unavailable") => publish({ type: "state", state, monitor: cmd.monitor });
+    if (person) return refuse("taken");
+    // Exotel and browser calls have no transfer to a number, and a call with no provider id cannot be transferred.
+    if (cmd.mode === "phone" && (web || telephony.name === "exotel" || !providerCallId)) return refuse("transfer_unavailable");
     person = cmd.mode;
+    supervisor = cmd.monitor;
     endHold();
     interrupt();
     clearTimeout(idleTimer);
-    if (cmd.mode === "phone") return handOver(cmd.to);
+    publish({ type: "state", state: "supervisor", monitor: cmd.monitor, mode: cmd.mode });
+    if (cmd.mode === "phone") {
+      await handOver(cmd.to);
+      // The provider refused: handOver told the caller and hung up; nobody holds the call.
+      if (!transferred) {
+        person = null;
+        supervisor = undefined;
+        publish({ type: "state", state: "ai" });
+      }
+      return;
+    }
+    stillWatching(cmd.monitor);
     // A browser call waiting for a person after a handoff: this is the person, so it no longer ends at the wait's end.
     waitingForPerson = false;
     clearTimeout(personTimer);
@@ -593,28 +611,40 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     } catch (err) {
       log.error({ err, callId }, "The supervisor's speech recognition could not start");
     }
-    publish({ type: "state", state: "supervisor" });
     if (!conversationId) return;
     // As the inbox's take-over: from the AI (a new handoff), or from people who already have it.
     const where = { id: conversationId, ...scope };
     const reason = "Taken over on a live call";
     if (!(await assignConversation(where, false, cmd.by, true, reason))) await assignConversation(where, true, cmd.by, true, reason);
   };
-  const handBack = async () => {
-    if (person !== "browser" || finished) return;
+  const handBack = async (monitor: string) => {
+    if (person !== "browser" || monitor !== supervisor || finished) return;
     person = null;
+    supervisor = undefined;
+    clearTimeout(supervisorTimer);
     supervisorStt?.close();
     supervisorStt = undefined;
     if (conversationId) await returnToAi({ id: conversationId, ...scope });
     publish({ type: "state", state: "ai" });
     waitForCaller();
   };
+  /** The supervisor's monitor is alive: a browser takeover lapses WATCH_MS after its last watch. */
+  const stillWatching = (monitor: string) => {
+    if (person !== "browser" || monitor !== supervisor) return;
+    clearTimeout(supervisorTimer);
+    supervisorTimer = setTimeout(() => {
+      log.warn({ callId }, "The supervisor stopped watching: the call goes back to the AI");
+      handBack(monitor).catch((err: unknown) => log.error({ err, callId }, "Handing the call back failed"));
+    }, WATCH_MS);
+  };
   const unsubscribe = deps.bus.onCommand(call.id, (cmd) => {
     if (cmd.type === "answered_by") onAnsweredBy(cmd).catch((err: unknown) => log.error({ err, callId }, "Handling voicemail failed"));
-    else if (cmd.type === "watch") watchedUntil = Date.now() + WATCH_MS;
-    else if (cmd.type === "take_over") takeOver(cmd).catch((err: unknown) => log.error({ err, callId }, "Taking the call over failed"));
-    else if (cmd.type === "hand_back") handBack().catch((err: unknown) => log.error({ err, callId }, "Handing the call back failed"));
-    else if (cmd.type === "supervisor_audio" && person === "browser" && !finished) {
+    else if (cmd.type === "watch") {
+      watchedUntil = Date.now() + WATCH_MS;
+      stillWatching(cmd.monitor);
+    } else if (cmd.type === "take_over") takeOver(cmd).catch((err: unknown) => log.error({ err, callId }, "Taking the call over failed"));
+    else if (cmd.type === "hand_back") handBack(cmd.monitor).catch((err: unknown) => log.error({ err, callId }, "Handing the call back failed"));
+    else if (cmd.type === "supervisor_audio" && person === "browser" && cmd.monitor === supervisor && !finished) {
       const audio = Buffer.from(cmd.audio, "base64");
       out.audio(audio);
       supervisorStt?.send(audio);
@@ -663,6 +693,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(maxTimer);
       clearTimeout(personTimer);
       clearTimeout(tapTimer);
+      clearTimeout(supervisorTimer);
       stt?.close();
       supervisorStt?.close();
       publish({ type: "state", state: "ended" });

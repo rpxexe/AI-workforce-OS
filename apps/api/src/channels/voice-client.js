@@ -144,11 +144,12 @@
     // Listens to a live call (both sides) from a monitor URL (POST /workspaces/:ws/calls/:id/monitor), and takes it over.
     //   const m = await WorkforceVoice.monitor({ url, onLine, onState, onLevel });
     //   await m.takeOver("browser"); m.takeOver("phone", "+15550001111"); m.handBack(); m.stop();
-    // onState("connecting" | "live" | "ai" | "supervisor" | "transfer_unavailable" | "ended"), onLine({ speaker, text })
+    // onState(state, { mine, mode }): "connecting" | "live" | "ai" | "supervisor" (mine: this monitor holds the call, mode
+    // "browser" | "phone") | "taken" (someone else holds it) | "transfer_unavailable" | "ended". onLine({ speaker, text })
     // with speaker "CUSTOMER" | "EMPLOYEE" | "AGENT", onLevel(0..1): the microphone while in control.
     // takeOver("browser") rejects when the microphone is refused (error.name "NotAllowedError").
     monitor: async function (o) {
-      var state = function (s) { if (o.onState) o.onState(s); };
+      var state = function (s, info) { if (o.onState) o.onState(s, info || {}); };
       state("connecting");
       var context = new (window.AudioContext || window.webkitAudioContext)();
       var urls = [moduleUrl(CAPTURE), moduleUrl(PLAYBACK)];
@@ -188,9 +189,10 @@
         if (m.type === "audio" && players[m.side] && !(mic && m.side === "employee")) players[m.side].port.postMessage({ audio: unb64(m.audio) });
         else if (m.type === "line" && o.onLine) o.onLine({ speaker: m.speaker, text: m.text });
         else if (m.type === "state") {
-          if (m.state === "ai") stopMic();
+          // Handed back, or our takeover refused: the microphone started for it stops.
+          if (m.state === "ai" || m.state === "taken" || (m.state === "supervisor" && !m.mine)) stopMic();
           if (m.state === "ended") socket.close();
-          state(m.state);
+          state(m.state, { mine: !!m.mine, mode: m.mode });
         }
       };
       socket.onclose = finish;

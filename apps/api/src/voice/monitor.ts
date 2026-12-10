@@ -62,23 +62,54 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
     if (!userId) return socket.close(4403, "Invalid or expired ticket");
 
     let closed = false;
-    /** How this monitor took the call over, if it did. */
+    /** This monitor's id (its session row): the call answers its commands by it. */
+    let monitor: string | undefined;
+    /** How this monitor holds the call, once the call accepted its take_over. */
     let taken: "browser" | "phone" | null = null;
-    const session = prisma.call.findUnique({ where: { id: callId }, select: { organizationId: true, workspaceId: true, status: true } }).then((call) => {
+    let heartbeat: NodeJS.Timeout | undefined;
+    /** Whether the browser answered the last ping; one missed pong closes the socket (and hands the call back). */
+    let alive = true;
+    socket.on("pong", () => (alive = true));
+
+    const send = (m: object) => {
+      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
+    };
+    const off = bus.onEvent(callId, (event) => {
+      if (event.type === "state") {
+        const mine = !!monitor && event.monitor === monitor;
+        // Refusals are for the monitor that asked.
+        if ((event.state === "taken" || event.state === "transfer_unavailable") && !mine) return;
+        if (event.state === "supervisor" && mine) {
+          taken = event.mode ?? null;
+          prisma.callMonitorSession
+            .update({ where: { id: monitor! }, data: { tookOver: true, mode: event.mode } })
+            .catch((err: unknown) => req.log.error({ err, callId }, "Recording a takeover failed"));
+        } else if (event.state === "ai" || event.state === "ended") taken = null;
+        send({ type: "state", state: event.state, mode: event.mode, mine });
+      } else send(event);
+    });
+
+    const session = prisma.call.findUnique({ where: { id: callId }, select: { organizationId: true, workspaceId: true, status: true } }).then(async (call) => {
       if (!call || call.status !== "IN_PROGRESS") {
         socket.close(4409, "The call is not in progress");
         return null;
       }
-      return prisma.callMonitorSession.create({ data: { organizationId: call.organizationId, workspaceId: call.workspaceId, callId, userId }, select: { id: true } });
+      const row = await prisma.callMonitorSession.create({ data: { organizationId: call.organizationId, workspaceId: call.workspaceId, callId, userId }, select: { id: true } });
+      // Closed while the row was written: the close handler ends it.
+      if (closed) return row;
+      monitor = row.id;
+      const watch = () => bus.command(callId, { type: "watch", monitor: row.id });
+      watch();
+      heartbeat = setInterval(() => {
+        if (!alive) return socket.terminate();
+        alive = false;
+        socket.ping();
+        watch();
+      }, WATCH_EVERY_MS);
+      return row;
     });
-    const off = bus.onEvent(callId, (event) => {
-      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(event));
-    });
-    const watch = () => bus.command(callId, { type: "watch" });
-    watch();
-    const heartbeat = setInterval(watch, WATCH_EVERY_MS);
 
-    const onMessage = async (id: string, data: string) => {
+    const onMessage = (id: string, data: string) => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(data);
@@ -89,16 +120,10 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
       if (closed || !m.success) return;
       const msg = m.data;
       if (msg.type === "audio") {
-        // Only the supervisor who took the call over in the browser talks on it.
-        if (taken === "browser") bus.command(callId, { type: "supervisor_audio", audio: msg.audio });
-      } else if (msg.type === "hand_back") {
-        if (taken) bus.command(callId, { type: "hand_back" });
-        taken = null;
-      } else {
-        taken = msg.mode;
-        bus.command(callId, { type: "take_over", by: userId, mode: msg.mode, ...(msg.mode === "phone" && { to: msg.to }) });
-        await prisma.callMonitorSession.update({ where: { id }, data: { tookOver: true, mode: msg.mode } });
-      }
+        // Only the monitor holding the call in the browser talks on it (the call checks too).
+        if (taken === "browser") bus.command(callId, { type: "supervisor_audio", monitor: id, audio: msg.audio });
+      } else if (msg.type === "hand_back") bus.command(callId, { type: "hand_back", monitor: id });
+      else bus.command(callId, { type: "take_over", monitor: id, by: userId, mode: msg.mode, ...(msg.mode === "phone" && { to: msg.to }) });
     };
     // In order, once the session row exists.
     socket.on("message", (data) => {
@@ -110,7 +135,7 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
       closed = true;
       clearInterval(heartbeat);
       off();
-      if (taken) bus.command(callId, { type: "hand_back" });
+      if (taken && monitor) bus.command(callId, { type: "hand_back", monitor });
       session
         .then((row) => row && prisma.callMonitorSession.update({ where: { id: row.id }, data: { endedAt: new Date() } }))
         .catch((err: unknown) => req.log.error({ err, callId }, "Ending a monitor session failed"));

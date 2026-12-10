@@ -5,18 +5,25 @@ import type { Broadcast } from "../shared.ts";
 export type CallCommand =
   /** "unknown": the provider could not tell; the call goes on as with a person. */
   | { type: "answered_by"; result: "human" | "machine" | "unknown"; beepDone: boolean }
+  // `monitor`: the monitor's own id (its CallMonitorSession row), so the call knows which monitor holds it.
   /** A monitor is open (heartbeat, every 10 s). */
-  | { type: "watch" }
-  /** base64 mu-law. */
-  | { type: "supervisor_audio"; audio: string }
-  | { type: "take_over"; by: string; mode: "browser" | "phone"; to?: string }
-  | { type: "hand_back" };
+  | { type: "watch"; monitor: string }
+  /** base64 mu-law; ignored unless `monitor` holds the call in the browser. */
+  | { type: "supervisor_audio"; monitor: string; audio: string }
+  /** `by`: the member taking over (the conversation's assignee). */
+  | { type: "take_over"; monitor: string; by: string; mode: "browser" | "phone"; to?: string }
+  /** Ignored unless `monitor` holds the call. */
+  | { type: "hand_back"; monitor: string };
 
 export type CallEvent =
   | { type: "line"; speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string; offsetMs: number }
   /** base64 mu-law, batched 100 ms. */
   | { type: "audio"; side: "caller" | "employee"; audio: string }
-  | { type: "state"; state: "ai" | "supervisor" | "ended" | "transfer_unavailable" };
+  /**
+   * "supervisor": `monitor` took the call (`mode`). "taken" and "transfer_unavailable" refuse `monitor`'s take_over:
+   * someone else holds the call, or the call cannot go to a phone.
+   */
+  | { type: "state"; state: "ai" | "supervisor" | "ended" | "transfer_unavailable" | "taken"; monitor?: string; mode?: "browser" | "phone" };
 
 export type CallBus = {
   command(callId: string, cmd: CallCommand): void;

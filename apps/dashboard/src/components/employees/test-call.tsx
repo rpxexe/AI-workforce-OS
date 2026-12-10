@@ -29,7 +29,7 @@ declare global {
       monitor: (o: {
         url: string;
         onLine: (line: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string }) => void;
-        onState: (state: "connecting" | "live" | "ai" | "supervisor" | "transfer_unavailable" | "ended") => void;
+        onState: (state: "connecting" | "live" | "ai" | "supervisor" | "taken" | "transfer_unavailable" | "ended", info: { mine: boolean; mode?: "browser" | "phone" }) => void;
         onLevel?: (level: number) => void;
       }) => Promise<{ takeOver: (mode: "browser" | "phone", to?: string) => Promise<void>; handBack: () => void; stop: () => void }>;
     };
