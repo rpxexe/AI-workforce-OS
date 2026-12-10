@@ -152,6 +152,8 @@ export type InboxConversation = Omit<InboxItem, "lastMessage" | "handoff" | "unr
   transfers: CallTransferRecord[];
   /** Whether an agent's message can reach the customer on this channel (not on voice or workflow conversations). */
   canReply: boolean;
+  /** Voice only: the call came from a browser (Test call or the widget's Call button), so there is no number to call back. */
+  browserCall: boolean;
   /** Language, sentiment, intent, entities, resolution and escalation, worked out from the messages (Phase 15). */
   insight: ConversationInsight;
 };

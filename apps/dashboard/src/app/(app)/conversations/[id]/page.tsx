@@ -125,6 +125,7 @@ const SAMPLE: InboxConversation = {
   suggestions: [],
   transfers: [],
   canReply: true,
+  browserCall: false,
   insight: {
     primaryLanguage: "en",
     languages: [{ language: "en", messages: 3 }],
@@ -696,7 +697,9 @@ export default withWorkspace(function ConversationPage({ workspace }) {
             <div className="shrink-0 px-3 pb-3">
               {!data.canReply ? (
                 <p className="text-sm text-muted-foreground">
-                  {data.channel === "voice"
+                  {data.channel === "voice" && data.browserCall
+                    ? "This was a browser call: it cannot be continued by text, and there is no number to call back. Take over a live call from the Calls page."
+                    : data.channel === "voice"
                     ? "This was a phone call: it cannot be continued by text. Call the customer back."
                     : "There is no customer to write to in this conversation."}
                 </p>
