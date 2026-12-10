@@ -76,18 +76,6 @@ const llm = (id: string, name: string, docsUrl: string, models: string[] = [], e
   docsUrl,
   ...extra,
 });
-const soon = (id: string, type: ProviderType, name: string, docsUrl: string, notes: string): ProviderMeta => ({
-  id,
-  type,
-  name,
-  status: "coming_soon",
-  capabilities: [],
-  credentialFields: [],
-  configFields: [],
-  models: [],
-  docsUrl,
-  notes,
-});
 const s3Keys = [secret("accessKeyId", "Access key ID"), secret("secretAccessKey", "Secret access key")];
 const speechKey = [apiKey];
 const region = (example: string) => text("region", "Region", true, { placeholder: example });

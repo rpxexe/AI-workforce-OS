@@ -597,8 +597,9 @@ test("ambient: nothing during the voicemail hold; then 20 ms frames with the spe
   // Volume 0 keeps the speech bytes as they were, so the text can be read back.
   await until(() => Buffer.concat(media()).includes(OUTBOUND_GREETING), "the greeting");
   assert.ok(media().every((f) => f.length === 160), "paced 160-byte frames");
-  await until(() => phone.got.some((m) => m.event === "mark"), "the greeting's mark, after its audio");
-  phone.playAll();
+  // The whole greeting is heard (every mark echoed) before the hang-up. The fake phone sends no caller audio, so the
+  // recorder's clock stays at 0 and a hang-up mid-greeting would cut all of the employee's audio as never heard.
+  await greeted(phone);
   const after = media().length;
   await sleep(200);
   assert.ok(media().length >= after + 5, "frames keep coming while nobody speaks");
@@ -609,6 +610,7 @@ test("ambient: nothing during the voicemail hold; then 20 ms frames with the spe
   await until(async () => (await prisma.callRecording.count({ where: { callId: placedCall.callId } })) === 1, "the recording to be saved");
   const recording = await prisma.callRecording.findUniqueOrThrow({ where: { callId: placedCall.callId } });
   assert.ok(Buffer.from(recording.content!).includes(OUTBOUND_GREETING), "the recording has what the caller heard");
+  assert.ok(Buffer.from(recording.content!).includes("This call is recorded."), "and the notice that it is recorded");
   await prisma.aiEmployee.update({ where: { id: employeeId }, data: { recordCalls: false } });
 });
 
