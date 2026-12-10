@@ -309,6 +309,7 @@ export function inboxRoutes(
   /** The conversation for an agent; with `after`, its messages are only the ones after that position (polling). */
   const detail = async (id: string, after?: string): Promise<InboxConversation> => {
     const transfers = prisma.callTransfer.findMany({ where: { conversationId: id }, orderBy: { createdAt: "asc" } });
+    const browserCall = prisma.call.count({ where: { conversationId: id, provider: "web" } });
     const c = await prisma.conversation.findUniqueOrThrow({
       where: { id },
       include: {
@@ -325,6 +326,7 @@ export function inboxRoutes(
       suggestions: c.suggestions.map(toSuggestion),
       transfers: (await transfers).map(toTransferRecord),
       canReply: REPLY_CHANNELS.includes(c.channel) && (READ_BACK_CHANNELS.includes(c.channel) || c.customer !== null),
+      browserCall: (await browserCall) > 0,
       insight: analyzeConversation({ messages: newestRows, status: c.status, handoffs: c.handoffs, ...operating(c) }),
     };
   };
