@@ -59,6 +59,9 @@ export type DelegatedRecording = { audio: Buffer; contentType: string };
 
 export type AnsweredBy = { providerCallId: string; result: "human" | "machine" | "unknown"; beepDone: boolean };
 
+/** What goes over the media socket. */
+export type Outgoing = string | Buffer | (string | Buffer)[];
+
 export interface TelephonyProvider {
   readonly name: string;
   /**
@@ -132,10 +135,18 @@ export interface TelephonyProvider {
   transferCall(providerCallId: string, to: string, actionUrl: string): Promise<void>;
   /** Points a number the account owns at our webhooks. Fails if the account does not own it. */
   configureNumber(number: string, urls: { voiceUrl: string; statusCallbackUrl: string }): Promise<{ providerNumberId: string }>;
-  parseMedia(message: string): MediaEvent;
-  /** Messages to send; a provider that needs larger chunks may buffer and return none until it has enough. */
-  audioMessage(streamId: string, audio: Buffer): string | string[];
-  markMessage(streamId: string, name: string): string | string[];
+  /** `binary` is set (and `message` empty) only for a binary frame, which only Vonage sends; the rest is text. */
+  parseMedia(message: string, binary?: Buffer): MediaEvent;
+  /** Messages to send (text, or a Buffer for a binary frame); a provider that needs larger chunks may buffer and return none until it has enough. */
+  audioMessage(streamId: string, audio: Buffer): Outgoing;
+  markMessage(streamId: string, name: string): Outgoing;
   /** Drops audio not yet played: how barge-in stops the employee mid-sentence. */
-  clearMessage(streamId: string): string | string[];
+  clearMessage(streamId: string): Outgoing;
+  /**
+   * Providers that send on their own clock (Vonage paces audio and emits marks locally, its socket has neither):
+   * called when the stream starts with a way to send on the socket and to report events; returns a cleanup.
+   */
+  attach?(streamId: string, io: { send(message: string | Buffer): void; emit(event: MediaEvent): void }): () => void;
+  /** Content type of the markup webhooks answer; text/xml without it. */
+  readonly markupType?: string;
 }

@@ -65,7 +65,7 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
   for (const llm of ["groq", "mistral", "deepseek", "xai", "together", "fireworks", "huggingface"]) assert.ok(ids("llm").includes(llm), llm);
   assert.deepEqual(
     PROVIDER_CATALOG.filter((p) => p.status === "coming_soon").map((p) => p.id),
-    ["vonage", "sip"],
+    [],
   );
   // Live phone-call recognition is a capability: transcribe-only providers cannot take calls.
   assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai"]);
@@ -426,7 +426,7 @@ test("connections: admins connect, secrets are sealed and never returned, fields
   assert.deepEqual(missing.json<{ issues: { path: string }[] }>().issues.map((i) => i.path), ["configuration.region"]);
   const unknownField = await connect(adminOf(orgA), { ...deepgram, displayName: "X", credentials: { apiKey: "k-12345678", token: "y" } });
   assert.equal(unknownField.statusCode, 400);
-  assert.match((await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} })).payload, /coming soon/);
+  assert.equal((await connect(adminOf(orgA), { providerType: "telephony", providerId: "vonage", displayName: "V", credentials: {}, configuration: {} })).statusCode, 400, "Vonage needs its credentials");
   assert.equal((await connect(adminOf(orgA), { providerType: "stt", providerId: "nope", displayName: "N", credentials: {}, configuration: {} })).statusCode, 400);
 
   // Typed addresses must be public https: the server calls them.

@@ -5,7 +5,7 @@ import { AIProviderError, createProvider, VENDOR_BASE_URLS, type AIProvider } fr
 import { metaWhatsApp, resendEmail, telnyxWhatsApp, twilioWhatsApp, type WhatsAppProvider } from "@workforce/channels";
 import { kindOfStatus, PROVIDER_CATALOG, ProviderError, type ProviderMeta, type ProviderType, type TestConnectionResult } from "@workforce/shared";
 import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, openAITranscriber, type STTProvider } from "@workforce/stt";
-import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, type TelephonyProvider } from "@workforce/telephony";
+import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, vonageJwt, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import {
   azureTTSProvider,
   cartesiaProvider,
@@ -313,6 +313,29 @@ const TELEPHONY: Record<string, Entry<"telephony">> = {
     test: async (c, signal) => {
       // No account lookup is documented; the balance proves the key, the token and the SID on this cluster.
       await getJson(c.fetch, `https://${exotelHost(c)}/v1/Accounts/${encodeURIComponent(str(c, "accountSid"))}/Balance.json`, { authorization: basic(c.credentials.apiKey ?? "", c.credentials.apiToken ?? "") }, signal);
+      return {};
+    },
+  },
+  vonage: {
+    build: (c) =>
+      vonageProvider({
+        applicationId: c.credentials.applicationId ?? "",
+        privateKey: c.credentials.privateKey ?? "",
+        signatureSecret: c.credentials.signatureSecret ?? "",
+        apiKey: c.credentials.apiKey || undefined,
+        apiSecret: c.credentials.apiSecret || undefined,
+        fetch: c.fetch,
+      }),
+    test: async (c, signal) => {
+      // Proves the application id and that the private key signs for it.
+      const id = c.credentials.applicationId ?? "";
+      let jwt: string;
+      try {
+        jwt = vonageJwt(id, c.credentials.privateKey ?? "");
+      } catch {
+        throw new ProviderError("config", "The private key is not a valid PEM key");
+      }
+      await getJson(c.fetch, `https://api.nexmo.com/v2/applications/${encodeURIComponent(id)}`, { authorization: `Bearer ${jwt}` }, signal);
       return {};
     },
   },

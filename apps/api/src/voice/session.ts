@@ -9,7 +9,7 @@ import { prisma } from "@workforce/database";
 import type { MemoryService } from "@workforce/memory";
 import type { UsageLimiter } from "@workforce/shared";
 import type { STTEvent, STTProvider, STTStream } from "@workforce/stt";
-import type { MediaEvent, TelephonyProvider } from "@workforce/telephony";
+import type { MediaEvent, Outgoing, TelephonyProvider } from "@workforce/telephony";
 import { ENDED_STATUSES } from "@workforce/telephony";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
@@ -134,8 +134,9 @@ export function runCallSession(socket: WebSocket, deps: SessionDeps) {
   let live: Awaited<ReturnType<typeof startCall>> | undefined;
   let stopped = false;
 
-  socket.on("message", (data) => {
-    const event = telephony.parseMedia(data.toString());
+  socket.on("message", (data, isBinary) => {
+    // Only Vonage sends binary frames (caller audio); the rest is text.
+    const event = isBinary ? telephony.parseMedia("", data as Buffer) : telephony.parseMedia(data.toString());
     if (event.type === "start") {
       startCall(event, socket, deps).then(
         (call) => {
@@ -179,7 +180,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     },
   });
   if (!call) throw new Error(`Call ${callId} not found`);
-  if (call.providerCallId && call.providerCallId !== event.providerCallId) throw new Error("Stream belongs to another call");
+  // Providers whose start event carries no call id (Vonage) are checked by the signed token alone.
+  if (call.providerCallId && event.providerCallId && call.providerCallId !== event.providerCallId) throw new Error("Stream belongs to another call");
   if ((call.connectionId ?? null) !== deps.connectionId) throw new Error("Stream came in on another phone connection");
   // The version that was live when the call came in.
   const version = await prisma.aiEmployeeVersion.findUnique({
@@ -219,8 +221,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   /** Where an employee line goes in the transcript: when the caller started hearing it, not when it was asked for. */
   const heardFrom = (speaker: Speaker, asked: number) => (speaker.firstAudioAt === null ? asked : speaker.firstAudioAt - answeredAt.getTime());
 
-  const send = (messages: string | string[]) => {
-    for (const message of [messages].flat()) if (message && socket.readyState === socket.OPEN) socket.send(message);
+  const send = (messages: Outgoing) => {
+    for (const message of [messages].flat()) if (message?.length &&  socket.readyState === socket.OPEN) socket.send(message);
   };
   /** Until when a monitor is watching: lines, audio and state are published only while one is. */
   let watchedUntil = 0;
@@ -672,7 +674,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       .catch((err: unknown) => log.error({ err, callId }, "Reading who answered failed"));
   }
 
-  return {
+  let detach: (() => void) | undefined;
+  const session = {
     handle(e: MediaEvent) {
       if (e.type === "audio") {
         recorder?.caller(e.audio);
@@ -694,6 +697,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(personTimer);
       clearTimeout(tapTimer);
       clearTimeout(supervisorTimer);
+      detach?.();
       stt?.close();
       supervisorStt?.close();
       publish({ type: "state", state: "ended" });
@@ -724,4 +728,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       }
     },
   };
+  // Providers that pace audio and emit marks themselves (Vonage) send and report through the session.
+  detach = telephony.attach?.(event.streamId, { send, emit: session.handle });
+  return session;
 }

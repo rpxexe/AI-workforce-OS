@@ -440,7 +440,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
     both("/inbound", async (req, reply) => {
       const { v, telephony, params, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { providerCallId, from, to } = telephony.inboundOf?.(params) ?? { providerCallId: params.CallSid ?? "", from: params.From ?? "", to: params.To ?? "" };
       const admitted = await admit(telephony, connectionId, providerCallId, from, to);
       if ("refused" in admitted) return telephony.sayAndHangUp(admitted.refused);
@@ -450,7 +450,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // Providers that fetch an outbound call's markup when it is answered (Plivo): connects it to the stream.
     both("/answer", async (req, reply) => {
       const { v, telephony, params, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
       const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND" } });
       if (!call || ENDED_STATUSES.includes(call.status)) return telephony.sayAndHangUp("Goodbye.");
@@ -462,7 +462,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // Providers whose transfer fetches markup from a URL (Plivo): the dial for a transfer in progress.
     both("/dial", async (req, reply) => {
       const { v, telephony, connectionId } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
       const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId }, include: { call: { select: { provider: true, connectionId: true } } } });
       if (!attempt || attempt.status !== "INITIATED" || attempt.call.provider !== telephony.name || (attempt.call.connectionId ?? null) !== connectionId || !telephony.dialMarkup)
@@ -530,7 +530,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // conversation stays in the inbox queue.
     both("/transfer", async (req, reply) => {
       const { telephony, params } = await verified(req);
-      reply.type("text/xml");
+      reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
       const { status, talkSec } = (telephony.dialResultOf ?? dialResultOf)(params);
       const now = new Date();

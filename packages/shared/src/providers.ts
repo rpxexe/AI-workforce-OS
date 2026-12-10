@@ -373,7 +373,25 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     notes:
       "In Exotel, build a flow: a Voicebot applet with the stream URL shown on this connection, then a Hangup applet; attach your ExoPhone to it, and use its App ID here for outbound calls. Exotel has no transfer API, so handoffs end with a callback promise. Not yet tried against the real API.",
   },
-  soon("vonage", "telephony", "Vonage", "https://developer.vonage.com/en/voice/voice-api/overview", "Vonage streams 16 kHz linear PCM over its own WebSocket protocol; coming soon."),
+  {
+    id: "vonage",
+    type: "telephony",
+    name: "Vonage",
+    status: "supported",
+    capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
+    credentialFields: [
+      text("applicationId", "Application ID", true),
+      secret("privateKey", "Private key"),
+      secret("signatureSecret", "Signature secret"),
+      secret("apiKey", "API key", false, "Optional: with the API secret, adding a number checks the account owns it"),
+      secret("apiSecret", "API secret", false),
+    ],
+    configFields: [],
+    models: [],
+    docsUrl: "https://developer.vonage.com/en/voice/voice-api/overview",
+    notes:
+      "Create a Voice application in Vonage with answer and event URLs (POST) set to the voice and status URLs shown here, and link your numbers to it in Vonage's dashboard: Vonage has no per-number URL API, so adding a number here only records it. Signed webhooks need the application's signature secret. Vonage streams 16 kHz linear PCM, converted at our edge. Not yet tried against the real API.",
+  },
 
   // ---- Messaging ----
   {
