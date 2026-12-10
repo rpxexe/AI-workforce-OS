@@ -21,21 +21,18 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  // `seconds` is set where the window opens; the effect only counts it down.
   useEffect(() => {
     if (!open) return;
-    const tick = () => setSeconds(left(expiresAt));
-    const first = setTimeout(tick, 0); // not in the effect body: keeps the state change out of the render pass
-    const timer = setInterval(tick, 1000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
+    const timer = setInterval(() => setSeconds(left(expiresAt)), 1000);
+    return () => clearInterval(timer);
   }, [open, expiresAt]);
 
   const start = async (fresh: boolean) => {
     // A window still open (after a reload) is resumed, not replaced: each new one counts toward the daily limit.
     if (!fresh && left(number.verifyExpiresAt ?? null) > 0) {
       setExpiresAt(number.verifyExpiresAt ?? null);
+      setSeconds(left(number.verifyExpiresAt ?? null));
       setCode("");
       setOpen(true);
       return;
@@ -44,6 +41,7 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
     try {
       const res = await api<{ expiresAt: string }>(`${base}/phone-numbers/${number.id}/verify`, { method: "POST" });
       setExpiresAt(res.expiresAt);
+      setSeconds(left(res.expiresAt));
       setCode("");
       setOpen(true);
     } catch {
@@ -60,7 +58,11 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
       onChanged();
     } catch (err) {
       setCode("");
-      if (err instanceof ApiRequestError && err.status === 410) setExpiresAt(null); // window over: offer "Start again"
+      // Window over: offer "Start again".
+      if (err instanceof ApiRequestError && err.status === 410) {
+        setExpiresAt(null);
+        setSeconds(0);
+      }
     } finally {
       setBusy(false);
     }

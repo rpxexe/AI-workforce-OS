@@ -652,6 +652,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       : await voice.providers.defaultOf(scope.organizationId, "telephony");
     if (body.connectionId && !chosen) throw httpError(400, "Unknown phone connection");
     const sip = body.via === "sip";
+    // A SIP number is not checked against the provider account, so on the platform's account it could claim anyone's number.
+    if (sip && !chosen) throw httpError(400, "SIP numbers need your own Twilio or Telnyx connection: connect one in Settings");
     const candidates: { telephony: TelephonyProvider; connectionId: string | null }[] = (chosen
       ? [{ telephony: await providerOf(chosen.providerId, chosen.id), connectionId: chosen.id }]
       : voice.telephony.map((telephony) => ({ telephony, connectionId: null }))

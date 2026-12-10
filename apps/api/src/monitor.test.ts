@@ -238,24 +238,33 @@ test("take over in the browser, talk, hand back", async () => {
   c.socket.close();
 });
 
-test("take over on a phone: transferred to the given number; browser calls cannot", async () => {
+test("take over on a phone: admins only, transferred to the given number; browser calls cannot", async () => {
   const c = await phoneCall();
-  const monitor = await watch(await ticketUrl(c.id));
-  await until(async () => (await prisma.callMonitorSession.count({ where: { callId: c.id } })) === 1, "the monitor session");
+  // A member may listen and take over in the browser, but not ring a number at the organization's cost.
+  const member = await watch(await ticketUrl(c.id));
+  await until(async () => (await prisma.callMonitorSession.count({ where: { callId: c.id } })) === 1, "the member's monitor session");
+  member.send({ type: "take_over", mode: "phone", to: "+15550009999" });
+  await sleep(300);
+  assert.deepEqual(transfers, []);
+  member.socket.terminate();
+
+  const monitor = await watch(await ticketUrl(c.id, adminOf(org)));
+  await until(async () => (await prisma.callMonitorSession.count({ where: { callId: c.id } })) === 2, "the admin's monitor session");
   monitor.send({ type: "take_over", mode: "phone", to: "not a number" });
   monitor.send({ type: "take_over", mode: "phone", to: "+15550009999" });
   await until(() => transfers.length > 0, "the transfer");
   assert.deepEqual(transfers, [{ sid: `web:${c.id}`, to: "+15550009999" }]);
   monitor.socket.terminate();
-  await until(async () => (await prisma.callMonitorSession.findFirstOrThrow({ where: { callId: c.id } })).endedAt !== null, "the session to end");
-  assert.equal((await prisma.callMonitorSession.findFirstOrThrow({ where: { callId: c.id } })).mode, "phone");
+  const adminSession = { callId: c.id, userId: "user_admin" };
+  await until(async () => (await prisma.callMonitorSession.findFirstOrThrow({ where: adminSession })).endedAt !== null, "the session to end");
+  assert.equal((await prisma.callMonitorSession.findFirstOrThrow({ where: adminSession })).mode, "phone");
   c.socket.close();
 
   const { callId, token } = (await api("POST", `/workspaces/${ws}/employees/${ava}/test-call`, { version: "published" }, memberOf(org))).json<{ callId: string; token: string }>();
   const browser: WebSocket = await app.injectWS("/voice/web/stream");
   browser.send(JSON.stringify({ event: "start", callId, token }));
   await until(async () => (await prisma.call.findUniqueOrThrow({ where: { id: callId } })).status === "IN_PROGRESS", "the browser call");
-  const web = await watch(await ticketUrl(callId));
+  const web = await watch(await ticketUrl(callId, adminOf(org)));
   await until(async () => (await prisma.callMonitorSession.count({ where: { callId } })) === 1, "the monitor session");
   web.send({ type: "take_over", mode: "phone", to: "+15550009999" });
   await until(() => web.got.some((m) => m.type === "state" && m.state === "transfer_unavailable"), "the refusal");

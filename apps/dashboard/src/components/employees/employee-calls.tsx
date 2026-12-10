@@ -1,6 +1,6 @@
 "use client";
 
-import { PROVIDER_CATALOG, VOICEMAIL_ACTIONS, type AmbientAudio, type CallSettings } from "@workforce/shared";
+import { DEFAULT_MAX_CALL_MIN, PROVIDER_CATALOG, VOICEMAIL_ACTIONS, type AmbientAudio, type CallSettings } from "@workforce/shared";
 import { Trash2, Upload, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -129,8 +129,8 @@ export function EmployeeCalls({
           <Field id="silenceHangUpSec" label="Hang up after that (seconds)" hint="Counted from the prompt." error={issues["calls.silenceHangUpSec"]}>
             <Input id="silenceHangUpSec" type="number" min={5} max={300} value={value.silenceHangUpSec} onChange={num("silenceHangUpSec")} />
           </Field>
-          <Field id="maxCallMinutes" label="Max call length (minutes)" error={issues["calls.maxCallMinutes"]}>
-            <Input id="maxCallMinutes" type="number" min={1} max={120} value={value.maxCallMinutes} onChange={num("maxCallMinutes")} />
+          <Field id="maxCallMinutes" label="Max call length (minutes)" hint={`Calls end at ${DEFAULT_MAX_CALL_MIN} minutes at most.`} error={issues["calls.maxCallMinutes"]}>
+            <Input id="maxCallMinutes" type="number" min={1} max={DEFAULT_MAX_CALL_MIN} value={value.maxCallMinutes} onChange={num("maxCallMinutes")} />
           </Field>
         </div>
 

@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { API_URL, useApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useIsAdmin } from "@/lib/workspace";
 
 type Line = { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string };
 type Monitor = Awaited<ReturnType<NonNullable<Window["WorkforceVoice"]>["monitor"]>>;
@@ -26,6 +27,8 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 /** A call in progress: listen to both sides, read the transcript as it happens, take the call over, hand it back. */
 export function LiveMonitor({ workspaceId, callId, onEnded }: { workspaceId: string; callId: string; onEnded?: () => void }) {
   const api = useApi();
+  // Ringing a phone transfers the call at the organization's cost: admins only (the API refuses members too).
+  const isAdmin = useIsAdmin();
   const [ready, setReady] = useState(typeof window !== "undefined" && !!window.WorkforceVoice);
   const [status, setStatus] = useState<Status>("idle");
   const [control, setControl] = useState<"browser" | "phone" | "other" | null>(null);
@@ -152,9 +155,11 @@ export function LiveMonitor({ workspaceId, callId, onEnded }: { workspaceId: str
                       <DropdownMenuItem onSelect={() => void takeOverHere()}>
                         <Headphones aria-hidden /> In browser
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={openPhone}>
-                        <PhoneForwarded aria-hidden /> Ring my phone
-                      </DropdownMenuItem>
+                      {isAdmin && (
+                        <DropdownMenuItem onSelect={openPhone}>
+                          <PhoneForwarded aria-hidden /> Ring my phone
+                        </DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}

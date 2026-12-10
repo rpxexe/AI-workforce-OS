@@ -132,13 +132,16 @@ export function voiceCloneRoutes(
       }
     }
     await prisma.$transaction(async (tx) => {
-      // Employees speaking with this voice fall back to their connection's own voice.
-      const users = await tx.aiEmployee.findMany({ where: { ...within(scope), providerOverrides: { path: ["tts", "voice"], equals: clone.providerVoiceId } }, select: { id: true, providerOverrides: true } });
-      for (const e of users) {
-        const o = e.providerOverrides as { tts: { voice?: string } };
+      // Employees and workflows speaking with this voice fall back to their connection's own voice.
+      const using = { ...within(scope), providerOverrides: { path: ["tts", "voice"], equals: clone.providerVoiceId } };
+      const select = { id: true, providerOverrides: true };
+      const withoutVoice = (overrides: unknown) => {
+        const o = overrides as { tts: { voice?: string } };
         delete o.tts.voice;
-        await tx.aiEmployee.update({ where: { id: e.id }, data: { providerOverrides: o } });
-      }
+        return o;
+      };
+      for (const e of await tx.aiEmployee.findMany({ where: using, select })) await tx.aiEmployee.update({ where: { id: e.id }, data: { providerOverrides: withoutVoice(e.providerOverrides) } });
+      for (const w of await tx.workflow.findMany({ where: using, select })) await tx.workflow.update({ where: { id: w.id }, data: { providerOverrides: withoutVoice(w.providerOverrides) } });
       await tx.voiceClone.deleteMany({ where: { id: clone.id, ...within(scope) } });
     });
     return reply.code(204).send();

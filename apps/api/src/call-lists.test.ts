@@ -447,3 +447,20 @@ test("a list's own calling window replaces the employee's working hours", async 
   assert.equal(placed.length, 1);
   await stopAll();
 });
+
+test("unverified SIP numbers are not used: start answers why when none of the list's numbers can call", async () => {
+  await stopAll();
+  const { id: employeeId, numbers: [sip, plain] } = await employeeWithNumbers(2);
+  await prisma.phoneNumber.update({ where: { id: sip!.id }, data: { via: "sip", verifiedAt: null } });
+  const only = await create({ employeeId, phoneNumberIds: [sip!.id], rows: [{ row: 2, phone: "+919828000001" }] });
+  assert.equal(only.statusCode, 201, only.payload);
+  const refused = await call("POST", `/workspaces/${ws}/call-lists/${only.json<CallListDetail>().id}/start`);
+  assert.equal(refused.statusCode, 409);
+  assert.equal(refused.json<{ error: string }>().error, "Verify this list's SIP numbers before starting");
+
+  const both = await create({ employeeId, phoneNumberIds: [sip!.id, plain!.id], rows: [{ row: 2, phone: "+919828000002" }] });
+  const started = await call("POST", `/workspaces/${ws}/call-lists/${both.json<CallListDetail>().id}/start`);
+  assert.equal(started.statusCode, 200, started.payload);
+  assert.deepEqual(started.json<CallListDetail>().phoneNumberIds, [plain!.id]);
+  await stopAll();
+});

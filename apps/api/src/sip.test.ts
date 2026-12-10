@@ -75,15 +75,29 @@ test("numberFromSipUri", () => {
   assert.equal(numberFromSipUri("+919811000001"), "+919811000001");
 });
 
-test("a SIP number is added without configuring the provider, and returns the trunk URLs", async () => {
-  const res = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: SIP, employeeId: ava, via: "sip" });
+test("a SIP number needs the organization's own Twilio or Telnyx connection; it is added without configuring the provider", async () => {
+  // On the platform's account it could claim any number: refused.
+  const refused = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: SIP, employeeId: ava, via: "sip" });
+  assert.equal(refused.statusCode, 400, refused.payload);
+  assert.match(refused.json<{ error: string }>().error, /your own Twilio or Telnyx connection/);
+
+  const conn = await call("POST", "/providers/connections", { providerType: "telephony", providerId: "twilio", displayName: "Our Twilio", credentials: { accountSid: "ACsip000111", authToken: "sip-twilio-token-5555" }, configuration: {} });
+  assert.equal(conn.statusCode, 201, conn.payload);
+  const connectionId = conn.json<{ id: string }>().id;
+  const res = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: "+919811000006", employeeId: ava, via: "sip", connectionId });
   assert.equal(res.statusCode, 201, res.payload);
   const n = res.json<PhoneNumberInfo>();
   assert.deepEqual(configured, []);
   assert.equal(n.via, "sip");
   assert.equal(n.verified, false);
-  assert.equal(n.sipUrls?.voiceUrl, `${PUBLIC}/voice/twilio/inbound`);
+  assert.equal(n.sipUrls?.voiceUrl, `${PUBLIC}/voice/twilio/c/${connectionId}/inbound`);
   assert.ok(n.sipUrls?.statusUrl);
+  await prisma.phoneNumber.delete({ where: { number: "+919811000006" } });
+  await prisma.providerConnection.delete({ where: { id: connectionId } });
+
+  // The rest of this file runs on a SIP number on the platform's account, written directly (as rows made before the rule).
+  await prisma.phoneNumber.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: SIP, provider: "twilio", providerNumberId: "sip", via: "sip", greeting: "Hi", createdBy: "user_admin" } });
+  assert.equal((await sipNumber()).sipUrls?.voiceUrl, `${PUBLIC}/voice/twilio/inbound`);
 });
 
 test("an unverified SIP number cannot place calls", async () => {
@@ -192,9 +206,11 @@ test("Telnyx SIP numbers get URLs that carry the webhook token, and a request to
   const app2 = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [telnyx], stt, tts, publicUrl: PUBLIC, secret: TOKEN, credentialsKey: CREDENTIALS_KEY, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
   await app2.ready();
   try {
-    const added = await app2.inject({ method: "POST", url: `/workspaces/${ws}/phone-numbers`, headers: adminOf(orgA), payload: { number: "+919811000005", employeeId: ava, via: "sip" } });
-    assert.equal(added.statusCode, 201, added.payload);
-    const { voiceUrl, statusUrl } = added.json<PhoneNumberInfo>().sipUrls!;
+    const row = await prisma.phoneNumber.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: "+919811000005", provider: "telnyx", providerNumberId: "sip", via: "sip", greeting: "Hi", createdBy: "user_admin" } });
+    // Reconnecting a SIP number only answers its trunk URLs.
+    const shown = await app2.inject({ method: "POST", url: `/workspaces/${ws}/phone-numbers/${row.id}/reconnect`, headers: adminOf(orgA) });
+    assert.equal(shown.statusCode, 200, shown.payload);
+    const { voiceUrl, statusUrl } = shown.json<PhoneNumberInfo>().sipUrls!;
     for (const u of [voiceUrl, statusUrl]) assert.match(u, /[?&]token=[0-9a-f]{64}/);
     const url = new URL(voiceUrl);
     const body = new URLSearchParams({ CallSid: "CA-tx-1", From: "+15557654321", To: "+919811000005", CallStatus: "ringing" }).toString();

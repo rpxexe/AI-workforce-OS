@@ -125,6 +125,10 @@ test("voices: clone on the platform key stores consent; own connection is not co
       })
     ).id;
   const [using, other] = [await emp(made.providerVoiceId), await emp("someone-else")];
+  // Workflows carry their own overrides, which win over the employee's: they are cleared too.
+  const flow = await prisma.workflow.create({
+    data: { organizationId: org.organizationId, workspaceId: w, name: "Flow", hookToken: `hook-${made.id}`, createdBy: "x", providerOverrides: { tts: { connectionId: null, voice: made.providerVoiceId } } },
+  });
   calls = [];
   assert.equal((await app.inject({ method: "DELETE", url: `/workspaces/${w}/voices/${made.id}`, headers: adminOf(orgGrowth) })).statusCode, 204);
   assert.equal(calls[0]!.method, "DELETE");
@@ -132,6 +136,7 @@ test("voices: clone on the platform key stores consent; own connection is not co
   assert.equal(await prisma.voiceClone.count({ where: { id: made.id } }), 0);
   assert.deepEqual((await prisma.aiEmployee.findUniqueOrThrow({ where: { id: using } })).providerOverrides, { tts: { connectionId: null } });
   assert.deepEqual((await prisma.aiEmployee.findUniqueOrThrow({ where: { id: other } })).providerOverrides, { tts: { connectionId: null, voice: "someone-else" } });
+  assert.deepEqual((await prisma.workflow.findUniqueOrThrow({ where: { id: flow.id } })).providerOverrides, { tts: { connectionId: null } });
 });
 
 test("voices: another workspace's clone is a 404", async () => {

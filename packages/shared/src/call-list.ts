@@ -52,7 +52,10 @@ export const createCallListSchema = z.object({
   maxAttempts: z.number().int().min(1).max(10).default(1),
   retryAfterMinutes: z.number().int().min(5).max(1440).default(60),
   /** Own calling window; null follows the employee's working hours. */
-  window: workingHoursSchema.nullable().default(null),
+  window: workingHoursSchema
+    .refine((w) => w.days.some((d) => d.enabled), { path: ["days"], message: "Turn on at least one day, or the list never calls" })
+    .nullable()
+    .default(null),
   defaultCountryCode: z.string().regex(/^\+[1-9]\d{0,3}$/).default("+91"),
   maxConcurrent: z.number().int().min(1).max(5).default(1),
   /** Skip numbers answered within this many days; null calls everyone. */

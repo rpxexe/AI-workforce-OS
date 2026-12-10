@@ -3,6 +3,7 @@
 // holds its media stream; the monitor talks to it through the call bus.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { prisma } from "@workforce/database";
+import { ADMIN_ROLE } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
@@ -14,22 +15,25 @@ const TICKET_MS = 60_000;
 const WATCH_EVERY_MS = 10_000;
 const E164 = /^\+[1-9]\d{6,14}$/;
 
-const sign = (secret: string, callId: string, userId: string, exp: number) => createHmac("sha256", secret).update(`monitor:${callId}:${userId}:${exp}`).digest("hex");
+const sign = (secret: string, callId: string, userId: string, exp: number, admin: boolean) =>
+  createHmac("sha256", secret).update(`monitor:${callId}:${userId}:${exp}:${admin ? "admin" : "member"}`).digest("hex");
 
-/** A ticket for one member to monitor one call until `exp` (ms since the epoch): `<userId>.<exp>.<signature>`. */
-export const monitorTicket = (secret: string, callId: string, userId: string, exp: number) => `${userId}.${exp}.${sign(secret, callId, userId, exp)}`;
+/** A ticket for one member to monitor one call until `exp` (ms since the epoch): `<userId>.<exp>.<1|0 admin>.<signature>`. */
+export const monitorTicket = (secret: string, callId: string, userId: string, exp: number, admin = false) =>
+  `${userId}.${exp}.${admin ? 1 : 0}.${sign(secret, callId, userId, exp, admin)}`;
 
-/** The member a ticket was issued to, or null when it is forged, expired or for another call. */
+/** The member a ticket was issued to and whether they are an admin, or null when it is forged, expired or for another call. */
 function ticketUser(secret: string, callId: string, ticket: string) {
   const parts = ticket.split(".");
-  if (parts.length < 3) return null;
+  if (parts.length < 4) return null;
   const signature = parts.pop()!;
+  const admin = parts.pop() === "1";
   const exp = Number(parts.pop());
   const userId = parts.join(".");
   if (!Number.isFinite(exp) || exp <= Date.now()) return null;
-  const expected = Buffer.from(sign(secret, callId, userId, exp));
+  const expected = Buffer.from(sign(secret, callId, userId, exp, admin));
   const given = Buffer.from(signature);
-  return expected.length === given.length && timingSafeEqual(expected, given) ? userId : null;
+  return expected.length === given.length && timingSafeEqual(expected, given) ? { userId, admin } : null;
 }
 
 const callParams = z.object({ workspaceId: z.string().min(1), callId: z.string().min(1) });
@@ -50,7 +54,7 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const call = await prisma.call.findFirst({ where: { id: callId, organizationId: scope.organizationId, workspaceId: scope.workspaceId }, select: { status: true } });
     if (!call) throw httpError(404, "Call not found");
     if (call.status !== "IN_PROGRESS") throw httpError(409, "This call is not in progress.");
-    const ticket = monitorTicket(voice.secret, callId, scope.userId, Date.now() + TICKET_MS);
+    const ticket = monitorTicket(voice.secret, callId, scope.userId, Date.now() + TICKET_MS, scope.role === ADMIN_ROLE);
     return { url: `${voice.publicUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/voice/monitor/${callId}?ticket=${encodeURIComponent(ticket)}` };
   });
 
@@ -58,8 +62,9 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
   app.get("/voice/monitor/:callId", { websocket: true }, (socket, req) => {
     const { callId } = z.object({ callId: z.string() }).parse(req.params);
     const { ticket = "" } = z.object({ ticket: z.string().optional() }).parse(req.query);
-    const userId = voice.secret ? ticketUser(voice.secret, callId, ticket) : null;
-    if (!userId) return socket.close(4403, "Invalid or expired ticket");
+    const holder = voice.secret ? ticketUser(voice.secret, callId, ticket) : null;
+    if (!holder) return socket.close(4403, "Invalid or expired ticket");
+    const { userId } = holder;
 
     let closed = false;
     /** This monitor's id (its session row): the call answers its commands by it. */
@@ -123,6 +128,9 @@ export function monitorRoutes(app: FastifyInstance, authenticate: Authenticate, 
         // Only the monitor holding the call in the browser talks on it (the call checks too).
         if (taken === "browser") bus.command(callId, { type: "supervisor_audio", monitor: id, audio: msg.audio });
       } else if (msg.type === "hand_back") bus.command(callId, { type: "hand_back", monitor: id });
+      // Ringing a phone transfers the call to any number at the organization's cost: admins only.
+      // The dashboard offers it to admins only; anything else asking is ignored.
+      else if (msg.mode === "phone" && !holder.admin) return;
       else bus.command(callId, { type: "take_over", monitor: id, by: userId, mode: msg.mode, ...(msg.mode === "phone" && { to: msg.to }) });
     };
     // In order, once the session row exists.

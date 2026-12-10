@@ -36,3 +36,13 @@ test("the create schema defaults to one try an hour apart and refuses more than 
   assert.equal(createCallListSchema.safeParse({ ...base, maxAttempts: 11 }).success, false);
   assert.equal(createCallListSchema.safeParse({ ...base, retryAfterMinutes: 4 }).success, false);
 });
+
+test("a list's own calling window needs at least one day on", () => {
+  const base = { name: "L", employeeId: "e", rows: [{ row: 2, phone: "1" }] };
+  const window = (on: boolean) => ({ timezone: "Asia/Kolkata", days: DAYS.map((day) => ({ day, enabled: on && day === "mon", start: "09:00", end: "18:00" })) });
+  const off = createCallListSchema.safeParse({ ...base, window: window(false) });
+  assert.equal(off.success, false);
+  assert.match(off.error?.issues[0]?.message ?? "", /at least one day/);
+  assert.equal(createCallListSchema.safeParse({ ...base, window: window(true) }).success, true);
+  assert.equal(createCallListSchema.safeParse({ ...base, window: null }).success, true);
+});

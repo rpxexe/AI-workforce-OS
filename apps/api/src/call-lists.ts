@@ -223,10 +223,12 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate)
     const employee = await prisma.aiEmployee.findUnique({ where: { id: list.employeeId }, select: { status: true, publishedVersionId: true } });
     if (employee?.status !== "ACTIVE" || !employee.publishedVersionId) throw httpError(409, NOT_PUBLISHED);
     // Saved numbers may have been removed or moved since: keep the ones still the employee's, else use all its numbers.
-    const owned = (await prisma.phoneNumber.findMany({ where: { employeeId: list.employeeId, ...scope }, orderBy: { createdAt: "asc" }, select: { id: true } })).map((n) => n.id);
-    const kept = list.phoneNumberIds.filter((n) => owned.includes(n));
-    const phoneNumberIds = kept.length > 0 ? kept : owned;
-    if (phoneNumberIds.length === 0) throw httpError(409, NO_NUMBER);
+    const owned = await prisma.phoneNumber.findMany({ where: { employeeId: list.employeeId, ...scope }, orderBy: { createdAt: "asc" }, select: { id: true, via: true, verifiedAt: true } });
+    if (owned.length === 0) throw httpError(409, NO_NUMBER);
+    const kept = list.phoneNumberIds.flatMap((id) => owned.filter((n) => n.id === id));
+    // An unverified SIP number cannot place calls.
+    const phoneNumberIds = (kept.length > 0 ? kept : owned).filter((n) => n.via !== "sip" || n.verifiedAt).map((n) => n.id);
+    if (phoneNumberIds.length === 0) throw httpError(409, "Verify this list's SIP numbers before starting");
     await transition(scope, id, ["DRAFT", "PAUSED"], "RUNNING", { phoneNumberIds, pauseReason: null, startedAt: list.startedAt ?? new Date() });
     return detailOf(scope, id);
   });
