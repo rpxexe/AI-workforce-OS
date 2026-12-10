@@ -4,7 +4,7 @@
 import { AIProviderError, createProvider, VENDOR_BASE_URLS, type AIProvider } from "@workforce/ai-provider";
 import { metaWhatsApp, resendEmail, telnyxWhatsApp, twilioWhatsApp, type WhatsAppProvider } from "@workforce/channels";
 import { kindOfStatus, PROVIDER_CATALOG, ProviderError, type ProviderMeta, type ProviderType, type TestConnectionResult } from "@workforce/shared";
-import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, openAITranscriber, type STTProvider } from "@workforce/stt";
+import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, indicProvider, openAITranscriber, type STTProvider } from "@workforce/stt";
 import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, vonageJwt, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import {
   azureTTSProvider,
@@ -176,6 +176,13 @@ const STT: Record<string, Entry<"stt">> = {
   azure_speech: {
     build: (c) => azureTranscriber({ apiKey: c.credentials.apiKey ?? "", region: str(c, "region"), fetch: c.fetch }),
     test: azureTokenTest,
+  },
+  indic_stt: {
+    build: (c) => indicProvider({ baseUrl: trimSlash(str(c, "baseUrl")), apiKey: c.credentials.apiKey || undefined, fetch: c.userFetch }),
+    test: async (c, signal) => {
+      await getJson(c.userFetch, `${trimSlash(str(c, "baseUrl"))}/health`, openAIKey(c), signal);
+      return {};
+    },
   },
   custom_stt: {
     build: (c) => openAITranscriber({ name: "custom_stt", baseUrl: trimSlash(str(c, "baseUrl")), apiKey: c.credentials.apiKey || undefined, model: str(c, "model", "whisper-1"), fetch: c.userFetch }),

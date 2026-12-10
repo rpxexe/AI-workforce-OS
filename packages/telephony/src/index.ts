@@ -2,7 +2,7 @@
 // OmniDimension (delegated: its own agent talks).
 export * from "./types.ts";
 export { exotelNumber, exotelProvider, exotelToken } from "./exotel.ts";
-export { muLawToPcm, pcmToMuLaw } from "./pcm.ts";
+export { muLawToPcm, pcmToMuLaw, toPcm, upsample } from "./pcm.ts";
 export { omnidimensionProvider } from "./omnidimension.ts";
 export { plivoProvider, plivoSignature, plivoV3Payload } from "./plivo.ts";
 export { telnyxFromEnv, telnyxProvider } from "./telnyx.ts";

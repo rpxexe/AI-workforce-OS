@@ -176,6 +176,18 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     notes: "Recorded audio up to 60 seconds. Live phone-call transcription needs Azure's Speech SDK: coming soon.",
   },
   {
+    id: "indic_stt",
+    type: "stt",
+    name: "Indic STT (self-hosted IndicConformer)",
+    status: "supported",
+    capabilities: ["live", "transcribe"],
+    credentialFields: [optionalKey],
+    configFields: [url("baseUrl", "Base URL", "Your own server (workers/indic-stt) behind TLS, e.g. https://indic-stt.example.com")],
+    models: [],
+    docsUrl: "https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual",
+    notes: "Hindi and Hinglish (decoded as Hindi); no English and no custom words. Public https only.",
+  },
+  {
     id: "custom_stt",
     type: "stt",
     name: "Custom STT (OpenAI-compatible)",

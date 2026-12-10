@@ -68,7 +68,7 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
     [],
   );
   // Live phone-call recognition is a capability: transcribe-only providers cannot take calls.
-  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai"]);
+  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai", "indic_stt"]);
 });
 
 // ---- Sealing and redaction ----
