@@ -35,6 +35,8 @@ const widgetScript = scriptFile(new URL("./widget.js", import.meta.url));
 const voiceClientScript = scriptFile(new URL("./voice-client.js", import.meta.url));
 const SESSION_HOURS = 12;
 const CALLS_PER_MINUTE = 3;
+/** Live browser calls one chat's employee may have at once: visitor ids are free to mint, so the per-visitor limit alone does not bound cost. */
+const LIVE_CALLS_PER_CHAT = 5;
 const keyParams = z.object({ key: z.string().min(1).max(100) });
 
 type Session = { c: string; u: string; x: string; e: number };
@@ -210,6 +212,8 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       const from = `web:${session.x.replace(/^visitor:/, "")}`;
       const recent = await prisma.call.count({ where: { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web", from, createdAt: { gte: new Date(Date.now() - 60_000) } } });
       if (recent >= CALLS_PER_MINUTE) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
+      const live = await prisma.call.count({ where: { organizationId: channel.organizationId, workspaceId: channel.workspaceId, employeeId: channel.employeeId, provider: "web", status: { in: ["RINGING", "IN_PROGRESS"] } } });
+      if (live >= LIVE_CALLS_PER_CHAT) throw httpError(429, "Too many calls are in progress right now. Try again in a few minutes.");
       // Visitors the website vouches for are their customer; anonymous ones stay anonymous.
       const known = !session.x.startsWith("visitor:");
       return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null });

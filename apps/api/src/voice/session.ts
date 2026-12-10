@@ -180,6 +180,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     },
   });
   if (!call) throw new Error(`Call ${callId} not found`);
+  // A token is bound to its call, and the call to its provider: a browser call's token cannot open a phone stream route.
+  if (call.provider !== telephony.name) throw new Error("Stream came in on another provider");
   // Providers whose start event carries no call id (Vonage) are admitted by the signed token alone.
   if (!telephony.startsWithoutCallId && call.providerCallId && call.providerCallId !== event.providerCallId) throw new Error("Stream belongs to another call");
   if ((call.connectionId ?? null) !== deps.connectionId) throw new Error("Stream came in on another phone connection");
@@ -211,11 +213,10 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     answeredAt,
     providerCallId: call.providerCallId ?? event.providerCallId,
   };
-  if (telephony.name === "web") {
-    // Browser streams are admitted once: the token is not a session, so a replay must not reopen an ended call or run beside it.
-    const { count } = await prisma.call.updateMany({ where: { id: call.id, status: "RINGING" }, data: started });
-    if (count === 0) throw new Error("Browser call already started or ended");
-  } else await prisma.call.update({ where: { id: call.id }, data: started });
+  // The token is not a session: a replayed start must not reopen an ended call. Browser streams are admitted exactly once.
+  const startable = telephony.name === "web" ? { status: "RINGING" as const } : { status: { notIn: [...ENDED_STATUSES] } };
+  const { count } = await prisma.call.updateMany({ where: { id: call.id, ...startable }, data: started });
+  if (count === 0) throw new Error("Call already started or ended");
   const providerCallId = call.providerCallId ?? event.providerCallId;
   const offset = () => Date.now() - answeredAt.getTime();
   /** Where an employee line goes in the transcript: when the caller started hearing it, not when it was asked for. */

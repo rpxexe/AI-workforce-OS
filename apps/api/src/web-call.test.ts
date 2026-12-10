@@ -197,3 +197,19 @@ test("the widget's call: needs calls turned on and a session; a suspended organi
   assert.equal((await call()).statusCode, 429);
   assert.equal((await app.inject({ method: "GET", url: "/voice-client.js" })).statusCode, 200);
 });
+
+test("the widget's calls are capped per chat: new visitor ids cannot open more than 5 live calls at once", async () => {
+  const cap = (await api("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("Asia/Kolkata"), name: "Cap", role: "Sales assistant" })).json<EmployeeDetail>().id;
+  assert.equal((await api("POST", `/workspaces/${ws}/employees/${cap}/publish`, { version: 1 })).statusCode, 200);
+  const capKey = (await api("PUT", `/workspaces/${ws}/employees/${cap}/channels/web_chat`, { config: { calls: true } })).json<EmployeeChannelInfo>().address;
+  const live = { organizationId: org, workspaceId: ws, employeeId: cap, employeeVersion: 1, direction: "INBOUND" as const, greeting: "", to: "web", provider: "web" };
+  await prisma.call.createMany({ data: [0, 1, 2, 3, 4].map((i) => ({ ...live, from: `web:v${i}`, status: i % 2 ? ("IN_PROGRESS" as const) : ("RINGING" as const) })) });
+  // Each attempt is a fresh session, so the per-visitor limit never applies.
+  const fresh = async () => {
+    const { token } = (await app.inject({ method: "POST", url: `/chat/${capKey}/session`, payload: {} })).json<{ token: string }>();
+    return app.inject({ method: "POST", url: `/chat/${capKey}/call`, headers: { authorization: `Bearer ${token}` } });
+  };
+  assert.equal((await fresh()).statusCode, 429);
+  await prisma.call.updateMany({ where: { employeeId: cap, from: "web:v0" }, data: { status: "COMPLETED" } });
+  assert.equal((await fresh()).statusCode, 200);
+});

@@ -430,6 +430,33 @@ test("error recovery: a failed reply is apologised for, lost speech recognition 
   assert.equal(forged.heard(), "");
 });
 
+test("a stream starts only on its call's own provider", async () => {
+  // A browser call's token opened on the Twilio stream route is refused: no session, no state change, nothing billed.
+  const web = await prisma.call.create({
+    data: { organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND", status: "RINGING", greeting: "", from: "web:visitor", to: "web", provider: "web" },
+  });
+  const token = createHmac("sha256", TOKEN).update(`stream:${web.id}`).digest("hex");
+  const crossed = await phoneCall(`web:${web.id}`, `name="callId" value="${web.id}" name="token" value="${token}"`);
+  await until(() => crossed.closed(), "the cross-provider stream to be closed");
+  await sleep(200);
+  assert.equal(crossed.heard(), "");
+  assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: web.id } })).status, "RINGING");
+  assert.equal(await prisma.aiUsage.count({ where: { requestId: web.id, providerType: "telephony" } }), 0);
+});
+
+test("a phone call that has ended cannot be reopened by replaying its stream start", async () => {
+  const twiml = await inbound("CA-replay");
+  const phone = await phoneCall("CA-replay", twiml);
+  await greeted(phone);
+  phone.hangUp();
+  await until(async () => (await prisma.call.findUniqueOrThrow({ where: { id: phone.callId } })).status === "COMPLETED", "the call to end");
+  const replay = await phoneCall("CA-replay", twiml);
+  await until(() => replay.closed(), "the replayed stream to be closed");
+  await sleep(200);
+  assert.equal(replay.heard(), "");
+  assert.equal((await prisma.call.findUniqueOrThrow({ where: { id: phone.callId } })).status, "COMPLETED");
+});
+
 /** A published employee on its own number, with its call settings written straight to the version (below the API's minimums, to keep tests quick). */
 async function employeeWithCalls(name: string, number: string, calls: object) {
   const id = (await call("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig(TZ), name, role: "Sales assistant" })).json<EmployeeDetail>().id;
