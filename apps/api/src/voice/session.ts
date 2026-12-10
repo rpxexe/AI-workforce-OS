@@ -81,6 +81,7 @@ const LINES_EN = {
   timeLimit: "We've reached the time limit for this call. Goodbye.",
   cannotHear: "Sorry, I'm having trouble hearing you right now. Please call again later.",
   withPerson: "A member of our team is handling this now and will get back to you shortly. Goodbye.",
+  waitForPerson: "I'm getting a member of our team for you. Please stay on the line.",
   connecting: "I'm connecting you now. Please hold.",
   transferFailed: "Sorry, I couldn't connect you. A member of our team will call you back shortly. Goodbye.",
   recorded: "This call is recorded.",
@@ -93,6 +94,7 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     timeLimit: "इस कॉल का समय पूरा हो गया है। नमस्ते।",
     cannotHear: "माफ़ कीजिए, अभी मुझे आपकी आवाज़ ठीक से सुनाई नहीं दे रही। कृपया थोड़ी देर बाद फिर कॉल करें।",
     withPerson: "हमारी टीम का एक सदस्य इसे देख रहा है और जल्द ही आपसे संपर्क करेगा। नमस्ते।",
+    waitForPerson: "आपको हमारी टीम के एक सदस्य से जोड़ा जा रहा है। कृपया लाइन पर बने रहें।",
     connecting: "आपको अभी जोड़ा जा रहा है। कृपया लाइन पर बने रहें।",
     transferFailed: "माफ़ कीजिए, आपको जोड़ा नहीं जा सका। हमारी टीम का एक सदस्य जल्द ही आपको वापस कॉल करेगा। नमस्ते।",
     recorded: "यह कॉल रिकॉर्ड की जा रही है।",
@@ -104,6 +106,7 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     timeLimit: "Is call ka time limit pura ho gaya hai. Thank you.",
     cannotHear: "Sorry, abhi aapki awaaz theek se nahi aa rahi. Please thodi der baad phir call kijiye.",
     withPerson: "Hamari team ka ek member ise dekh raha hai aur jaldi aapse contact karega. Thank you.",
+    waitForPerson: "Aapko hamari team ke ek member se connect kiya ja raha hai. Please line par bane rahiye.",
     connecting: "Aapko abhi connect kiya ja raha hai. Please line par bane rahiye.",
     transferFailed: "Sorry, aapko connect nahi kiya ja saka. Hamari team ka ek member jaldi aapko call back karega. Thank you.",
     recorded: "Yeh call record ki ja rahi hai.",
@@ -369,7 +372,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     if (web) {
       waitingForPerson = true;
       clearTimeout(idleTimer);
-      personTimer = setTimeout(hangUp, WEB_HANDOFF_WAIT_MS);
+      // Nobody took over: tell the caller someone will follow up, then hang up.
+      personTimer = setTimeout(() => void speakLine(LINES.withPerson).then(hangUp), WEB_HANDOFF_WAIT_MS);
       return;
     }
     if (!to || !providerCallId) return hangUp();
@@ -468,7 +472,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         turnSaved = true;
         handedOff = true;
         logTurn(userText, null, null, Date.now() - turnStarted);
-        speaker.push(transferTo ? LINES.connecting : LINES.withPerson);
+        speaker.push(transferTo ? LINES.connecting : web ? LINES.waitForPerson : LINES.withPerson);
       } else if (result.type === "done") {
         current.saved = true;
         turnSaved = true;
@@ -476,7 +480,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         if (result.handoff) {
           handedOff = true;
           if (transferTo) speaker.push(` ${LINES.connecting}`);
-          else if (web) speaker.push(` ${LINES.withPerson}`);
+          else if (web) speaker.push(` ${LINES.waitForPerson}`);
         }
         if (!conversationId) {
           conversationId = result.conversation.id;
