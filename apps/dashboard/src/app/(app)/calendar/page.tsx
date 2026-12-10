@@ -5,6 +5,7 @@ import { addMonths, format, isSameDay, isSameMonth, startOfDay, startOfMonth } f
 import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, PhoneCall, User, Video } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { ErrorState, PageHeader, StatTile } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,6 @@ import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useApiQuery } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { withWorkspace } from "@/lib/workspace";
@@ -22,22 +22,33 @@ import { withWorkspace } from "@/lib/workspace";
 const time = (iso: string) => format(new Date(iso), "HH:mm");
 const minutes = (e: CalendarEventInfo) => Math.round((new Date(e.endsAt).getTime() - new Date(e.startsAt).getTime()) / 60_000);
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
+const SAMPLE: CalendarEventInfo[] = Array.from({ length: 2 }, (_, i) => {
+  const start = new Date();
+  start.setHours(10 + i, 0, 0, 0);
+  return {
+    id: `sample-${i}`,
+    title: "Product demo",
+    startsAt: start.toISOString(),
+    endsAt: new Date(start.getTime() + 30 * 60_000).toISOString(),
+    timezone: "Asia/Kolkata",
+    attendeeName: "Priya Sharma",
+    attendeeEmail: "priya.sharma@example.com",
+    employee: { name: "Aarav" },
+  } as CalendarEventInfo;
+});
+
 /** Meetings the AI employees booked with the calendar tool: a month grid and the chosen day's agenda. */
 export default withWorkspace(function CalendarPage({ workspace }) {
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const from = month.toISOString();
   const to = addMonths(month, 1).toISOString();
-  const { data, error, loading, reload } = useApiQuery<{ data: CalendarEventInfo[] }>(
+  // No keepPrevious: a month not loaded yet has no data, so Skullet shows the skeleton instead of last month's meetings.
+  const { data, error, reload } = useApiQuery<{ data: CalendarEventInfo[] }>(
     `/workspaces/${workspace.id}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    { keepPrevious: true },
   );
-  const all = data?.data ?? [];
-  const events = all.filter((e) => !e.canceledAt);
-  const countOn = (d: Date) => events.filter((e) => isSameDay(new Date(e.startsAt), d)).length;
   const today = new Date();
-  const agenda = all.filter((e) => isSameDay(new Date(e.startsAt), day));
-  const upcoming = events.filter((e) => new Date(e.endsAt) > today).length;
   const go = (m: Date) => {
     setMonth(startOfMonth(m));
     setDay(isSameMonth(m, today) ? startOfDay(today) : startOfMonth(m));
@@ -63,71 +74,83 @@ export default withWorkspace(function CalendarPage({ workspace }) {
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
       ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <StatTile label="This month" value={loading && !data ? "–" : events.length} hint="Meetings booked" icon={CalendarDays} />
-            <StatTile label="Still to come" value={loading && !data ? "–" : upcoming} hint="This month, from now on" icon={CalendarClock} />
-            <StatTile label="Today" value={loading && !data ? "–" : countOn(today)} hint={format(today, "EEEE d MMMM")} icon={CalendarCheck} />
-          </div>
-
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
-            <Card className="py-2">
-              <CardContent className="px-2">
-                <Calendar
-                  mode="single"
-                  required
-                  month={month}
-                  onMonthChange={go}
-                  selected={day}
-                  onSelect={setDay}
-                  hideNavigation
-                  className="w-full [--cell-size:--spacing(12)] sm:[--cell-size:--spacing(16)]"
-                  classNames={{ months: "w-full", month: "w-full gap-2", month_caption: "hidden", month_grid: "w-full" }}
-                  components={{
-                    DayButton: (props) => <BookedDayButton {...props} count={countOn(props.day.date)} />,
-                  }}
-                />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>{format(day, "EEEE d MMMM")}</CardTitle>
-                <CardDescription>
-                  {loading && !data ? "Loading meetings" : agenda.length === 0 ? "Nothing booked" : `${agenda.length} ${agenda.length === 1 ? "meeting" : "meetings"}`}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {loading && !data ? (
-                  <div className="flex flex-col gap-3">
-                    <Skeleton className="h-20 w-full" />
-                    <Skeleton className="h-20 w-full" />
-                  </div>
-                ) : agenda.length === 0 ? (
-                  <Empty className="border border-dashed py-10">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <CalendarDays aria-hidden />
-                      </EmptyMedia>
-                      <EmptyTitle>No meetings this day</EmptyTitle>
-                      <EmptyDescription>When an employee books a meeting in a chat or call, it shows here.</EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                ) : (
-                  <ItemGroup className="gap-3">
-                    {agenda.map((e) => (
-                      <Meeting key={e.id} e={e} past={new Date(e.endsAt) < today} />
-                    ))}
-                  </ItemGroup>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </>
+        <Skullet data={data?.data} sample={SAMPLE} id="calendar-month" label="Loading meetings">
+          {(all) => <Month all={all} month={month} day={day} setDay={setDay} go={go} />}
+        </Skullet>
       )}
     </div>
   );
 });
+
+type MonthProps = { all: CalendarEventInfo[]; month: Date; day: Date; setDay: (d: Date) => void; go: (m: Date) => void };
+
+/** Stat tiles, month grid and the chosen day's agenda, drawn from one month of meetings. */
+function Month({ all, month, day, setDay, go }: MonthProps) {
+  const events = all.filter((e) => !e.canceledAt);
+  const countOn = (d: Date) => events.filter((e) => isSameDay(new Date(e.startsAt), d)).length;
+  const today = new Date();
+  const agenda = all.filter((e) => isSameDay(new Date(e.startsAt), day));
+  const upcoming = events.filter((e) => new Date(e.endsAt) > today).length;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label="This month" value={events.length} hint="Meetings booked" icon={CalendarDays} />
+        <StatTile label="Still to come" value={upcoming} hint="This month, from now on" icon={CalendarClock} />
+        <StatTile label="Today" value={countOn(today)} hint={format(today, "EEEE d MMMM")} icon={CalendarCheck} />
+      </div>
+
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
+        <Card className="py-2">
+          <CardContent className="px-2">
+            <Calendar
+              mode="single"
+              required
+              month={month}
+              onMonthChange={go}
+              selected={day}
+              onSelect={setDay}
+              hideNavigation
+              className="w-full [--cell-size:--spacing(12)] sm:[--cell-size:--spacing(16)]"
+              classNames={{ months: "w-full", month: "w-full gap-2", month_caption: "hidden", month_grid: "w-full" }}
+              components={{
+                DayButton: (props) => <BookedDayButton {...props} count={countOn(props.day.date)} />,
+              }}
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>{format(day, "EEEE d MMMM")}</CardTitle>
+            <CardDescription>
+              {agenda.length === 0 ? "Nothing booked" : `${agenda.length} ${agenda.length === 1 ? "meeting" : "meetings"}`}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {agenda.length === 0 ? (
+              <Empty className="border border-dashed py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <CalendarDays aria-hidden />
+                  </EmptyMedia>
+                  <EmptyTitle>No meetings this day</EmptyTitle>
+                  <EmptyDescription>When an employee books a meeting in a chat or call, it shows here.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ItemGroup className="gap-3">
+                {agenda.map((e) => (
+                  <Meeting key={e.id} e={e} past={new Date(e.endsAt) < today} />
+                ))}
+              </ItemGroup>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
 
 function Meeting({ e, past }: { e: CalendarEventInfo; past: boolean }) {
   const who = e.attendeeName ?? e.customer?.name;
