@@ -301,7 +301,7 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     status: "supported",
     capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
     credentialFields: [secret("accountSid", "Account SID"), secret("authToken", "Auth token")],
-    configFields: [text("byocTrunkSid", "BYOC trunk SID", false, { help: "BYOC trunk SID for SIP numbers, TK… (Twilio shows BYOC trunks as BY…)" })],
+    configFields: [text("byocTrunkSid", "BYOC trunk SID", false, { help: "BYOC trunk SID for SIP numbers, BY…" })],
     models: [],
     docsUrl: "https://www.twilio.com/docs/voice/media-streams",
     notes: "SIP numbers: create a BYOC trunk in the Twilio console, point its Voice URL and status callback at the URLs shown when you add the number, allow your carrier's IPs, and paste the trunk SID here.",

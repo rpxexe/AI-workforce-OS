@@ -502,6 +502,7 @@ export async function buildApp(
     publicUrl: process.env.PUBLIC_URL || null,
     // Signs media stream tokens; organizations' own phone accounts need no platform account, so the credentials key will do.
     secret: process.env.TWILIO_AUTH_TOKEN || process.env.TELNYX_API_KEY || credentialsKey,
+    credentialsKey,
     limits: { idleMs: DEFAULT_IDLE_SEC * 1000, maxCallMs: DEFAULT_MAX_CALL_MIN * 60_000 },
     ...platformVoice,
     providers,

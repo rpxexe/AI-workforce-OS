@@ -70,6 +70,8 @@ export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectio
   return {
     name: "telnyx",
 
+    webhookUrl: withToken,
+
     verifyWebhook({ url }) {
       // shortcut: the URL token only; also check Telnyx's Ed25519 headers once a real call shows what TeXML signs
       const given = Buffer.from(new URL(url).searchParams.get("token") ?? "");

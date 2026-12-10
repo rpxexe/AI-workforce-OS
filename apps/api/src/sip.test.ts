@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, type EmployeeDetail, type PhoneNumberInfo, type Workspace } from "@workforce/shared";
-import { numberFromSipUri, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
+import { numberFromSipUri, telnyxProvider, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
 import type { AIProvider } from "@workforce/ai-provider";
 import type { STTProvider } from "@workforce/stt";
 import type { TTSProvider } from "@workforce/tts";
@@ -13,6 +13,7 @@ import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
 
 const PUBLIC = "https://voice.example.test";
 const TOKEN = "test-auth-token";
+const CREDENTIALS_KEY = "credentials-key";
 const TRUNK = "BY0123456789abcdef0123456789abcdef";
 const SIP = "+919811000001";
 const orgA = newOrg();
@@ -24,7 +25,7 @@ let calls: URLSearchParams[] = [];
 
 const fetchFake = (async (_url: string, init?: RequestInit) => {
   calls.push(new URLSearchParams(String(init?.body)));
-  return Response.json({ sid: `CA${calls.length}` });
+  return Response.json({ sid: `CA${Math.random().toString(36).slice(2)}` });
 }) as unknown as typeof fetch;
 const real = twilioProvider({ accountSid: "ACtest", authToken: TOKEN, byocTrunkSid: TRUNK }, "https://twilio.test", fetchFake);
 const telephony: TelephonyProvider = {
@@ -50,10 +51,10 @@ const inbound = (to: string) => {
   });
 };
 const sipNumber = async () => (await call("GET", `/workspaces/${ws}/phone-numbers`)).json<PhoneNumberInfo[]>().find((n) => n.number === SIP)!;
-const codeOf = async () => openKey((await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } })).verifyCodeSealed!, TOKEN);
+const codeOf = async () => openKey((await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } })).verifyCodeSealed!, CREDENTIALS_KEY);
 
 before(async () => {
-  app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [telephony], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
+  app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [telephony], stt, tts, publicUrl: PUBLIC, secret: TOKEN, credentialsKey: CREDENTIALS_KEY, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
   await app.ready();
   ws = (await call("GET", "/workspaces")).json<Workspace[]>()[0]!.id;
   ava = (await call("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("Asia/Kolkata"), name: "Ava", role: "Sales" })).json<EmployeeDetail>().id;
@@ -139,7 +140,68 @@ test("a SIP number on another connection is not admitted", async () => {
   const other = "+919811000002";
   const mine = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } });
   await prisma.phoneNumber.create({
-    data: { ...mine, id: undefined, number: other, connectionId: "someone-elses", verifiedAt: new Date(), verifyCodeSealed: sealKey("123456", TOKEN) },
+    data: { ...mine, id: undefined, number: other, connectionId: "someone-elses", verifiedAt: new Date(), verifyCodeSealed: sealKey("123456", CREDENTIALS_KEY) },
   });
   assert.match((await inbound(other)).payload, /not in service/);
+  await prisma.phoneNumber.delete({ where: { number: other } });
+});
+
+test("numberFromSipUri survives a malformed escape", () => {
+  assert.equal(numberFromSipUri("sip:%E0%A4%A@x.y"), "%E0%A4%A");
+});
+
+test("an unverified SIP number added first does not block the default call from a usable number", async () => {
+  const usable = "+919811000004";
+  const mine = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } });
+  await prisma.phoneNumber.update({ where: { id: mine.id }, data: { verifiedAt: null } });
+  await prisma.phoneNumber.create({ data: { ...mine, id: undefined, number: usable, via: "account", verifiedAt: null, verifyCodeSealed: null, createdAt: new Date() } });
+  const placed = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: "+15557654321" });
+  assert.equal(placed.statusCode, 201, placed.payload);
+  assert.equal(calls.at(-1)?.get("From"), usable);
+});
+
+test("a window sealed under another key does not break the line", async () => {
+  await prisma.phoneNumber.update({
+    where: { number: SIP },
+    data: { verifyCodeSealed: sealKey("123456", "some-other-key"), verifyExpiresAt: new Date(Date.now() + 60_000) },
+  });
+  const res = await inbound(SIP);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.payload, /not in service/);
+});
+
+test("the verification code is sealed with the credentials key, not the provider secret", async () => {
+  const id = (await sipNumber()).id;
+  await prisma.phoneNumber.update({ where: { id }, data: { verifyWindows: 0, verifyDay: null } });
+  assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`)).statusCode, 200);
+  const sealed = (await prisma.phoneNumber.findUniqueOrThrow({ where: { id } })).verifyCodeSealed!;
+  assert.match(openKey(sealed, CREDENTIALS_KEY), /^\d{6}$/);
+  assert.throws(() => openKey(sealed, TOKEN));
+});
+
+test("two verifications at once cannot both take the last window of the day", async () => {
+  const id = (await sipNumber()).id;
+  await prisma.phoneNumber.update({ where: { id }, data: { verifyWindows: 4, verifyDay: new Date().toISOString().slice(0, 10) } });
+  const codes = (await Promise.all([1, 2, 3].map(() => call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`)))).map((r) => r.statusCode);
+  assert.equal(codes.filter((c) => c === 200).length, 1, codes.join());
+  assert.ok(codes.every((c) => c === 200 || c === 429));
+});
+
+test("Telnyx SIP numbers get URLs that carry the webhook token, and a request to them is accepted", async () => {
+  const telnyx = telnyxProvider({ apiKey: "telnyx-test-key", accountSid: "acct", applicationId: "app1", sipConnectionId: "sipc" });
+  const app2 = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [telnyx], stt, tts, publicUrl: PUBLIC, secret: TOKEN, credentialsKey: CREDENTIALS_KEY, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
+  await app2.ready();
+  try {
+    const added = await app2.inject({ method: "POST", url: `/workspaces/${ws}/phone-numbers`, headers: adminOf(orgA), payload: { number: "+919811000005", employeeId: ava, via: "sip" } });
+    assert.equal(added.statusCode, 201, added.payload);
+    const { voiceUrl, statusUrl } = added.json<PhoneNumberInfo>().sipUrls!;
+    for (const u of [voiceUrl, statusUrl]) assert.match(u, /[?&]token=[0-9a-f]{64}/);
+    const url = new URL(voiceUrl);
+    const body = new URLSearchParams({ CallSid: "CA-tx-1", From: "+15557654321", To: "+919811000005", CallStatus: "ringing" }).toString();
+    const res = await app2.inject({ method: "POST", url: url.pathname + url.search, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: body });
+    assert.equal(res.statusCode, 200, res.payload);
+    assert.equal((await app2.inject({ method: "POST", url: url.pathname, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: body })).statusCode, 403);
+  } finally {
+    await app2.close();
+  }
 });

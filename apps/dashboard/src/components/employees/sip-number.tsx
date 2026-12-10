@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import { useApi } from "@/lib/api";
+import { ApiRequestError, useApi } from "@/lib/api";
 
 const left = (until: string | null) => Math.max(0, Math.ceil((new Date(until ?? 0).getTime() - Date.now()) / 1000));
 
@@ -17,7 +17,7 @@ const left = (until: string | null) => Math.max(0, Math.ceil((new Date(until ?? 
 export function SipNumber({ base, number, canEdit, onChanged }: { base: string; number: PhoneNumberInfo; canEdit: boolean; onChanged: () => void }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string | null>(number.verifyExpiresAt ?? null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -28,10 +28,17 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
     return () => clearInterval(timer);
   }, [open, expiresAt]);
 
-  const start = async () => {
+  const start = async (fresh: boolean) => {
+    // A window still open (after a reload) is resumed, not replaced: each new one counts toward the daily limit.
+    if (!fresh && left(number.verifyExpiresAt ?? null) > 0) {
+      setExpiresAt(number.verifyExpiresAt ?? null);
+      setCode("");
+      setOpen(true);
+      return;
+    }
     setBusy(true);
     try {
-      const res = await api<{ expiresAt: string }>(`${base}/phone-numbers/${number.id}/verify`, { method: "POST", toast: false });
+      const res = await api<{ expiresAt: string }>(`${base}/phone-numbers/${number.id}/verify`, { method: "POST" });
       setExpiresAt(res.expiresAt);
       setCode("");
       setOpen(true);
@@ -47,8 +54,9 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
       await api(`${base}/phone-numbers/${number.id}/verify/confirm`, { method: "POST", body: { code: value }, toast: `${number.number} verified` });
       setOpen(false);
       onChanged();
-    } catch {
+    } catch (err) {
       setCode("");
+      if (err instanceof ApiRequestError && err.status === 410) setExpiresAt(null); // window over: offer "Start again"
     } finally {
       setBusy(false);
     }
@@ -61,7 +69,7 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
         <Badge variant="secondary">SIP</Badge>
         {!number.verified && <Badge variant="outline">Not verified</Badge>}
         {canEdit && !number.verified && (
-          <Button size="sm" variant="outline" onClick={() => void start()} disabled={busy}>
+          <Button size="sm" variant="outline" onClick={() => void start(false)} disabled={busy}>
             Verify
           </Button>
         )}
@@ -114,7 +122,7 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
               {seconds > 0 ? `Code valid for ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "The code has expired."}
             </span>
             {seconds === 0 && (
-              <Button size="sm" variant="outline" onClick={() => void start()} disabled={busy}>
+              <Button size="sm" variant="outline" onClick={() => void start(true)} disabled={busy}>
                 Start again
               </Button>
             )}

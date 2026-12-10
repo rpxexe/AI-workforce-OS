@@ -16,7 +16,15 @@ export type MediaEvent =
   | { type: "other" };
 
 /** The number in a SIP request URI (`sip:+919811000001@x.y;transport=udp`); anything else is returned unchanged. */
-export const numberFromSipUri = (to: string) => /^sips?:/i.test(to) ? decodeURIComponent(to.replace(/^sips?:/i, "").split(/[@;?]/)[0] ?? "") : to;
+export const numberFromSipUri = (to: string) => {
+  if (!/^sips?:/i.test(to)) return to;
+  const user = to.replace(/^sips?:/i, "").split(/[@;?]/)[0] ?? "";
+  try {
+    return decodeURIComponent(user);
+  } catch {
+    return user; // malformed % escape: the number will not match any of ours
+  }
+};
 
 export class TelephonyError extends Error {}
 
@@ -64,6 +72,8 @@ export interface TelephonyProvider {
    * provider is still preparing it. `readyAt` is when the provider says it can be downloaded.
    */
   recordingOf?(params: Record<string, string>): { readyAt: Date | null; download: () => Promise<DelegatedRecording> } | null;
+  /** The address to give the provider for one of our webhooks, when it needs more than the plain URL (Telnyx: a secret token). */
+  webhookUrl?(url: string): string;
   /** Whether a webhook really came from the provider. */
   verifyWebhook(webhook: Webhook): boolean;
   /** An inbound call webhook's call id and numbers (+digits); without it, Twilio's CallSid, From and To. */

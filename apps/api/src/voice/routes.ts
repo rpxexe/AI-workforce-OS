@@ -55,6 +55,8 @@ export type VoiceConfig = {
   publicUrl: string | null;
   /** Signs media stream tokens; a provider secret by default. */
   secret: string | null;
+  /** Seals what must be read back later (SIP verification codes): AI_CREDENTIALS_KEY. */
+  credentialsKey?: string | null;
   limits: VoiceLimits;
   /** How long a browser call may wait for its media stream before it is ended unanswered (default 60 s). */
   webRingMs?: number;
@@ -366,9 +368,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     if (await suspended(number.organizationId)) return { refused: "Sorry, this service is unavailable." };
     // A SIP number takes no calls until verified; the one call it takes meanwhile reads out the code.
     if (number.via === "sip" && !number.verifiedAt) {
-      if (!number.verifyCodeSealed || !number.verifyExpiresAt || number.verifyExpiresAt <= new Date() || !voice.secret) return { refused: "This number is not in service." };
-      const spaced = openKey(number.verifyCodeSealed, voice.secret).split("").join(" ");
-      return { refused: `Your verification code is ${spaced}. Again: ${spaced}.` };
+      if (!number.verifyCodeSealed || !number.verifyExpiresAt || number.verifyExpiresAt <= new Date() || !voice.credentialsKey) return { refused: "This number is not in service." };
+      try {
+        const spaced = openKey(number.verifyCodeSealed, voice.credentialsKey).split("").join(" ");
+        return { refused: `Your verification code is ${spaced}. Again: ${spaced}.` };
+      } catch {
+        return { refused: "This number is not in service." }; // sealed under another key: the window is unusable
+      }
     }
     const version = await liveVersion(number.employeeId, from);
     if (!version) return { refused: "Sorry, no one is available to take your call right now. Please try again later." };
@@ -613,16 +619,19 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     throw err;
   };
 
-  const sipUrlsOf = (n: { provider: string; connectionId: string | null }) => {
-    const urls = ready().urls({ name: n.provider } as TelephonyProvider, n.connectionId);
-    return { voiceUrl: urls.inboundUrl, statusUrl: urls.statusUrl };
+  /** What to give the trunk: our webhook addresses, with the provider's token where it needs one. */
+  const sipUrlsOf = async (n: { provider: string; connectionId: string | null }) => {
+    const telephony = await providerOf(n.provider, n.connectionId);
+    const urls = ready().urls(telephony, n.connectionId);
+    const given = telephony.webhookUrl ?? ((url: string) => url);
+    return { voiceUrl: given(urls.inboundUrl), statusUrl: given(urls.statusUrl) };
   };
 
   app.get("/workspaces/:workspaceId/phone-numbers", async (req): Promise<PhoneNumberInfo[]> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
     const numbers = await prisma.phoneNumber.findMany({ where: within(scope), orderBy: { createdAt: "asc" } });
-    return numbers.map((n) => toNumber(n, n.via === "sip" ? sipUrlsOf(n) : undefined));
+    return Promise.all(numbers.map(async (n) => toNumber(n, n.via === "sip" ? await sipUrlsOf(n) : undefined)));
   });
 
   // Assigns a number the provider account owns to an employee, and points the number at us.
@@ -679,7 +688,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       },
     });
     reply.code(201);
-    return toNumber(created, sip ? sipUrlsOf(created) : undefined);
+    return toNumber(created, sip ? await sipUrlsOf(created) : undefined);
   });
 
   // Opens a verification window: the caller phones the number and our line reads out a fresh code.
@@ -688,16 +697,19 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(admin(req), workspaceId);
     const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope), via: "sip" } });
     if (!number) throw httpError(404, "SIP number not found");
-    const v = ready();
+    ready();
+    if (!voice.credentialsKey) throw httpError(503, "Voice verification needs AI_CREDENTIALS_KEY");
     if (number.verifiedAt) throw httpError(409, "This number is already verified");
     const day = new Date().toISOString().slice(0, 10);
     const windows = number.verifyDay === day ? number.verifyWindows : 0;
     if (windows >= VERIFY_WINDOWS_PER_DAY) throw httpError(429, "Too many verification attempts today. Try again tomorrow.");
     const expiresAt = new Date(Date.now() + VERIFY_WINDOW_MS);
-    await prisma.phoneNumber.update({
-      where: { id: number.id },
-      data: { verifyCodeSealed: sealKey(String(randomInt(0, 1_000_000)).padStart(6, "0"), v.secret), verifyExpiresAt: expiresAt, verifyTries: 0, verifyWindows: windows + 1, verifyDay: day },
+    // Compare-and-swap on the day's counter: two requests at once cannot both take the last window.
+    const { count } = await prisma.phoneNumber.updateMany({
+      where: { id: number.id, verifyWindows: number.verifyWindows, verifyDay: number.verifyDay },
+      data: { verifyCodeSealed: sealKey(String(randomInt(0, 1_000_000)).padStart(6, "0"), voice.credentialsKey), verifyExpiresAt: expiresAt, verifyTries: 0, verifyWindows: windows + 1, verifyDay: day },
     });
+    if (count === 0) throw httpError(429, "Too many verification attempts today. Try again tomorrow.");
     return { expiresAt: expiresAt.toISOString() };
   });
 
@@ -707,18 +719,19 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const { code } = z.object({ code: z.string().trim().min(1).max(12) }).parse(req.body);
     const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope), via: "sip" } });
     if (!number) throw httpError(404, "SIP number not found");
-    const v = ready();
-    if (number.verifiedAt) return toNumber(number, sipUrlsOf(number));
+    ready();
+    if (number.verifiedAt) return toNumber(number, await sipUrlsOf(number));
+    if (!voice.credentialsKey) throw httpError(503, "Voice verification needs AI_CREDENTIALS_KEY");
     const restart = "Start the verification again";
     if (!number.verifyCodeSealed || !number.verifyExpiresAt || number.verifyExpiresAt <= new Date() || number.verifyTries > VERIFY_TRIES - 1) throw httpError(410, restart);
     // Counted before it is checked, so concurrent guesses cannot beat the limit.
     const { count } = await prisma.phoneNumber.updateMany({ where: { id: number.id, verifyTries: number.verifyTries }, data: { verifyTries: { increment: 1 } } });
     if (count === 0) throw httpError(409, "Try again");
     const given = Buffer.from(code);
-    const want = Buffer.from(openKey(number.verifyCodeSealed, v.secret));
+    const want = Buffer.from(openKey(number.verifyCodeSealed, voice.credentialsKey));
     if (given.length !== want.length || !timingSafeEqual(given, want)) throw httpError(400, "Wrong code");
     const done = await prisma.phoneNumber.update({ where: { id: number.id }, data: { verifiedAt: new Date(), verifyCodeSealed: null, verifyExpiresAt: null, verifyTries: 0 } });
-    return toNumber(done, sipUrlsOf(done));
+    return toNumber(done, await sipUrlsOf(done));
   });
 
   // Points the number at the current PUBLIC_URL again (a new ngrok address, for example).
@@ -727,7 +740,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(admin(req), workspaceId);
     const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) } });
     if (!number) throw httpError(404, "Phone number not found");
-    if (number.via === "sip") return toNumber(number, sipUrlsOf(number));
+    if (number.via === "sip") return toNumber(number, await sipUrlsOf(number));
     const v = ready();
     const telephony = await providerOf(number.provider, number.connectionId);
     const urls = v.urls(telephony, number.connectionId);
@@ -763,10 +776,11 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     await employeeIn(scope, id);
     const version = await liveVersion(id, body.to);
     if (!version) throw httpError(409, "Publish this employee and make sure it is active before it makes calls");
-    const from = await prisma.phoneNumber.findFirst({
-      where: { employeeId: id, ...within(scope), ...(body.phoneNumberId && { id: body.phoneNumberId }) },
-      orderBy: { createdAt: "asc" },
-    });
+    const mine = { employeeId: id, ...within(scope), ...(body.phoneNumberId && { id: body.phoneNumberId }) };
+    // The default is the oldest number that may call; unverified SIP numbers only when nothing else exists (then they are refused below).
+    const from =
+      (!body.phoneNumberId && (await prisma.phoneNumber.findFirst({ where: { ...mine, OR: [{ via: "account" }, { verifiedAt: { not: null } }] }, orderBy: { createdAt: "asc" } }))) ||
+      (await prisma.phoneNumber.findFirst({ where: mine, orderBy: { createdAt: "asc" } }));
     if (!from) throw httpError(400, "Give this employee a phone number before it makes calls");
     if (from.via === "sip" && !from.verifiedAt) throw httpError(409, REFUSE_UNVERIFIED);
     const v = ready();
