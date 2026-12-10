@@ -554,6 +554,19 @@ proof (logos, testimonials, numbers).
 - **Stripe Tax is an env switch.** It needs settings only the platform owner can make in Stripe (head office, registrations).
   It cannot handle GST for a seller based in India.
 
+## Calling and speech parity (2026-12-10)
+
+- **A SIP number is verified by an inbound call, not by us calling out.** Outbound over a customer's trunk is the thing we cannot trust before it works, so the caller phones the number and the line reads a sealed 6-digit code (10-minute window, 5 a day, 3 wrong tries then 410). Until verified the number takes and places no calls.
+- **Sarvam was dropped.** Self-hosted IndicConformer (`workers/indic-stt`) covers Indian-language recognition; Deepgram stays the default. IndicConformer has no English, so `en` answers 400 and `hi-en` decodes as Hindi.
+- **Ambient sound is generated, not recorded.** Room and office tones come from a seeded generator (same seed, same bytes, no assets); a customer may upload one WAV (max 2 MB, 60 s, 16-bit PCM, 8000-48000 Hz) instead.
+- **The ambient mixer is paced.** `PacedMixer` emits a 20 ms frame per tick from `Date.now()` (catch-up at most 10 frames) instead of mixing when TTS arrives, so marks, barge-in and clear stay correct. Trap: timer-based tests flake when run in parallel (`voice.test.ts`).
+- **The monitor tracks the holding monitor by its session id.** Commands carry the `CallMonitorSession` row id, not just the user id: a second supervisor cannot talk or hand back, and a refused takeover does not set `tookOver`. If the supervisor vanishes (no `watch`) the session hands the call back.
+- **Vonage marks and clear are emulated in the provider via `attach`.** Its socket has no marks or clear, so `vonage.ts` paces audio at real time, fires marks behind their audio and clear drops its queue; the session passes `send` and `emit` through an optional `attach`.
+- **The Indic socket pins a public address with `publicLookup`**, like other outbound fetches, so a worker URL cannot be pointed at an internal host (SSRF).
+- **The Indic worker refuses to start without a key**, so a worker on a public address cannot be left open.
+- **Web calls are a provider that is not in `voice.telephony`.** Putting it there would make phone-number add try `web.configureNumber` and list it in provider settings; `providerService.telephony("web", null)` returns it.
+- **The web call token admits one stream**: RINGING to IN_PROGRESS by a conditional update; a replay after the call ended opens nothing and bills nothing.
+
 ## Traps already hit
 
 - **Next's proxy matcher skips only listed static extensions.** `.txt` and `.xml` are not among them, so `/robots.txt` and

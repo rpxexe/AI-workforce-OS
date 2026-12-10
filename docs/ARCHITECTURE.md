@@ -536,6 +536,19 @@ stream (apps/api/src/voice/session.ts), one per call:
 - `apps/api/src/try-call.ts` (`pnpm --filter @workforce/api try-call`): a real call without the
   dashboard, in a throwaway organization.
 
+## Calling and speech parity (2026-12-10)
+
+- **Call bus** (`apps/api/src/voice/bus.ts`): `CallCommand` / `CallEvent` between a running session and anything outside it (AMD webhook, monitor socket). Two broadcast topics (`voice:command`, `voice:event`) so it works across API processes; each session subscribes for its call id and unsubscribes in `finish()`.
+- **Per-employee call settings** (`configOf(version).calls`): silence prompt and hang-up, max call length (below the platform ceiling), custom words (keyterms, Deepgram and AssemblyAI live), voicemail action `continue | hang_up | leave_message`, ambient sound. Fields on `Call`: `answeredBy`, `endReason`, `machineDetection`.
+- **Voicemail detection**: Twilio/SignalWire/Telnyx/Plivo `placeCall` takes `machineDetection`; the result arrives at `POST /voice/:provider/amd` (and `/c/:connection/amd`) and `answeredByOf` maps it. With detection on, the session holds (no greeting) until human, machine or unknown.
+- **Call lists**: retries, number rotation (1-5 per calling number, unverified SIP numbers skipped), a calling window per list.
+- **Speech**: `speech-test` page (`POST /workspaces/:ws/speech-test`, runs one clip or a recorded call through chosen STT connections, cost and latency); `VoiceClone` model and `/workspaces/:ws/voices` (ElevenLabs clone, preview, delete); `indic_stt` provider (`packages/stt/src/indic.ts`) talking to `workers/indic-stt` (FastAPI, model behind a lazy interface, `webrtcvad` turn cuts).
+- **Ambient sound** (`voice/ambient.ts`): room/office tones generated (seeded), or a custom WAV (`AiEmployee.ambientAudio`, `/employees/:id/ambient` GET/PUT/DELETE); `PacedMixer` sends one 20 ms frame at a time at real time so speech marks and barge-in stay accurate.
+- **Web provider** (`packages/telephony/src/web.ts`, `providerService.telephony("web", null)`, not in `voice.telephony`): browser calls over the same session. `POST /chat/:key/call` (alias `/widget/:key/call`, 3 a minute per visitor, needs web chat `calls: true`), `POST /workspaces/:ws/employees/:id/test-call` (members); `/voice-client.js` is the served browser client (mic, AudioWorklet, mu-law); a stream is admitted once (RINGING to IN_PROGRESS); a call that never connects ends NO_ANSWER. Billing price `BILLING_PRICE_WEB_CALL_MIN`.
+- **Monitoring** (`voice/monitor.ts`): `POST /workspaces/:ws/calls/:callId/monitor` returns a 60 s HMAC ticket URL; `GET /voice/monitor/:callId` (WebSocket, 4403 bad ticket, 4409 not in progress) streams lines, audio and state, and sends `watch` every 10 s (the session publishes only while watched, 25 s lapse). A supervisor can take over in the browser or by phone and hand back; `CallMonitorSession` records each watch. The conversation inbox takeover is shared (`assignConversation` / `returnToAi`).
+- **SIP numbers** (`via: sip`): verified by an inbound call reading a sealed 6-digit code (`POST /phone-numbers/:numberId/verify` and `/verify/confirm`); Twilio BYOC and Telnyx SIP connection fields.
+- **Vonage**: Voice API, NCCO answers, 16 kHz L16 WebSocket converted at the edge (`pcm.ts`), optional `attach(streamId, { send, emit })` on the provider for marks and clear.
+
 ## Channels
 
 ```
