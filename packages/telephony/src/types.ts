@@ -15,6 +15,9 @@ export type MediaEvent =
   | { type: "stop" }
   | { type: "other" };
 
+/** The number in a SIP request URI (`sip:+919811000001@x.y;transport=udp`); anything else is returned unchanged. */
+export const numberFromSipUri = (to: string) => /^sips?:/i.test(to) ? decodeURIComponent(to.replace(/^sips?:/i, "").split(/[@;?]/)[0] ?? "") : to;
+
 export class TelephonyError extends Error {}
 
 export type DialResult = "COMPLETED" | "NO_ANSWER" | "BUSY" | "CANCELED" | "FAILED";
@@ -100,6 +103,8 @@ export interface TelephonyProvider {
     context?: Record<string, string>;
     /** Ask the provider to detect an answering machine and post its result here (POST /voice/<provider>/amd?callId=). */
     machineDetection?: { callbackUrl: string };
+    /** The `from` number is a SIP number: the call goes out through the customer's trunk. */
+    sip?: true;
   }): Promise<{ providerCallId: string | null }>; // null: learned from the first status callback
   /**
    * Reads an answering machine detection webhook (null: not one). `beepDone`: the machine's greeting has ended, so a

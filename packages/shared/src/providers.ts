@@ -301,9 +301,10 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     status: "supported",
     capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
     credentialFields: [secret("accountSid", "Account SID"), secret("authToken", "Auth token")],
-    configFields: [],
+    configFields: [text("byocTrunkSid", "BYOC trunk SID", false, { help: "BYOC trunk SID for SIP numbers, TK… (Twilio shows BYOC trunks as BY…)" })],
     models: [],
     docsUrl: "https://www.twilio.com/docs/voice/media-streams",
+    notes: "SIP numbers: create a BYOC trunk in the Twilio console, point its Voice URL and status callback at the URLs shown when you add the number, allow your carrier's IPs, and paste the trunk SID here.",
   },
   {
     id: "telnyx",
@@ -312,9 +313,10 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     status: "supported",
     capabilities: ["calls", "inbound", "outbound", "transfer", "media_stream"],
     credentialFields: [apiKey],
-    configFields: [text("applicationId", "TeXML Application ID", true), text("accountSid", "Account SID", false, { help: "Empty: looked up from the API key" })],
+    configFields: [text("applicationId", "TeXML Application ID", true), text("accountSid", "Account SID", false, { help: "Empty: looked up from the API key" }), text("sipConnectionId", "SIP connection ID", false, { help: "Connection used for SIP numbers" })],
     models: [],
     docsUrl: "https://developers.telnyx.com/docs/voice/programmable-voice/texml-setup",
+    notes: "SIP numbers: create a SIP connection in Telnyx Mission Control (your carrier sends calls to it and the TeXML application answers them), then paste its ID here.",
   },
   {
     id: "signalwire",
@@ -372,7 +374,6 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
       "In Exotel, build a flow: a Voicebot applet with the stream URL shown on this connection, then a Hangup applet; attach your ExoPhone to it, and use its App ID here for outbound calls. Exotel has no transfer API, so handoffs end with a callback promise. Not yet tried against the real API.",
   },
   soon("vonage", "telephony", "Vonage", "https://developer.vonage.com/en/voice/voice-api/overview", "Vonage streams 16 kHz linear PCM over its own WebSocket protocol; coming soon."),
-  soon("sip", "telephony", "SIP / custom", "https://datatracker.ietf.org/doc/html/rfc3261", "Direct SIP trunks need a media server (RTP); coming soon."),
 
   // ---- Messaging ----
   {

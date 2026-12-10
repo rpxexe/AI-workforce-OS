@@ -67,7 +67,7 @@ export async function runCallLists(place: PlaceFn, log: Log, now = new Date()): 
 
       // Only numbers that still belong to the employee are used; with none left a person must fix the list.
       const scope = { organizationId: list.organizationId, workspaceId: list.workspaceId };
-      const owned = await prisma.phoneNumber.findMany({ where: { employeeId: list.employeeId, ...scope, id: { in: list.phoneNumberIds } }, orderBy: { createdAt: "asc" }, select: { id: true, number: true } });
+      const owned = await prisma.phoneNumber.findMany({ where: { employeeId: list.employeeId, ...scope, id: { in: list.phoneNumberIds }, OR: [{ via: "account" }, { verifiedAt: { not: null } }] }, orderBy: { createdAt: "asc" }, select: { id: true, number: true } });
       if (owned.length === 0) {
         await prisma.callList.updateMany({ where: { id: list.id, status: "RUNNING" }, data: { status: "PAUSED", pauseReason: NO_LIST_NUMBERS } });
         log.warn?.({ callListId: list.id }, "Call list paused");

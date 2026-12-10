@@ -19,6 +19,8 @@ export const addPhoneNumberSchema = z.object({
   greeting: greeting.optional(),
   /** The organization's phone connection that owns the number (Phase 14); default: its default connection, else the platform's accounts. */
   connectionId: z.string().min(1).optional(),
+  /** "sip": the number is on the customer's own carrier and reaches us through a SIP trunk (Twilio BYOC / Telnyx SIP connection). */
+  via: z.enum(["account", "sip"]).default("account"),
 });
 export type AddPhoneNumber = z.infer<typeof addPhoneNumberSchema>;
 
@@ -37,7 +39,20 @@ export type PlaceCall = z.infer<typeof placeCallSchema>;
 
 // ---- API responses (dates are ISO strings) ----
 
-export type PhoneNumberInfo = { id: string; number: string; employeeId: string; greeting: string; createdAt: string };
+export type PhoneNumberInfo = {
+  id: string;
+  number: string;
+  employeeId: string;
+  greeting: string;
+  createdAt: string;
+  via: "account" | "sip";
+  /** SIP numbers take and place calls only once verified; account numbers are always true. */
+  verified: boolean;
+  /** SIP numbers: when the open verification window ends. */
+  verifyExpiresAt?: string;
+  /** SIP numbers: what to point the trunk at. */
+  sipUrls?: { voiceUrl: string; statusUrl: string };
+};
 
 export type CallStatus = "QUEUED" | "RINGING" | "IN_PROGRESS" | "COMPLETED" | "BUSY" | "NO_ANSWER" | "FAILED" | "CANCELED";
 

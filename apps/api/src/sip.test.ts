@@ -1,0 +1,145 @@
+// Needs the local database (pnpm infra:up). SIP numbers: added through the API, verified by a call that reads out a code.
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import { prisma } from "@workforce/database";
+import { defaultEmployeeConfig, type EmployeeDetail, type PhoneNumberInfo, type Workspace } from "@workforce/shared";
+import { numberFromSipUri, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
+import type { AIProvider } from "@workforce/ai-provider";
+import type { STTProvider } from "@workforce/stt";
+import type { TTSProvider } from "@workforce/tts";
+import { openKey, sealKey } from "@workforce/providers";
+import { buildApp } from "./app.ts";
+import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
+
+const PUBLIC = "https://voice.example.test";
+const TOKEN = "test-auth-token";
+const TRUNK = "BY0123456789abcdef0123456789abcdef";
+const SIP = "+919811000001";
+const orgA = newOrg();
+let app: Awaited<ReturnType<typeof buildApp>>;
+let ws: string;
+let ava: string;
+let configured: string[] = [];
+let calls: URLSearchParams[] = [];
+
+const fetchFake = (async (_url: string, init?: RequestInit) => {
+  calls.push(new URLSearchParams(String(init?.body)));
+  return Response.json({ sid: `CA${calls.length}` });
+}) as unknown as typeof fetch;
+const real = twilioProvider({ accountSid: "ACtest", authToken: TOKEN, byocTrunkSid: TRUNK }, "https://twilio.test", fetchFake);
+const telephony: TelephonyProvider = {
+  ...real,
+  async configureNumber(number) {
+    configured.push(number);
+    return { providerNumberId: "PN1" };
+  },
+};
+const model: AIProvider = { name: "fake", model: "f", async *stream() { yield { type: "done", inputTokens: 1, outputTokens: 1 }; } };
+const stt: STTProvider = { name: "s", open: () => ({ send() {}, close() {} }) };
+const tts: TTSProvider = { name: "t", synthesize: async function* () {} };
+
+const call = (method: "GET" | "POST" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: adminOf(orgA), payload });
+const inbound = (to: string) => {
+  const params = { CallSid: `CA-in-${Math.random()}`, From: "+15557654321", To: to, CallStatus: "ringing", AccountSid: "ACtest" };
+  const path = "/voice/twilio/inbound";
+  return app.inject({
+    method: "POST",
+    url: path,
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": twilioSignature(TOKEN, PUBLIC + path, params) },
+    payload: new URLSearchParams(params).toString(),
+  });
+};
+const sipNumber = async () => (await call("GET", `/workspaces/${ws}/phone-numbers`)).json<PhoneNumberInfo[]>().find((n) => n.number === SIP)!;
+const codeOf = async () => openKey((await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } })).verifyCodeSealed!, TOKEN);
+
+before(async () => {
+  app = await buildApp({ authenticate: headerAuth, provider: model, logger: false, voice: { telephony: [telephony], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000 } } });
+  await app.ready();
+  ws = (await call("GET", "/workspaces")).json<Workspace[]>()[0]!.id;
+  ava = (await call("POST", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("Asia/Kolkata"), name: "Ava", role: "Sales" })).json<EmployeeDetail>().id;
+  assert.equal((await call("POST", `/workspaces/${ws}/employees/${ava}/publish`, { version: 1 })).statusCode, 200);
+});
+beforeEach(() => {
+  configured = [];
+  calls = [];
+});
+after(async () => {
+  await app.close();
+  await deleteOrgs(orgA);
+});
+
+test("numberFromSipUri", () => {
+  assert.equal(numberFromSipUri("sip:+919811000001@x.y;transport=udp"), "+919811000001");
+  assert.equal(numberFromSipUri("sips:%2B919811000001@x.y"), "+919811000001");
+  assert.equal(numberFromSipUri("+919811000001"), "+919811000001");
+});
+
+test("a SIP number is added without configuring the provider, and returns the trunk URLs", async () => {
+  const res = await call("POST", `/workspaces/${ws}/phone-numbers`, { number: SIP, employeeId: ava, via: "sip" });
+  assert.equal(res.statusCode, 201, res.payload);
+  const n = res.json<PhoneNumberInfo>();
+  assert.deepEqual(configured, []);
+  assert.equal(n.via, "sip");
+  assert.equal(n.verified, false);
+  assert.equal(n.sipUrls?.voiceUrl, `${PUBLIC}/voice/twilio/inbound`);
+  assert.ok(n.sipUrls?.statusUrl);
+});
+
+test("an unverified SIP number cannot place calls", async () => {
+  const res = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: "+15557654321" });
+  assert.equal(res.statusCode, 409);
+  assert.match(res.json<{ error: string }>().error, /Verify this SIP number before it makes calls/);
+  assert.equal(calls.length, 0);
+});
+
+test("without a verification window the number is not in service", async () => {
+  assert.match((await inbound(SIP)).payload, /This number is not in service/);
+});
+
+test("verify: the line reads out the code; wrong codes 400 x3 then 410; the right code verifies", async () => {
+  const opened = await call("POST", `/workspaces/${ws}/phone-numbers/${(await sipNumber()).id}/verify`);
+  assert.equal(opened.statusCode, 200, opened.payload);
+  assert.ok(opened.json<{ expiresAt: string }>().expiresAt);
+  assert.ok(!opened.payload.includes(await codeOf()));
+  const code = await codeOf();
+  const spaced = code.split("").join(" ");
+  const said = await inbound(`sip:${SIP}@trunk.example;transport=udp`);
+  assert.match(said.payload, new RegExp(`Your verification code is ${spaced}\\. Again: ${spaced}\\.`));
+
+  const id = (await sipNumber()).id;
+  const wrong = code === "000000" ? "111111" : "000000";
+  const confirm = (c: string) => call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify/confirm`, { code: c });
+  for (let i = 0; i < 3; i++) assert.equal((await confirm(wrong)).statusCode, 400);
+  assert.equal((await confirm(code)).statusCode, 410);
+
+  await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`);
+  assert.equal((await confirm(await codeOf())).statusCode, 200);
+  const n = await sipNumber();
+  assert.equal(n.verified, true);
+  assert.equal((await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } })).verifyCodeSealed, null);
+
+  // Verified: it places calls through the BYOC trunk.
+  const placed = await call("POST", `/workspaces/${ws}/employees/${ava}/calls`, { to: "+15557654321" });
+  assert.equal(placed.statusCode, 201, placed.payload);
+  assert.equal(calls.at(-1)?.get("Byoc"), TRUNK);
+});
+
+test("an expired window answers 410; the sixth verification in a day answers 429", async () => {
+  const id = (await sipNumber()).id;
+  await prisma.phoneNumber.update({ where: { id }, data: { verifiedAt: null } });
+  await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`);
+  await prisma.phoneNumber.update({ where: { id }, data: { verifyExpiresAt: new Date(Date.now() - 1000) } });
+  assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify/confirm`, { code: "123456" })).statusCode, 410);
+  await prisma.phoneNumber.update({ where: { id }, data: { verifyWindows: 0, verifyDay: null } });
+  for (let i = 0; i < 5; i++) assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`)).statusCode, 200);
+  assert.equal((await call("POST", `/workspaces/${ws}/phone-numbers/${id}/verify`)).statusCode, 429);
+});
+
+test("a SIP number on another connection is not admitted", async () => {
+  const other = "+919811000002";
+  const mine = await prisma.phoneNumber.findUniqueOrThrow({ where: { number: SIP } });
+  await prisma.phoneNumber.create({
+    data: { ...mine, id: undefined, number: other, connectionId: "someone-elses", verifiedAt: new Date(), verifyCodeSealed: sealKey("123456", TOKEN) },
+  });
+  assert.match((await inbound(other)).payload, /not in service/);
+});

@@ -559,6 +559,14 @@ model PhoneNumber {
   greeting         String
   createdBy        String // Clerk user id
   createdAt        DateTime     @default(now())
+  // "sip": the number lives on the customer's own carrier and reaches us through a SIP trunk; it works once verified.
+  via              String       @default("account")
+  verifiedAt       DateTime?
+  verifyCodeSealed String? // the 6-digit code, sealed: any instance may take the verification call and read it out
+  verifyExpiresAt  DateTime?
+  verifyTries      Int          @default(0)
+  verifyWindows    Int          @default(0)
+  verifyDay        String? // UTC date the windows are counted for
 
   @@index([organizationId, workspaceId])
 }

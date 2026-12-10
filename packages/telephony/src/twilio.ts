@@ -56,13 +56,15 @@ type Credentials = {
   authToken: string;
   /** Signs webhooks when it is not the auth token (SignalWire's signing key). */
   signingKey?: string;
+  /** BYOC trunk that outbound calls from SIP numbers go through (the `Byoc` parameter of Calls). */
+  byocTrunkSid?: string;
   /** "signalwire" for SignalWire's Twilio-compatible LaML API. */
   name?: string;
 };
 
 /** Twilio over its REST API and Media Streams. Plain fetch: no SDK. */
 export function twilioProvider(
-  { accountSid, authToken, signingKey, name = "twilio" }: Credentials,
+  { accountSid, authToken, signingKey, byocTrunkSid, name = "twilio" }: Credentials,
   api = "https://api.twilio.com",
   http: typeof fetch = fetch,
 ): TelephonyProvider {
@@ -113,13 +115,15 @@ export function twilioProvider(
 
     answeredByOf: twimlAnsweredByOf,
 
-    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection }) {
+    async placeCall({ to, from, streamUrl, parameters, statusCallbackUrl, timeLimitSec, machineDetection, sip }) {
+      if (sip && !byocTrunkSid) throw new TelephonyError("Add the BYOC trunk SID to this Twilio connection to call from SIP numbers");
       const form = new URLSearchParams({
         To: to,
         From: from,
         Twiml: `<Response>${connect(streamUrl, parameters)}${fallback}</Response>`,
         StatusCallback: statusCallbackUrl,
         TimeLimit: String(timeLimitSec),
+        ...(sip && byocTrunkSid && { Byoc: byocTrunkSid }),
         ...(machineDetection && twimlMachineDetection(machineDetection.callbackUrl)),
       });
       for (const event of ["initiated", "ringing", "answered", "completed"]) form.append("StatusCallbackEvent", event);
@@ -204,5 +208,5 @@ export function twilioFromEnv(env: Record<string, string | undefined> = process.
   const accountSid = env.TWILIO_ACCOUNT_SID;
   const authToken = env.TWILIO_AUTH_TOKEN;
   if (!accountSid || !authToken) return null;
-  return twilioProvider({ accountSid, authToken });
+  return twilioProvider({ accountSid, authToken, byocTrunkSid: env.TWILIO_BYOC_TRUNK_SID || undefined });
 }

@@ -268,7 +268,7 @@ const exotelHost = (c: Conn) => (str(c, "host") === "api.in.exotel.com" ? "api.i
 
 const TELEPHONY: Record<string, Entry<"telephony">> = {
   twilio: {
-    build: (c) => twilioProvider({ accountSid: c.credentials.accountSid ?? "", authToken: c.credentials.authToken ?? "" }, undefined, c.fetch),
+    build: (c) => twilioProvider({ accountSid: c.credentials.accountSid ?? "", authToken: c.credentials.authToken ?? "", byocTrunkSid: str(c, "byocTrunkSid") || undefined }, undefined, c.fetch),
     test: async (c, signal) => {
       const sid = c.credentials.accountSid ?? "";
       await getJson(c.fetch, `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}.json`, { authorization: basic(sid, c.credentials.authToken ?? "") }, signal);
@@ -276,7 +276,7 @@ const TELEPHONY: Record<string, Entry<"telephony">> = {
     },
   },
   telnyx: {
-    build: (c) => telnyxProvider({ apiKey: c.credentials.apiKey ?? "", applicationId: str(c, "applicationId"), accountSid: str(c, "accountSid") || undefined }, undefined, c.fetch),
+    build: (c) => telnyxProvider({ apiKey: c.credentials.apiKey ?? "", applicationId: str(c, "applicationId"), accountSid: str(c, "accountSid") || undefined, sipConnectionId: str(c, "sipConnectionId") || undefined }, undefined, c.fetch),
     test: async (c, signal) => {
       // Proves the key and that the TeXML application exists in this account.
       await getJson(c.fetch, `https://api.telnyx.com/v2/texml_applications/${encodeURIComponent(str(c, "applicationId"))}`, { authorization: `Bearer ${c.credentials.apiKey ?? ""}` }, signal);
