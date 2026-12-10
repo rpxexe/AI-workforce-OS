@@ -335,7 +335,7 @@ function AppSidebar() {
         {groups.map((group) => (
           <SidebarGroup key={group.label} className="py-0.5">
             {/* -mt-6 matches h-6 so the hidden label takes no space when collapsed. */}
-            <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:-mt-6">{group.label}</SidebarGroupLabel>
+            <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-6">{group.label}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu className="gap-0.5">
                 {group.items.map((item) => (
