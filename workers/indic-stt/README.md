@@ -18,7 +18,7 @@ docker build -t indic-stt .
 docker run --gpus all -p 8000:8000 -v indic-models:/models -e HF_TOKEN=... -e INDIC_STT_API_KEY=choose-a-long-secret indic-stt
 ```
 
-`INDIC_STT_API_KEY` is the bearer key; leave it unset only on a private network. Put the container behind TLS (Caddy or nginx reverse proxy, with WebSocket upgrade enabled) and use the https URL as the base URL. The platform only calls public https addresses.
+`INDIC_STT_API_KEY` is the bearer key. The server refuses to start without it; set `INDIC_STT_ALLOW_NO_KEY=1` to run open on a private network. Put the container behind TLS (Caddy or nginx reverse proxy, with WebSocket upgrade enabled) and use the https URL as the base URL. The platform connects over `wss://` only, to a public address it re-checks at every connection. A language the model cannot decode closes the socket with code 4400, which the adapter does not retry. Uploads are capped at 25 MB.
 
 ## Tests
 

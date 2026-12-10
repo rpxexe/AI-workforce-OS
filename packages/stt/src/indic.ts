@@ -1,8 +1,11 @@
 import { toPcm, upsample } from "@workforce/telephony";
 import { isoOf, kindOfStatus, ProviderError } from "@workforce/shared";
 import WebSocket from "ws";
+import type { LookupFunction } from "node:net";
 import type { STTEvent, STTProvider } from "./types.ts";
 
+// The server closes with this code when it cannot decode the language: retrying will not help.
+const UNSUPPORTED_LANGUAGE = 4400;
 const RECONNECTS = 3;
 // About two seconds of audio (16 kHz PCM16), kept while reconnecting so a blip does not lose words.
 const MAX_BUFFERED_BYTES = 64_000;
@@ -19,17 +22,24 @@ export function indicProvider({
   apiKey,
   fetch: fetchImpl = fetch,
   WebSocketImpl = WebSocket,
+  lookup,
+  allowInsecure = false,
 }: {
   baseUrl: string;
   apiKey?: string;
   fetch?: typeof fetch;
   WebSocketImpl?: typeof WebSocket;
+  /** Resolver for the socket; the registry passes the public-address pinning one (DNS rebinding guard). */
+  lookup?: LookupFunction;
+  /** Tests only: allow ws:// (call audio is otherwise sent over TLS only). */
+  allowInsecure?: boolean;
 }): STTProvider {
   const base = baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = apiKey ? { authorization: `Bearer ${apiKey}` } : {};
   return {
     name: "indic_stt",
     open({ language, onEvent }) {
+      if (!allowInsecure && !base.startsWith("https:")) throw new ProviderError("invalid", "Indic STT needs an https:// base URL");
       const url = `${base.replace(/^http/, "ws")}/v1/stream?${new URLSearchParams({ language: languageOf(language) })}`;
       let socket: WebSocket;
       let closed = false;
@@ -42,7 +52,7 @@ export function indicProvider({
         if (!closed) onEvent(event);
       };
       const connect = () => {
-        socket = new WebSocketImpl(url, { headers });
+        socket = new WebSocketImpl(url, { headers, lookup } as ConstructorParameters<typeof WebSocket>[2]);
         socket.on("open", () => {
           failures = 0;
           for (const chunk of buffered) socket.send(chunk);
@@ -63,8 +73,15 @@ export function indicProvider({
         });
         // Followed by "close", which decides what to do; kept so the final error says why.
         socket.on("error", (err) => (lastError = err));
-        socket.on("close", () => {
+        socket.on("close", (code) => {
           if (closed) return;
+          // Refused for good: the language, the key, or a private address. Retrying only delays the message.
+          const refused = code === UNSUPPORTED_LANGUAGE ? `IndicConformer does not support ${language}` : /private address|Unexpected server response: (401|403)/.test(lastError?.message ?? "") ? `Indic STT refused the connection: ${lastError?.message}` : "";
+          if (refused) {
+            closed = true;
+            onEvent({ type: "error", error: new Error(refused, { cause: lastError }) });
+            return;
+          }
           if (++failures > RECONNECTS) {
             closed = true;
             onEvent({ type: "error", error: new Error(`Indic STT connection lost${lastError ? `: ${lastError.message}` : ""}`, { cause: lastError }) });

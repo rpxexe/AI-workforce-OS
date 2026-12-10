@@ -18,6 +18,8 @@ SILENCE_MS = 600  # this long after speech ends the turn
 PARTIAL_EVERY_MS = 1000
 MAX_UTTERANCE_BYTES = RATE * 2 * 30  # 30 s: a turn that never pauses is cut here
 # "hi-en" (Hinglish) is decoded as Hindi. English is not among the model's 22 Indian languages.
+UNSUPPORTED_LANGUAGE_CLOSE = 4400  # the TS adapter does not retry on this
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MODEL_LANGUAGE = {"hi": "hi", "hi-en": "hi"}
 
 
@@ -33,6 +35,12 @@ class Vad(Protocol):
     def is_speech(self, frame: bytes) -> bool: ...
 
 
+def _cuda() -> bool:
+    import torch  # noqa: PLC0415
+
+    return torch.cuda.is_available()
+
+
 class IndicConformer:
     """The real model, loaded on first use so importing this module needs no torch."""
 
@@ -43,8 +51,16 @@ class IndicConformer:
         if self._model is None:
             from transformers import AutoModel  # noqa: PLC0415
 
-            self._model = AutoModel.from_pretrained(MODEL_ID, trust_remote_code=True)
+            import torch  # noqa: PLC0415
+
+            model = AutoModel.from_pretrained(MODEL_ID, trust_remote_code=True)
+            if torch.cuda.is_available():
+                model = model.to("cuda")
+            self._model = model.eval()
         return self._model
+
+    def _to_device(self, wav):
+        return wav.to("cuda") if wav.is_cuda or _cuda() else wav
 
     def transcribe(self, pcm: bytes, language: str) -> str:
         import numpy as np  # noqa: PLC0415
@@ -54,7 +70,7 @@ class IndicConformer:
         if code is None:
             raise LanguageNotSupported(language)
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        return str(self._load()(torch.from_numpy(samples).unsqueeze(0), code, "ctc")).strip()
+        return str(self._load()(self._to_device(torch.from_numpy(samples).unsqueeze(0)), code, "ctc")).strip()
 
 
 class WebrtcVad:
@@ -82,10 +98,12 @@ def decode_file(data: bytes) -> bytes:
 def create_app(model: Model | None = None, vad: Vad | None = None, api_key: str | None = None, file_decoder=decode_file) -> FastAPI:
     model = model or IndicConformer()
     key = api_key if api_key is not None else os.environ.get("INDIC_STT_API_KEY", "")
+    if not key and os.environ.get("INDIC_STT_ALLOW_NO_KEY") != "1":
+        raise RuntimeError("INDIC_STT_API_KEY is not set. Set it, or set INDIC_STT_ALLOW_NO_KEY=1 to run open on a private network.")
     app = FastAPI()
 
     def allowed(header: str | None) -> bool:
-        return not key or hmac.compare_digest(header or "", f"Bearer {key}")
+        return not key or hmac.compare_digest((header or "").encode(), f"Bearer {key}".encode())
 
     @app.get("/health")
     def health(authorization: str | None = Header(None)):
@@ -98,7 +116,10 @@ def create_app(model: Model | None = None, vad: Vad | None = None, api_key: str 
         if not allowed(authorization):
             raise HTTPException(401, "bad key")
         try:
-            pcm = file_decoder(await file.read())
+            data = await file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "file too large")
+            pcm = await asyncio.to_thread(file_decoder, data)
             return {"text": await asyncio.to_thread(model.transcribe, pcm, language)}
         except LanguageNotSupported:
             raise HTTPException(400, "language not supported")
@@ -109,7 +130,8 @@ def create_app(model: Model | None = None, vad: Vad | None = None, api_key: str 
             await ws.close(code=1008)
             return
         if language not in MODEL_LANGUAGE:
-            await ws.close(code=1008, reason="language not supported")
+            await ws.accept()  # accepted first: a refused upgrade would read as a bad key
+            await ws.close(code=UNSUPPORTED_LANGUAGE_CLOSE, reason="language not supported")
             return
         await ws.accept()
         detector = vad or WebrtcVad()
@@ -150,4 +172,4 @@ def create_app(model: Model | None = None, vad: Vad | None = None, api_key: str 
     return app
 
 
-# `uvicorn server:app`; built lazily by the factory form: `uvicorn server:create_app --factory`.
+# Run with: uvicorn server:create_app --factory (the app is built at start so the key check runs).

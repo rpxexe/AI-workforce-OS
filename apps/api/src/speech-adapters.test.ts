@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ProviderError } from "@workforce/shared";
+import { publicLookup } from "@workforce/tools";
 import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, indicProvider, openAITranscriber, type STTEvent, type STTProvider } from "@workforce/stt";
 import { azureTTSProvider, cartesiaProvider, googleTTSProvider, muLawEncode, openAISpeechProvider, playHTProvider, wavToMulaw, type TTSProvider } from "@workforce/tts";
 import type { WebSocket as Socket, WebSocketServer as Server } from "ws";
@@ -428,7 +429,7 @@ test("Indic STT live sends PCM16 16 kHz with a bearer key and maps partial and f
     }),
   );
   const events: STTEvent[] = [];
-  const stt = indicProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, apiKey: KEY });
+  const stt = indicProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, apiKey: KEY, allowInsecure: true });
   assert.equal(stt.name, "indic_stt");
   const stream = stt.open!({ language: "hi-en", onEvent: (event) => events.push(event) });
   stream.send(Buffer.alloc(160, 0xff)); // 20 ms of mu-law silence, sent while connecting
@@ -464,4 +465,32 @@ test("Indic STT transcribe posts multipart and returns the text", async () => {
   assert.equal(form.get("language"), "hi");
   assert.equal((form.get("file") as File).size, 3);
   await assertErrorKinds((fetch) => indicProvider({ baseUrl: "https://stt.example.com", fetch }));
+});
+
+test("Indic STT live refuses ws://, a private address, and does not retry an unsupported language", async () => {
+  assert.throws(() => indicProvider({ baseUrl: "http://stt.example.com" }).open!({ language: "hi", onEvent: () => {} }), /https/);
+
+  // wss://localhost resolves to loopback: the pinning lookup refuses it at connect, with no retries.
+  const events: STTEvent[] = [];
+  const started = Date.now();
+  indicProvider({ baseUrl: "https://localhost:9", lookup: publicLookup }).open!({ language: "hi", onEvent: (e) => events.push(e) });
+  await waitFor(() => events.length === 1);
+  assert.equal(events[0]?.type, "error");
+  assert.match((events[0] as { error: Error }).error.message, /private address/);
+  assert.ok(Date.now() - started < 1000);
+
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  let connections = 0;
+  server.on("connection", (socket) => {
+    connections++;
+    socket.close(4400, "language not supported");
+  });
+  const seen: STTEvent[] = [];
+  indicProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, allowInsecure: true }).open!({ language: "en", onEvent: (e) => seen.push(e) });
+  await waitFor(() => seen.length === 1);
+  assert.match((seen[0] as { error: Error }).error.message, /does not support en/);
+  await sleep(400);
+  assert.equal(connections, 1);
+  server.close();
 });
