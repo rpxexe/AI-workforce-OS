@@ -40,7 +40,9 @@ export function LiveMonitor({ workspaceId, callId, onEnded }: { workspaceId: str
   const monitor = useRef<Monitor | null>(null);
   const end = useRef<HTMLLIElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [lines]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [lines]);
   const mounted = useRef(true);
   // Leaving the call view stops listening (and hands a taken call back).
   useEffect(() => {

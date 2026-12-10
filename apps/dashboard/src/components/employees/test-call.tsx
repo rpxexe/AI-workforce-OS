@@ -49,7 +49,9 @@ export function TestCall({ workspaceId, employeeId, disabled }: { workspaceId: s
   const call = useRef<VoiceCall | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [lines]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [lines]);
   // Closing the page or the dialog ends the call.
   useEffect(() => () => call.current?.hangUp(), []);
 
