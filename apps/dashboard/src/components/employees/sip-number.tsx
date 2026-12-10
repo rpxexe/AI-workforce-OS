@@ -23,9 +23,13 @@ export function SipNumber({ base, number, canEdit, onChanged }: { base: string; 
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!open) return;
-    setSeconds(left(expiresAt));
-    const timer = setInterval(() => setSeconds(left(expiresAt)), 1000);
-    return () => clearInterval(timer);
+    const tick = () => setSeconds(left(expiresAt));
+    const first = setTimeout(tick, 0); // not in the effect body: keeps the state change out of the render pass
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [open, expiresAt]);
 
   const start = async (fresh: boolean) => {

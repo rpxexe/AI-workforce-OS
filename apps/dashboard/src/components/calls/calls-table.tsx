@@ -45,8 +45,12 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
 
   // "See all calls" from an employee's Phone tab arrives with ?employeeId=.
   useEffect(() => {
-    const given = new URLSearchParams(window.location.search).get("employeeId");
-    if (given) setEmployeeId(given);
+    // Read after mount (the server cannot see the URL); a timer keeps the state change out of the effect body.
+    const timer = setTimeout(() => {
+      const given = new URLSearchParams(window.location.search).get("employeeId");
+      if (given) setEmployeeId(given);
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
   // Wait for a pause in typing before asking the server.
   useEffect(() => {
