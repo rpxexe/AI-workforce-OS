@@ -212,4 +212,14 @@ test("the widget's calls are capped per chat: new visitor ids cannot open more t
   assert.equal((await fresh()).statusCode, 429);
   await prisma.call.updateMany({ where: { employeeId: cap, from: "web:v0" }, data: { status: "COMPLETED" } });
   assert.equal((await fresh()).statusCode, 200);
+
+  // A burst sent at the same instant is counted one request at a time: never more than 5 live calls.
+  await prisma.call.updateMany({ where: { employeeId: cap }, data: { status: "COMPLETED" } });
+  const sessions = await Promise.all(Array.from({ length: 12 }, () => app.inject({ method: "POST", url: `/chat/${capKey}/session`, payload: {} })));
+  const burst = await Promise.all(
+    sessions.map((s) => app.inject({ method: "POST", url: `/chat/${capKey}/call`, headers: { authorization: `Bearer ${s.json<{ token: string }>().token}` } })),
+  );
+  assert.equal(burst.filter((r) => r.statusCode === 200).length, 5);
+  assert.equal(burst.filter((r) => r.statusCode === 429).length, 7);
+  assert.equal(await prisma.call.count({ where: { employeeId: cap, status: { in: ["RINGING", "IN_PROGRESS"] } } }), 5);
 });

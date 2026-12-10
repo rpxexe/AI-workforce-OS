@@ -168,7 +168,7 @@ function jsonParams(rawBody: string): Record<string, string> {
 const TRANSFER_UNANSWERED = "Sorry, no one from our team could take your call right now. Someone will call you back shortly. Goodbye.";
 
 /** Starts a browser call: the call's id, the media stream's address and the token it presents. */
-export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null }) => Promise<{ callId: string; streamUrl: string; token: string }>;
+export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> }) => Promise<{ callId: string; streamUrl: string; token: string }>;
 
 export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
@@ -871,7 +871,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    * presents. No phone leg, so `admit` is not used: its plan and suspension checks are repeated here.
    * `draft` runs the employee's latest saved version, which need not be published.
    */
-  const webCall = async (scope: Tenant, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null }) => {
+  // `limit` runs inside the transaction that creates the call, under a lock per employee, so parallel requests are
+  // counted one after another and none slips past it.
+  const webCall = async (
+    scope: Tenant,
+    employeeId: string,
+    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> },
+  ) => {
     const v = ready();
     await employeeIn(scope, employeeId);
     if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
@@ -885,7 +891,10 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const speech = await speechFor({ ...within(scope), employeeId, workflowId: null });
     if (!speech.stt?.open || !speech.tts) throw httpError(503, "No live speech recognition or speech synthesis is configured: connect them in Settings, or in the server's .env");
     const telephony = await providerOf("web", null);
-    const call = await prisma.call.create({
+    const call = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`web-call:${employeeId}`}))`;
+      await o.limit?.(tx);
+      return tx.call.create({
       data: {
         ...within(scope),
         employeeId,
@@ -899,6 +908,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         greeting: fill(DEFAULT_INBOUND_GREETING, version.name),
         participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
       },
+      });
     });
     // A browser that never connects (microphone refused, tab closed) would leave the call ringing for ever.
     // shortcut: the timer lives in this process and is lost on a restart; sweep stale RINGING web calls if that matters.

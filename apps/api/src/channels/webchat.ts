@@ -10,7 +10,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import { runTurn } from "@workforce/agent-runtime";
-import { prisma } from "@workforce/database";
+import { prisma, type Prisma } from "@workforce/database";
 import { identifyCustomer } from "@workforce/memory";
 import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCustomerId, widgetAppearanceSchema, type ChatStreamEvent } from "@workforce/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -210,13 +210,17 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       if (!session) throw httpError(401, "Your chat session has expired. Reload the page to continue.");
       // Calls write no channel messages, so `overLimit` cannot see them: count this visitor's recent calls instead.
       const from = `web:${session.x.replace(/^visitor:/, "")}`;
-      const recent = await prisma.call.count({ where: { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web", from, createdAt: { gte: new Date(Date.now() - 60_000) } } });
-      if (recent >= CALLS_PER_MINUTE) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
-      const live = await prisma.call.count({ where: { organizationId: channel.organizationId, workspaceId: channel.workspaceId, employeeId: channel.employeeId, provider: "web", status: { in: ["RINGING", "IN_PROGRESS"] } } });
-      if (live >= LIVE_CALLS_PER_CHAT) throw httpError(429, "Too many calls are in progress right now. Try again in a few minutes.");
+      const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web" };
+      // Checked inside the call's own transaction, under its lock: a burst of parallel requests is counted one by one.
+      const limit = async (tx: Prisma.TransactionClient) => {
+        const recent = await tx.call.count({ where: { ...scope, from, createdAt: { gte: new Date(Date.now() - 60_000) } } });
+        if (recent >= CALLS_PER_MINUTE) throw httpError(429, "You are calling too quickly. Wait a minute and try again.");
+        const live = await tx.call.count({ where: { ...scope, employeeId: channel.employeeId, status: { in: ["RINGING", "IN_PROGRESS"] } } });
+        if (live >= LIVE_CALLS_PER_CHAT) throw httpError(429, "Too many calls are in progress right now. Try again in a few minutes.");
+      };
       // Visitors the website vouches for are their customer; anonymous ones stay anonymous.
       const known = !session.x.startsWith("visitor:");
-      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null });
+      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null, limit });
     });
 
   // One visitor message; the reply streams back as server-sent events, like test chat.
