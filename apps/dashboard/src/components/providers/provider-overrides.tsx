@@ -11,6 +11,7 @@ import {
   type VoiceCloneInfo,
 } from "@workforce/shared";
 import { CircleAlert } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { platformNames } from "@/components/providers/provider-list";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -215,6 +216,19 @@ function OverridesForm({
                   />
                   <p className="text-xs text-muted-foreground">Other voices: paste a voice ID from your ElevenLabs account</p>
                 </div>
+              )}
+              {/* Where people look for a voice: the way to make one. A voice is only chosen with a connection, so say so. */}
+              {t === "tts" && canEdit && (
+                <p className="text-xs text-muted-foreground">
+                  {clones.length === 0
+                    ? "No cloned voices yet."
+                    : row.target === INHERIT
+                      ? "To speak with a cloned voice, choose a connection above."
+                      : "Need another voice?"}{" "}
+                  <Link href="/settings?section=voices" className="font-medium text-foreground underline-offset-4 hover:underline">
+                    Clone a voice
+                  </Link>
+                </p>
               )}
             </li>
           );

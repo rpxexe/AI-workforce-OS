@@ -24,6 +24,10 @@ export const addPhoneNumberSchema = z.object({
 });
 export type AddPhoneNumber = z.infer<typeof addPhoneNumberSchema>;
 
+/** `greeting: null` goes back to the default, which is said in the employee's language. */
+export const updatePhoneNumberSchema = z.object({ greeting: greeting.nullable() });
+export type UpdatePhoneNumber = z.infer<typeof updatePhoneNumberSchema>;
+
 export const placeCallSchema = z.object({
   to: e164,
   /** One of the employee's numbers; defaults to its first. */

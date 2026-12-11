@@ -1,16 +1,17 @@
 "use client";
 
-import { checkFields, type ModelInfo, type ProviderConnectionInfo, type ProviderField, type ProviderMeta } from "@workforce/shared";
+import { checkFields, keySiblings, PROVIDER_TYPE_LABELS, type ModelInfo, type ProviderConnectionInfo, type ProviderField, type ProviderMeta } from "@workforce/shared";
 import { CircleAlert } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ModelsEditor, toModels, toRow, type ModelRow } from "@/components/ai/models-editor";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { ApiRequestError, useApi } from "@/lib/api";
+import { ApiRequestError, useApi, useApiQuery } from "@/lib/api";
 
 /** connect: a new connection. configure: name and settings. rotate: every secret again. */
 export type SheetRequest = { mode: "connect" | "configure" | "rotate"; meta: ProviderMeta; connection?: ProviderConnectionInfo };
@@ -68,13 +69,35 @@ function Field({ id, label, help, error, required, children }: { id: string; lab
   );
 }
 
-function ConnectionForm({ request, canStoreKeys, onSaved, onCancel }: { request: SheetRequest; canStoreKeys: boolean; onSaved: () => void; onCancel: () => void }) {
+function ConnectionForm({
+  request,
+  connections,
+  canStoreKeys,
+  onSaved,
+  onCancel,
+}: {
+  request: SheetRequest;
+  connections: ProviderConnectionInfo[];
+  canStoreKeys: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
   const api = useApi();
   const { mode, meta, connection } = request;
   const [draft, setDraft] = useState(() => draftFrom(request));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  // Other entries the same key serves (e.g. ElevenLabs text to speech while connecting its speech to text).
+  const isConnected = (s: ProviderMeta) => connections.some((c) => c.providerType === s.type && c.providerId === s.id);
+  const allSiblings = mode === "connect" ? keySiblings(meta) : [];
+  const siblings = allSiblings.filter((s) => !isConnected(s));
+  const alreadyConnected = allSiblings.filter(isConnected);
+  const [also, setAlso] = useState<string[]>([]);
+  // Rotate: the vendor's other connections the server found holding this exact key. Replaced too unless unticked.
+  const sameKey = useApiQuery<{ connectionIds: string[] }>(mode === "rotate" && connection && keySiblings(meta).length > 0 ? `/providers/connections/${connection.id}/same-key` : null);
+  const sharing = connections.filter((c) => sameKey.data?.connectionIds.includes(c.id));
+  const [keep, setKeep] = useState<string[]>([]);
   const showSecrets = mode !== "configure";
   const showConfig = mode !== "rotate";
 
@@ -108,19 +131,47 @@ function ConnectionForm({ request, canStoreKeys, onSaved, onCancel }: { request:
     if (issues.length > 0) return;
     setSaving(true);
     try {
-      if (mode === "connect")
+      if (mode === "connect") {
         await api("/providers/connections", {
           method: "POST",
           body: { providerType: meta.type, providerId: meta.id, displayName: draft.displayName.trim(), credentials, configuration },
           toast: { loading: `Connecting ${meta.name}…`, success: `${meta.name} connected` },
         });
-      else if (mode === "configure")
+        // Each sibling is its own connection with a copy of the key; a failure shows its own toast and leaves the first saved.
+        await Promise.allSettled(
+          siblings
+            .filter((s) => also.includes(`${s.type}:${s.id}`))
+            .map((s) =>
+              api("/providers/connections", {
+                method: "POST",
+                body: {
+                  providerType: s.type,
+                  providerId: s.id,
+                  // Display names are unique per organization.
+                  displayName: `${draft.displayName.trim()} (${PROVIDER_TYPE_LABELS[s.type]})`,
+                  credentials,
+                  // Only the region carries over: other settings (model, voice) mean different things per type.
+                  configuration: typeof configuration.region === "string" && s.configFields.some((f) => f.key === "region") ? { region: configuration.region } : {},
+                },
+                toast: `${s.name} ${PROVIDER_TYPE_LABELS[s.type].toLowerCase()} connected`,
+              }),
+            ),
+        );
+      } else if (mode === "configure")
         await api(`/providers/connections/${connection?.id}`, {
           method: "PATCH",
           body: { displayName: draft.displayName.trim(), configuration },
           toast: `${draft.displayName.trim()} saved`,
         });
-      else await api(`/providers/connections/${connection?.id}/rotate`, { method: "POST", body: { credentials }, toast: `${connection?.displayName ?? meta.name} credentials rotated` });
+      else {
+        await api(`/providers/connections/${connection?.id}/rotate`, { method: "POST", body: { credentials }, toast: `${connection?.displayName ?? meta.name} credentials rotated` });
+        // A failure shows its own toast; the first rotation stays.
+        await Promise.allSettled(
+          sharing
+            .filter((c) => !keep.includes(c.id))
+            .map((c) => api(`/providers/connections/${c.id}/rotate`, { method: "POST", body: { credentials }, toast: `${c.displayName} credentials rotated` })),
+        );
+      }
       onSaved();
     } catch (err) {
       const fieldIssues = err instanceof ApiRequestError ? err.issues : [];
@@ -219,6 +270,45 @@ function ConnectionForm({ request, canStoreKeys, onSaved, onCancel }: { request:
               </Field>
             );
           })}
+          {siblings.map((s) => {
+            const key = `${s.type}:${s.id}`;
+            return (
+              <div key={key} className="flex items-start gap-2">
+                <Checkbox
+                  id={`also-${key}`}
+                  checked={also.includes(key)}
+                  onCheckedChange={(on) => setAlso((a) => (on === true ? [...a, key] : a.filter((x) => x !== key)))}
+                />
+                <div className="flex flex-col gap-0.5">
+                  <Label htmlFor={`also-${key}`} className="font-normal">
+                    Also use this key for {s.name} ({PROVIDER_TYPE_LABELS[s.type].toLowerCase()})
+                  </Label>
+                  <p className="text-xs text-muted-foreground">Connects it too, with its default settings. Replacing this key later offers to replace both.</p>
+                </div>
+              </div>
+            );
+          })}
+          {alreadyConnected.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {alreadyConnected.map((s) => `${s.name} ${PROVIDER_TYPE_LABELS[s.type].toLowerCase()}`).join(" and ")} {alreadyConnected.length === 1 ? "is" : "are"} already
+              connected.
+            </p>
+          )}
+          {sharing.map((c) => (
+            <div key={c.id} className="flex items-start gap-2">
+              <Checkbox
+                id={`same-key-${c.id}`}
+                checked={!keep.includes(c.id)}
+                onCheckedChange={(on) => setKeep((k) => (on === true ? k.filter((x) => x !== c.id) : [...k, c.id]))}
+              />
+              <div className="flex flex-col gap-0.5">
+                <Label htmlFor={`same-key-${c.id}`} className="font-normal">
+                  Also replace the key on {c.displayName}
+                </Label>
+                <p className="text-xs text-muted-foreground">It uses the same key as this connection today.</p>
+              </div>
+            </div>
+          ))}
         </fieldset>
       )}
 
@@ -236,7 +326,8 @@ function ConnectionForm({ request, canStoreKeys, onSaved, onCancel }: { request:
         </Alert>
       )}
       <div className="flex gap-2">
-        <Button type="submit" disabled={saving}>
+        {/* Rotate waits for the same-key check, or a sharing connection could keep the old key. */}
+        <Button type="submit" disabled={saving || sameKey.loading}>
           {saving ? "Saving…" : mode === "connect" ? "Connect" : mode === "rotate" ? "Replace credentials" : "Save"}
         </Button>
         <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
@@ -252,11 +343,14 @@ const TITLES = { connect: "Connect", configure: "Configure", rotate: "Rotate cre
 /** Connect, Configure and Rotate share one sheet; its form is rendered from the catalog entry's fields. */
 export function ConnectionSheet({
   request,
+  connections,
   canStoreKeys,
   onClose,
   onSaved,
 }: {
   request: SheetRequest | null;
+  /** Every connection of the organization, all types: to spot what is already connected. */
+  connections: ProviderConnectionInfo[];
   canStoreKeys: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -282,6 +376,7 @@ export function ConnectionSheet({
               <ConnectionForm
                 key={`${request.mode}-${request.meta.type}-${request.meta.id}-${request.connection?.id ?? "new"}`}
                 request={request}
+                connections={connections}
                 canStoreKeys={canStoreKeys}
                 onCancel={onClose}
                 onSaved={() => {

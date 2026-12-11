@@ -115,6 +115,19 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     docsUrl: "https://developers.deepgram.com/reference/speech-to-text-api/listen-streaming",
   },
   {
+    id: "elevenlabs",
+    type: "stt",
+    name: "ElevenLabs",
+    status: "supported",
+    capabilities: ["live", "transcribe", "keyterms"],
+    credentialFields: speechKey,
+    configFields: [text("model", "Realtime model", false, { default: "scribe_v2_realtime" })],
+    models: ["scribe_v2_realtime"],
+    // No price: not checked against ElevenLabs' pricing page.
+    notes: "Scribe. Takes phone audio as is and ends a caller's turn on a short silence. The same API key as ElevenLabs text to speech works if it may use speech to text.",
+    docsUrl: "https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime",
+  },
+  {
     id: "assemblyai",
     type: "stt",
     name: "AssemblyAI",
@@ -232,6 +245,18 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     configFields: [region("eastus"), text("voice", "Voice name", false, { default: "en-US-AvaMultilingualNeural" })],
     models: [],
     docsUrl: "https://learn.microsoft.com/azure/ai-services/speech-service/rest-text-to-speech",
+  },
+  {
+    id: "deepgram",
+    type: "tts",
+    name: "Deepgram",
+    status: "supported",
+    capabilities: ["synthesize", "streaming"],
+    credentialFields: speechKey,
+    configFields: [text("voice", "Voice", false, { default: "aura-2-thalia-en", help: "An Aura voice id: name and language together, e.g. aura-2-helena-en" })],
+    models: ["aura-2-thalia-en", "aura-2-helena-en", "aura-2-andromeda-en", "aura-2-apollo-en"],
+    notes: "Aura voices in English, Spanish, German, French, Dutch, Italian and Japanese; no Hindi voice. The same API key as Deepgram speech to text works.",
+    docsUrl: "https://developers.deepgram.com/reference/text-to-speech-api/speak-request",
   },
   {
     id: "cartesia",
@@ -569,6 +594,20 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
 ];
 
 export const providerMeta = (type: string, id: string) => PROVIDER_CATALOG.find((p) => p.type === type && p.id === id);
+
+// Entries one vendor key serves, so the connect form can offer to connect the others with the same key.
+const SHARED_KEYS: [ProviderType, string][][] = [
+  [["stt", "deepgram"], ["tts", "deepgram"]],
+  [["stt", "elevenlabs"], ["tts", "elevenlabs"]],
+  [["stt", "azure_speech"], ["tts", "azure_speech"]],
+  [["llm", "openai"], ["stt", "openai_whisper"], ["tts", "openai_tts"]],
+];
+
+/** The other catalog entries the same credentials work for. */
+export const keySiblings = (meta: ProviderMeta): ProviderMeta[] =>
+  (SHARED_KEYS.find((group) => group.some(([t, id]) => t === meta.type && id === meta.id)) ?? [])
+    .filter(([t, id]) => !(t === meta.type && id === meta.id))
+    .flatMap(([t, id]) => providerMeta(t, id) ?? []);
 
 // ---- Connections ----
 

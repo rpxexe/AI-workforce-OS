@@ -567,6 +567,11 @@ proof (logos, testimonials, numbers).
 - **Web calls are a provider that is not in `voice.telephony`.** Putting it there would make phone-number add try `web.configureNumber` and list it in provider settings; `providerService.telephony("web", null)` returns it.
 - **The web call token admits one stream**: RINGING to IN_PROGRESS by a conditional update; a replay after the call ended opens nothing and bills nothing.
 
+## Call capacity and the database pool (2026-12-11)
+
+- **`pnpm load:voice` (apps/api/src/voice-load.ts) measures one API process**: the real routes, session and Postgres with fake STT, TTS and model at set delays, callers in a child process. It refuses a Neon `DATABASE_URL`.
+- **The pg pool is 30 per process, not pg's default 10** (`DATABASE_POOL_MAX`). At 200 concurrent calls, 10 connections queued each turn: 1.2 s from the caller's turn to the model; 30 brought it to 0.2 s. CPU (72% of one core) and the event loop (p99 26 ms) were not the limit. Connections open on demand; processes x pool must stay under the database's connection limit.
+
 ## Traps already hit
 
 - **Next's proxy matcher skips only listed static extensions.** `.txt` and `.xml` are not among them, so `/robots.txt` and

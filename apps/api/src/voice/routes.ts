@@ -19,6 +19,7 @@ import {
   callRecordingSettingSchema,
   type PhoneNumberInfo,
   toTransferRecord,
+  updatePhoneNumberSchema,
   type UsageLimiter,
 } from "@workforce/shared";
 import { openKey, sealKey } from "@workforce/providers";
@@ -87,6 +88,22 @@ type Tenant = { organizationId: string; workspaceId: string };
 class AlreadySaved extends Error {}
 
 const fill = (template: string, name: string) => template.replaceAll("{name}", name);
+
+// Worded so they fit any employee: Hindi verbs agree with the speaker's gender, "करूँ" does not.
+// shortcut: Hindi and Hinglish only, like the session's fixed lines; other languages keep the English default
+const GREETINGS_BY_LANGUAGE: Record<string, Record<string, string>> = {
+  [DEFAULT_INBOUND_GREETING]: {
+    hi: "नमस्ते, मैं {name} हूँ। बताइए, आपकी क्या मदद करूँ?",
+    "hi-en": "Namaste, main {name} hoon. Bataiye, aapki kya madad karoon?",
+  },
+  [DEFAULT_OUTBOUND_GREETING]: {
+    hi: "नमस्ते, मैं {name} हूँ। क्या अभी बात करने का सही समय है?",
+    "hi-en": "Namaste, main {name} hoon. Kya abhi baat karne ka sahi time hai?",
+  },
+};
+/** The greeting a call opens with: a default one in the employee's language; one someone wrote is kept as written. */
+const greetingFor = (template: string, version: { name: string; language: string }) =>
+  fill(GREETINGS_BY_LANGUAGE[template]?.[version.language] ?? template, version.name);
 
 const SIP_PROVIDERS = ["twilio", "telnyx"];
 const VERIFY_WINDOW_MS = 10 * 60_000;
@@ -401,7 +418,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           provider: telephony.name,
           connectionId,
           providerCallId: sid,
-          greeting: fill(number.greeting, version.name),
+          greeting: greetingFor(number.greeting, version),
           participants: {
             create: [
               { role: "CUSTOMER", phoneNumber: from, customerId },
@@ -581,8 +598,15 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           : null;
         let callId = placed?.id;
         if (!callId) {
-          const admitted = await admit(telephony, connection, event.providerCallId, event.from ?? "", event.to ?? "");
-          if ("refused" in admitted) throw new Error(`Inbound call refused: ${admitted.refused}`);
+          // Exotel can leave "to" empty (its call log shows no TO): a connection with one number can only mean that one.
+          let to = event.to ?? "";
+          if (!to && connection) {
+            const numbers = await prisma.phoneNumber.findMany({ where: { connectionId: connection, provider: telephony.name }, select: { number: true }, take: 2 });
+            if (numbers.length === 1) to = numbers[0]!.number;
+          }
+          const admitted = await admit(telephony, connection, event.providerCallId, event.from ?? "", to);
+          // The numbers as the provider sent them: a refusal is usually a "to" that is not the stored number.
+          if ("refused" in admitted) throw new Error(`Inbound call refused (from "${event.from ?? ""}" to "${event.to ?? ""}"): ${admitted.refused}`);
           callId = admitted.call.id;
         }
         return { callId, token: streamToken(v.secret, callId) };
@@ -755,6 +779,17 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return toNumber(number);
   });
 
+  // What callers hear first. Calls already ringing keep the greeting they started with.
+  app.patch("/workspaces/:workspaceId/phone-numbers/:numberId", async (req): Promise<PhoneNumberInfo> => {
+    const { workspaceId, numberId } = numberParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const body = updatePhoneNumberSchema.parse(req.body);
+    const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) } });
+    if (!number) throw httpError(404, "Phone number not found");
+    const updated = await prisma.phoneNumber.update({ where: { id: number.id }, data: { greeting: body.greeting ?? DEFAULT_INBOUND_GREETING } });
+    return toNumber(updated, updated.via === "sip" ? await sipUrlsOf(updated) : undefined);
+  });
+
   // Stops answering the number. The provider keeps pointing it here; calls get "not in service".
   app.delete("/workspaces/:workspaceId/phone-numbers/:numberId", async (req, reply) => {
     const { workspaceId, numberId } = numberParams.parse(req.params);
@@ -803,7 +838,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // A lead's details are remembered on the customer, so our own runtime recalls them on this call (and the inbox shows the name).
     const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
-    const greeting = fill(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version.name);
+    const greeting = greetingFor(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version);
     // Voicemail detection only when the employee does something about a machine and the provider can detect one. Stored
     // on the call, so its session waits to know who answered before it speaks.
     const detectVoicemail = configOf(version).calls.voicemail.action !== "continue" && !!telephony.answeredByOf;
@@ -905,7 +940,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         from: o.from,
         to: "web",
         provider: "web",
-        greeting: fill(DEFAULT_INBOUND_GREETING, version.name),
+        greeting: greetingFor(DEFAULT_INBOUND_GREETING, version),
         participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
       },
       });

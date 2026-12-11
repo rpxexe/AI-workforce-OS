@@ -8,6 +8,7 @@ export { openAISpeechProvider } from "./openai-speech.ts";
 export { googleTTSProvider } from "./google-tts.ts";
 export { azureTTSProvider } from "./azure-tts.ts";
 export { cartesiaProvider } from "./cartesia.ts";
+export { deepgramTTSProvider } from "./deepgram-tts.ts";
 export { playHTProvider } from "./playht.ts";
 export { muLawEncode, stripWavHeader, wavData, wavFileToMulaw, wavToMulaw, type WavFormat } from "./wav.ts";
 

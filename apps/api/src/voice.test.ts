@@ -8,7 +8,17 @@ import { after, before, beforeEach, mock, test } from "node:test";
 import { AIProviderError, type AIProvider, type CompletionRequest, type ToolCall } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
-import { defaultCallSettings, defaultEmployeeConfig, type CallDetail, type CallPage, type CallSummary, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import {
+  DEFAULT_INBOUND_GREETING,
+  defaultCallSettings,
+  defaultEmployeeConfig,
+  type CallDetail,
+  type CallPage,
+  type CallSummary,
+  type EmployeeDetail,
+  type PhoneNumberInfo,
+  type Workspace,
+} from "@workforce/shared";
 import type { STTEvent, STTProvider } from "@workforce/stt";
 import { omnidimensionProvider, TelephonyError, telnyxProvider, twilioProvider, twilioSignature, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import { localTime } from "@workforce/tools";
@@ -163,12 +173,12 @@ const omnidimension = omnidimensionProvider({ apiKey: "omni-test-key", agentId: 
   if (url.endsWith("/calls/dispatch")) return Response.json({ success: true, status: "dispatched", requestId: 3166940 });
   return Response.json({ error: "not_found" }, { status: 404 });
 }) as unknown as typeof fetch);
-const voice: Omit<VoiceConfig, "providers"> = { telephony: [telephony, telnyx, omnidimension, vonage], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000 } };
+const voice: Omit<VoiceConfig, "providers"> = { telephony: [telephony, telnyx, omnidimension, vonage], stt, tts, publicUrl: PUBLIC, secret: TOKEN, limits: { idleMs: 60_000, maxCallMs: 600_000, replyWaitMs: 500 } };
 
 // ---- Helpers ----
 
 type Headers = Record<string, string>;
-const call = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object, headers: Headers = adminOf(orgA)) =>
+const call = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object, headers: Headers = adminOf(orgA)) =>
   app.inject({ method, url, headers, payload });
 
 /** A webhook from Twilio, signed like Twilio signs it. */
@@ -428,6 +438,44 @@ test("error recovery: a failed reply is apologised for, lost speech recognition 
   const forged = await phoneCall("CA4", twiml);
   await until(() => forged.closed(), "the forged stream to be closed");
   assert.equal(forged.heard(), "");
+});
+
+test("a model that never answers: the turn is given up after the reply wait and the caller hears the apology", async () => {
+  const phone = await phoneCall("CA-stall", await inbound("CA-stall"));
+  await greeted(phone);
+
+  script = [() => ({ hang: true })]; // no text, ever: an unreachable or queued model
+  caller?.({ type: "turn", text: "Hello?" });
+  await until(() => phone.heard().includes("Sorry, I had trouble with that"), "the apology");
+  assert.ok(requests.at(-1)?.signal.aborted, "the stalled request is cancelled");
+
+  // The call goes on: the next turn is answered.
+  phone.playAll();
+  script = [() => ({ text: "Yes, I can hear you now." })];
+  caller?.({ type: "turn", text: "Can you hear me?" });
+  await until(() => phone.heard().includes("I can hear you now"), "the next answer");
+  phone.hangUp();
+});
+
+test("a number's greeting: admins change it, members and other organizations cannot, and the next call opens with it", async () => {
+  const n = (await call("GET", `/workspaces/${ws}/phone-numbers`)).json<PhoneNumberInfo[]>().find((x) => x.number === NUMBER);
+  assert.ok(n);
+  const path = `/workspaces/${ws}/phone-numbers/${n.id}`;
+  const custom = "Welcome to Acme, this is {name}.";
+  assert.equal((await call("PATCH", path, { greeting: custom }, memberOf(orgA))).statusCode, 403);
+  assert.equal((await call("PATCH", `/workspaces/${wsB}/phone-numbers/${n.id}`, { greeting: custom }, adminOf(orgB))).statusCode, 404);
+  assert.equal((await call("PATCH", path, { greeting: "" })).statusCode, 400);
+
+  const saved = await call("PATCH", path, { greeting: custom });
+  assert.equal(saved.statusCode, 200, saved.payload);
+  assert.equal(saved.json<PhoneNumberInfo>().greeting, custom);
+  const phone = await phoneCall("CA-greet", await inbound("CA-greet"));
+  await until(() => phone.heard().includes("Welcome to Acme, this is Ava."), "the custom greeting");
+  phone.hangUp();
+
+  // null: back to the default (said in the employee's language).
+  const reset = await call("PATCH", path, { greeting: null });
+  assert.equal(reset.json<PhoneNumberInfo>().greeting, DEFAULT_INBOUND_GREETING);
 });
 
 test("a stream starts only on its call's own provider", async () => {

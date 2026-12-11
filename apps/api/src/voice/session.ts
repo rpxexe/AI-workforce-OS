@@ -28,6 +28,8 @@ export type VoiceLimits = {
   idleMs: number;
   /** Calls are ended after this long. */
   maxCallMs: number;
+  /** A reply with nothing from the model this long is abandoned and apologised for (default 8 s): dead air otherwise. */
+  replyWaitMs?: number;
 };
 
 export type SessionDeps = {
@@ -458,6 +460,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       callId: call.id,
       userMessage: userText,
       timeoutMs: deps.timeoutMs,
+      // A model that never starts answering (unreachable, queued) would leave the caller in silence: a failed turn, with the apology.
+      firstReplyMs: deps.limits.replyWaitMs ?? 8000,
       signal: current.abort.signal,
       onHandoff: deps.onHandoff,
       onHeld: deps.onHeld,

@@ -173,6 +173,9 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <h1 className="truncate text-xl font-semibold tracking-tight">{latest.name}</h1>
                   <StatusBadge status={data.status} />
+                  {/* Which version customers get, and whether saved changes are waiting to go live. */}
+                  {live !== null && <Badge variant="outline">Live v{live}</Badge>}
+                  {hasUnpublishedChanges && <Badge variant="secondary">Unpublished v{latest.number}</Badge>}
                 </div>
                 <p className="truncate text-sm text-muted-foreground">{latest.role}</p>
               </div>
@@ -256,10 +259,17 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
 
           {hasUnpublishedChanges && (
             <Alert role="status">
-              <AlertDescription>
-                {live === null
-                  ? `This employee has never been published. You are looking at version ${latest.number}, a draft.`
-                  : `You are looking at version ${latest.number}, which is not live. Customers are served version ${live}.`}
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {live === null
+                    ? `This employee has never been published. You are looking at version ${latest.number}, a draft: it takes no calls or messages until it is published.`
+                    : `Calls and messages are answered by version ${live}. Your latest changes are in version ${latest.number}, which only Test chat uses until it is published.`}
+                </span>
+                {live !== null && (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href={`/employees/${id}/compare?from=${live}&to=${latest.number}`}>See what changed</Link>
+                  </Button>
+                )}
               </AlertDescription>
             </Alert>
           )}

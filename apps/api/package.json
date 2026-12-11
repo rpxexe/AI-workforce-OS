@@ -9,6 +9,7 @@
     "test": "node --env-file=../../.env --test \"src/*.test.ts\"",
     "test:file": "node --env-file=../../.env --test",
     "try-call": "node --env-file=../../.env src/try-call.ts",
+    "load:voice": "node --env-file=../../.env src/voice-load.ts",
     "platform:create-admin": "node --env-file-if-exists=../../.env src/platform/cli.ts create-admin",
     "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa"
   },

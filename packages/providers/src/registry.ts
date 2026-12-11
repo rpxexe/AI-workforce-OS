@@ -4,12 +4,13 @@
 import { AIProviderError, createProvider, VENDOR_BASE_URLS, type AIProvider } from "@workforce/ai-provider";
 import { metaWhatsApp, resendEmail, telnyxWhatsApp, twilioWhatsApp, type WhatsAppProvider } from "@workforce/channels";
 import { kindOfStatus, PROVIDER_CATALOG, ProviderError, type ProviderMeta, type ProviderType, type TestConnectionResult } from "@workforce/shared";
-import { assemblyAIProvider, azureTranscriber, deepgramProvider, googleTranscriber, indicProvider, openAITranscriber, type STTProvider } from "@workforce/stt";
+import { assemblyAIProvider, azureTranscriber, deepgramProvider, elevenLabsSTTProvider, googleTranscriber, indicProvider, openAITranscriber, type STTProvider } from "@workforce/stt";
 import { publicLookup } from "@workforce/tools";
 import { exotelProvider, omnidimensionProvider, plivoProvider, telnyxProvider, twilioProvider, vonageJwt, vonageProvider, type TelephonyProvider } from "@workforce/telephony";
 import {
   azureTTSProvider,
   cartesiaProvider,
+  deepgramTTSProvider,
   elevenLabsProvider,
   googleTTSProvider,
   openAISpeechProvider,
@@ -153,6 +154,14 @@ const STT: Record<string, Entry<"stt">> = {
       return {};
     },
   },
+  elevenlabs: {
+    build: (c) => elevenLabsSTTProvider({ apiKey: c.credentials.apiKey ?? "", model: str(c, "model") || undefined, fetch: c.fetch }),
+    // A key can be limited to some ElevenLabs products: transcribing a moment of silence proves it may use speech to text.
+    test: async (c, signal) => {
+      await STT.elevenlabs!.build(c).transcribe!(SILENCE_WAV, { mimeType: "audio/wav", language: "en", signal });
+      return {};
+    },
+  },
   assemblyai: {
     build: (c) => assemblyAIProvider({ apiKey: c.credentials.apiKey ?? "", fetch: c.fetch }),
     test: async (c, signal) => {
@@ -227,6 +236,13 @@ const TTS: Record<string, Entry<"tts">> = {
   azure_speech: {
     build: (c, voice) => azureTTSProvider({ apiKey: c.credentials.apiKey ?? "", region: str(c, "region"), voice: voice || str(c, "voice") || undefined, fetch: c.fetch }),
     test: azureTokenTest,
+  },
+  deepgram: {
+    build: (c, voice) => deepgramTTSProvider({ apiKey: c.credentials.apiKey ?? "", voice: voice || str(c, "voice") || undefined, fetch: c.fetch }),
+    test: async (c, signal) => {
+      await getJson(c.fetch, "https://api.deepgram.com/v1/projects", { authorization: `Token ${c.credentials.apiKey ?? ""}` }, signal);
+      return {};
+    },
   },
   cartesia: {
     build: (c, voice) => cartesiaProvider({ apiKey: c.credentials.apiKey ?? "", voice: voice || str(c, "voice"), model: str(c, "model") || undefined, fetch: c.fetch }),
