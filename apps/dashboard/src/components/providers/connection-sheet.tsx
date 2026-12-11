@@ -326,7 +326,8 @@ function ConnectionForm({
         </Alert>
       )}
       <div className="flex gap-2">
-        <Button type="submit" disabled={saving}>
+        {/* Rotate waits for the same-key check, or a sharing connection could keep the old key. */}
+        <Button type="submit" disabled={saving || sameKey.loading}>
           {saving ? "Saving…" : mode === "connect" ? "Connect" : mode === "rotate" ? "Replace credentials" : "Save"}
         </Button>
         <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>

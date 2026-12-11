@@ -600,7 +600,6 @@ const SHARED_KEYS: [ProviderType, string][][] = [
   [["stt", "deepgram"], ["tts", "deepgram"]],
   [["stt", "elevenlabs"], ["tts", "elevenlabs"]],
   [["stt", "azure_speech"], ["tts", "azure_speech"]],
-  [["stt", "google_stt"], ["tts", "google_tts"]],
   [["llm", "openai"], ["stt", "openai_whisper"], ["tts", "openai_tts"]],
 ];
 

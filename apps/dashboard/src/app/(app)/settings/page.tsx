@@ -528,7 +528,7 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
 /** The section menu's groups. */
 const GROUPS: { label: string; ids: SectionId[] }[] = [
   { label: "Account", ids: ["general"] },
-  { label: "Providers", ids: ["overview", "ai-providers", "voice", "messaging", "email", "storage"] },
+  { label: "Providers", ids: ["overview", "ai-providers", "voice", "voices", "messaging", "email", "storage"] },
   { label: "Platform", ids: ["tools", "api-keys", "webhooks", "audit", "developer"] },
 ];
 

@@ -68,6 +68,11 @@ export type TurnInput = {
   callId?: string;
   userMessage: string;
   timeoutMs: number;
+  /**
+   * Voice: how long each model step may take to start answering (its first text, or its tool calls). Loading context
+   * and running tools are not counted. Running out is a failed turn of kind `timeout`, like `timeoutMs`.
+   */
+  firstReplyMs?: number;
   /** Aborts when the caller goes away. */
   signal?: AbortSignal;
   /** Called (not awaited) after a turn hands the conversation to people. */
@@ -216,6 +221,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
   const { provider, organizationId, workspaceId, employeeId, conversationId, userMessage, customer, tools } = input;
   const timeout = AbortSignal.timeout(input.timeoutMs);
   const signal = input.signal ? AbortSignal.any([timeout, input.signal]) : timeout;
+  let stalled = false;
   const startedAt = new Date();
   const escalation = input.employee.escalation;
   const tenant = { organizationId, workspaceId, employeeId };
@@ -419,7 +425,17 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
       let calls: ToolCall[] = [];
       let raw: { provider: string; data: unknown } | undefined;
       let finished = false;
-      for await (const event of provider.stream({ system, messages: chat, tools: offered, signal })) {
+      const stall = new AbortController();
+      const stallTimer = input.firstReplyMs
+        ? setTimeout(() => {
+            stalled = true;
+            stall.abort();
+          }, input.firstReplyMs)
+        : undefined;
+      const stepSignal = stallTimer ? AbortSignal.any([signal, stall.signal]) : signal;
+      // A stream that throws first leaves the timer to fire after the turn ended: it only flips flags nobody reads then.
+      for await (const event of provider.stream({ system, messages: chat, tools: offered, signal: stepSignal })) {
+        clearTimeout(stallTimer);
         if (event.type === "text") {
           // Text from an earlier step stays in the reply, as its own paragraph.
           const text = stepText === "" && reply.trim() !== "" ? `\n\n${event.text}` : event.text;
@@ -435,6 +451,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
           finished = true;
         }
       }
+      clearTimeout(stallTimer);
       if (!finished) throw new AIProviderError("unavailable", "The provider stream ended early");
       if (calls.length === 0 || !offered) break;
       // Handing off ends the turn: the colleague continues, not the model.
@@ -496,7 +513,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
   } catch (err) {
     // The caller left: nobody is listening, and nothing was saved.
     if (input.signal?.aborted) return;
-    const kind = timeout.aborted ? "timeout" : err instanceof AIProviderError ? err.kind : "internal";
+    const kind = timeout.aborted || stalled ? "timeout" : err instanceof AIProviderError ? err.kind : "internal";
     // Repeated failure: after the employee's limit of failed turns in a row, people take over.
     if (conversationId && conversation && escalation.enabled && escalation.afterFailedAttempts > 0) {
       let failedTurns = 0;

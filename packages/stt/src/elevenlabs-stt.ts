@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { isMixedLanguage } from "@workforce/shared";
+import { isMixedLanguage, isoOf } from "@workforce/shared";
 import type { STTEvent, STTProvider } from "./types.ts";
 
 // ElevenLabs Scribe. Realtime: wss://api.elevenlabs.io/v1/speech-to-text/realtime (AsyncAPI spec read 2026-12-11).
@@ -13,8 +13,8 @@ const MAX_BUFFERED_BYTES = 16_000;
 /** Messages that end the session: the socket closes after them, and the close reports why. */
 const ERRORS = new Set(["error", "auth_error", "quota_exceeded", "rate_limited", "resource_exhausted", "session_time_limit_exceeded", "input_error", "invalid_request", "transcriber_error", "unaccepted_terms"]);
 
-// Hinglish switches language mid-sentence: let Scribe detect it instead of pinning one.
-const languageOf = (language: string) => (isMixedLanguage(language) ? null : language);
+// Hinglish switches language mid-sentence: let Scribe detect it instead of pinning one. Scribe takes ISO codes ("en", not "en-IN").
+const languageOf = (language: string) => (isMixedLanguage(language) ? null : isoOf(language));
 
 /**
  * ElevenLabs live transcription. Each committed segment (Scribe's silence detection) is one caller turn;
