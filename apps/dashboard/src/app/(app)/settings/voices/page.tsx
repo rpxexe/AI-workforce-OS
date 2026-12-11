@@ -12,7 +12,7 @@ export default withWorkspace(function VoicesPage({ workspace }) {
     <div className="flex flex-col gap-6">
       <PageHeader title="Voices" description="Clone a voice on ElevenLabs and give it to your AI employees.">
         <Button variant="outline" size="sm" asChild>
-          <Link href="/settings?section=ai-providers" scroll={false}>
+          <Link href="/settings?section=voices" scroll={false}>
             <ChevronLeft /> Settings
           </Link>
         </Button>

@@ -11,6 +11,7 @@ import {
   type Workspace,
 } from "@workforce/shared";
 import {
+  AudioLines,
   Code,
   PanelLeftClose,
   PanelLeftOpen,
@@ -35,6 +36,7 @@ import { ApiKeys, Webhooks } from "@/components/developer/developer-api";
 import { formatDate } from "@/components/employees/meta";
 import { AuditLog, ProviderMetrics } from "@/components/providers/provider-activity";
 import { ProviderList, platformNames } from "@/components/providers/provider-list";
+import { Voices } from "@/components/settings/voices";
 import { Skeleton as Skullet } from "skullet/react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -171,6 +173,7 @@ const SECTIONS = [
   { id: "overview", label: "Provider overview", icon: LayoutList },
   { id: "ai-providers", label: "AI Providers", icon: Cpu },
   { id: "voice", label: "Voice & Telephony", icon: Phone },
+  { id: "voices", label: "Voices", icon: AudioLines },
   { id: "messaging", label: "Messaging", icon: MessageCircle },
   { id: "email", label: "Email", icon: Mail },
   { id: "storage", label: "Storage", icon: HardDrive },
@@ -281,6 +284,15 @@ function LlmProviders({ settings, isAdmin, reload }: { settings: ProviderSetting
       <ProviderList type="llm" settings={settings} isAdmin={isAdmin} reload={reload} />
     </div>
   );
+}
+
+/** The workspace's cloned voices. Only admins can clone or list them (the API refuses anyone else). */
+function VoicesSection() {
+  const { workspace } = useWorkspaces();
+  const isAdmin = useIsAdmin();
+  if (!isAdmin) return <EmptyState icon={AudioLines} title="Only admins manage voices" description="Ask an organization admin to clone a voice." />;
+  if (!workspace) return null;
+  return <Voices workspaceId={workspace.id} />;
 }
 
 function EmployeeTools() {
@@ -417,7 +429,7 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
                 <TabsContent value="tts" className="flex flex-col gap-4">
                   <div>
                     <Button variant="outline" size="sm" asChild>
-                      <Link href="/settings/voices">Clone a voice</Link>
+                      <Link href="/settings?section=voices" scroll={false}>Clone a voice</Link>
                     </Button>
                   </div>
                   <ProviderList type="tts" settings={settings} isAdmin={isAdmin} reload={providers.reload} />
@@ -435,6 +447,13 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
             description="Phone accounts that carry your numbers. The voices and transcription calls use are under AI Providers."
           />
           {list("telephony")}
+        </>
+      );
+    case "voices":
+      return (
+        <>
+          <SectionHeading title="Voices" description="Clone a voice on ElevenLabs, then choose it for an employee under Setup › Providers › Text to speech." />
+          <VoicesSection />
         </>
       );
     case "messaging":

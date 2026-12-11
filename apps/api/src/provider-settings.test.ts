@@ -28,6 +28,7 @@ import {
 } from "@workforce/providers";
 import {
   defaultEmployeeConfig,
+  keySiblings,
   PROVIDER_CATALOG,
   PROVIDER_TYPES,
   ProviderError,
@@ -68,7 +69,18 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
     [],
   );
   // Live phone-call recognition is a capability: transcribe-only providers cannot take calls.
-  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "assemblyai", "indic_stt"]);
+  assert.deepEqual(PROVIDER_CATALOG.filter((p) => p.type === "stt" && p.capabilities.includes("live")).map((p) => p.id), ["deepgram", "elevenlabs", "assemblyai", "indic_stt"]);
+});
+
+test("one vendor key: the connect form offers the vendor's other entries, with the same credential fields", () => {
+  const of = (type: string, id: string) => keySiblings(PROVIDER_CATALOG.find((p) => p.type === type && p.id === id)!).map((p) => `${p.type}/${p.id}`);
+  assert.deepEqual(of("stt", "elevenlabs"), ["tts/elevenlabs"]);
+  assert.deepEqual(of("tts", "deepgram"), ["stt/deepgram"]);
+  assert.deepEqual(of("llm", "openai"), ["stt/openai_whisper", "tts/openai_tts"]);
+  assert.deepEqual(of("tts", "cartesia"), []);
+  for (const meta of PROVIDER_CATALOG)
+    for (const s of keySiblings(meta))
+      assert.deepEqual(s.credentialFields.map((f) => f.key), meta.credentialFields.map((f) => f.key), `${meta.type}/${meta.id} and ${s.type}/${s.id}`);
 });
 
 // ---- Sealing and redaction ----
@@ -501,6 +513,22 @@ test("rotation replaces every secret, resets the test, is audited; configure can
   assert.equal(configured.statusCode, 200);
   assert.equal(openCredentials((await prisma.providerConnection.findUniqueOrThrow({ where: { id } })).encryptedCredentials, { current: SECRET }).credentials.apiKey, "dg-rotated-key-WXYZ9876");
   assert.ok((await prisma.providerAuditLog.findMany({ where: { connectionId: id } })).some((a) => a.action === "rotate"));
+});
+
+test("same key: only the vendor's other connections in this organization holding the exact key are named; admins only", async () => {
+  const id = (await call("GET", "/providers/settings", adminOf(orgA))).json<ProviderSettings>().connections.find((c) => c.providerId === "deepgram")!.id;
+  const tts = (key: string, name: string, headers = adminOf(orgA)) =>
+    connect(headers, { providerType: "tts", providerId: "deepgram", displayName: name, credentials: { apiKey: key }, configuration: {} }).then((r) => r.json<ProviderConnectionInfo>());
+  const same = await tts("dg-rotated-key-WXYZ9876", "Deepgram voice");
+  const other = await tts("dg-rotated-key-OTHER9876", "Deepgram voice 2");
+  await tts("dg-rotated-key-WXYZ9876", "Deepgram voice B", adminOf(orgB));
+  const sameKey = async (of: string, headers = adminOf(orgA)) => call("GET", `/providers/connections/${of}/same-key`, headers);
+  assert.deepEqual((await sameKey(id)).json(), { connectionIds: [same.id] }, "a different key and another organization are left out");
+  assert.deepEqual((await sameKey(same.id)).json(), { connectionIds: [id] });
+  assert.equal((await sameKey(id, memberOf(orgA))).statusCode, 403);
+  assert.equal((await sameKey(id, adminOf(orgB))).statusCode, 404);
+  // Leave orgA as it was for the resolution tests below.
+  for (const c of [same, other]) assert.equal((await call("DELETE", `/providers/connections/${c.id}`, adminOf(orgA))).statusCode, 204);
 });
 
 test("resolution for language models: workflow > employee > policy > organization default > platform; disabled connections skipped", async () => {

@@ -28,6 +28,8 @@ export type VoiceLimits = {
   idleMs: number;
   /** Calls are ended after this long. */
   maxCallMs: number;
+  /** A reply with nothing from the model this long is abandoned and apologised for (default 8 s): dead air otherwise. */
+  replyWaitMs?: number;
 };
 
 export type SessionDeps = {
@@ -441,6 +443,14 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     // After a handoff the call is transferred to a person, or the employee hangs up and a person calls back.
     let handedOff = false;
     let endCall = false;
+    // A model that never answers (unreachable, queued) would leave the caller in silence: give up and apologise.
+    // An aborted turn ends silently in runTurn, so the apology is said here.
+    let stalled = false;
+    const stall = setTimeout(() => {
+      if (current.abort.signal.aborted) return;
+      stalled = true;
+      current.abort.abort();
+    }, deps.limits.replyWaitMs ?? 8000);
     for await (const result of runTurn({
       provider,
       ...scope,
@@ -464,6 +474,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       onSaved: deps.onSaved,
       planLimits: deps.planLimits,
     })) {
+      clearTimeout(stall); // the model answered (text, a tool, or a result): it is working
       if (result.type === "text") {
         speaker.push(result.text);
         replyText += result.text;
@@ -492,6 +503,12 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         logTurn(userText, null, result.message, Date.now() - turnStarted);
         speaker.push(` ${LINES.apology}`);
       }
+    }
+    clearTimeout(stall);
+    if (stalled) {
+      log.error({ callId }, "Voice turn got no reply in time");
+      logTurn(userText, null, "The reply took too long", Date.now() - turnStarted);
+      speaker.push(LINES.apology);
     }
     if (turn === current) turn = undefined;
     speaker.end();

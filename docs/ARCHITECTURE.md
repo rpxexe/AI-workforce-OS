@@ -226,6 +226,8 @@ GET   /workspaces/:workspaceId/calendar         member; meetings starting in ?fr
 GET   /workspaces/:workspaceId/phone-numbers    member
 POST  /workspaces/:workspaceId/phone-numbers    admin; body { number, employeeId, greeting? }; the first configured provider owning it takes it and points it here
 POST  .../phone-numbers/:numberId/reconnect     admin; re-points it (new PUBLIC_URL)
+PATCH .../phone-numbers/:numberId               admin; { greeting: string | null } (null: the default, said in the employee's language:
+                                                hi and hi-en have their own; outbound defaults likewise)
 DELETE .../phone-numbers/:numberId              admin
 POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?, greeting?, context? }; outbound call. `context` (≤10 short
                                                 fields): stored on the call, merged into a delegated agent's call_context, and
@@ -341,6 +343,7 @@ GET   /providers/settings                        member; connections (hints only
 POST  /providers/connections                     admin; { providerType, providerId, displayName, credentials, configuration }; 201; checked against the catalog; typed addresses public https
 PATCH /providers/connections/:id                 admin; { displayName?, configuration? } (secrets only by rotation)
 POST  .../connections/:id/rotate                 admin; { credentials }: every secret again; resets the last test
+GET   .../connections/:id/same-key               admin; { connectionIds }: the vendor's other connections holding this exact key (keySiblings)
 POST  .../connections/:id/test                   admin; TestConnectionResult; 10 per organization per minute (429); a press while one runs shares it
 POST  .../connections/:id/default                admin; the organization's default for the type
 POST  .../connections/:id/status                 admin; { status: active | disabled } (disabling clears default)

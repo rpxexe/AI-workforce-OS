@@ -1,6 +1,7 @@
 // Phase 14 settings: an organization's provider connections (connect, configure, test, set default, disable, delete,
 // rotate), the registry, the audit log, provider metrics, and employee/workflow overrides. Members read; admins write.
 // Secrets are write-only: responses carry hints (last 4 characters), never a value.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { prisma, Prisma } from "@workforce/database";
 import { hintOf, registryEntry, sealCredentials, testConnection } from "@workforce/providers";
 import { exotelToken } from "@workforce/telephony";
@@ -9,6 +10,7 @@ import {
   checkFields,
   CONNECTION_STATUSES,
   createConnectionSchema,
+  keySiblings,
   PROVIDER_CATALOG,
   PROVIDER_TYPES,
   providerMeta,
@@ -278,6 +280,36 @@ export function providerRoutes(
     });
     await audit(auth.organizationId, auth.userId, row, "rotate", { fields: Object.keys(credentials) });
     return info(updated, true);
+  });
+
+  // The vendor's other connections that hold this connection's exact key, so Rotate can offer to replace them too.
+  // Only ids leave the server; keys are compared as hashes, in constant time.
+  app.get("/providers/connections/:id/same-key", async (req): Promise<{ connectionIds: string[] }> => {
+    const auth = admin(req);
+    const { id } = idParams.parse(req.params);
+    const row = await owned(auth.organizationId, id);
+    const meta = providerMeta(row.providerType, row.providerId);
+    const siblings = meta ? keySiblings(meta) : [];
+    if (siblings.length === 0) return { connectionIds: [] };
+    const digest = (r: ConnectionRow) => {
+      try {
+        const c = deps.service.conn(r).credentials;
+        return createHash("sha256").update(JSON.stringify(Object.keys(c).sort().map((k) => [k, c[k]]))).digest();
+      } catch {
+        return null; // Unreadable (server secret changed): never counts as the same key.
+      }
+    };
+    const mine = digest(row);
+    if (!mine) return { connectionIds: [] };
+    const others = await prisma.providerConnection.findMany({
+      where: { organizationId: auth.organizationId, OR: siblings.map((s) => ({ providerType: s.type, providerId: s.id })) },
+    });
+    return {
+      connectionIds: others.filter((o) => {
+        const theirs = digest(o);
+        return theirs !== null && timingSafeEqual(mine, theirs);
+      }).map((o) => o.id),
+    };
   });
 
   // The per-minute limit is shared by every API instance (deps.count).

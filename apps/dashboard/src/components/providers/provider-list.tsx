@@ -216,6 +216,70 @@ export function ProviderList({
     });
   };
 
+  const connectionsOf = (meta: ProviderMeta) => settings.connections.filter((c) => c.providerType === type && c.providerId === meta.id);
+  const connected = entries.filter((meta) => connectionsOf(meta).length > 0);
+  const available = entries.filter((meta) => connectionsOf(meta).length === 0);
+
+  const card = (meta: ProviderMeta) => {
+    const connections = connectionsOf(meta);
+    const soon = meta.status === "coming_soon";
+    return (
+      <Card key={meta.id} size="sm">
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            {meta.name}
+            {soon && <Badge variant="outline">Coming soon</Badge>}
+          </CardTitle>
+          <CardDescription className="flex flex-col gap-2">
+            {meta.capabilities.length > 0 && (
+              <span className="flex flex-wrap gap-1">
+                {meta.capabilities.map((c) => (
+                  <Badge key={c} variant="secondary" className="font-mono text-[11px]">
+                    {c}
+                  </Badge>
+                ))}
+              </span>
+            )}
+            {meta.notes && <span className="text-xs">{meta.notes}</span>}
+            <a
+              href={meta.docsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-fit items-center gap-1 text-xs underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Documentation <ExternalLink className="size-3" aria-hidden />
+              <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          </CardDescription>
+          {isAdmin && !soon && (
+            <CardAction>
+              <Button size="sm" variant="outline" onClick={() => setSheet({ mode: "connect", meta })} aria-label={`Connect ${meta.name}`}>
+                <Plus aria-hidden /> Connect
+              </Button>
+            </CardAction>
+          )}
+        </CardHeader>
+        {connections.length > 0 && (
+          <CardContent>
+            <ul className="flex flex-col divide-y border-t pt-3">
+              {connections.map((c) => (
+                <ConnectionRow
+                  key={c.id}
+                  connection={c}
+                  meta={meta}
+                  isAdmin={isAdmin}
+                  busy={busy === c.id}
+                  outcome={outcomes[c.id]}
+                  onAction={act(c, meta)}
+                />
+              ))}
+            </ul>
+          </CardContent>
+        )}
+      </Card>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {isAdmin && !settings.canStoreKeys && (
@@ -224,73 +288,26 @@ export function ProviderList({
         </Alert>
 
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        {entries.map((meta) => {
-          const connections = settings.connections.filter((c) => c.providerType === type && c.providerId === meta.id);
-          const soon = meta.status === "coming_soon";
-          return (
-            <Card key={meta.id} size="sm">
-              <CardHeader>
-                <CardTitle className="flex flex-wrap items-center gap-2">
-                  {meta.name}
-                  {soon && <Badge variant="outline">Coming soon</Badge>}
-                </CardTitle>
-                <CardDescription className="flex flex-col gap-2">
-                  {meta.capabilities.length > 0 && (
-                    <span className="flex flex-wrap gap-1">
-                      {meta.capabilities.map((c) => (
-                        <Badge key={c} variant="secondary" className="font-mono text-[11px]">
-                          {c}
-                        </Badge>
-                      ))}
-                    </span>
-                  )}
-                  {meta.notes && <span className="text-xs">{meta.notes}</span>}
-                  <a
-                    href={meta.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex w-fit items-center gap-1 text-xs underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    Documentation <ExternalLink className="size-3" aria-hidden />
-                    <span className="sr-only">(opens in a new tab)</span>
-                  </a>
-                </CardDescription>
-                {isAdmin && !soon && (
-                  <CardAction>
-                    <Button size="sm" variant="outline" onClick={() => setSheet({ mode: "connect", meta })} aria-label={`Connect ${meta.name}`}>
-                      <Plus aria-hidden /> Connect
-                    </Button>
-                  </CardAction>
-                )}
-              </CardHeader>
-              {connections.length > 0 && (
-                <CardContent>
-                  <ul className="flex flex-col divide-y border-t pt-3">
-                    {connections.map((c) => (
-                      <ConnectionRow
-                        key={c.id}
-                        connection={c}
-                        meta={meta}
-                        isAdmin={isAdmin}
-                        busy={busy === c.id}
-                        outcome={outcomes[c.id]}
-                        onAction={act(c, meta)}
-                      />
-                    ))}
-                  </ul>
-                </CardContent>
-              )}
-            </Card>
-          );
-        })}
-      </div>
+      {/* Connected providers get the full width (their rows hold URLs and actions); the rest sit in an even grid.
+          One grid for both left holes beside a tall connected card. */}
+      {connected.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h3 className="text-sm font-medium">Connected</h3>
+          {connected.map(card)}
+        </section>
+      )}
+      {available.length > 0 && (
+        <section className="flex flex-col gap-3">
+          {connected.length > 0 && <h3 className="text-sm font-medium">Add a provider</h3>}
+          <div className="grid gap-4 lg:grid-cols-2">{available.map(card)}</div>
+        </section>
+      )}
       <p className="text-xs text-muted-foreground">
         {PROVIDER_TYPE_LABELS[type]}: the default connection serves the whole organization
         {(OVERRIDABLE_TYPES as readonly string[]).includes(type) ? "; employees and workflows can choose another" : ""}. Without one, the platform&apos;s own
         account is used{settings.platform[type].length > 0 ? ` (${platformNames(type, settings.platform[type])})` : ", and none is configured"}.
       </p>
-      <ConnectionSheet request={sheet} canStoreKeys={settings.canStoreKeys} onClose={() => setSheet(null)} onSaved={reload} />
+      <ConnectionSheet request={sheet} connections={settings.connections} canStoreKeys={settings.canStoreKeys} onClose={() => setSheet(null)} onSaved={reload} />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
   );

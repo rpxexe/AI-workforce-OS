@@ -1,6 +1,6 @@
 "use client";
 
-import type { CallPage, CallRecordingSetting, CallSummary, PhoneNumberInfo, ProviderSettings } from "@workforce/shared";
+import { DEFAULT_INBOUND_GREETING, type CallPage, type CallRecordingSetting, type CallSummary, type PhoneNumberInfo, type ProviderSettings } from "@workforce/shared";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { CallRow } from "@/components/calls/call-meta";
@@ -15,6 +15,56 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "./employee-channels";
 import { SipNumber } from "./sip-number";
 import { useApi, useApiQuery } from "@/lib/api";
+
+/** What callers hear first on one number. Empty means the default greeting, said in the employee's language. */
+function NumberGreeting({ base, number, canEdit, onSaved }: { base: string; number: PhoneNumberInfo; canEdit: boolean; onSaved: () => void }) {
+  const api = useApi();
+  const custom = number.greeting === DEFAULT_INBOUND_GREETING ? "" : number.greeting;
+  const [draft, setDraft] = useState(custom);
+  const [saving, setSaving] = useState(false);
+  const id = `greeting-${number.id}`;
+  if (!canEdit) return <p className="text-xs text-muted-foreground">Greeting: {custom || "default, in the employee's language"}</p>;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await api(`${base}/phone-numbers/${number.id}`, {
+        method: "PATCH",
+        body: { greeting: draft.trim() || null },
+        toast: draft.trim() ? "Greeting saved" : "Back to the default greeting",
+      });
+      onSaved();
+    } catch {
+      // The toast in useApi shows why it failed.
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form onSubmit={save} className="flex flex-wrap items-end gap-2">
+      <div className="flex min-w-64 flex-1 flex-col gap-1.5">
+        <Label htmlFor={id} className="text-xs">
+          Greeting
+        </Label>
+        <Input
+          id={id}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={300}
+          placeholder="Default greeting, in the employee's language"
+          aria-describedby={`${id}-hint`}
+        />
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          The first thing callers hear. {"{name}"} becomes the employee&apos;s name. Leave empty for the default.
+        </p>
+      </div>
+      <Button type="submit" size="sm" variant="outline" disabled={saving || draft.trim() === custom}>
+        {saving ? "Saving" : "Save"}
+      </Button>
+    </form>
+  );
+}
 
 /** The phone-account select's value for "no connectionId": the organization's default, else the platform's accounts. */
 const ORG_DEFAULT = "default";
@@ -130,6 +180,7 @@ export function EmployeePhone({
                 <span className="flex flex-col gap-1">
                   <span className="font-mono text-sm tabular-nums">{n.number}</span>
                   {n.via === "sip" && <SipNumber base={base} number={n} canEdit={canEdit} onChanged={numbers.reload} />}
+                  <NumberGreeting key={n.greeting} base={base} number={n} canEdit={canEdit} onSaved={numbers.reload} />
                 </span>
                 {canEdit && (
                   <span className="flex gap-2">
