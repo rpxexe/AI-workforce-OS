@@ -79,6 +79,7 @@ function localeSection(employee: EmployeeConfig, channel: string) {
 function callSection(employee: EmployeeConfig) {
   const calls = employee.calls as Partial<EmployeeConfig["calls"]> | undefined;
   const lines = [];
+  if (employee.escalation?.enabled) lines.push("If the caller needs a colleague, do not announce the transfer or say goodbye yourself: a short handover line is said for you.");
   if (calls?.hesitations) lines.push('Sound natural: now and then start a reply with a short hesitation such as "um", "hmm" or "let me see", but not in every reply.');
   if (calls?.endCallWhen) lines.push(`End the call when: ${calls.endCallWhen}. Say a short goodbye that fits the conversation, then end the call (with the end_call tool if you have it).`);
   return lines.join(" ");

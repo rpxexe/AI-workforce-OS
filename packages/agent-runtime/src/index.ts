@@ -68,6 +68,8 @@ export type TurnInput = {
   channel: string;
   /** The voice call this turn belongs to; tools such as end_call need it. */
   callId?: string;
+  /** What the employee says when it hands over, unless the admin wrote their own (calls: a spoken line in the call's language). */
+  handoffMessage?: string;
   userMessage: string;
   timeoutMs: number;
   /**
@@ -285,7 +287,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
   }
   // Known before saving, so tool audit rows and calendar events can point at it.
   const id = conversationId ?? randomUUID();
-  const handoffLine = escalation.handoffMessage || DEFAULT_HANDOFF_MESSAGE;
+  const handoffLine = escalation.handoffMessage || input.handoffMessage || DEFAULT_HANDOFF_MESSAGE;
 
   /** Saves the exchange, with the handoff it started if any; held instead if people took the conversation over meanwhile. */
   async function* save(

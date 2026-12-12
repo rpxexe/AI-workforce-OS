@@ -89,10 +89,11 @@ const LINES_EN = {
   idleGoodbye: "I haven't heard anything for a while, so I'll end the call now. Goodbye.",
   timeLimit: "We've reached the time limit for this call. Goodbye.",
   cannotHear: "Sorry, I'm having trouble hearing you right now. Please call again later.",
-  withPerson: "A member of our team is handling this now and will get back to you shortly. Goodbye.",
-  waitForPerson: "I'm getting a member of our team for you. Please stay on the line.",
-  connecting: "I'm connecting you now. Please hold.",
-  transferFailed: "Sorry, I couldn't connect you. A member of our team will call you back shortly. Goodbye.",
+  // Handoff lines sound like a person passing the phone, not a phone menu.
+  withPerson: "Got it. My colleague will call you back shortly, okay? Thank you!",
+  waitForPerson: "Sure, just a moment… my colleague will join you right now, please stay with me.",
+  connecting: "Sure, one moment… let me pass you to my colleague, they'll help you from here.",
+  transferFailed: "Sorry, looks like my colleague is busy right now. They'll call you back shortly, okay? Thank you.",
   recorded: "This call is recorded.",
   screener: "Hi, this is {name}, calling about your enquiry. I'll hold while you connect me.",
 };
@@ -103,10 +104,10 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     idleGoodbye: "काफ़ी देर से कुछ सुनाई नहीं दिया, इसलिए कॉल समाप्त की जा रही है। नमस्ते।",
     timeLimit: "इस कॉल का समय पूरा हो गया है। नमस्ते।",
     cannotHear: "माफ़ कीजिए, अभी मुझे आपकी आवाज़ ठीक से सुनाई नहीं दे रही। कृपया थोड़ी देर बाद फिर कॉल करें।",
-    withPerson: "हमारी टीम का एक सदस्य इसे देख रहा है और जल्द ही आपसे संपर्क करेगा। नमस्ते।",
-    waitForPerson: "आपको हमारी टीम के एक सदस्य से जोड़ा जा रहा है। कृपया लाइन पर बने रहें।",
-    connecting: "आपको अभी जोड़ा जा रहा है। कृपया लाइन पर बने रहें।",
-    transferFailed: "माफ़ कीजिए, आपको जोड़ा नहीं जा सका। हमारी टीम का एक सदस्य जल्द ही आपको वापस कॉल करेगा। नमस्ते।",
+    withPerson: "ठीक है जी, मेरे साथी आपको थोड़ी देर में वापस कॉल करेंगे। धन्यवाद!",
+    waitForPerson: "जी, बस एक मिनट… मेरे साथी अभी आपसे बात करेंगे, लाइन पर बने रहिए।",
+    connecting: "जी, बस एक मिनट… आपकी बात मेरे साथी से करवाते हैं, वो आगे आपकी मदद करेंगे।",
+    transferFailed: "माफ़ कीजिए, मेरे साथी अभी व्यस्त हैं। वो आपको थोड़ी देर में वापस कॉल करेंगे। धन्यवाद।",
     recorded: "यह कॉल रिकॉर्ड की जा रही है।",
     screener: "नमस्ते, यह {name} है। आपकी पूछताछ के बारे में कॉल है, कृपया जोड़ दीजिए।",
   },
@@ -116,10 +117,10 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
     idleGoodbye: "Kaafi der se kuch sunai nahi diya, isliye call end ki ja rahi hai. Thank you.",
     timeLimit: "Is call ka time limit pura ho gaya hai. Thank you.",
     cannotHear: "Sorry, abhi aapki awaaz theek se nahi aa rahi. Please thodi der baad phir call kijiye.",
-    withPerson: "Hamari team ka ek member ise dekh raha hai aur jaldi aapse contact karega. Thank you.",
-    waitForPerson: "Aapko hamari team ke ek member se connect kiya ja raha hai. Please line par bane rahiye.",
-    connecting: "Aapko abhi connect kiya ja raha hai. Please line par bane rahiye.",
-    transferFailed: "Sorry, aapko connect nahi kiya ja saka. Hamari team ka ek member jaldi aapko call back karega. Thank you.",
+    withPerson: "Theek hai ji, mere colleague aapko thodi der mein call back karenge. Thank you!",
+    waitForPerson: "Haan ji, bas ek minute… mere colleague abhi aapse baat karenge, line par rahiye.",
+    connecting: "Haan ji, ek minute… aapki baat mere colleague se karwate hain, woh aage help karenge.",
+    transferFailed: "Sorry ji, abhi mere colleague busy hain. Woh aapko thodi der mein call back karenge. Thank you.",
     recorded: "Yeh call record ki ja rahi hai.",
     screener: "Hello, yeh {name} hai. Aapki enquiry ke baare mein call hai, please connect kar dijiye.",
   },
@@ -533,6 +534,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       tools,
       channel: "voice",
       callId: call.id,
+      // One spoken line in the call's language: "one moment, let me pass you to my colleague".
+      handoffMessage: transferTo ? lines().connecting : web ? lines().waitForPerson : lines().withPerson,
       userMessage: userText,
       timeoutMs: deps.timeoutMs,
       // A model that never starts answering (unreachable, queued) would leave the caller in silence: a failed turn, with the apology.
@@ -560,11 +563,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         current.saved = true;
         turnSaved = true;
         endCall = !!result.endCall;
-        if (result.handoff) {
-          handedOff = true;
-          if (transferTo) speaker.push(` ${lines().connecting}`);
-          else if (web) speaker.push(` ${lines().waitForPerson}`);
-        }
+        // The handoff line was already said as part of the reply (handoffMessage).
+        if (result.handoff) handedOff = true;
         if (!conversationId) {
           conversationId = result.conversation.id;
           await prisma.call.update({ where: { id: call.id }, data: { conversationId } });

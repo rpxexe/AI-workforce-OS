@@ -1003,13 +1003,14 @@ test("live transfer: a handoff on a call puts the caller through to a person, wi
     return webhook(action.pathname + action.search, { CallSid: transfers.at(-1)?.sid ?? "", DialCallStatus: status, ...(duration && { DialCallDuration: duration }) });
   };
 
-  // 1. Initiation: the handoff line, "please hold", then the provider is asked to dial. The call is not ended.
+  // 1. Initiation: one spoken handover line, then the provider is asked to dial. The call is not ended.
   const phone = await phoneCall("CA-T1", await inbound("CA-T1", CALLER, LINE));
   await greeted(phone);
   caller?.({ type: "turn", text: "Can I speak to a person please?" });
   await until(() => (phone.playAll(), transfers.length === 1), "the transfer");
   assert.deepEqual([transfers[0]?.sid, transfers[0]?.to], ["CA-T1", TEAM]);
-  assert.match(phone.heard(), /member of our team.*I'm connecting you now\. Please hold\./s);
+  assert.match(phone.heard(), /let me pass you to my colleague/);
+  assert.doesNotMatch(phone.heard(), /member of our team/, "the chat handoff line is not said on top");
   assert.equal(requests.length, 0);
   assert.ok(!ended.includes("CA-T1"));
   const attempt = await prisma.callTransfer.findFirstOrThrow({ where: { callId: phone.callId } });
@@ -1061,7 +1062,7 @@ test("live transfer: a handoff on a call puts the caller through to a person, wi
   await greeted(third);
   caller?.({ type: "turn", text: "I want to talk to an agent" });
   await until(() => (third.playAll(), ended.includes("CA-T3")), "the hang-up");
-  assert.match(third.heard(), /couldn't connect you\. A member of our team will call you back shortly/);
+  assert.match(third.heard(), /my colleague is busy right now\. They'll call you back shortly/);
   const refused = await prisma.callTransfer.findFirstOrThrow({ where: { callId: third.callId } });
   assert.deepEqual([refused.status, refused.error], ["FAILED", "Twilio answered 400: cannot dial that number"]);
   third.hangUp();
