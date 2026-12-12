@@ -39,13 +39,15 @@ test("defaults keep today's idle and length limits", () => {
     knowledgeTerms: false,
     keypad: false,
     noiseReduction: false,
+    backchannel: false,
+    expressiveness: "voice",
   });
   assert.ok(callSettingsSchema.safeParse(defaultCallSettings()).success);
 });
 
 test("call-quality settings saved before Phase C parse to their defaults", () => {
   const before: Record<string, unknown> = { ...defaultCallSettings() };
-  for (const key of ["listening", "languages", "languageSwitch", "idleMode", "idleMessages", "fillers", "screener", "voiceSpeed", "keypad", "noiseReduction"]) delete before[key];
+  for (const key of ["listening", "languages", "languageSwitch", "idleMode", "idleMessages", "fillers", "screener", "voiceSpeed", "keypad", "noiseReduction", "backchannel", "expressiveness"]) delete before[key];
   assert.deepEqual(callSettingsSchema.parse(before), defaultCallSettings());
 });
 

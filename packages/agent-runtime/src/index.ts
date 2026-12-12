@@ -30,10 +30,10 @@ import {
   type UsageLimiter,
 } from "@workforce/shared";
 import type { ToolExecutor } from "@workforce/tools";
-import { buildContext } from "./context.ts";
+import { buildContext, cutOffAt } from "./context.ts";
 import { DEFAULT_HANDOFF_MESSAGE, handoffBeforeReply, TRANSFER_TOOL, transferRequest, transferTool, type HandoffRequest } from "./handoff.ts";
 
-export { buildContext, systemPrompt } from "./context.ts";
+export { buildContext, cutOffAt, systemPrompt } from "./context.ts";
 export { asksForHuman, DEFAULT_HANDOFF_MESSAGE, ruleMatches, startHandoff, toNumber, TRANSFER_TOOL, type HandoffRequest } from "./handoff.ts";
 export { suggest, toSuggestion, type CopilotInput } from "./copilot.ts";
 export { draftProgress, generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "./generator.ts";
@@ -71,6 +71,8 @@ export type TurnInput = {
   /** What the employee says when it hands over, unless the admin wrote their own (calls: a spoken line in the call's language). */
   handoffMessage?: string;
   userMessage: string;
+  /** Voice: the caller cut off the employee's last reply; what they heard of it (maybe ""). The model sees only that much. */
+  interruptedReply?: string;
   timeoutMs: number;
   /**
    * Voice: how long each model step may take to start answering (its first text, or its tool calls). Loading context
@@ -393,7 +395,10 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
 
     const context = buildContext(
       input.employee,
-      history.map((m) => ({ role: m.role === "USER" ? "user" : "assistant", content: m.content })),
+      cutOffAt(
+        history.map((m) => ({ role: m.role === "USER" ? "user" : "assistant", content: m.content })),
+        input.interruptedReply,
+      ),
       userMessage,
       matches,
       memory,

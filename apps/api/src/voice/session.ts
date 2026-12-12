@@ -20,7 +20,7 @@ import { configOf } from "../employees.ts";
 import { assignConversation, returnToAi } from "../inbox.ts";
 import { dtmfTones, DTMF_DIGITS, gateNoise, NoiseMeter, officeTone, PacedMixer, ringTone, roomTone } from "./ambient.ts";
 import type { CallBus, CallCommand, CallEvent } from "./bus.ts";
-import { Fillers, whenLate } from "./fillers.ts";
+import { BACKCHANNEL_PHRASES, Fillers, whenLate } from "./fillers.ts";
 import { CallRecorder, type RecordingInput } from "./recording.ts";
 import { Speaker } from "./speaker.ts";
 
@@ -81,6 +81,10 @@ const AI_IDLE_WAIT_MS = 1500;
 const AI_IDLE_CONTEXT_LINES = 6;
 /** Digits the caller presses are one turn once no other digit comes for this long. */
 const DTMF_TURN_MS = 1500;
+/** A listening sound ("mm-hmm") plays once the caller has talked this long without a break... */
+const BACKCHANNEL_AFTER_MS = 4000;
+/** ...and at most once in this long. */
+const BACKCHANNEL_GAP_MS = 6000;
 /** A call keeps at most this many timeline events (a 2-hour call has far fewer). */
 const MAX_EVENTS = 3000;
 /** What a call-screening assistant says (Google Call Screen, iPhone Live Voicemail, carrier screeners). */
@@ -333,8 +337,9 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       }
     : phone;
   const speakers = new Set<Speaker>();
+  const style = { speed: settings.voiceSpeed, ...(settings.expressiveness !== "voice" && { expressiveness: settings.expressiveness }) };
   const newSpeaker = () => {
-    const speaker = new Speaker(tts, language, out, (err) => log.warn({ err, callId }, "Speech synthesis failed"), settings.voiceSpeed);
+    const speaker = new Speaker(tts, language, out, (err) => log.warn({ err, callId }, "Speech synthesis failed"), style);
     speakers.add(speaker);
     void speaker.played.then(() => speakers.delete(speaker));
     return speaker;
@@ -404,8 +409,16 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   const minSpeechMs = settings.listening.minSpeechMs ?? 0;
   /** When the caller's current stretch of speech started (first partial since their last turn). */
   let speechSince: number | null = null;
-  const fillers = settings.fillers ? new Fillers(tts, settings.voiceSpeed) : null;
+  const fillers = settings.fillers ? new Fillers(tts, style) : null;
   fillers?.warm(language);
+  const listeningSounds = settings.backchannel ? new Fillers(tts, style, BACKCHANNEL_PHRASES) : null;
+  listeningSounds?.warm(language);
+  /** When the last listening sound played. */
+  let lastBackchannel = 0;
+  /** The reply saved to the conversation that is playing (or last played). */
+  let lastReply: Speaker | undefined;
+  /** What the caller heard of a saved reply they cut off; the next turn tells the model. */
+  let cutOff: string | undefined;
   /** The greeting while it plays; the caller cannot talk over it when welcomeInterruptible is off. */
   let greeting: Speaker | undefined;
   const greetingLocked = () => !settings.welcomeInterruptible && !!greeting?.active;
@@ -518,6 +531,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
 
   /** The caller talks over the employee: stop speaking, and drop a reply not yet saved. */
   const interrupt = () => {
+    if (lastReply?.active) cutOff = lastReply.heardText;
     if (turn) {
       if (!turn.saved) carried = joined(carried, turn.userText);
       turn.abort.abort();
@@ -531,6 +545,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     heardCaller();
     const userText = joined(carried, heard);
     carried = "";
+    const interruptedReply = cutOff;
+    cutOff = undefined;
     line("CUSTOMER", heard, offset());
     note("stt_final", { chars: heard.length });
 
@@ -574,6 +590,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       // One spoken line in the call's language: "one moment, let me pass you to my colleague".
       handoffMessage: transferTo ? lines().connecting : web ? lines().waitForPerson : lines().withPerson,
       userMessage: userText,
+      interruptedReply,
       timeoutMs: deps.timeoutMs,
       // A model that never starts answering (unreachable, queued) would leave the caller in silence: a failed turn, with the apology.
       firstReplyMs: deps.limits.replyWaitMs ?? 8000,
@@ -598,6 +615,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         speaker.push(transferTo ? lines().connecting : web ? lines().waitForPerson : lines().withPerson);
       } else if (result.type === "done") {
         current.saved = true;
+        lastReply = speaker;
         turnSaved = true;
         endCall = !!result.endCall;
         // The handoff line was already said as part of the reply (handoffMessage).
@@ -665,6 +683,14 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       if (words >= settings.listening.minWordsToInterrupt && long && (turn || speaking()) && !greetingLocked()) {
         note("barge_in", { words });
         interrupt();
+      } else if (listeningSounds && !turn && !speaking() && Date.now() - speechSince >= BACKCHANNEL_AFTER_MS && Date.now() - lastBackchannel >= BACKCHANNEL_GAP_MS) {
+        // The caller has been talking a while: a short "mm-hmm", like a person listening. Not a turn, not in the transcript.
+        const clip = listeningSounds.next(language);
+        if (clip) {
+          lastBackchannel = Date.now();
+          out.audio(clip.audio);
+          note("backchannel", { text: clip.text });
+        }
       }
     } else if (e.type === "turn") {
       speechSince = null;
@@ -693,6 +719,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     language = match;
     note("language", { language });
     fillers?.warm(language);
+    listeningSounds?.warm(language);
   };
 
   /** An outbound call answered by a call-screening assistant: say who is calling, without asking the model, and wait. */

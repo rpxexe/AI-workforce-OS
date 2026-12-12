@@ -2,12 +2,13 @@
 // No database needed.
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { systemPrompt } from "@workforce/agent-runtime";
+import { cutOffAt, systemPrompt } from "@workforce/agent-runtime";
 import { defaultCallSettings, defaultEmployeeConfig } from "@workforce/shared";
-import type { TTSProvider } from "@workforce/tts";
+import { elevenLabsProvider, type TTSProvider } from "@workforce/tts";
 import { fallbackTTS } from "@workforce/providers";
 import { dtmfTones, gateNoise, NoiseMeter, ringTone } from "./voice/ambient.ts";
-import { FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
+import { BACKCHANNEL_PHRASES, FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
+import { Speaker } from "./voice/speaker.ts";
 import { greetingText, knowledgeTermsOf } from "./voice/session.ts";
 
 test("the filler plays only when the reply is late", () => {
@@ -116,4 +117,50 @@ test("noise reduction silences frames near the background floor and keeps louder
   const loud = ringTone(1).subarray(0, 160);
   assert.deepEqual(gateNoise(loud, floor), loud, "speech-level audio passes unchanged");
   assert.equal(gateNoise(loud, null), loud, "before the floor is known, nothing changes");
+});
+
+test("listening sounds use their own phrases, in the call's language", async () => {
+  const tts: TTSProvider = { name: "fake", voice: `v-${Math.random()}`, synthesize: (text) => (async function* () { yield Buffer.from(text); })() };
+  const sounds = new Fillers(tts, {}, BACKCHANNEL_PHRASES);
+  sounds.warm("hi-en");
+  await new Promise((r) => setImmediate(r));
+  assert.ok(BACKCHANNEL_PHRASES["hi-en"]!.includes(sounds.next("hi-en")!.text));
+});
+
+test("ElevenLabs gets stability and style for an expressiveness preset, and no voice settings by default", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fake = (async (_url: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(new Uint8Array([1]));
+  }) as typeof fetch;
+  const tts = elevenLabsProvider({ apiKey: "k", voiceId: "v", fetch: fake });
+  const say = async (style: object) => {
+    for await (const chunk of tts.synthesize("Hi.", { language: "en", signal: AbortSignal.timeout(5000), ...style })) assert.ok(chunk.length > 0);
+  };
+  await say({});
+  await say({ expressiveness: "lively", speed: 1.1 });
+  assert.equal(bodies[0]!.voice_settings, undefined);
+  assert.deepEqual(bodies[1]!.voice_settings, { speed: 1.1, stability: 0.3, style: 0.35 });
+});
+
+test("a speaker knows which sentences the caller heard before cutting in", async () => {
+  const marks: string[] = [];
+  const tts: TTSProvider = { name: "fake", synthesize: (text) => (async function* () { yield Buffer.from(text); })() };
+  const speaker = new Speaker(tts, "en", { audio: () => {}, mark: (m) => marks.push(m), clear: () => {} }, () => {});
+  speaker.push("Your order ships today. It arrives Friday. ");
+  speaker.end();
+  while (marks.length < 2) await new Promise((r) => setImmediate(r));
+  speaker.heard(marks[0]!);
+  speaker.interrupt();
+  assert.equal(speaker.heardText, "Your order ships today.");
+});
+
+test("the model sees a cut-off reply only as far as the caller heard it", () => {
+  const history = [
+    { role: "user" as const, content: "When does it ship?" },
+    { role: "assistant" as const, content: "Your order ships today. It arrives Friday." },
+  ];
+  assert.equal((cutOffAt(history, "Your order ships today.")[1] as { content: string }).content, "Your order ships today. —");
+  assert.equal((cutOffAt(history, "")[1] as { content: string }).content, "—");
+  assert.equal(cutOffAt(history, undefined), history);
 });

@@ -755,7 +755,7 @@ model CallEvent {
   workspaceId    String
   callId         String
   call           Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
-  /// CALL_EVENT_TYPES: stt_final, llm_first_token, tts_first_audio, barge_in, tool_call, transfer, silence, voicemail, screener, filler, dtmf, language, noise
+  /// CALL_EVENT_TYPES: stt_final, llm_first_token, tts_first_audio, barge_in, tool_call, transfer, silence, voicemail, screener, filler, backchannel, dtmf, language, noise, ignored_speech
   type           String
   offsetMs       Int // since the call was answered
   data           Json?

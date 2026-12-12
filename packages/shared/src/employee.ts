@@ -122,6 +122,10 @@ export const LANGUAGE_SWITCH_MODES = ["fixed", "first_turn", "any_time"] as cons
 export const AMBIENT_SOUNDS = ["none", "room", "office", "custom"] as const;
 
 /** How phone calls behave: silence timers, call length, voicemail, background sound and words speech recognition should favour. */
+/** Voice expressiveness presets, steady to lively; "voice" keeps the voice's own settings. */
+export const EXPRESSIVENESS = ["voice", "steady", "natural", "lively"] as const;
+export type Expressiveness = (typeof EXPRESSIVENESS)[number];
+
 export const callSettingsSchema = z.object({
   /** Silence before the employee asks "are you still there?". */
   silencePromptSec: z.number().int().min(5, "Use at least 5 seconds").max(120, "Use at most 120 seconds"),
@@ -194,6 +198,10 @@ export const callSettingsSchema = z.object({
   keypad: z.boolean().default(false),
   /** Background noise between the caller's words is silenced before speech recognition (the recording keeps it). */
   noiseReduction: z.boolean().default(false),
+  /** Short "mm-hmm" sounds while the caller talks for a long time, like a person listening. */
+  backchannel: z.boolean().default(false),
+  /** How much the voice's tone rises and falls (ElevenLabs stability and style); "voice": the voice's own settings. */
+  expressiveness: z.enum(EXPRESSIVENESS).default("voice"),
 });
 export type CallSettings = z.infer<typeof callSettingsSchema>;
 
@@ -220,6 +228,8 @@ export const defaultCallSettings = (limits?: { idleMs: number; maxCallMs: number
   knowledgeTerms: false,
   keypad: false,
   noiseReduction: false,
+  backchannel: false,
+  expressiveness: "voice",
 });
 
 /** Everything about an employee that is versioned. Shared by the dashboard form and the API. */

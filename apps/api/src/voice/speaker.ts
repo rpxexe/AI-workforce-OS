@@ -2,7 +2,7 @@
 // cut into sentences as it arrives, each sentence is synthesized as soon as it is complete (in
 // parallel with the one playing), and audio is forwarded in order. A mark after each sentence
 // tells us when the caller has actually heard it.
-import type { TTSProvider } from "@workforce/tts";
+import type { TTSProvider, VoiceStyle } from "@workforce/tts";
 
 const INDIAN_UNITS: [number, string][] = [[1e7, "crore"], [1e5, "lakh"], [1e3, "thousand"]];
 /** 150000 -> "1 lakh 50 thousand rupees": how amounts are said in India, which TTS cannot guess from "₹1,50,000". */
@@ -45,6 +45,8 @@ let speakers = 0;
 export class Speaker {
   /** Everything handed to speech so far. */
   spoken = "";
+  /** The sentences the phone finished playing: what the caller heard when interrupted. */
+  heardText = "";
   interrupted = false;
   /** When the first audio went to the phone (epoch ms); null until then. */
   firstAudioAt: number | null = null;
@@ -53,7 +55,8 @@ export class Speaker {
 
   private readonly id = `s${++speakers}`;
   private readonly abort = new AbortController();
-  private readonly marks = new Set<string>();
+  /** Sentences sent to the phone and not yet played, by mark name. */
+  private readonly marks = new Map<string, string>();
   private buffer = "";
   private pending = 0;
   private sentences = 0;
@@ -66,11 +69,11 @@ export class Speaker {
   private readonly language: string;
   private readonly out: Output;
   private readonly onError: (err: unknown) => void;
-  private readonly speed: number | undefined;
+  private readonly style: VoiceStyle;
 
-  constructor(tts: TTSProvider, language: string, out: Output, onError: (err: unknown) => void, speed?: number) {
+  constructor(tts: TTSProvider, language: string, out: Output, onError: (err: unknown) => void, style: VoiceStyle = {}) {
     this.tts = tts;
-    this.speed = speed;
+    this.style = style;
     this.language = language;
     this.out = out;
     this.onError = onError;
@@ -118,7 +121,11 @@ export class Speaker {
 
   /** The phone finished playing up to this mark. */
   heard(name: string) {
-    if (this.marks.delete(name)) this.check();
+    const sentence = this.marks.get(name);
+    if (sentence === undefined) return;
+    this.marks.delete(name);
+    this.heardText += (this.heardText ? " " : "") + sentence;
+    this.check();
   }
 
   private say(text: string) {
@@ -126,7 +133,7 @@ export class Speaker {
     if (!sentence || this.interrupted) return;
     this.spoken += (this.spoken ? " " : "") + sentence;
     const name = `${this.id}-${++this.sentences}`;
-    const options = { language: this.language, signal: this.abort.signal, speed: this.speed };
+    const options = { language: this.language, signal: this.abort.signal, ...this.style };
     // The request starts here, while the sentence before is still playing, once a request slot is free.
     const audio = this.slot().then(() => this.retried(this.tts.synthesize(sentence, options), sentence, options));
     this.pending++;
@@ -142,7 +149,7 @@ export class Speaker {
           this.release();
         }
         if (this.interrupted) return;
-        this.marks.add(name);
+        this.marks.set(name, sentence);
         this.out.mark(name);
       })
       .catch((err: unknown) => {
@@ -170,7 +177,7 @@ export class Speaker {
   private async *retried(
     first: AsyncIterable<Buffer>,
     sentence: string,
-    options: { language: string; signal: AbortSignal; speed?: number },
+    options: { language: string; signal: AbortSignal } & VoiceStyle,
   ): AsyncGenerator<Buffer> {
     let received = false;
     try {
