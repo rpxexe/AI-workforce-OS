@@ -833,10 +833,13 @@ Fillers are synthesized once per process per TTS provider, voice, speed, languag
 names the voice), and only played when the reply has no audio after 700 ms; the clip goes into the same output queue
 as the reply, so the reply follows it and a barge-in clears both. The ring is a tone we generate and send as
 call audio, not a provider feature: the same on every provider, recorded like everything else. Key presses (DTMF in or
-out, a `send_dtmf` tool) were built and then removed at the owner's request (2026-12-12): calls should feel like talking
-to a person, not an old IVR menu. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
-employee's language. The noise-reduction switch was not built: none of our live recognizers takes one, so the call's
-noise floor is measured instead (the quietest tenth of 20 ms frames). The event timeline is kept in memory and written
+out, a `send_dtmf` tool) were built, removed at the owner's request (calls should feel like talking to a person, not an
+old IVR menu), then brought back the same day as options, both off by default: the caller's keys reach the employee only
+with the `keypad` call setting on, and the employee presses keys only when granted the "Press keys" tool. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
+employee's language. None of our live recognizers takes a noise-reduction option, so noise reduction is ours: the call's noise floor is
+measured (the quietest tenth of 20 ms frames) and, with the `noiseReduction` call setting on (off by default), frames
+less than 8 dB above it go to speech recognition as silence; the recording keeps the original sound. A simple gate, not
+spectral denoising: soft speech in a very loud room can be cut. The event timeline is kept in memory and written
 in one `createMany` when the call ends; a crashed instance loses it (`shortcut:` in `session.ts`).
 The handover on calls is one spoken line in the call's language ("one moment, let me pass you to my colleague"),
 passed to `runTurn` as `handoffMessage`, instead of the chat handoff line plus "Please hold": the owner wants it to

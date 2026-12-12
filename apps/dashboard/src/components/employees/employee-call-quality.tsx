@@ -190,6 +190,8 @@ export function EmployeeCallQuality({
         <Toggle id="fillers" label="Fillers when slow" hint={`Plays "One moment." when a reply takes longer than 0.7 seconds to start (English, Hindi, Hinglish).`} checked={value.fillers} onChange={(fillers) => set({ fillers })} />
         <Toggle id="hesitations" label="Natural hesitations" hint={`Lets the employee say "um" or "let me see" now and then.`} checked={value.hesitations} onChange={(hesitations) => set({ hesitations })} />
         <Toggle id="welcomeInterruptible" label="Caller can talk over the greeting" hint="Off: the greeting always plays to the end." checked={value.welcomeInterruptible} onChange={(welcomeInterruptible) => set({ welcomeInterruptible })} />
+        <Toggle id="keypad" label="Caller key presses" hint={`The employee hears keys the caller presses ("Pressed 1 2"). To let the employee press keys itself, turn on "Press keys" under Tools.`} checked={value.keypad} onChange={(keypad) => set({ keypad })} />
+        <Toggle id="noiseReduction" label="Noise reduction" hint="Silences background noise between the caller's words before they are transcribed. The recording keeps the original sound." checked={value.noiseReduction} onChange={(noiseReduction) => set({ noiseReduction })} />
         <Toggle id="knowledgeTerms" label="Listen for names from knowledge" hint="Adds up to 20 product and company names from the employee's knowledge to the custom words." checked={value.knowledgeTerms} onChange={(knowledgeTerms) => set({ knowledgeTerms })} />
         <Toggle
           id="screener"

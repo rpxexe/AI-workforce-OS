@@ -19,6 +19,7 @@ export const TOOL_NAMES = [
   "send_whatsapp",
   "schedule_callback",
   "end_call",
+  "send_dtmf",
 ] as const;
 /** The tools a workflow Tool step may run: the ones that make sense without a live conversation. */
 export const WORKFLOW_TOOL_NAMES = ["calendar_book_meeting", "send_email", "http_request", "send_webhook"] as const;
@@ -102,6 +103,7 @@ export const toolConfigSchemas = {
   }),
   schedule_callback: z.object({ phoneNumberId: z.string().optional() }),
   end_call: z.object({}),
+  send_dtmf: z.object({}),
 } satisfies Record<ToolName, z.ZodType>;
 
 export const setEmployeeToolsSchema = z.object({

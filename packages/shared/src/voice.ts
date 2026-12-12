@@ -21,6 +21,7 @@ export const CALL_EVENT_TYPES = [
   "voicemail",
   "screener",
   "filler",
+  "dtmf",
   "language",
   "noise",
   "ignored_speech",

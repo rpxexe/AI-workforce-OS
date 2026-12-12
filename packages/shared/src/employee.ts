@@ -190,6 +190,10 @@ export const callSettingsSchema = z.object({
   voiceSpeed: z.number().min(0.7).max(1.3).default(1),
   /** Names from the employee's knowledge are added to the key terms on calls. */
   knowledgeTerms: z.boolean().default(false),
+  /** Keys the caller presses on the phone keypad reach the employee as a turn. Off: key presses are ignored. */
+  keypad: z.boolean().default(false),
+  /** Background noise between the caller's words is silenced before speech recognition (the recording keeps it). */
+  noiseReduction: z.boolean().default(false),
 });
 export type CallSettings = z.infer<typeof callSettingsSchema>;
 
@@ -214,6 +218,8 @@ export const defaultCallSettings = (limits?: { idleMs: number; maxCallMs: number
   welcomeInterruptible: true,
   voiceSpeed: 1,
   knowledgeTerms: false,
+  keypad: false,
+  noiseReduction: false,
 });
 
 /** Everything about an employee that is versioned. Shared by the dashboard form and the API. */

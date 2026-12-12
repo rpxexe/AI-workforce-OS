@@ -6,7 +6,7 @@ import { systemPrompt } from "@workforce/agent-runtime";
 import { defaultCallSettings, defaultEmployeeConfig } from "@workforce/shared";
 import type { TTSProvider } from "@workforce/tts";
 import { fallbackTTS } from "@workforce/providers";
-import { NoiseMeter, ringTone } from "./voice/ambient.ts";
+import { dtmfTones, gateNoise, NoiseMeter, ringTone } from "./voice/ambient.ts";
 import { FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
 import { greetingText, knowledgeTermsOf } from "./voice/session.ts";
 
@@ -70,8 +70,10 @@ test("cached fillers are kept per connection and voice: two organizations never 
   assert.equal(of(null), "platform/");
 });
 
-test("the ring tone has the right length", () => {
+test("ring and touch tones have the right lengths", () => {
   assert.equal(ringTone(3).length, 24_000);
+  // 150 ms tone + 100 ms gap per digit at 8 kHz.
+  assert.equal(dtmfTones("12#").length, 3 * 2000);
 });
 
 test("noise meter reads the quiet floor between words", () => {
@@ -79,7 +81,7 @@ test("noise meter reads the quiet floor between words", () => {
   assert.equal(meter.level(), null);
   // 2 s of the quietest mu-law value (silence), then a loud tone.
   meter.add(Buffer.alloc(16_000, 0xff));
-  meter.add(ringTone(1));
+  meter.add(dtmfTones("5555"));
   const level = meter.level();
   assert.ok(level !== null && level <= -60, `quiet floor, got ${level}`);
 });
@@ -100,4 +102,18 @@ test("hesitations and the end-call condition reach the phone prompt only", () =>
   assert.match(voice, /"um"/);
   assert.match(voice, /End the call when: the caller booked a visit/);
   assert.doesNotMatch(systemPrompt(employee, [], undefined, false, "whatsapp"), /End the call when/);
+});
+
+test("noise reduction silences frames near the background floor and keeps louder ones", () => {
+  const meter = new NoiseMeter();
+  // A quiet hum (the floor) then a loud ring tone (speech).
+  const quiet = Buffer.alloc(16_000, 0xfe);
+  meter.add(quiet);
+  meter.add(ringTone(1));
+  const floor = meter.level();
+  assert.ok(floor !== null);
+  assert.equal(gateNoise(quiet.subarray(0, 160), floor).every((b) => b === 0xff), true, "hum becomes silence");
+  const loud = ringTone(1).subarray(0, 160);
+  assert.deepEqual(gateNoise(loud, floor), loud, "speech-level audio passes unchanged");
+  assert.equal(gateNoise(loud, null), loud, "before the floor is known, nothing changes");
 });
