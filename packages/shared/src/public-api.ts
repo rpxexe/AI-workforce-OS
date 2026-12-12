@@ -7,6 +7,8 @@ import { z } from "zod";
 import { MEMORY_CATEGORIES } from "./customer.ts";
 import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
 import { LANGUAGES } from "./employee.ts";
+import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
+import { bridgeCallSchema } from "./voice.ts";
 
 const timestamp = z.iso.datetime();
 const id = z.string();
@@ -187,6 +189,33 @@ export const publicCall = z.object({
   durationSec: z.number().int().nullable(),
   createdAt: timestamp,
   endedAt: timestamp.nullable(),
+  /** "bridge": connected to a person by the human bridge. */
+  mode: z.enum(["ai", "bridge"]),
+  /** The metadata given when the call was placed or routed, unchanged. */
+  metadata: z.record(z.string(), z.unknown()).nullable(),
+  /** Bridge calls: a link to the recording, valid for 7 days. */
+  recordingUrl: z.string().nullable(),
+  /** What was said, per person, when transcribed (bridge calls with transcript or summary). */
+  transcript: z.array(z.object({ speaker: z.enum(["customer", "employee", "agent", "salesperson"]), text: z.string(), offsetMs: z.number().int() })),
+  summary: z.string().nullable(),
+  /** Phase B: the post-call analysis (null until it ran, or when there was nothing to analyze). */
+  leadStatus: z.enum(LEAD_STATUSES).nullable(),
+  sentiment: z.enum(SENTIMENTS).nullable(),
+  sentimentTrend: z.enum(SENTIMENT_TRENDS).nullable(),
+  variables: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable(),
+});
+
+/** A call just placed: not ended yet. */
+export const publicPlacedCall = z.object({
+  id,
+  employeeId: id,
+  direction: z.enum(["inbound", "outbound"]),
+  status: z.enum(["queued", "ringing", "in_progress", "completed", "busy", "no_answer", "failed", "canceled"]),
+  from: z.string(),
+  to: z.string(),
+  mode: z.enum(["ai", "bridge"]),
+  metadata: z.record(z.string(), z.unknown()).nullable(),
+  createdAt: timestamp,
 });
 
 /** Every `error.type` the public API sends. `organization_suspended`: a platform admin suspended the organization (Phase 19). */
@@ -409,6 +438,11 @@ export const PUBLIC_ROUTES = {
     method: "GET", path: "/v1/analytics", scope: "analytics:read", tag: "Analytics", summary: "Totals and a daily series for a date range (to is exclusive, at most 366 days)",
     query: z.object({ from: z.iso.date(), to: z.iso.date() }), response: publicAnalytics,
   },
+  bridgeCall: {
+    method: "POST", path: "/v1/calls/bridge", scope: "calls:write", tag: "Calls",
+    summary: "Ring a salesperson from one of your numbers, then connect them to a lead; both hear that the call is recorded",
+    body: bridgeCallSchema, response: publicPlacedCall, status: 201, idempotent: true,
+  },
 } as const satisfies Record<string, RouteSpec>;
 
 export type PublicRoutes = typeof PUBLIC_ROUTES;
@@ -439,6 +473,7 @@ export type PublicToolExecution = z.output<typeof publicToolExecution>;
 export type PublicAnalytics = z.output<typeof publicAnalytics>;
 export type PublicHandoff = z.output<typeof publicHandoff>;
 export type PublicCall = z.output<typeof publicCall>;
+export type PublicPlacedCall = z.output<typeof publicPlacedCall>;
 export type PublicErrorBody = z.output<typeof publicError>;
 export type SendMessageResult = z.output<typeof sendMessageResult>;
 export type PublicMemory = z.output<typeof publicMemory>;

@@ -789,3 +789,75 @@ it, so a token replaced by reconnecting is never revoked, and Disconnect revokes
 uses the same Google account.
 Google failing never fails a calendar tool: the booking stands on the built-in calendar, nothing is retried later,
 and the error shows on the Calendar page's Google card until the next success.
+
+## Human bridge: routing in code, per-person transcripts from our own channel split (2026-12-12)
+
+The owner's attempt on OmniDimension depended on the model calling a transfer tool, which it often skipped, and the
+human part of the call was not transcribed. So the routing decision is made before anyone speaks, by asking the
+owner's routing webhook (2 s, then the number's fallback), and the bridge itself uses no AI. Each provider records the
+bridge in two channels; we split the WAV ourselves and transcribe speech segments per channel with the existing file
+STT (`STTProvider.transcribe` returns plain text, so a segment's start is its offset), instead of relying on a
+provider's diarization. Consequences: transcripts need a WAV recording (Exotel records MP3: stored, not transcribed);
+the recording notice always plays (consent), and providers that cannot whisper (Telnyx, Exotel's Calls/connect) play it
+to the caller only. Provider details checked against their docs on 2026-12-12; still unconfirmed live: Plivo connecting
+after `confirmSound` without `confirmKey`, Exotel's Programmable Connect query fields and where it posts the recording.
+`call.completed` for a bridge call waits for `Call.processedAt` (or 15 minutes), so the owner's system gets the
+transcript and summary in the same event. Processing retries live in the API process (like delegated recordings): a
+restart loses them, and the event then goes out after 15 minutes without a transcript.
+
+## Post-call: found by a sweep, decided in code, sent through destinations (2026-12-12)
+
+Phase B. A call can end in many places (the session, a provider status callback, bridge processing, a failed dial), so
+nothing hooks them: a sweep every minute claims ended calls once (`Call.postCallClaimedAt`, SKIP LOCKED) and queues
+`call/ended`. Bridge calls wait for `processedAt` (or 15 minutes) and are analyzed only when their number keeps a
+summary. The lead status and variables come from one model call after the call, never from a tool the model may skip,
+and `parseAnalysis` keeps only values of the declared type (else null). The job is safe to run again: analysis once,
+deliveries unique per (destination, call), call-ended workflows checked by `startedBy = call_ended` and `input.id`.
+A claimed call whose job is lost is never analyzed (`shortcut:` in `post-call.ts`); its `call.completed` still goes out
+after 15 minutes. `call.completed` now waits for `analyzedAt` for every call, so AI calls' events arrive up to a minute
+later than before. The migration marks every older call as claimed, so deploying never analyzes the backlog.
+Destinations are per employee and not versioned (they hold secrets, like numbers and channels); deliveries are their
+own table (`CallDelivery`), not `WebhookDelivery`, because they are per destination, not per workspace event.
+Google Sheets goes through an Apps Script web app the owner deploys (we POST a JSON row; Apps Script answers 302 after
+running, which counts as delivered) instead of Google OAuth: the Calendar OAuth client would need a sensitive Sheets
+scope, Google verification and every workspace reconnecting. Slack uses incoming webhooks for the same reason. Both
+URLs are secrets: sealed, shown only as a hint. One `crm` type covers HubSpot and Salesforce by naming the connection
+(`providers.crm(scope, record, connectionId)`).
+
+## Call quality: settings in the version, tones made in the session, timeline written at the end (2026-12-12)
+
+Phase C. Every new setting sits in the employee's versioned `calls` with a zod default, so `configOf`'s shallow merge
+gives older versions today's behaviour (fillers off, ring 0, one "Are you still there?"). Screener handling is on by
+default: it only acts on outbound calls whose first words match screener phrases, and never asks the model.
+Fillers are synthesized once per process per TTS provider, voice, speed, language and phrase (`TTSProvider.voice`
+names the voice), and only played when the reply has no audio after 700 ms; the clip goes into the same output queue
+as the reply, so the reply follows it and a barge-in clears both. The ring is a tone we generate and send as
+call audio, not a provider feature: the same on every provider, recorded like everything else. Key presses (DTMF in or
+out, a `send_dtmf` tool) were built, removed at the owner's request (calls should feel like talking to a person, not an
+old IVR menu), then brought back the same day as options, both off by default: the caller's keys reach the employee only
+with the `keypad` call setting on, and the employee presses keys only when granted the "Press keys" tool. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
+employee's language. None of our live recognizers takes a noise-reduction option, so noise reduction is ours: the call's noise floor is
+measured (the quietest tenth of 20 ms frames) and, with the `noiseReduction` call setting on (off by default), frames
+less than 8 dB above it go to speech recognition as silence; the recording keeps the original sound. A simple gate, not
+spectral denoising: soft speech in a very loud room can be cut. The event timeline is kept in memory and written
+in one `createMany` when the call ends; a crashed instance loses it (`shortcut:` in `session.ts`).
+The handover on calls is one spoken line in the call's language ("one moment, let me pass you to my colleague"),
+passed to `runTurn` as `handoffMessage`, instead of the chat handoff line plus "Please hold": the owner wants it to
+sound like a person passing the phone. Hindi lines avoid gendered first-person verbs (the voice's gender is unknown).
+Silence prompts written by the model get 1.5 s and fall back to the fixed lines, and are dropped if the caller speaks
+meanwhile. Listening confidence and minimum speech are applied in the session for every recognizer that reports
+confidence (Deepgram), and passed to ElevenLabs as its own VAD threshold and minimum speech. The TTS fallback wrapper
+names its voice as `<connection>/<voice>`, because the filler cache is keyed on it: without that, two organizations
+on the same provider would have shared clips.
+
+## Call analysis: reuse the evaluation sweep, alerts by claim, audits as evaluation conversations (2026-12-12)
+
+Phase D. The quality score on a call is the latest completed evaluation of its conversation: the evaluation sweep
+already grades voice conversations, so no second grader was written. Analytics is raw SQL in one request (heatmap
+grouped `AT TIME ZONE` the viewer's zone, checked with `Intl` before it reaches the query). Alerts are claimed with
+`UPDATE ... FOR UPDATE SKIP LOCKED` so two API instances never send the same alert, need a minimum number of calls
+before they judge a rate, and stay quiet for one window after firing. Slack and webhook targets are sealed like
+destinations and shown by the same `hint`. Audits of outside recordings become a conversation on the "evaluation"
+channel (kept out of the inbox, the meter and the sweep), so the existing evaluators and evaluation page grade and show
+them. Speakers are split by the model from the transcript (one track, no diarization from every STT); the audio is
+cleared once transcribed. Uploads are base64 in JSON, capped at 10 MB, rather than a new multipart path.

@@ -224,7 +224,7 @@ export function WorkflowRuns({ workspaceId, workflow, isAdmin }: { workspaceId: 
                       <Button type="button" variant="link" className="h-auto p-0 font-normal text-foreground" onClick={() => setSelected(run.id)}>
                         {formatTime(run.createdAt)}
                       </Button>
-                      <span className="block text-xs text-muted-foreground">{run.startedBy === "webhook" ? "Webhook" : run.startedBy.startsWith("api:") ? "API" : "Manual"}</span>
+                      <span className="block text-xs text-muted-foreground">{run.startedBy === "webhook" ? "Webhook" : run.startedBy === "call_ended" ? "A call ended" : run.startedBy.startsWith("api:") ? "API" : "Manual"}</span>
                     </TableCell>
                     <TableCell>
                       <RunStatusBadge status={run.status} />

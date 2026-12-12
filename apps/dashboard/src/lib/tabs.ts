@@ -8,6 +8,7 @@ export const PAGE_TABS = {
     { value: "overview", label: "Overview" },
     { value: "handoffs", label: "Handoffs" },
     { value: "replies", label: "Reply times" },
+    { value: "calls", label: "Calls" },
     { value: "intelligence", label: "Conversation intelligence" },
   ],
   "/quality": [
@@ -15,6 +16,7 @@ export const PAGE_TABS = {
     { value: "failures", label: "Failures" },
     { value: "evaluators", label: "Evaluators" },
     { value: "datasets", label: "Datasets" },
+    { value: "audits", label: "Call audits" },
   ],
   "/model-routing": [
     { value: "policies", label: "Policies" },

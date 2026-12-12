@@ -5,7 +5,7 @@
 // stream moves the flow on (end it with a Hangup applet), which is how we hang up.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { fromPcm, toPcm } from "./pcm.ts";
-import { TelephonyError, type CallStatus, type TelephonyProvider } from "./types.ts";
+import { downloadRecording, TelephonyError, type CallStatus, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
   queued: "QUEUED",
@@ -126,6 +126,39 @@ export function exotelProvider(c: ExotelCredentials, http: typeof fetch = fetch)
       if (!sent.Call?.Sid) throw new TelephonyError("Exotel accepted the call but returned no id");
       return { providerCallId: sent.Call.Sid };
     },
+
+    // Inbound: the JSON a Connect applet's Programmable Connect dynamic URL answers (GET /voice/exotel/connect-to).
+    // playback_to "callee" is the documented value: the caller hears the notice from a greeting applet before Connect.
+    bridgeMarkup: ({ to, notice, timeoutSec }) =>
+      JSON.stringify({
+        destination: { numbers: [to] },
+        record: true,
+        recording_channels: "dual",
+        max_ringing_duration: timeoutSec,
+        start_call_playback: { playback_to: "callee", type: "text", value: notice },
+      }),
+    // Exotel puts RecordingUrl in the status callback.
+    bridgeRecordingOf: (params) => (params.RecordingUrl && params.CallSid ? { recordingId: params.CallSid, url: params.RecordingUrl } : null),
+
+    // Calls/connect rings From first, then To, and records both (no whisper on this API).
+    async placeBridge({ from, first, then, statusCallbackUrl, timeLimitSec }) {
+      const form = new URLSearchParams({
+        From: first,
+        To: then,
+        CallerId: from,
+        Record: "true",
+        RecordingChannels: "dual",
+        TimeLimit: String(Math.min(Math.max(timeLimitSec, 30), 14_400)),
+        StatusCallback: withToken(statusCallbackUrl),
+        StatusCallbackContentType: "application/json",
+      });
+      form.append("StatusCallbackEvents[0]", "terminal");
+      const sent = await request<{ Call?: { Sid?: string } }>("/Calls/connect.json", form);
+      if (!sent.Call?.Sid) throw new TelephonyError("Exotel accepted the call but returned no id");
+      return { providerCallId: sent.Call.Sid };
+    },
+
+    fetchRecording: (url) => downloadRecording(url, { http, auth, hosts: ["exotel.com", "exotel.in"], name: "Exotel" }),
 
     async sendSms({ from, to, text, dlt }) {
       const form = new URLSearchParams({ From: from, To: to, Body: text });

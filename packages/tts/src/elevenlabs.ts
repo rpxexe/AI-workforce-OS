@@ -1,6 +1,14 @@
-import { isMixedLanguage, isoOf } from "@workforce/shared";
+import { isMixedLanguage, isoOf, type Expressiveness } from "@workforce/shared";
 import { TTSError, type TTSProvider } from "./types.ts";
 import { stripWavHeader } from "./wav.ts";
+
+/** Lower stability and more style: more rise and fall in the voice, and now and then odd intonation. */
+const EXPRESSIVE: Record<Expressiveness, { stability: number; style: number } | undefined> = {
+  voice: undefined,
+  steady: { stability: 0.75, style: 0 },
+  natural: { stability: 0.45, style: 0.15 },
+  lively: { stability: 0.3, style: 0.35 },
+};
 
 /** ElevenLabs streaming speech, one HTTP request per sentence. */
 export function elevenLabsProvider({
@@ -31,13 +39,15 @@ export function elevenLabsProvider({
 
   return {
     name: "elevenlabs",
-    synthesize(text, { language, signal }) {
+    voice: voiceId,
+    synthesize(text, { language, signal, speed, expressiveness }) {
+      const settings = { ...(speed && speed !== 1 && { speed: Math.min(speed, 1.2) }), ...(expressiveness && EXPRESSIVE[expressiveness]) };
       const response = voiceToUse().then((id) =>
         fetchImpl(`${baseUrl}/v1/text-to-speech/${id}/stream?output_format=ulaw_8000`, {
           method: "POST",
           headers: { "xi-api-key": apiKey, "content-type": "application/json", accept: "audio/basic" },
           // Normalization reads numbers, times and prices out properly; Flash leaves it off by default.
-          body: JSON.stringify({ text, model_id: model, ...(isMixedLanguage(language) ? {} : { language_code: isoOf(language) }), apply_text_normalization: "on" }),
+          body: JSON.stringify({ text, model_id: model, ...(isMixedLanguage(language) ? {} : { language_code: isoOf(language) }), apply_text_normalization: "on", ...(Object.keys(settings).length > 0 && { voice_settings: settings }) }),
           signal,
         }),
       );

@@ -404,6 +404,37 @@ test("Deepgram live sends keyterm per word for nova-3, keywords otherwise, nothi
   }
 });
 
+test("Deepgram live: endpointing, several languages, and each turn's language and confidence", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const connected = new Promise<{ socket: Socket; url: string }>((resolve) => server.on("connection", (socket, req) => resolve({ socket, url: req.url ?? "" })));
+  const events: STTEvent[] = [];
+  const stream = deepgramProvider({ apiKey: KEY, url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws` }).open!({
+    language: "en",
+    languages: ["en", "hi"],
+    endpointingMs: 700,
+    onEvent: (event) => events.push(event),
+  });
+  const { socket, url } = await connected;
+  const q = new URL(url, "http://x").searchParams;
+  assert.deepEqual([q.get("language"), q.get("endpointing"), q.get("utterance_end_ms")], ["multi", "700", "1400"]);
+
+  const result = (transcript: string, is_final: boolean, speech_final: boolean, confidence: number, languages?: string[]) =>
+    socket.send(JSON.stringify({ type: "Results", is_final, speech_final, channel: { alternatives: [{ transcript, confidence, ...(languages && { languages }) }] } }));
+  result("namaste", false, false, 0.5);
+  result("namaste ji", true, false, 0.8, ["hi"]);
+  result("kaise ho", true, true, 0.6, ["hi"]);
+  await waitFor(() => events.length === 2);
+  assert.equal(events[0]?.type, "partial");
+  assert.equal(events[0]?.type === "partial" && events[0].confidence, 0.5);
+  const turn = events[1];
+  assert.ok(turn?.type === "turn");
+  assert.deepEqual([turn.text, turn.language], ["namaste ji kaise ho", "hi"]);
+  assert.ok(Math.abs(turn.confidence! - 0.7) < 1e-9);
+  stream.close();
+  server.close();
+});
+
 test("Deepgram transcription carries the same words", async () => {
   const fake = fakeFetch(json({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] } }), json({ results: {} }));
   const stt = deepgramProvider({ apiKey: KEY, fetch: fake.fetch });

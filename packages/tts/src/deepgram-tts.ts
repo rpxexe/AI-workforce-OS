@@ -21,6 +21,7 @@ export function deepgramTTSProvider({
 }): TTSProvider {
   return {
     name: "deepgram",
+    voice,
     synthesize(text, { signal }) {
       // container=none: a WAV header would otherwise be played as a click at the start of every sentence.
       const query = new URLSearchParams({ model: voice, encoding: "mulaw", sample_rate: "8000", container: "none" });

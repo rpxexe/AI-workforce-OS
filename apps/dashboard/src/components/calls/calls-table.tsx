@@ -1,8 +1,9 @@
 "use client";
 
 import { CALL_STATUSES, type CallPage, type CallStatus, type CallSummary, type EmployeeSummary } from "@workforce/shared";
-import { AudioLines, ListChecks, PhoneCall, Search, SearchX } from "lucide-react";
+import { AudioLines, Download, ListChecks, PhoneCall, Search, SearchX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import { useEffect, useState } from "react";
 import { RelativeTime } from "@/components/customers/meta";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -13,9 +14,11 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useApiQuery } from "@/lib/api";
+import { useApi, useApiQuery } from "@/lib/api";
+import { useIsAdmin } from "@/lib/workspace";
+import { MoreFilters, SavedViews, type ViewFilters } from "./call-filters";
 import { formatDuration, statusLabel } from "./call-format";
-import { CallStatusBadge, DirectionIcon, otherParty } from "./call-meta";
+import { CallStatusBadge, DirectionIcon, LeadStatusBadge, otherParty } from "./call-meta";
 import { CallSheet, callTitle, useOpenCall } from "./call-view";
 
 const ALL = "all";
@@ -38,28 +41,48 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
   const employees = useApiQuery<EmployeeSummary[]>(`${base}/employees`);
   // "See all calls" from an employee's Phone tab arrives with ?employeeId=. The page wraps this table in Suspense.
   const params = useSearchParams();
-  const [employeeId, setEmployeeId] = useState<string>(() => params.get("employeeId") ?? ALL);
-  const [direction, setDirection] = useState<Direction>(ALL);
-  const [status, setStatus] = useState<typeof ALL | CallStatus>(ALL);
-  const [range, setRange] = useState<Range>(ALL);
+  const api = useApi();
+  const isAdmin = useIsAdmin();
+  /** Every filter, as a saved view keeps it; unset keys are "all". */
+  const [view, setView] = useState<ViewFilters>(() => (params.get("employeeId") ? { employeeId: params.get("employeeId")! } : {}));
+  const set = (key: keyof ViewFilters, value: string) => setView((v) => ({ ...v, [key]: value === ALL ? undefined : value }));
+  const employeeId = view.employeeId ?? ALL;
+  const direction = (view.direction ?? ALL) as Direction;
+  const mode = (view.mode ?? ALL) as typeof ALL | "ai" | "bridge";
+  const status = (view.status ?? ALL) as typeof ALL | CallStatus;
+  const range = (view.range ?? ALL) as Range;
   const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [openCall, setOpenCall] = useOpenCall();
 
   // Wait for a pause in typing before asking the server.
   useEffect(() => {
-    const timer = setTimeout(() => setSearch(query.replace(/\D/g, "")), 300);
+    const timer = setTimeout(() => setView((v) => ({ ...v, q: query.replace(/\D/g, "") || undefined })), 300);
     return () => clearTimeout(timer);
   }, [query]);
+  const applyView = (next: ViewFilters) => {
+    setView(next);
+    setQuery(next.q ?? "");
+  };
 
   const filters = new URLSearchParams();
-  if (employeeId !== ALL) filters.set("employeeId", employeeId);
-  if (direction !== ALL) filters.set("direction", direction);
-  if (status !== ALL) filters.set("status", status);
+  for (const [k, v] of Object.entries(view)) if (v && k !== "range") filters.set(k, v);
   const from = rangeStart(range);
   if (from) filters.set("from", from);
-  if (search) filters.set("q", search);
   const key = filters.toString();
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const blob = await api<Blob>(`${base}/calls/export?${key}`, { blob: true });
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement("a"), { href: url, download: `calls-${new Date().toISOString().slice(0, 10)}.csv` }).click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not export the calls. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
   const paged = useCursorPaged(key);
   const { data, error, loading, reload } = useApiQuery<CallPage>(`${base}/calls?${key}${key ? "&" : ""}${paged.query}`, { keepPrevious: true });
   const pager = paged.pager({
@@ -79,7 +102,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
           </InputGroupAddon>
           <InputGroupInput type="search" inputMode="tel" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search a number" aria-label="Search calls by number" maxLength={40} />
         </InputGroup>
-        <Select value={employeeId} onValueChange={setEmployeeId}>
+        <Select value={employeeId} onValueChange={(v) => set("employeeId", v)}>
           <SelectTrigger className="w-44" aria-label="Employee">
             <SelectValue />
           </SelectTrigger>
@@ -92,7 +115,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
             ))}
           </SelectContent>
         </Select>
-        <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+        <Select value={status} onValueChange={(v) => set("status", v)}>
           <SelectTrigger className="w-40" aria-label="Status">
             <SelectValue />
           </SelectTrigger>
@@ -105,7 +128,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
             ))}
           </SelectContent>
         </Select>
-        <ToggleGroup type="single" variant="outline" size="sm" value={direction} onValueChange={(v) => v && setDirection(v as Direction)} aria-label="Direction">
+        <ToggleGroup type="single" variant="outline" size="sm" value={direction} onValueChange={(v) => v && set("direction", v)} aria-label="Direction">
           <ToggleGroupItem value={ALL} className="px-3">
             All
           </ToggleGroupItem>
@@ -116,13 +139,31 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
             Outgoing
           </ToggleGroupItem>
         </ToggleGroup>
-        <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && setRange(v as Range)} aria-label="Date range">
+        <ToggleGroup type="single" variant="outline" size="sm" value={mode} onValueChange={(v) => v && set("mode", v)} aria-label="Who talked">
+          <ToggleGroupItem value={ALL} className="px-3">
+            Any
+          </ToggleGroupItem>
+          <ToggleGroupItem value="ai" className="px-3">
+            AI
+          </ToggleGroupItem>
+          <ToggleGroupItem value="bridge" className="px-3">
+            Bridge
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && set("range", v)} aria-label="Date range">
           {(Object.keys(RANGES) as Range[]).map((r) => (
             <ToggleGroupItem key={r} value={r} className="px-3">
               {RANGES[r]}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+        <MoreFilters value={view} onChange={applyView} />
+        <SavedViews workspaceId={workspaceId} value={view} onApply={applyView} />
+        {isAdmin && (
+          <Button variant="outline" size="sm" onClick={() => void exportCsv()} disabled={exporting}>
+            <Download aria-hidden /> Export
+          </Button>
+        )}
       </div>
 
       {error ? (
@@ -131,16 +172,10 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
         <LoadingState rows={6} />
       ) : data.data.length === 0 ? (
         filtered ? (
-          <EmptyState icon={SearchX} title="No calls match" description="Try another employee, status, direction or date range.">
+          <EmptyState icon={SearchX} title="No calls match" description="Try other filters, or clear them.">
             <Button
               variant="outline"
-              onClick={() => {
-                setEmployeeId(ALL);
-                setDirection(ALL);
-                setStatus(ALL);
-                setRange(ALL);
-                setQuery("");
-              }}
+              onClick={() => applyView({})}
             >
               Clear filters
             </Button>
@@ -202,6 +237,7 @@ function CallTableRow({ call, onOpen }: { call: CallSummary; onOpen: () => void 
       <TableCell>
         <span className="flex items-center gap-2">
           <CallStatusBadge status={call.status} />
+          {call.leadStatus && call.leadStatus !== "no_conversation" && <LeadStatusBadge status={call.leadStatus} className="hidden lg:inline-flex" />}
           {call.recorded && <AudioLines className="size-3.5 text-muted-foreground" aria-label="Recorded" />}
           {call.callListId && <ListChecks className="size-3.5 text-muted-foreground" aria-label="From a call list" />}
         </span>

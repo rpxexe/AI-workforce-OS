@@ -1,3 +1,4 @@
+import { recordingLink } from "./voice/bridge.ts";
 import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -35,6 +36,10 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { callListRoutes } from "./call-lists.ts";
+import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
+import { callAuditRoutes, callAuditService } from "./call-audits.ts";
+import { callAnalyticsRoutes } from "./call-analytics.ts";
+import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
 import { billingRoutes } from "./billing/routes.ts";
@@ -55,6 +60,8 @@ import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } f
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
+import { postCallService } from "./post-call.ts";
+import { destinationRoutes } from "./destinations.ts";
 import { demoCapacityFromEnv, demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
 import { demoCalendarFromEnv, type DemoCalendar } from "./google-calendar.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
@@ -266,6 +273,8 @@ export async function buildApp(
   workspaceRoutes(app, authenticate);
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
+  callViewRoutes(app, authenticate);
+  callAnalyticsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
   callListRoutes(app, authenticate);
   toolRoutes(app, authenticate);
@@ -569,11 +578,46 @@ export async function buildApp(
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count });
+  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall } });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
-  const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
+  const webhooks = webhookService({
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    log: app.log,
+    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+  });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
+
+  // Phase B: post-call analysis, deliveries and call-ended workflows (post-call.ts).
+  const postCall = postCallService({
+    provider: ai.provider,
+    timeoutMs,
+    mailer,
+    sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
+    sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
+    crm: (scope, record, connectionId) => providers.crm(scope, record, connectionId),
+    startWorkflow: (scope, workflowId, input, startedBy) => engine.start(scope, workflowId, input, startedBy),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+    log: app.log,
+  });
+  destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
+  const callAlerts = callAlertService({ mailer, fetch: options.webhooks?.fetch ?? safeFetch, secret: credentialsKey, previousSecret: previousSecretFromEnv(), log: app.log });
+  callAlertRoutes(app, authenticate, { secret: credentialsKey, service: callAlerts });
+  const callAudits = callAuditService({
+    queue: send,
+    provider: ai.provider,
+    stt: (scope) => providers.stt(scope, "audit"),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    timeoutMs,
+    log: app.log,
+  });
+  callAuditRoutes(app, authenticate, { queue: send });
+  const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
 
   // Phase 18: the AI Employee Marketplace.
   marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv() });
@@ -709,6 +753,14 @@ export async function buildApp(
       orderedBy: "workspaceId",
       handler: ({ conversationId, ...scope }) => analyzeInsights(scope, [conversationId]),
     },
+    "call/ended": {
+      retries: 1, // a model call; analysis, deliveries and workflows each happen once per call however often it runs
+      handler: ({ callId }) => postCall.handle(callId),
+    },
+    "call-audit/run": {
+      retries: 0, // claimed once (pending to transcribing); a failure is recorded on the audit for people to see
+      handler: ({ auditId }) => callAudits.run(auditId),
+    },
     "improvement/analyze": {
       retries: 0, // spends model calls; patterns not written are found again by the next analysis
       handler: (scope) =>
@@ -777,6 +829,10 @@ export async function buildApp(
     { id: "usage-meter", cron: "*/5 * * * *", handler: (step) => step.run("meter", () => meterAll()) },
     // Webhooks with a queue: new events and due deliveries every minute (up to 20 rounds of 25), instead of each process's timer.
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
+    // Phase B: ended calls to call/ended, and due post-call deliveries (up to 20 rounds of 25).
+    { id: "post-call-sweep", cron: "* * * * *", handler: (step) => step.run("post-call", () => postCallTick(20)) },
+    // Phase D: call alerts past their threshold (each claimed, so several processes are safe).
+    { id: "call-alerts", cron: "*/5 * * * *", handler: (step) => step.run("check", () => callAlerts.check()) },
     // The public status page: one round of checks a minute.
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
     // Meeting reminders to attendees, a minute after they fall due at most.
@@ -809,7 +865,9 @@ export async function buildApp(
           .then(() => sweepInsights({ run: (_id, fn) => fn() }))
           .catch((err: unknown) => app.log.error({ err }, "Insights sweep failed"))
           .then(meterAll)
-          .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"));
+          .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"))
+          .then(() => callAlerts.check())
+          .catch((err: unknown) => app.log.error({ err }, "Call alerts failed"));
       }, 5 * 60_000)
     : undefined;
   // Meeting reminders without a queue: every minute in process (claimed per meeting, so several processes are safe).
@@ -827,7 +885,11 @@ export async function buildApp(
   const webhookTimer = options.authenticate || queued()
     ? undefined
     : setInterval(() => {
-        webhookRound = webhookRound.then(() => webhooks.tick()).catch((err: unknown) => app.log.error({ err }, "Webhook round failed"));
+        webhookRound = webhookRound
+          .then(() => webhooks.tick())
+          .catch((err: unknown) => app.log.error({ err }, "Webhook round failed"))
+          .then(() => postCallTick())
+          .catch((err: unknown) => app.log.error({ err }, "Post-call round failed"));
       }, WEBHOOK_TICK_MS);
 
   // Status checks: every process ticks each minute, with the queue too, so the page (and its "Background jobs" check) keeps

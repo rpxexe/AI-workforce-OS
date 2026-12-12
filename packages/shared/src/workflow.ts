@@ -54,11 +54,19 @@ export const CONDITION_OPERATORS = [
   "is_not_empty",
 ] as const;
 
+export const WORKFLOW_TRIGGER_KINDS = ["manual", "webhook", "call_ended"] as const;
+export type WorkflowTriggerKind = (typeof WORKFLOW_TRIGGER_KINDS)[number];
+
 /** What each node needs to run. Saving accepts anything; validation and publishing check these. */
 export const nodeConfigSchemas = {
   trigger: z.object({
-    /** manual: started from the dashboard or API. webhook: started by a POST to the workflow's hook URL. */
-    kind: z.enum(["manual", "webhook"]).default("manual"),
+    /**
+     * manual: started from the dashboard or API. webhook: started by a POST to the workflow's hook URL.
+     * call_ended (Phase B): started after a call is analyzed, with the call as `trigger` (from, to, leadStatus, variables...).
+     */
+    kind: z.enum(WORKFLOW_TRIGGER_KINDS).default("manual"),
+    /** call_ended: only calls of this employee; empty: every employee's. */
+    employeeId: z.string().default(""),
   }),
   ai_employee: z.object({
     employeeId,
@@ -447,7 +455,7 @@ export type WorkflowSummary = {
 
 /** A workflow in the list: what starts it (published version, else the latest; null without a trigger) and its runs. */
 export type WorkflowListItem = WorkflowSummary & {
-  trigger: "manual" | "webhook" | null;
+  trigger: WorkflowTriggerKind | null;
   runCount: number;
   lastRunAt: string | null;
   lastRunStatus: WorkflowExecutionStatus | null;

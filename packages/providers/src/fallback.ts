@@ -94,6 +94,8 @@ export function fallbackTTS(targets: Target<TTSProvider>[], record: Recorder): T
   const list = dedupe(targets);
   return {
     name: list[0]?.provider ?? "none",
+    // The connection and voice speaking first: cached clips (fillers) must never cross organizations or voices.
+    voice: list[0] && `${list[0].connectionId ?? "platform"}/${list[0].model ?? list[0].value.voice ?? ""}`,
     synthesize(text, options) {
       const requestId = randomUUID();
       // The first request starts now, as TTSProvider promises; later ones only when needed.

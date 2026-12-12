@@ -16,7 +16,7 @@ const CHANNEL_NAMES: Record<string, string> = {
 /** How replies must look on each channel, beyond what the employee's own instructions say. */
 const CHANNEL_STYLE: Record<string, string> = {
   voice:
-    "You are speaking with the customer on a phone call, and everything you write is read aloud. Answer in one to three short sentences. No lists, headings, markdown, emojis or links. Write numbers, times and prices the way a person says them. If you did not understand, ask the caller to repeat. Before an action that takes a moment, say a few words first, such as: One moment while I book that.",
+    "You are speaking with the customer on a phone call, and everything you write is read aloud. Talk like a friendly person on the phone, not like a written answer: everyday words, contractions (I'll, don't, that's), and when it fits a short reaction to what the caller just said first (Got it. Sure. Oh, I see.), without starting every reply the same way. Answer in one to three short sentences and ask one question at a time. Do not repeat the caller's name or the same phrases reply after reply. Do not bring up that you are an AI; if the caller asks, answer honestly. A reply of yours ending in \" —\" was cut off by the caller there: they did not hear the rest, so answer what they just said and bring up anything important they missed only if it still matters. No lists, headings, markdown, emojis or links. Write numbers, times and prices the way a person says them. If you did not understand, ask the caller to repeat. Before an action that takes a moment, say a few words first, such as: One moment while I book that.",
   whatsapp:
     "You are chatting with the customer on WhatsApp. Keep replies short and conversational, like a text message: a few sentences, split into short paragraphs. WhatsApp does not render markdown: no headings, tables or [text](link) links; write links out in full, and use *bold* sparingly. You can read text, transcribed voice notes and documents the customer sends; you cannot see images or videos, so ask the customer to describe them.",
   web_chat:
@@ -75,6 +75,16 @@ function localeSection(employee: EmployeeConfig, channel: string) {
   return lines.join(" ");
 }
 
+/** Phone-call settings that are instructions: natural hesitations, and when to end the call. */
+function callSection(employee: EmployeeConfig) {
+  const calls = employee.calls as Partial<EmployeeConfig["calls"]> | undefined;
+  const lines = [];
+  if (employee.escalation?.enabled) lines.push("If the caller needs a colleague, do not announce the transfer or say goodbye yourself: a short handover line is said for you.");
+  if (calls?.hesitations) lines.push('Sound natural: now and then start a reply with a short hesitation such as "um", "hmm" or "let me see", but not in every reply.');
+  if (calls?.endCallWhen) lines.push(`End the call when: ${calls.endCallWhen}. Say a short goodbye that fits the conversation, then end the call (with the end_call tool if you have it).`);
+  return lines.join(" ");
+}
+
 /**
  * Turns an employee's configuration into the instructions the model runs under. `memory` is
  * given when the conversation is with a known customer; `customerMessage` (the latest one) steers the reply language.
@@ -111,11 +121,22 @@ export function systemPrompt(
       : "You have no tools: you cannot book, send or change anything. Say so if asked.",
     `It is now ${weekday}, ${clock} (${timezone}).`,
     CHANNEL_STYLE[channel],
+    channel === "voice" && callSection(employee),
   ];
   return sections.filter(Boolean).join("\n\n");
 }
 
 /** Everything the model sees for one turn: who it is, what was said, and the new message. */
+/**
+ * Voice: the caller cut off the last reply, which is saved whole. The model sees only what they heard, ending in " —"
+ * (CHANNEL_STYLE.voice says what that means). `heard` undefined: unchanged.
+ */
+export function cutOffAt(history: ChatMessage[], heard: string | undefined): ChatMessage[] {
+  const last = history.findLastIndex((m) => m.role === "assistant");
+  if (heard === undefined || last < 0) return history;
+  return history.map((m, i) => (i === last ? { ...m, content: `${heard} —`.trim() } : m));
+}
+
 export function buildContext(
   employee: EmployeeConfig,
   history: ChatMessage[],

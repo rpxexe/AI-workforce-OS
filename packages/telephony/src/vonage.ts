@@ -4,7 +4,7 @@
 // the queue. The session sees 8 kHz mu-law only; conversion happens at this edge.
 import { createHash, createHmac, createSign, randomUUID, timingSafeEqual } from "node:crypto";
 import { downsample, fromPcm, toPcm, upsample } from "./pcm.ts";
-import { TelephonyError, type CallStatus, type DialResult, type MediaEvent, type TelephonyProvider } from "./types.ts";
+import { downloadRecording, TelephonyError, type CallStatus, type DialResult, type MediaEvent, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
   started: "QUEUED",
@@ -166,6 +166,40 @@ export function vonageProvider(o: VonageOptions): TelephonyProvider {
       if (!sent.uuid) throw new TelephonyError("Vonage accepted the call but returned no id");
       return { providerCallId: sent.uuid };
     },
+
+    // record before connect: split "conversation" with 2 channels puts each leg on its own channel. onAnswer runs the
+    // whisper's NCCO on the dialed leg before it joins.
+    bridgeMarkup: ({ to, notice, actionUrl, recordingUrl, whisperUrl, timeoutSec }) =>
+      ncco([
+        { action: "talk", text: notice },
+        { action: "record", split: "conversation", channels: 2, format: "wav", eventUrl: [recordingUrl], eventMethod: "POST" },
+        {
+          action: "connect",
+          eventType: "synchronous",
+          timeout: timeoutSec,
+          endpoint: [{ type: "phone", number: digits(to), onAnswer: { url: whisperUrl, method: "POST" } }],
+          eventUrl: [actionUrl],
+          eventMethod: "POST",
+        },
+      ]),
+    whisperMarkup: (notice) => ncco([{ action: "talk", text: notice }]),
+    bridgeRecordingOf: (params) => (params.recording_url && params.recording_uuid ? { recordingId: params.recording_uuid, url: params.recording_url } : null),
+
+    async placeBridge({ from, first, answerUrl, statusCallbackUrl, timeLimitSec }) {
+      const sent = await request<{ uuid?: string }>("POST", "/v1/calls", {
+        to: [{ type: "phone", number: digits(first) }],
+        from: { type: "phone", number: digits(from) },
+        answer_url: [answerUrl],
+        answer_method: "POST",
+        event_url: [statusCallbackUrl],
+        event_method: "POST",
+        length_timer: Math.min(Math.max(timeLimitSec, 30), 7200),
+      });
+      if (!sent.uuid) throw new TelephonyError("Vonage accepted the call but returned no id");
+      return { providerCallId: sent.uuid };
+    },
+
+    fetchRecording: (url) => downloadRecording(url, { http, auth: `Bearer ${vonageJwt(o.applicationId, o.privateKey)}`, hosts: ["nexmo.com", "vonage.com"], name: "Vonage" }),
 
     async endCall(providerCallId) {
       if (providerCallId) await request("PUT", `/v1/calls/${encodeURIComponent(providerCallId)}`, { action: "hangup" });

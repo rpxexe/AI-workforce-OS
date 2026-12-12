@@ -56,6 +56,56 @@ export function officeTone(seconds: number, seed = 1): Buffer {
   return encode(pcm);
 }
 
+/** Sums of sine waves (Hz) at `amplitude` each, for `seconds`. */
+const tones = (freqs: number[], seconds: number, amplitude: number) =>
+  Array.from({ length: Math.round(seconds * SAMPLE_RATE) }, (_, i) => freqs.reduce((sum, f) => sum + amplitude * Math.sin((2 * Math.PI * f * i) / SAMPLE_RATE), 0));
+const silence = (seconds: number) => new Array<number>(Math.round(seconds * SAMPLE_RATE)).fill(0);
+
+/** The ring a caller hears before the employee answers: 400 + 450 Hz, 0.4 s on, 0.2 off, 0.4 on, 2 off (India and UK). */
+export function ringTone(seconds: number): Buffer {
+  const cycle = [...tones([400, 450], 0.4, 3000), ...silence(0.2), ...tones([400, 450], 0.4, 3000), ...silence(2)];
+  const samples = Math.round(seconds * SAMPLE_RATE);
+  return encode(Array.from({ length: samples }, (_, i) => cycle[i % cycle.length]!));
+}
+
+const DTMF_ROWS: Record<string, number> = { "1": 697, "2": 697, "3": 697, A: 697, "4": 770, "5": 770, "6": 770, B: 770, "7": 852, "8": 852, "9": 852, C: 852, "*": 941, "0": 941, "#": 941, D: 941 };
+const DTMF_COLUMNS: Record<string, number> = { "1": 1209, "4": 1209, "7": 1209, "*": 1209, "2": 1336, "5": 1336, "8": 1336, "0": 1336, "3": 1477, "6": 1477, "9": 1477, "#": 1477, A: 1633, B: 1633, C: 1633, D: 1633 };
+export const DTMF_DIGITS = /^[0-9*#A-D]+$/;
+
+/** In-band touch tones for `digits` (0-9, *, #, A-D): 150 ms each, 100 ms apart. Works on any phone line, no provider API. */
+export function dtmfTones(digits: string): Buffer {
+  return encode(digits.split("").flatMap((d) => [...tones([DTMF_ROWS[d]!, DTMF_COLUMNS[d]!], 0.15, 6000), ...silence(0.1)]));
+}
+
+/**
+ * The caller's background noise: the level (dBFS) of the quietest tenth of 20 ms frames, which are the pauses between
+ * words. Kept as a histogram, so a long call costs no memory.
+ */
+export class NoiseMeter {
+  private readonly bins = new Uint32Array(91); // -90..0 dBFS
+  private frames = 0;
+  private pending: number[] = [];
+
+  add(audio: Buffer) {
+    for (const b of audio) {
+      this.pending.push(muLawToPcm(b));
+      if (this.pending.length < FRAME) continue;
+      const db = Math.round(dbfs(this.pending));
+      this.pending = [];
+      this.bins[db + 90]!++;
+      this.frames++;
+    }
+  }
+
+  /** null until a second of audio was heard. */
+  level(): number | null {
+    if (this.frames < 50) return null;
+    let seen = 0;
+    for (let i = 0; i < this.bins.length; i++) if ((seen += this.bins[i]!) >= this.frames / 10) return i - 90;
+    return 0;
+  }
+}
+
 const NOT_PCM16 = "Upload a 16-bit PCM WAV file";
 
 /** An uploaded loop: a 16-bit PCM WAV (mono or stereo, 8 to 48 kHz) as 8 kHz mono mu-law, at most 60 s. */
@@ -152,4 +202,31 @@ export class PacedMixer {
     this.out.audio(encode(pcm));
     while (typeof this.queue[0] === "string") this.out.mark(this.queue.shift() as string);
   }
+}
+
+/** The level of PCM samples in dBFS, -90 to 0. */
+function dbfs(samples: ArrayLike<number>): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i]! * samples[i]!;
+  const rms = Math.sqrt(sum / samples.length);
+  return rms > 0 ? Math.max(-90, Math.min(0, 20 * Math.log10(rms / 32768))) : -90;
+}
+
+/** A 20 ms frame this many dB above the background floor is speech; anything quieter is noise. */
+const GATE_MARGIN_DB = 8;
+/** Silence in mu-law. */
+const MULAW_SILENCE = 0xff;
+
+/**
+ * Noise reduction: frames of the caller's audio (mu-law) no louder than the background floor plus GATE_MARGIN_DB become
+ * silence, so speech recognition hears no hum, traffic or chatter between words. `floor` null (the first second): unchanged.
+ */
+export function gateNoise(audio: Buffer, floor: number | null): Buffer {
+  if (floor === null) return audio;
+  const out = Buffer.from(audio);
+  for (let i = 0; i < out.length; i += FRAME) {
+    const frame = out.subarray(i, i + FRAME);
+    if (dbfs(Array.from(frame, muLawToPcm)) < floor + GATE_MARGIN_DB) frame.fill(MULAW_SILENCE);
+  }
+  return out;
 }

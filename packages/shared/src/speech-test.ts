@@ -24,6 +24,30 @@ export function wordErrorRate(reference: string, hypothesis: string): number {
   return prev[h.length]! / r.length;
 }
 
+/** Body of POST /workspaces/:ws/voice-compare: one line spoken by up to 3 voices, side by side. */
+export const voiceCompareSchema = z.object({
+  text: z.string().trim().min(1, "Type a line to hear").max(300),
+  language: z.string().min(1).max(10),
+  /** A voice connection id (or "platform"), and optionally a voice of it other than its default. */
+  voices: z
+    .array(z.object({ connectionId: z.string().min(1), voice: z.string().trim().max(200).optional() }))
+    .min(1, "Pick a voice")
+    .max(3, "Compare at most 3 voices"),
+  speed: z.number().min(0.7).max(1.3).default(1),
+});
+export type VoiceCompareRequest = z.input<typeof voiceCompareSchema>;
+
+export type VoiceCompareResult = {
+  label: string;
+  voice: string | null;
+  /** A WAV file (8 kHz, as callers hear it); null when it failed. */
+  audioBase64: string | null;
+  /** How long until the first audio arrived: what a caller waits. */
+  firstAudioMs: number | null;
+  totalMs: number;
+  error: string | null;
+};
+
 export const SPEECH_TEST_MAX_BYTES = 4 * 1024 * 1024;
 export const SPEECH_TEST_MAX_SECONDS = 120;
 

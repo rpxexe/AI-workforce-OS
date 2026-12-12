@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, e164 } from "./voice.ts";
 import type { ChannelKind } from "./channel.ts";
 import type { ToolName } from "./tool.ts";
+import { defaultPostCallSettings, postCallSettingsSchema } from "./post-call.ts";
 
 export const EMPLOYEE_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
@@ -101,9 +102,30 @@ export const escalationSchema = z
   });
 
 export const VOICEMAIL_ACTIONS = ["continue", "hang_up", "leave_message"] as const;
+export const LISTENING_PRESETS = ["default", "quiet_office", "noisy_street", "elderly", "custom"] as const;
+export type ListeningPreset = (typeof LISTENING_PRESETS)[number];
+/** What each preset sets; "custom" starts from the default. */
+export const LISTENING_PRESET_VALUES: Record<
+  ListeningPreset,
+  { preset: ListeningPreset; endpointingMs: number; minWordsToInterrupt: number; confidence: number; minSpeechMs: number }
+> = {
+  default: { preset: "default", endpointingMs: 400, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
+  quiet_office: { preset: "quiet_office", endpointingMs: 300, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
+  // Background voices and traffic: wait longer, ignore unsure speech, and need two words and 0.3 s before stopping.
+  noisy_street: { preset: "noisy_street", endpointingMs: 600, minWordsToInterrupt: 2, confidence: 0.6, minSpeechMs: 300 },
+  // Slower speech with longer pauses mid-sentence.
+  elderly: { preset: "elderly", endpointingMs: 1000, minWordsToInterrupt: 2, confidence: 0, minSpeechMs: 0 },
+  custom: { preset: "custom", endpointingMs: 400, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
+};
+export const IDLE_MODES = ["fixed", "ai"] as const;
+export const LANGUAGE_SWITCH_MODES = ["fixed", "first_turn", "any_time"] as const;
 export const AMBIENT_SOUNDS = ["none", "room", "office", "custom"] as const;
 
 /** How phone calls behave: silence timers, call length, voicemail, background sound and words speech recognition should favour. */
+/** Voice expressiveness presets, steady to lively; "voice" keeps the voice's own settings. */
+export const EXPRESSIVENESS = ["voice", "steady", "natural", "lively"] as const;
+export type Expressiveness = (typeof EXPRESSIVENESS)[number];
+
 export const callSettingsSchema = z.object({
   /** Silence before the employee asks "are you still there?". */
   silencePromptSec: z.number().int().min(5, "Use at least 5 seconds").max(120, "Use at most 120 seconds"),
@@ -124,6 +146,62 @@ export const callSettingsSchema = z.object({
     .array(z.string().trim().min(1, "Term cannot be empty").max(50))
     .max(50)
     .transform((terms) => [...new Set(terms)]),
+  // ---- Phase C: call quality. Every field has a default, so versions saved earlier behave as before. ----
+  /** How the employee listens: a preset fills the two values; editing one makes it "custom". */
+  listening: z
+    .object({
+      preset: z.enum(LISTENING_PRESETS),
+      /** A pause this long ends the caller's turn. */
+      endpointingMs: z.number().int().min(100, "Use at least 100 ms").max(3000, "Use at most 3000 ms"),
+      /** Words the caller must say over the employee before it stops talking. */
+      minWordsToInterrupt: z.number().int().min(1).max(5),
+      /** Speech the recognizer is less sure of than this (0 to 0.9) is ignored: TV, people nearby. 0 hears everything. */
+      confidence: z.number().min(0).max(0.9).default(0),
+      /** The caller talks this long before the employee stops speaking: a cough or "hmm" does not cut it off. */
+      minSpeechMs: z.number().int().min(0).max(2000).default(0),
+    })
+    .default(LISTENING_PRESET_VALUES.default),
+  /** Other languages callers may speak (the employee's own is always heard). */
+  languages: z
+    .array(z.enum(Object.keys(LANGUAGES) as [keyof typeof LANGUAGES, ...(keyof typeof LANGUAGES)[]]))
+    .max(4)
+    .default([]),
+  /** fixed: stay in the employee's language; first_turn: follow the caller's first turn; any_time: follow every turn. */
+  languageSwitch: z.enum(LANGUAGE_SWITCH_MODES).default("fixed"),
+  /** fixed: the messages below; ai: the model writes each prompt from the conversation (the messages are the fallback). */
+  idleMode: z.enum(IDLE_MODES).default("fixed"),
+  /** Said in turn on silence before the goodbye; none: "Are you still there?". */
+  idleMessages: z.array(z.string().trim().min(1, "Message cannot be empty").max(200)).max(3).default([]),
+  /** When the employee should end the call (it says its own goodbye); added to its instructions. */
+  endCallWhen: z.string().trim().max(300).default(""),
+  /** A short cached phrase plays when the reply's first audio is late. */
+  fillers: z.boolean().default(false),
+  /** The employee may say "um" or "let me see" now and then. */
+  hesitations: z.boolean().default(false),
+  /** Inbound calls hear a ring this long before the greeting. */
+  ringSeconds: z.number().int().min(0).max(10).default(0),
+  /** Outbound calls answered by a call-screening assistant: say who is calling in one line and wait. */
+  screener: z
+    .object({
+      enabled: z.boolean(),
+      /** "{name}" is replaced with the employee's name; empty: a default line. */
+      message: z.string().trim().max(300),
+    })
+    .default({ enabled: true, message: "" }),
+  /** Whether the caller can talk over the greeting. */
+  welcomeInterruptible: z.boolean().default(true),
+  /** Speech speed, where the voice provider supports it. */
+  voiceSpeed: z.number().min(0.7).max(1.3).default(1),
+  /** Names from the employee's knowledge are added to the key terms on calls. */
+  knowledgeTerms: z.boolean().default(false),
+  /** Keys the caller presses on the phone keypad reach the employee as a turn. Off: key presses are ignored. */
+  keypad: z.boolean().default(false),
+  /** Background noise between the caller's words is silenced before speech recognition (the recording keeps it). */
+  noiseReduction: z.boolean().default(false),
+  /** Short "mm-hmm" sounds while the caller talks for a long time, like a person listening. */
+  backchannel: z.boolean().default(false),
+  /** How much the voice's tone rises and falls (ElevenLabs stability and style); "voice": the voice's own settings. */
+  expressiveness: z.enum(EXPRESSIVENESS).default("voice"),
 });
 export type CallSettings = z.infer<typeof callSettingsSchema>;
 
@@ -135,6 +213,23 @@ export const defaultCallSettings = (limits?: { idleMs: number; maxCallMs: number
   ambientVolume: 15,
   voicemail: { action: "continue", message: "" },
   keyterms: [],
+  listening: { ...LISTENING_PRESET_VALUES.default },
+  languages: [],
+  languageSwitch: "fixed",
+  idleMode: "fixed",
+  idleMessages: [],
+  endCallWhen: "",
+  fillers: false,
+  hesitations: false,
+  ringSeconds: 0,
+  screener: { enabled: true, message: "" },
+  welcomeInterruptible: true,
+  voiceSpeed: 1,
+  knowledgeTerms: false,
+  keypad: false,
+  noiseReduction: false,
+  backchannel: false,
+  expressiveness: "voice",
 });
 
 /** Everything about an employee that is versioned. Shared by the dashboard form and the API. */
@@ -151,6 +246,8 @@ export const employeeConfigSchema = z.object({
   escalation: escalationSchema,
   /** Optional on input (API clients and templates written before call settings): defaults. */
   calls: callSettingsSchema.default(defaultCallSettings()),
+  /** Phase B: what is taken from every call (optional on input: none). */
+  postCall: postCallSettingsSchema.default(defaultPostCallSettings()),
 });
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type WorkingHours = EmployeeConfig["workingHours"];
@@ -181,7 +278,9 @@ export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
     days: DAYS.map((day, i) => ({ day, enabled: i < 5, start: "09:00", end: "17:00" })),
   },
   escalation: defaultEscalation(),
-  calls: defaultCallSettings(),
+  // New employees sound human from the start; versions saved without these keep them off (defaultCallSettings).
+  calls: { ...defaultCallSettings(), fillers: true, hesitations: true },
+  postCall: defaultPostCallSettings(),
 });
 
 /** Also fills in settings added after a version was saved. */

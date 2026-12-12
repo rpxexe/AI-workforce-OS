@@ -162,7 +162,27 @@ export function NodeSettings({
         {choice("kind", "Starts when", [
           { value: "manual", label: "Someone runs it (dashboard or API)" },
           { value: "webhook", label: "A webhook is received" },
+          { value: "call_ended", label: "A call ends (after its summary and lead status)" },
         ])}
+        {str("kind") === "call_ended" && (
+          <>
+            {/* A select item cannot have an empty value: "all" stands for "" (every employee). */}
+            <Field label="Calls of">
+              {(id) => (
+                <Choice
+                  id={id}
+                  value={str("employeeId") || "all"}
+                  options={[{ value: "all", label: "Every employee" }, ...employees.map((e) => ({ value: e.id, label: e.name }))]}
+                  onChange={(v) => set("employeeId", v === "all" ? "" : v)}
+                  disabled={readOnly}
+                />
+              )}
+            </Field>
+            <p className="text-xs text-muted-foreground">
+              {"Fields: {{trigger.from}}, {{trigger.to}}, {{trigger.direction}}, {{trigger.leadStatus}}, {{trigger.sentiment}}, {{trigger.summary}}, {{trigger.variables.<key>}}, {{trigger.metadata.<key>}}."}
+            </p>
+          </>
+        )}
         {str("kind") === "webhook" && (
           <p className="text-xs break-all text-muted-foreground">
             {hookUrl ? (

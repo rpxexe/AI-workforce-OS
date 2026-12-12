@@ -339,7 +339,8 @@ test("webhooks: retries with the same id, gives up, redelivers; workflow and cal
   await prisma.call.create({
     data: {
       organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND", status: "COMPLETED",
-      from: "+15550001111", to: "+15550002222", greeting: "Hi", durationSec: 61, endedAt: new Date(),
+      // Analyzed (Phase B): call.completed waits for the post-call analysis.
+      from: "+15550001111", to: "+15550002222", greeting: "Hi", durationSec: 61, endedAt: new Date(), analyzedAt: new Date(),
     },
   });
   received = [];
@@ -636,7 +637,7 @@ test("webhooks: secret rotation signs with both secrets, test events, catching u
     prisma.call.create({
       data: {
         organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "OUTBOUND", status: "COMPLETED",
-        from: "+15550001111", to: "+15550003333", greeting: "Hi", durationSec: 30, createdAt: new Date(Date.now() - endedAgoMs - 60_000), endedAt: new Date(Date.now() - endedAgoMs),
+        from: "+15550001111", to: "+15550003333", greeting: "Hi", durationSec: 30, createdAt: new Date(Date.now() - endedAgoMs - 60_000), endedAt: new Date(Date.now() - endedAgoMs), analyzedAt: new Date(Date.now() - endedAgoMs),
       },
     });
   const recent = await callOf(2 * 3_600_000);

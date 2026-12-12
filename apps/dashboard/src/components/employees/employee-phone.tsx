@@ -13,6 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "./employee-channels";
+import { NumberRouting } from "./number-routing";
 import { SipNumber } from "./sip-number";
 import { useApi, useApiQuery } from "@/lib/api";
 
@@ -181,6 +182,7 @@ export function EmployeePhone({
                   <span className="font-mono text-sm tabular-nums">{n.number}</span>
                   {n.via === "sip" && <SipNumber base={base} number={n} canEdit={canEdit} onChanged={numbers.reload} />}
                   <NumberGreeting key={n.greeting} base={base} number={n} canEdit={canEdit} onSaved={numbers.reload} />
+                  <NumberRouting base={base} number={n} canEdit={canEdit} onSaved={numbers.reload} />
                 </span>
                 {canEdit && (
                   <span className="flex gap-2">

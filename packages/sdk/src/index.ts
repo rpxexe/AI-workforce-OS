@@ -184,6 +184,10 @@ export function createClient(options: ClientOptions) {
     analytics: {
       get: (query: T.GetAnalyticsQuery, opts?: RequestOptions) => request<T.GetAnalyticsResult>("GET", "/v1/analytics", { query, ...opts }),
     },
+    calls: {
+      /** Rings the salesperson from one of your numbers, then connects them to the lead; both hear that the call is recorded. */
+      bridge: (body: T.BridgeCallBody, opts?: RequestOptions) => request<T.BridgeCallResult>("POST", "/v1/calls/bridge", { body, idempotent: true, ...opts }),
+    },
     /** Every item of a list, page after page: `for await (const c of client.paginate(client.conversations.list, { employeeId }))`. */
     async *paginate<F extends (query: never) => Promise<Page<unknown>>>(
       list: F,

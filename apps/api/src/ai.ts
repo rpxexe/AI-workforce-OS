@@ -358,14 +358,22 @@ export function aiRoutes(app: FastifyInstance, authenticate: Authenticate, platf
     const sums = { _sum: { inputTokens: true, outputTokens: true }, _avg: { latencyMs: true }, _count: { _all: true } } as const;
     // Costs only of the organization's own keys (its own vendor bill): the platform's provider cost is never shown (Phase 16).
     const ownKeys = { ...where, credentialId: { not: null } };
-    const [byModel, failedByModel, byTask, fallbacks, ownByModel, ownByTask] = await Promise.all([
+    const [byModel, failedByModel, byTask, fallbacks, ownByModel, ownByTask, percentiles] = await Promise.all([
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where, ...sums }),
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where: { ...where, success: false }, _count: { _all: true } }),
       prisma.aiUsage.groupBy({ by: ["task"], where, _count: { _all: true } }),
       prisma.aiUsage.count({ where: { ...where, attempt: { gt: 1 } } }),
       prisma.aiUsage.groupBy({ by: ["provider", "model"], where: ownKeys, _sum: { costUsd: true } }),
       prisma.aiUsage.groupBy({ by: ["task"], where: ownKeys, _sum: { costUsd: true } }),
+      prisma.$queryRaw<{ provider: string; model: string; p50: number | null; p95: number | null }[]>`
+        SELECT provider, model,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY "latencyMs") AS p50,
+               percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs") AS p95
+        FROM "AiUsage"
+        WHERE "organizationId" = ${organizationId} AND "providerType" = 'llm' AND success AND "createdAt" >= ${where.createdAt.gte}
+        GROUP BY provider, model`,
     ]);
+    const ms = (v: number | null | undefined) => (v == null ? null : Math.round(Number(v)));
     const groups = byModel
       .map((g) => ({
         provider: g.provider,
@@ -376,6 +384,8 @@ export function aiRoutes(app: FastifyInstance, authenticate: Authenticate, platf
         outputTokens: g._sum.outputTokens ?? 0,
         costUsd: ownByModel.find((o) => o.provider === g.provider && o.model === g.model)?._sum.costUsd ?? 0,
         avgLatencyMs: Math.round(g._avg.latencyMs ?? 0),
+        p50LatencyMs: ms(percentiles.find((p) => p.provider === g.provider && p.model === g.model)?.p50),
+        p95LatencyMs: ms(percentiles.find((p) => p.provider === g.provider && p.model === g.model)?.p95),
       }))
       .sort((a, b) => b.calls - a.calls);
     const calls = groups.reduce((n, g) => n + g.calls, 0);

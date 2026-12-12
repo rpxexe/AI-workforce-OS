@@ -37,16 +37,18 @@ export function elevenLabsSTTProvider({
 }): STTProvider {
   return {
     name: "elevenlabs",
-    open({ language, onEvent, keyterms }) {
+    open({ language, onEvent, keyterms, endpointingMs = 400, vadThreshold, minSpeechMs }) {
       const query = new URLSearchParams({
         model_id: model,
         audio_format: "ulaw_8000",
         commit_strategy: "vad",
         // A pause this long ends the caller's turn, like Deepgram's 400 ms endpointing plus margin for Scribe's VAD.
-        vad_silence_threshold_secs: "0.5",
+        vad_silence_threshold_secs: String((endpointingMs + 100) / 1000),
       });
       const lang = languageOf(language);
       if (lang) query.set("language_code", lang);
+      if (vadThreshold) query.set("vad_threshold", String(vadThreshold));
+      if (minSpeechMs) query.set("min_speech_duration_ms", String(minSpeechMs));
       let socket: WebSocket;
       let closed = false;
       let failures = 0;

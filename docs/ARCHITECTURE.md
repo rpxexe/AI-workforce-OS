@@ -233,8 +233,21 @@ POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?
                                                 fields): stored on the call, merged into a delegated agent's call_context, and
                                                 customer_name/location/budget remembered on the customer (name: identity, rest: lead)
 GET   /workspaces/:workspaceId/calls            member; CallPage, newest first, cursor pages; ?employeeId= &direction= &status= &from= &to=
+                                                Phase D (callFiltersQuery): &leadStatus= &sentiment= &transferred=true &minSec= &maxSec= &variable=name=value
+GET   .../calls/export                          admin; the same filters as CSV (newest 10,000), a var_<key> column per variable, formula cells prefixed '
+GET   .../calls/analytics                       member; ?days= &tz=; CallAnalytics: connect rate, funnel, lead statuses, heatmap, per employee/provider, P50/P95 by week, line spend
+GET   /workspaces/:workspaceId/call-views       member; saved call-log views (SavedCallView), shared with the workspace
+POST  .../call-views                            member; { name, filters (CALL_VIEW_KEYS) }; at most 50 per workspace; 201
+DELETE .../call-views/:viewId                   its author or an admin; 204
+GET   /workspaces/:workspaceId/call-alerts      member; CallAlert[] (Phase D)
+POST  .../call-alerts                           admin; { metric (ALERT_METRICS), threshold, windowMin, channel email|slack|webhook, target }; Slack/webhook URLs sealed (AI_CREDENTIALS_KEY); a webhook's secret returned once; at most 20
+PATCH .../call-alerts/:alertId                  admin; { enabled?, threshold?, windowMin? }
+DELETE .../call-alerts/:alertId                 admin; 204
+POST  .../call-alerts/:alertId/test             admin; sends a sample now (502 with the reason when it fails); 204
+GET   /workspaces/:workspaceId/call-audits      member; CallAudit[] (newest 100) with status and quality score (Phase D)
+POST  .../call-audits                           admin; { name, employeeId, language?, audioBase64 + mimeType | https url } (callAuditSchema, 10 MB); 30 per hour; 202, job call-audit/run transcribes, splits speakers and grades on the "evaluation" channel
                                                 &q= (digits of either number) &callListId=; rows carry employeeName, customerName, callListId
-GET   .../calls/:callId                         member; participants, transcript and the conversation's summary
+GET   .../calls/:callId                         member; participants, transcript and the conversation's summary; Phase D: events (timeline) and latency (P50/P95 of tts_first_audio)
 POST  /workspaces/:workspaceId/call-lists/preview  admin; { phones[] } -> each number's last answered call (30 days)
 POST  /workspaces/:workspaceId/call-lists       admin; { name, employeeId, phoneNumberId?, defaultCountryCode, maxConcurrent,
                                                 skipCalledWithinDays, rows[≤5000] } -> DRAFT; the server normalizes numbers and skips
@@ -353,6 +366,14 @@ GET   /providers/metrics                         member; ?days=; per provider an
 GET|PUT /workspaces/:workspaceId/employees/:id/providers   member | admin; ProviderOverrides (connections must be the organization's, active, of the type)
 GET|PUT /workspaces/:workspaceId/workflows/:id/providers   member | admin; ProviderOverrides
 POST  /voice/:provider/c/:connection/inbound|status|transfer   as the platform's routes, for an organization's phone connection (its token)
+POST  /voice/:provider[/c/:connection]/bridge-answer?callId=   human bridge click-to-call: the salesperson answered, dial the lead
+POST  /voice/:provider[/c/:connection]/notice?callId=          the whisper the dialed person hears (recording notice)
+POST  /voice/:provider[/c/:connection]/recording?callId=       a bridge call's two-channel recording is ready (stored, transcribed per person)
+GET   /voice/exotel[/c/:connection]/connect-to                 Exotel Connect applet (Programmable Connect dynamic URL): whom to dial, JSON
+GET   /voice/recordings/:callId?exp=&sig=        a recording by the signed 7-day link call.completed carries (no session)
+POST  /workspaces/:ws/calls/bridge               admin; { phoneNumberId, salesperson, lead, salespersonId?, metadata? }: click-to-call, 201 CallSummary
+POST  /workspaces/:ws/phone-numbers/:id/routing-secret   admin; a new routing secret, shown in this answer only
+POST  /workspaces/:ws/phone-numbers/:id/routing-test     admin; posts a sample call.routing, returns { outcome, latencyMs, status?, to? }
 GET   /voice/:provider/c/:connection/stream     the media stream of a call on that connection
 GET|POST /channels/whatsapp/:provider/c/:connection/webhook   as the platform's, for an organization's WhatsApp connection
 POST  /channels/email/resend/c/:connection/webhook             received mail through an organization's Resend connection
@@ -551,6 +572,73 @@ stream (apps/api/src/voice/session.ts), one per call:
 - **Monitoring** (`voice/monitor.ts`): `POST /workspaces/:ws/calls/:callId/monitor` returns a 60 s HMAC ticket URL; `GET /voice/monitor/:callId` (WebSocket, 4403 bad ticket, 4409 not in progress) streams lines, audio and state, and sends `watch` every 10 s (the session publishes only while watched, 25 s lapse). A supervisor can take over in the browser or by phone and hand back; `CallMonitorSession` records each watch. The conversation inbox takeover is shared (`assignConversation` / `returnToAi`).
 - **SIP numbers** (`via: sip`): verified by an inbound call reading a sealed 6-digit code (`POST /workspaces/:ws/phone-numbers/:numberId/verify` and `/verify/confirm`); Twilio BYOC and Telnyx SIP connection fields.
 - **Vonage**: Voice API, NCCO answers, 16 kHz L16 WebSocket converted at the edge (`pcm.ts`), optional `attach(streamId, { send, emit })` on the provider for marks and clear.
+
+## Human bridge (2026-12-12, spec `docs/superpowers/specs/2026-12-11-human-bridge-design.md`)
+
+- A number with `routing: bridge` (PATCH `/phone-numbers/:id`: `routing`, `routingUrl`, `bridgeFallback` ai|message,
+  `bridgeAfterCall` record|transcript|summary; turning it on makes the routing secret, returned once as `routingSecret`)
+  asks the organization's **routing webhook** who takes each inbound call, before anyone speaks:
+  `POST routingUrl` with Standard Webhooks headers signed by the routing secret,
+  `{ event: "call.routing", callId, from, to, customer: { id, name? } | null }`; answer `{ to: "+E164", salespersonId?, metadata? }`.
+  2 s timeout, 16 KB cap, public https only (`safeFetch`; `assertPublicBaseUrl` on save). Code: `voice/bridge.ts` (`askRouting`).
+- Bridged: a `CallTransfer` (with `salespersonId`) is the leg; the answer is `telephony.bridgeMarkup` (notice to the caller,
+  dial with a 20 s ring, whisper via `/notice`, dual-channel recording to `/recording`). The dial's result reaches
+  `/transfer`: not answered on an inbound bridge call runs the number's fallback (AI: `connectToStream`; message: a
+  callback message, a WAITING_FOR_HUMAN voice conversation with a `missed_call` handoff). Webhook failures, no number or
+  a bad number also run the fallback; `Call.routing` keeps `{ outcome, latencyMs, status?, fallback? }`.
+- `admit()` creates bridge calls with `mode: bridge` and does not refuse them for an unpublished employee or missing
+  speech: those only turn an `ai` fallback into the message.
+- Click-to-call: `placeBridgeCall` (dashboard and `POST /v1/calls/bridge`, scope `calls:write`) calls
+  `telephony.placeBridge` to ring the salesperson; `/bridge-answer` then dials the lead with the same markup. Exotel's
+  `Calls/connect` connects and records both itself.
+- Recording: `bridgeRecordingOf` reads the callback (Exotel: the status callback), `fetchRecording` downloads it
+  (credentials only to the provider's host), `saveRecording` stores it with `channels`. A 16-bit (or mu-law) WAV is split
+  per channel, cut into speech segments (`speechSegments`: 20 ms RMS frames, gaps under 700 ms joined, 30 s max), each
+  transcribed with the organization's file STT, labelled (left = first leg: caller inbound, salesperson outbound) and saved
+  through `saveReport` (salesperson lines are AGENT messages); `summary` awaits customer memory, which writes the
+  summary. Then `Call.processedAt`. MP3 recordings (Exotel) are stored, not transcribed.
+- `call.completed` for bridge calls waits for `processedAt` (or 15 minutes after `endedAt`) and carries `mode`,
+  `metadata`, `transcript`, `summary` and `recordingUrl` (signed link, `recordingLink`).
+- Providers (`packages/telephony`): Twilio/SignalWire `twimlBridge` with `<Number url>` whisper; Telnyx the same TeXML
+  without the whisper (its `<Number url>` allows only Gather/Hangup); Plivo `<Record startOnDialAnswer stereo wav>` +
+  `<Dial confirmSound>`; Vonage NCCO talk + record(split conversation, 2 channels, wav) + connect with `onAnswer`;
+  Exotel Programmable Connect JSON inbound, `Calls/connect` (`Record`, `RecordingChannels=dual`) outbound.
+  OmniDimension and browser calls have none: "cannot bridge calls".
+- Billing: bridge minutes use `BILLING_PRICE_BRIDGE_MINUTE` (default the call-minute price) unless the AI answered as
+  the fallback; usage `detail.mode`.
+
+## Post-call intelligence and deliveries (2026-12-12, spec `docs/superpowers/specs/2026-12-12-post-call-intelligence-design.md`)
+
+- Sweep (`post-call-sweep` cron, or the 5 s webhook timer without a queue): `postCall.claimDue` sets
+  `Call.postCallClaimedAt` on ended calls (final status, ended 20 s to 3 days ago; bridge: `processedAt` or 15 min),
+  then `call/ended { callId }` runs `postCall.handle`.
+- `handle`: `analyzeCall` (`packages/agent-runtime/src/call-analysis.ts`, task `post_call`) with the call's
+  `postCall.variables` or the employee version's, in `postCall.language` or the employee's; writes `summary`,
+  `sentiment`, `sentimentTrend`, `leadStatus`, `variables`, `analyzedAt` (`analysisError` on failure). Then one
+  `CallDelivery` per enabled `CallDestination` of the employee (or the call's `postCall.destinationIds`) whose filters
+  match, with the `toCall` payload cut to its `include`; then workflows whose trigger is `call_ended`.
+- `deliverDue` sends: webhook (Standard Webhooks signature, event `call.analyzed`), email (`mailer`), Slack (incoming
+  webhook), Sheets (Apps Script, JSON row), crm (`providers.crm` with the connection), WhatsApp (`whatsappSender`,
+  optional template), SMS (`smsSender`). Backoff as webhooks (8 attempts); `sentTo` keeps recipients already sent.
+- Routes (members read, admins change): `GET|POST /workspaces/:ws/employees/:id/destinations`,
+  `PATCH|DELETE .../destinations/:destinationId`, `POST .../:destinationId/test`, `GET .../:destinationId/deliveries`
+  (latest 50), `POST .../:destinationId/deliveries/:deliveryId/redeliver`.
+- Calls: `CallSummary.leadStatus|sentiment`, `CallDetail.sentimentTrend|variables|analyzedAt|analysisError`;
+  public `call.completed` adds the same fields and waits for `analyzedAt` (or 15 min).
+
+## Call quality (2026-12-12, spec `docs/superpowers/specs/2026-12-12-call-quality-design.md`)
+
+- Settings: `callSettingsSchema` (`packages/shared/src/employee.ts`) adds `listening`, `languages`, `languageSwitch`,
+  `idleMessages`, `endCallWhen`, `fillers`, `hesitations`, `ringSeconds`, `screener`, `welcomeInterruptible`,
+  `voiceSpeed`, `knowledgeTerms`. Dashboard: `components/employees/employee-call-quality.tsx`.
+- STT `open` takes `endpointingMs` and `languages`; turns carry the detected `language` (Deepgram). TTS `synthesize`
+  takes `speed`; providers expose `voice`.
+- Session (`voice/session.ts`): `lines()` and speech follow the current language; fillers (`voice/fillers.ts`); ring,
+  tone and `NoiseMeter` (`voice/ambient.ts`); the prompt adds hesitation and end-call lines (`callSection` in `agent-runtime/src/context.ts`).
+- `CallEvent { callId, type (CALL_EVENT_TYPES), offsetMs, data }`, inserted once in `finish`.
+- `POST /workspaces/:ws/voice-compare` (admins, 20 an hour): `providers.ttsById` per voice, WAV back with time to first
+  audio (`components/settings/voice-compare.tsx`). `GET /ai/usage` adds `p50LatencyMs`/`p95LatencyMs` per model
+  (successful calls, `percentile_cont`).
 
 ## Channels
 

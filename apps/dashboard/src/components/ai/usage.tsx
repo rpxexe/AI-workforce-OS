@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useApiQuery } from "@/lib/api";
 import { TablePager, useCursorPaged } from "@/components/table-pager";
 
@@ -31,6 +32,8 @@ const SAMPLE: AiUsageSummary = {
     outputTokens: 100_000,
     costUsd: 4.11,
     avgLatencyMs: 1450,
+    p50LatencyMs: 1300,
+    p95LatencyMs: 2900,
   })),
   byTask: ["chat", "voice", "memory"].map((task) => ({ task, calls: 400, costUsd: 4.11 })),
 };
@@ -96,6 +99,14 @@ function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
               <TableHead className="hidden text-right sm:table-cell">Tokens in / out</TableHead>
               <TableHead className="text-right">Cost</TableHead>
               <TableHead className="hidden text-right md:table-cell">Avg. time</TableHead>
+              <TableHead className="hidden text-right md:table-cell">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="cursor-help underline decoration-dotted underline-offset-4">Typical / slowest</span>
+                  </TooltipTrigger>
+                  <TooltipContent>Successful calls: the median time to answer, and the time 95% of them beat (P50 / P95). Pick fast models for phone calls.</TooltipContent>
+                </Tooltip>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -112,6 +123,9 @@ function UsageReport({ data, days }: { data: AiUsageSummary; days: string }) {
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{money(g.costUsd)}</TableCell>
                 <TableCell className="hidden text-right tabular-nums md:table-cell">{count(g.avgLatencyMs)} ms</TableCell>
+                <TableCell className="hidden text-right tabular-nums md:table-cell">
+                  {g.p50LatencyMs === null || g.p95LatencyMs === null ? "–" : `${count(g.p50LatencyMs)} / ${count(g.p95LatencyMs)} ms`}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

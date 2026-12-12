@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { callTone, formatDuration, statusLabel } from "./call-format.ts";
+import { callTone, eventLabel, formatDuration, formatSeconds, statusLabel } from "./call-format.ts";
 
 test("callTone colors a call by how it ended", () => {
   assert.equal(callTone("COMPLETED"), "success");
@@ -20,4 +20,13 @@ test("statusLabel says the status in words", () => {
   assert.equal(statusLabel("NO_ANSWER"), "No answer");
   assert.equal(statusLabel("IN_PROGRESS"), "In progress");
   assert.equal(statusLabel("COMPLETED"), "Completed");
+});
+
+test("timeline events read as plain sentences; per-turn steps are left out", () => {
+  assert.equal(eventLabel({ type: "tts_first_audio", data: { ms: 1240 } }), "Answer started after 1.2 s");
+  assert.equal(eventLabel({ type: "tool_call", data: { tool: "end_call", status: "SUCCEEDED" } }), "Tool end_call: succeeded");
+  assert.equal(eventLabel({ type: "dtmf", data: { digit: "5", direction: "in" } }), "Caller pressed 5");
+  assert.equal(eventLabel({ type: "stt_final", data: { chars: 4 } }), null);
+  assert.equal(eventLabel({ type: "llm_first_token", data: null }), null);
+  assert.equal(formatSeconds(12_400), "12 s");
 });

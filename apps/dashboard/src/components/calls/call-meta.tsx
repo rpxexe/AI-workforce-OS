@@ -1,11 +1,11 @@
 "use client";
 
-import type { CallStatus, CallSummary } from "@workforce/shared";
+import { LEAD_STATUS_LABELS, type CallStatus, type CallSummary, type LeadStatus } from "@workforce/shared";
 import { AudioLines, ListChecks, PhoneIncoming, PhoneOutgoing } from "lucide-react";
 import { RelativeTime } from "@/components/customers/meta";
 import { Badge } from "@/components/ui/badge";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
-import { TONE_DOT } from "@/lib/status-badge";
+import { TONE_DOT, type Tone } from "@/lib/status-badge";
 import { cn } from "@/lib/utils";
 import { callTone, formatDuration, statusLabel } from "./call-format";
 
@@ -15,6 +15,18 @@ export function CallStatusBadge({ status, className }: { status: CallStatus; cla
     <Badge variant="outline" className={cn("gap-1.5", className)}>
       <span className={cn("size-1.5 rounded-full", TONE_DOT[callTone(status)])} aria-hidden />
       {statusLabel(status)}
+    </Badge>
+  );
+}
+
+const LEAD_TONE: Record<LeadStatus, Tone> = { interested: "success", callback: "warning", not_interested: "muted", wrong_number: "destructive", no_conversation: "muted" };
+
+/** Phase B: the lead status the post-call analysis gave the call. */
+export function LeadStatusBadge({ status, className }: { status: LeadStatus; className?: string }) {
+  return (
+    <Badge variant="outline" className={cn("gap-1.5", className)}>
+      <span className={cn("size-1.5 rounded-full", TONE_DOT[LEAD_TONE[status]])} aria-hidden />
+      {LEAD_STATUS_LABELS[status]}
     </Badge>
   );
 }

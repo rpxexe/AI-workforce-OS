@@ -51,12 +51,16 @@ model Organization {
   billingInvoices    BillingInvoice[]
   apiKeys            ApiKey[]
   webhookEndpoints   WebhookEndpoint[]
+  callDestinations   CallDestination[]
   developerAudit     DeveloperAuditLog[]
   marketplaceListings MarketplaceListing[]
   marketplaceInstalls MarketplaceInstall[]
   marketplaceReviews  MarketplaceReview[]
   marketplaceReports  MarketplaceReport[]
   marketplaceAudit    MarketplaceAuditLog[]
+  savedCallViews      SavedCallView[]
+  callAlerts          CallAlert[]
+  callAudits          CallAudit[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -114,6 +118,7 @@ model AiEmployee {
   tools            ToolPermission[]
   phoneNumbers     PhoneNumber[]
   calls            Call[]
+  callDestinations CallDestination[]
   callLists        CallList[]
   channels         EmployeeChannel[]
   suggestions      ImprovementSuggestion[]
@@ -153,6 +158,7 @@ model AiEmployeeVersion {
   workingHours       Json
   escalation         Json
   calls              Json @default("{}") // call behaviour; versions saved before it read as {} and get defaults
+  postCall           Json @default("{}") // Phase B: variables taken from every call; {} reads as none
 
   evaluations Evaluation[]
   evalRuns    EvalRun[]
@@ -567,6 +573,12 @@ model PhoneNumber {
   verifyTries      Int          @default(0)
   verifyWindows    Int          @default(0)
   verifyDay        String? // UTC date the windows are counted for
+  // Human bridge: "bridge" asks the organization's routing webhook who takes each incoming call and connects them.
+  routing             String  @default("ai")
+  routingUrl          String? // https, public
+  routingSecretSealed String? // signs routing requests; sealed with AI_CREDENTIALS_KEY, shown once
+  bridgeFallback      String  @default("ai") // "ai": the employee answers; "message": a callback message, no AI
+  bridgeAfterCall     String  @default("summary") // "record" | "transcript" | "summary"
 
   @@index([organizationId, workspaceId])
 }
@@ -623,6 +635,26 @@ model Call {
   endReason       String? // why the employee ended the call: "voicemail" (hung up on a machine), "message_left"
   /// The lead's details sent with the call (call lists): { customer_name, location, budget }.
   context         Json?
+  /// "bridge": connected to a person (human bridge); "ai": the employee talks.
+  mode            String           @default("ai")
+  /// The owner's metadata for a bridge call, returned unchanged in webhooks.
+  metadata        Json?
+  /// The routing webhook's outcome: { outcome, latencyMs, status?, fallback? }.
+  routing         Json?
+  /// A bridge call's recording, transcript and summary are done (or a fallback ran): call.completed may go out.
+  processedAt     DateTime?
+  /// Phase B: what was given when the call was placed ({ variables?, destinationIds?, language? }).
+  postCall        Json?
+  /// Phase B: the post-call pipeline claimed the call (once), and when its analysis finished.
+  postCallClaimedAt DateTime?
+  analyzedAt      DateTime?
+  analysisError   String?
+  summary         String?
+  sentiment       String? // SENTIMENTS
+  sentimentTrend  String? // SENTIMENT_TRENDS
+  leadStatus      String? // LEAD_STATUSES
+  /// The employee's (or the call's) variables, typed: { key: string | number | boolean | null }.
+  variables       Json?
 
   participants CallParticipant[]
   transcript   CallTranscript[]
@@ -630,8 +662,11 @@ model Call {
   recording    CallRecording?
   callListEntry CallListEntry?
   monitors     CallMonitorSession[]
+  events       CallEvent[]
 
   @@index([organizationId, workspaceId, createdAt])
+  // The post-call sweep: ended calls not claimed yet.
+  @@index([postCallClaimedAt, endedAt])
 }
 
 // The audio of a call: the caller and the employee mixed on one timeline, 8 kHz mu-law (the phone's own format; the API
@@ -658,6 +693,7 @@ model CallRecording {
   sizeBytes           Int
   /// audio/basic: our own 8 kHz mu-law, served as WAV. Anything else (a delegated provider's file) is served as stored.
   contentType         String   @default("audio/basic")
+  channels            Int      @default(1) // 2: a bridge recording, one person per channel
   content             Bytes?
   storageConnectionId String?
   storageKey          String?
@@ -670,6 +706,7 @@ enum CallParticipantRole {
   CUSTOMER
   EMPLOYEE
   AGENT // a person who took the call over (transcript lines only)
+  SALESPERSON // the person a bridge call connected to
 }
 
 // A member listening to a live call (Live panel), and whether they took it over ("browser" or "phone").
@@ -710,6 +747,22 @@ model CallTranscript {
   offsetMs    Int // since the call was answered
   interrupted Boolean             @default(false)
   createdAt   DateTime            @default(now())
+
+  @@index([callId, offsetMs])
+}
+
+/// Phase C (F2): what happened during a call and when, for replay, latency and debugging. Written once when the call ends.
+model CallEvent {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String
+  callId         String
+  call           Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
+  /// CALL_EVENT_TYPES: stt_final, llm_first_token, tts_first_audio, barge_in, tool_call, transfer, silence, voicemail, screener, filler, backchannel, dtmf, language, noise, ignored_speech
+  type           String
+  offsetMs       Int // since the call was answered
+  data           Json?
+  createdAt      DateTime @default(now())
 
   @@index([callId, offsetMs])
 }
@@ -999,6 +1052,7 @@ model CallTransfer {
   status         CallTransferStatus @default(INITIATED)
   error          String?
   talkSec        Int? // how long the person and the caller talked
+  salespersonId  String? // the owner's id for the person (human bridge)
   createdAt      DateTime           @default(now())
   endedAt        DateTime?
 
@@ -1563,6 +1617,62 @@ model WebhookDelivery {
 }
 
 /**
+ * Phase B: where an employee's calls are sent after they are analyzed (webhook, email, Slack, Sheets, CRM, WhatsApp, SMS).
+ * Not versioned: it holds credentials, like phone numbers and channels.
+ */
+model CallDestination {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name           String
+  type           String // DESTINATION_TYPES
+  /// The non-secret settings (destinationConfigSchema without the secret URL of slack and sheets).
+  config         Json
+  /// Sealed { secret } (webhook signing secret) or { url } (slack, sheets); null for the other types.
+  encryptedSecret String?
+  /// { outcomes, sendFor, leadStatuses }
+  filters        Json
+  /// { summary, transcript, variables, recording }
+  include        Json
+  enabled        Boolean      @default(true)
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  deliveries CallDelivery[]
+
+  @@index([organizationId, workspaceId, employeeId])
+}
+
+/** One call for one destination, and its log. A test delivery has no call. */
+model CallDelivery {
+  id             String          @id @default(cuid())
+  organizationId String
+  workspaceId    String
+  destinationId  String
+  destination    CallDestination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+  callId         String?
+  payload        Json // the call as analyzed (the call.completed shape), snapshotted when queued
+  status         String          @default("pending") // pending | succeeded | failed (gave up)
+  attempts       Int             @default(0)
+  nextAttemptAt  DateTime?       @default(now())
+  lockedUntil    DateTime?
+  /// Recipients already sent to (email, SMS, WhatsApp), so a retry sends only to the others.
+  sentTo         String[]        @default([])
+  // [{ at, ok, error, durationMs }], oldest first
+  log            Json            @default("[]")
+  deliveredAt    DateTime?
+  createdAt      DateTime        @default(now())
+
+  @@unique([destinationId, callId])
+  @@index([status, nextAttemptAt])
+  @@index([destinationId, createdAt])
+}
+
+/**
  * Phase 17: the first answer to a public API request with an Idempotency-Key, replayed for retries (24 hours).
  */
 model ApiIdempotency {
@@ -1974,4 +2084,70 @@ model VoiceClone {
   createdAt       DateTime @default(now())
 
   @@index([organizationId, workspaceId])
+}
+
+/// Phase D: a named set of call-log filters, shared with the workspace.
+model SavedCallView {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  name           String
+  /// The calls page's filter controls (CALL_VIEW_KEYS): { leadStatus: "interested", range: "7" }.
+  filters        Json
+  createdBy      String // Clerk user id
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, workspaceId])
+}
+
+/// Phase D: watches a workspace's calls and tells people when they go wrong (ALERT_METRICS), by email, Slack or webhook.
+model CallAlert {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId     String
+  metric          String // ALERT_METRICS
+  threshold       Float // in the metric's unit (ALERT_METRIC_INFO)
+  windowMin       Int
+  channel         String // email | slack | webhook
+  /// Email: the addresses. Slack and webhook: a hint of the URL; the URL (and a webhook's signing secret) is sealed.
+  target          String
+  encryptedSecret String?
+  enabled         Boolean      @default(true)
+  /// Claimed by a check (every 5 minutes, one process at a time).
+  checkedAt       DateTime?
+  lastFiredAt     DateTime?
+  lastValue       Float?
+  createdBy       String
+  createdAt       DateTime     @default(now())
+
+  @@index([organizationId, workspaceId])
+  @@index([enabled, checkedAt])
+}
+
+/// Phase D: a recording made outside the platform, transcribed, split into speakers and graded by the evaluators.
+model CallAudit {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  employeeId     String // graded against this employee's instructions
+  name           String
+  source         String // upload | url
+  sourceUrl      String?
+  /// The uploaded file, until it is transcribed (then cleared).
+  audio          Bytes?
+  mimeType       String?
+  language       String
+  status         String // CALL_AUDIT_STATUSES
+  error          String?
+  transcript     String?
+  conversationId String?
+  evaluationId   String?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  finishedAt     DateTime?
+
+  @@index([organizationId, workspaceId, createdAt])
 }

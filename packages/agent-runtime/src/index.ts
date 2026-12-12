@@ -16,6 +16,7 @@ import type { MemoryService } from "@workforce/memory";
 import {
   AI_ANSWERS,
   defaultCallSettings,
+  defaultPostCallSettings,
   defaultEscalation,
   type ConversationMessage,
   type ConversationStatus,
@@ -29,10 +30,10 @@ import {
   type UsageLimiter,
 } from "@workforce/shared";
 import type { ToolExecutor } from "@workforce/tools";
-import { buildContext } from "./context.ts";
+import { buildContext, cutOffAt } from "./context.ts";
 import { DEFAULT_HANDOFF_MESSAGE, handoffBeforeReply, TRANSFER_TOOL, transferRequest, transferTool, type HandoffRequest } from "./handoff.ts";
 
-export { buildContext, systemPrompt } from "./context.ts";
+export { buildContext, cutOffAt, systemPrompt } from "./context.ts";
 export { asksForHuman, DEFAULT_HANDOFF_MESSAGE, ruleMatches, startHandoff, toNumber, TRANSFER_TOOL, type HandoffRequest } from "./handoff.ts";
 export { suggest, toSuggestion, type CopilotInput } from "./copilot.ts";
 export { draftProgress, generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "./generator.ts";
@@ -41,6 +42,8 @@ export { ROLLOUT_INCLUDE, rolloutBucket, servedVersion } from "./rollout.ts";
 export { asciiDigits, extractEntities, parseAmount, regionOf, type ExtractedEntity } from "./entities.ts";
 export { detectLanguage, languageProfile } from "./language.ts";
 export { ANALYZER_VERSION, analyzeConversation, type InsightMessage } from "./insights.ts";
+export { analyzeCall, analysisRequest, parseAnalysis, silentCall, typedValue, type AnalysisLine } from "./call-analysis.ts";
+export { parseTurns, splitSpeakers, type AuditTurn } from "./audit.ts";
 
 export type TurnInput = {
   provider: AIProvider;
@@ -66,7 +69,11 @@ export type TurnInput = {
   channel: string;
   /** The voice call this turn belongs to; tools such as end_call need it. */
   callId?: string;
+  /** What the employee says when it hands over, unless the admin wrote their own (calls: a spoken line in the call's language). */
+  handoffMessage?: string;
   userMessage: string;
+  /** Voice: the caller cut off the employee's last reply; what they heard of it (maybe ""). The model sees only that much. */
+  interruptedReply?: string;
   timeoutMs: number;
   /**
    * Voice: how long each model step may take to start answering (its first text, or its tool calls). Loading context
@@ -127,7 +134,8 @@ export type HeldNotice = {
 export type TurnEvent =
   | { type: "text"; text: string }
   /** A tool call starting ("running") and how it ended; the web chat widget shows it while it works. */
-  | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus }
+  /** `input`: the tool's arguments, once it finished (phone calls act on send_dtmf's digits). */
+  | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus; input?: unknown }
   /** `handoff`: this turn handed the conversation to people; the reply ends with the handoff message. */
   | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff; endCall?: true }
   /** People have the conversation: the message was saved and the AI did not answer. */
@@ -182,6 +190,7 @@ export const configOf = (v: Prisma.AiEmployeeVersionGetPayload<object>) =>
     // Versions saved before a setting existed get its default.
     escalation: { ...defaultEscalation(), ...(v.escalation as object) },
     calls: { ...defaultCallSettings(), ...(v.calls as object) },
+    postCall: { ...defaultPostCallSettings(), ...(v.postCall as object) },
   }) as EmployeeConfig;
 
 export const toMessage = (m: Prisma.ConversationMessageGetPayload<object>): ConversationMessage => ({
@@ -281,7 +290,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
   }
   // Known before saving, so tool audit rows and calendar events can point at it.
   const id = conversationId ?? randomUUID();
-  const handoffLine = escalation.handoffMessage || DEFAULT_HANDOFF_MESSAGE;
+  const handoffLine = escalation.handoffMessage || input.handoffMessage || DEFAULT_HANDOFF_MESSAGE;
 
   /** Saves the exchange, with the handoff it started if any; held instead if people took the conversation over meanwhile. */
   async function* save(
@@ -387,7 +396,10 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
 
     const context = buildContext(
       input.employee,
-      history.map((m) => ({ role: m.role === "USER" ? "user" : "assistant", content: m.content })),
+      cutOffAt(
+        history.map((m) => ({ role: m.role === "USER" ? "user" : "assistant", content: m.content })),
+        input.interruptedReply,
+      ),
       userMessage,
       matches,
       memory,
@@ -487,7 +499,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
           signal,
         );
         toolsUsed.push({ executionId: outcome.executionId, tool: call.name, status: outcome.status });
-        yield { type: "tool", tool: call.name, status: outcome.status };
+        yield { type: "tool", tool: call.name, status: outcome.status, input: call.input };
         results.push(outcome.result);
         // The model still answers (and explains the failure); people take over after this reply.
         if (outcome.status === "FAILED" && escalation.enabled && escalation.onToolFailure)

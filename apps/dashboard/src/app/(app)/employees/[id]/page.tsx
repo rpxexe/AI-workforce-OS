@@ -20,6 +20,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { ChannelLog } from "@/components/employees/channel-log";
 import { EmployeeChannels } from "@/components/employees/employee-channels";
+import { EmployeeDestinations } from "@/components/employees/employee-destinations";
 import { TestCall } from "@/components/employees/test-call";
 import { EmployeeKnowledge } from "@/components/employees/employee-knowledge";
 import { EmployeePhone } from "@/components/employees/employee-phone";
@@ -334,6 +335,13 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                   live={data.status === "ACTIVE" && data.publishedVersion !== null}
                 />
               )}
+            </Section>
+
+            <Section
+              title="After each call"
+              description="Where each call's summary, lead status and details are sent. Choose which details are taken under Edit > After each call."
+            >
+              {real && <EmployeeDestinations workspaceId={workspace.id} employeeId={id} canEdit={isAdmin && !archived} />}
             </Section>
 
             <Section title="Message log" description="Every message in and out, on every channel, with its delivery state.">

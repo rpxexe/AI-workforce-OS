@@ -2,7 +2,7 @@
 // URLs (answer, transfer) instead of taking it inline, names calls CallUUID, writes numbers without "+", signs
 // webhooks with V3 (HMAC-SHA256 over the URL, sorted parameters and a nonce), and sends no stop event on the socket.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { TelephonyError, type CallStatus, type DialResult, type TelephonyProvider } from "./types.ts";
+import { downloadRecording, TelephonyError, type CallStatus, type DialResult, type TelephonyProvider } from "./types.ts";
 import { xml } from "./twilio.ts";
 
 const STATUS: Record<string, CallStatus> = {
@@ -118,6 +118,33 @@ export function plivoProvider({ authId, authToken }: { authId: string; authToken
 
     dialMarkup: (to, actionUrl) =>
       `<?xml version="1.0" encoding="UTF-8"?><Response><Dial action="${xml(actionUrl)}" method="POST" timeout="25"><Number>${xml(digits(to))}</Number></Dial></Response>`,
+
+    // Dial has no record attribute: <Record startOnDialAnswer> records the dial, stereo (one leg per channel), as WAV.
+    // confirmSound (on Dial) is played to the dialed person when they answer: the whisper.
+    // unconfirmed: whether Plivo connects after confirmSound when no confirmKey is set; check on a live call.
+    bridgeMarkup: ({ to, notice, actionUrl, recordingUrl, whisperUrl, timeoutSec }) =>
+      `<?xml version="1.0" encoding="UTF-8"?><Response>${say(notice)}` +
+      `<Record startOnDialAnswer="true" recordChannelType="stereo" fileFormat="wav" redirect="false" maxLength="14400" callbackUrl="${xml(recordingUrl)}" callbackMethod="POST"/>` +
+      `<Dial action="${xml(actionUrl)}" method="POST" timeout="${timeoutSec}" confirmSound="${xml(whisperUrl)}"><Number>${xml(digits(to))}</Number></Dial></Response>`,
+    whisperMarkup: (notice) => `<?xml version="1.0" encoding="UTF-8"?><Response>${say(notice)}</Response>`,
+    bridgeRecordingOf: (params) => (params.RecordUrl && params.RecordingID ? { recordingId: params.RecordingID, url: params.RecordUrl } : null),
+
+    async placeBridge({ from, first, answerUrl, statusCallbackUrl, timeLimitSec }) {
+      await request("POST", "/Call/", {
+        from: digits(from),
+        to: digits(first),
+        answer_url: answerUrl,
+        answer_method: "POST",
+        hangup_url: statusCallbackUrl,
+        hangup_method: "POST",
+        ring_url: statusCallbackUrl,
+        ring_method: "POST",
+        time_limit: Math.min(Math.max(timeLimitSec, 30), 14_400),
+      });
+      return { providerCallId: null }; // named by the answer and status callbacks, as for placeCall
+    },
+
+    fetchRecording: (url) => downloadRecording(url, { http, auth, hosts: ["plivo.com"], name: "Plivo" }),
 
     // shortcut: Plivo's docs list no fields for this callback; Machine=true|false is assumed, and no end-of-greeting
     // signal, so the session waits 30 s before leaving a message. Check against a live call.

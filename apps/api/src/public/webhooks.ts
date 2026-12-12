@@ -50,6 +50,8 @@ export function webhookService(deps: {
   previousSecret?: string | null;
   /** safeFetch on the server; tests pass a fake. */
   fetch: typeof fetch;
+  /** A signed link to a call's recording (bridge calls' call.completed); null when voice is not configured. */
+  recordingLink?: (callId: string) => string | null;
   log: FastifyBaseLogger;
 }) {
   const openSecret = (sealed: string) => {
@@ -97,9 +99,12 @@ export function webhookService(deps: {
         FROM "Handoff" h JOIN ws USING ("organizationId", "workspaceId") JOIN "Conversation" c ON c.id = h."conversationId"
         WHERE c.channel <> ${EVALUATION_CHANNEL} AND h."requestedAt" >= ws.since
         UNION ALL
-        SELECT 'call.completed', c.id, 'call.completed:' || c.id, c."organizationId", c."workspaceId", c."endedAt"
+        -- Phase B: a call waits for its post-call analysis (which waits for a bridge call's recording and transcript), or
+        -- 15 minutes if none comes.
+        SELECT 'call.completed', c.id, 'call.completed:' || c.id, c."organizationId", c."workspaceId", t.at
         FROM "Call" c JOIN ws USING ("organizationId", "workspaceId")
-        WHERE c.status IN ('COMPLETED', 'BUSY', 'NO_ANSWER', 'FAILED', 'CANCELED') AND c."endedAt" >= ws.since
+        CROSS JOIN LATERAL (SELECT greatest(c."endedAt", coalesce(c."analyzedAt", c."endedAt" + interval '15 minutes')) AS at) t
+        WHERE c.status IN ('COMPLETED', 'BUSY', 'NO_ANSWER', 'FAILED', 'CANCELED') AND t.at >= ws.since AND t.at <= ${started}
         UNION ALL
         SELECT 'employee.published', r.id, 'employee.published:' || r.id, r."organizationId", r."workspaceId", r."createdAt"
         FROM "EmployeeRelease" r JOIN ws USING ("organizationId", "workspaceId")
@@ -128,7 +133,10 @@ export function webhookService(deps: {
         prisma.conversationMessage.findMany({ where: { id: { in: ids(["message.received", "message.sent"]) } } }),
         prisma.workflowExecution.findMany({ where: { id: { in: ids(["workflow.started", "workflow.completed", "workflow.failed"]) } }, include: executionInclude }),
         prisma.handoff.findMany({ where: { id: { in: ids(["human.handoff"]) } } }),
-        prisma.call.findMany({ where: { id: { in: ids(["call.completed"]) } } }),
+        prisma.call.findMany({
+          where: { id: { in: ids(["call.completed"]) } },
+          include: { transcript: { orderBy: { offsetMs: "asc" } }, recording: { select: { id: true } }, conversation: { select: { customer: { select: { summary: true } } } } },
+        }),
         prisma.employeeRelease.findMany({ where: { id: { in: ids(["employee.published"]) } } }),
         prisma.customer.findMany({ where: { id: { in: ids(["customer.updated"]) } }, include: { profile: true } }),
       ]);
@@ -137,7 +145,15 @@ export function webhookService(deps: {
         ...messages.map((m) => [m.id, toMessage(m)] as const),
         ...executions.map((x) => [x.id, toExecution(x)] as const),
         ...handoffs.map((h) => [h.id, toHandoff(h)] as const),
-        ...calls.map((c) => [c.id, toCall(c)] as const),
+        ...calls.map(
+          (c) =>
+            [
+              c.id,
+              c.mode === "bridge"
+                ? toCall(c, { recordingUrl: c.recording ? (deps.recordingLink?.(c.id) ?? null) : null, transcript: c.transcript, summary: c.conversation?.customer?.summary ?? null })
+                : toCall(c),
+            ] as const,
+        ),
         ...releases.map(
           (r) =>
             [r.id, { employeeId: r.employeeId, version: r.version, previousVersion: r.previousVersion, action: r.action, releasedAt: r.createdAt.toISOString() }] as const,
