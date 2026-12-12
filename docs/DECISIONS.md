@@ -789,3 +789,18 @@ it, so a token replaced by reconnecting is never revoked, and Disconnect revokes
 uses the same Google account.
 Google failing never fails a calendar tool: the booking stands on the built-in calendar, nothing is retried later,
 and the error shows on the Calendar page's Google card until the next success.
+
+## Human bridge: routing in code, per-person transcripts from our own channel split (2026-12-12)
+
+The owner's attempt on OmniDimension depended on the model calling a transfer tool, which it often skipped, and the
+human part of the call was not transcribed. So the routing decision is made before anyone speaks, by asking the
+owner's routing webhook (2 s, then the number's fallback), and the bridge itself uses no AI. Each provider records the
+bridge in two channels; we split the WAV ourselves and transcribe speech segments per channel with the existing file
+STT (`STTProvider.transcribe` returns plain text, so a segment's start is its offset), instead of relying on a
+provider's diarization. Consequences: transcripts need a WAV recording (Exotel records MP3: stored, not transcribed);
+the recording notice always plays (consent), and providers that cannot whisper (Telnyx, Exotel's Calls/connect) play it
+to the caller only. Provider details checked against their docs on 2026-12-12; still unconfirmed live: Plivo connecting
+after `confirmSound` without `confirmKey`, Exotel's Programmable Connect query fields and where it posts the recording.
+`call.completed` for a bridge call waits for `Call.processedAt` (or 15 minutes), so the owner's system gets the
+transcript and summary in the same event. Processing retries live in the API process (like delegated recordings): a
+restart loses them, and the event then goes out after 15 minutes without a transcript.

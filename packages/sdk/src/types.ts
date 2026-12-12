@@ -264,6 +264,15 @@ export type PublicCall = {
   durationSec: number | null;
   createdAt: string;
   endedAt: string | null;
+  mode: "ai" | "bridge";
+  metadata: Record<string, unknown> | null;
+  recordingUrl: string | null;
+  transcript: ({
+    speaker: "customer" | "employee" | "agent" | "salesperson";
+    text: string;
+    offsetMs: number;
+  })[];
+  summary: string | null;
 };
 
 export type PublicRelease = {
@@ -837,6 +846,26 @@ export type GetAnalyticsResult = {
   }[];
 };
 
+export type BridgeCallBody = {
+  phoneNumberId: string;
+  salesperson: string;
+  lead: string;
+  salespersonId?: string;
+  metadata?: Record<string, unknown>;
+};
+
+export type BridgeCallResult = {
+  id: string;
+  employeeId: string;
+  direction: "inbound" | "outbound";
+  status: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+  from: string;
+  to: string;
+  mode: "ai" | "bridge";
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+};
+
 /** The JSON body of every webhook request. */
 export type WebhookEvent =
   | {
@@ -977,6 +1006,15 @@ export type WebhookEvent =
         durationSec: number | null;
         createdAt: string;
         endedAt: string | null;
+        mode: "ai" | "bridge";
+        metadata: Record<string, unknown> | null;
+        recordingUrl: string | null;
+        transcript: ({
+          speaker: "customer" | "employee" | "agent" | "salesperson";
+          text: string;
+          offsetMs: number;
+        })[];
+        summary: string | null;
       };
     }
   | {

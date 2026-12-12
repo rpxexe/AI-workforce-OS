@@ -353,6 +353,14 @@ GET   /providers/metrics                         member; ?days=; per provider an
 GET|PUT /workspaces/:workspaceId/employees/:id/providers   member | admin; ProviderOverrides (connections must be the organization's, active, of the type)
 GET|PUT /workspaces/:workspaceId/workflows/:id/providers   member | admin; ProviderOverrides
 POST  /voice/:provider/c/:connection/inbound|status|transfer   as the platform's routes, for an organization's phone connection (its token)
+POST  /voice/:provider[/c/:connection]/bridge-answer?callId=   human bridge click-to-call: the salesperson answered, dial the lead
+POST  /voice/:provider[/c/:connection]/notice?callId=          the whisper the dialed person hears (recording notice)
+POST  /voice/:provider[/c/:connection]/recording?callId=       a bridge call's two-channel recording is ready (stored, transcribed per person)
+GET   /voice/exotel[/c/:connection]/connect-to                 Exotel Connect applet (Programmable Connect dynamic URL): whom to dial, JSON
+GET   /voice/recordings/:callId?exp=&sig=        a recording by the signed 7-day link call.completed carries (no session)
+POST  /workspaces/:ws/calls/bridge               admin; { phoneNumberId, salesperson, lead, salespersonId?, metadata? }: click-to-call, 201 CallSummary
+POST  /workspaces/:ws/phone-numbers/:id/routing-secret   admin; a new routing secret, shown in this answer only
+POST  /workspaces/:ws/phone-numbers/:id/routing-test     admin; posts a sample call.routing, returns { outcome, latencyMs, status?, to? }
 GET   /voice/:provider/c/:connection/stream     the media stream of a call on that connection
 GET|POST /channels/whatsapp/:provider/c/:connection/webhook   as the platform's, for an organization's WhatsApp connection
 POST  /channels/email/resend/c/:connection/webhook             received mail through an organization's Resend connection
@@ -551,6 +559,40 @@ stream (apps/api/src/voice/session.ts), one per call:
 - **Monitoring** (`voice/monitor.ts`): `POST /workspaces/:ws/calls/:callId/monitor` returns a 60 s HMAC ticket URL; `GET /voice/monitor/:callId` (WebSocket, 4403 bad ticket, 4409 not in progress) streams lines, audio and state, and sends `watch` every 10 s (the session publishes only while watched, 25 s lapse). A supervisor can take over in the browser or by phone and hand back; `CallMonitorSession` records each watch. The conversation inbox takeover is shared (`assignConversation` / `returnToAi`).
 - **SIP numbers** (`via: sip`): verified by an inbound call reading a sealed 6-digit code (`POST /workspaces/:ws/phone-numbers/:numberId/verify` and `/verify/confirm`); Twilio BYOC and Telnyx SIP connection fields.
 - **Vonage**: Voice API, NCCO answers, 16 kHz L16 WebSocket converted at the edge (`pcm.ts`), optional `attach(streamId, { send, emit })` on the provider for marks and clear.
+
+## Human bridge (2026-12-12, spec `docs/superpowers/specs/2026-12-11-human-bridge-design.md`)
+
+- A number with `routing: bridge` (PATCH `/phone-numbers/:id`: `routing`, `routingUrl`, `bridgeFallback` ai|message,
+  `bridgeAfterCall` record|transcript|summary; turning it on makes the routing secret, returned once as `routingSecret`)
+  asks the organization's **routing webhook** who takes each inbound call, before anyone speaks:
+  `POST routingUrl` with Standard Webhooks headers signed by the routing secret,
+  `{ event: "call.routing", callId, from, to, customer: { id, name? } | null }`; answer `{ to: "+E164", salespersonId?, metadata? }`.
+  2 s timeout, 16 KB cap, public https only (`safeFetch`; `assertPublicBaseUrl` on save). Code: `voice/bridge.ts` (`askRouting`).
+- Bridged: a `CallTransfer` (with `salespersonId`) is the leg; the answer is `telephony.bridgeMarkup` (notice to the caller,
+  dial with a 20 s ring, whisper via `/notice`, dual-channel recording to `/recording`). The dial's result reaches
+  `/transfer`: not answered on an inbound bridge call runs the number's fallback (AI: `connectToStream`; message: a
+  callback message, a WAITING_FOR_HUMAN voice conversation with a `missed_call` handoff). Webhook failures, no number or
+  a bad number also run the fallback; `Call.routing` keeps `{ outcome, latencyMs, status?, fallback? }`.
+- `admit()` creates bridge calls with `mode: bridge` and does not refuse them for an unpublished employee or missing
+  speech: those only turn an `ai` fallback into the message.
+- Click-to-call: `placeBridgeCall` (dashboard and `POST /v1/calls/bridge`, scope `calls:write`) calls
+  `telephony.placeBridge` to ring the salesperson; `/bridge-answer` then dials the lead with the same markup. Exotel's
+  `Calls/connect` connects and records both itself.
+- Recording: `bridgeRecordingOf` reads the callback (Exotel: the status callback), `fetchRecording` downloads it
+  (credentials only to the provider's host), `saveRecording` stores it with `channels`. A 16-bit (or mu-law) WAV is split
+  per channel, cut into speech segments (`speechSegments`: 20 ms RMS frames, gaps under 700 ms joined, 30 s max), each
+  transcribed with the organization's file STT, labelled (left = first leg: caller inbound, salesperson outbound) and saved
+  through `saveReport` (salesperson lines are AGENT messages); `summary` awaits customer memory, which writes the
+  summary. Then `Call.processedAt`. MP3 recordings (Exotel) are stored, not transcribed.
+- `call.completed` for bridge calls waits for `processedAt` (or 15 minutes after `endedAt`) and carries `mode`,
+  `metadata`, `transcript`, `summary` and `recordingUrl` (signed link, `recordingLink`).
+- Providers (`packages/telephony`): Twilio/SignalWire `twimlBridge` with `<Number url>` whisper; Telnyx the same TeXML
+  without the whisper (its `<Number url>` allows only Gather/Hangup); Plivo `<Record startOnDialAnswer stereo wav>` +
+  `<Dial confirmSound>`; Vonage NCCO talk + record(split conversation, 2 channels, wav) + connect with `onAnswer`;
+  Exotel Programmable Connect JSON inbound, `Calls/connect` (`Record`, `RecordingChannels=dual`) outbound.
+  OmniDimension and browser calls have none: "cannot bridge calls".
+- Billing: bridge minutes use `BILLING_PRICE_BRIDGE_MINUTE` (default the call-minute price) unless the AI answered as
+  the fallback; usage `detail.mode`.
 
 ## Channels
 

@@ -66,6 +66,7 @@ class Client:
         self.executions = _Executions(self)
         self.tools = _Tools(self)
         self.analytics = _Analytics(self)
+        self.calls = _Calls(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -246,6 +247,14 @@ class _Analytics(_Namespace):
     def get(self, from_date: str, to_date: str) -> dict:
         """Dates as YYYY-MM-DD; `to_date` is exclusive."""
         return self._c._request("GET", "/v1/analytics", query={"from": from_date, "to": to_date})
+
+
+class _Calls(_Namespace):
+    def bridge(self, phone_number_id: str, salesperson: str, lead: str, salesperson_id: Optional[str] = None,
+               metadata: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
+        """Rings the salesperson from one of your numbers, then connects them to the lead (recorded). Numbers in E.164."""
+        body = _clean({"phoneNumberId": phone_number_id, "salesperson": salesperson, "lead": lead, "salespersonId": salesperson_id, "metadata": metadata})
+        return self._c._request("POST", "/v1/calls/bridge", body=body, idempotent=True, idempotency_key=idempotency_key)
 
 
 # ---- Webhooks ----
