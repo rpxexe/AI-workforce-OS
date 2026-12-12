@@ -55,6 +55,7 @@ import { recordingNotice, runCallSession, streamToken, type VoiceLimits } from "
 import { askRouting, monoWav, recordingLinkValid, speechSegments, splitWav } from "./bridge.ts";
 import { assertPublicBaseUrl } from "../ai.ts";
 import { newWebhookSecret } from "../public/webhooks.ts";
+import { toCsv } from "../csv.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
 export type VoiceConfig = {
@@ -1499,10 +1500,6 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     });
     const names = await namesFor(within(scope), calls);
     const keys = [...new Set(calls.flatMap((c) => Object.keys((c.variables as object | null) ?? {})))].sort();
-    const cell = (v: unknown) => {
-      const t = v === null || v === undefined ? "" : String(v);
-      return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`;
-    };
     const header = ["created_at", "direction", "status", "from", "to", "employee", "customer", "duration_sec", "lead_status", "sentiment", "transferred", "recorded", "summary", ...keys.map((k) => `var_${k}`)];
     const rows = calls.map((c) => {
       const n = names(c);
@@ -1510,7 +1507,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       return [c.createdAt.toISOString(), c.direction, c.status, c.from, c.to, n.employeeName, n.customerName, c.durationSec, c.leadStatus, c.sentiment, c._count.transfers > 0, !!c.recording, c.summary, ...keys.map((k) => vars[k])];
     });
     void reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", 'attachment; filename="calls.csv"').header("cache-control", "no-store");
-    return [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+    return toCsv([header, ...rows]);
   });
 
   app.get("/workspaces/:workspaceId/calls/:callId", async (req): Promise<CallDetail> => {

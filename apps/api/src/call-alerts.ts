@@ -1,6 +1,7 @@
 // Phase D: call alerts. Each alert watches one metric of a workspace's calls over a window (slow answers, connect rate,
 // failed calls, quality score); a check every 5 minutes measures it and, past the threshold, tells people by email,
 // Slack or a signed webhook. After an alert goes out it stays quiet for its window, so a bad hour is one message.
+import { hint } from "./destinations.ts";
 import { prisma, Prisma } from "@workforce/database";
 import { openCredentials, sealCredentials } from "@workforce/providers";
 import { ALERT_METRIC_INFO, callAlertSchema, type AlertMetric, type CallAlert } from "@workforce/shared";
@@ -20,11 +21,6 @@ const MAX_ALERTS = 20;
 type Row = Prisma.CallAlertGetPayload<object>;
 type Deps = { mailer: Mailer; fetch: typeof fetch; secret: string | null; previousSecret?: string | null; log: FastifyBaseLogger };
 
-/** "hooks.slack.com/…/x7Qa": enough to recognize a URL without showing it. */
-const hint = (url: string) => {
-  const u = new URL(url);
-  return `${u.host}/…${u.pathname.slice(-4)}`;
-};
 
 const toAlert = (a: Row, secret?: string): CallAlert => ({
   id: a.id,

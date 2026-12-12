@@ -28,7 +28,7 @@ const params = z.object({ workspaceId: z.string().min(1), employeeId: z.string()
 const destinationParams = params.extend({ destinationId: z.string().min(1) });
 
 /** "…" and the last 6 characters: enough to tell two URLs apart, not enough to use one. */
-const hint = (url: string) => `…${url.slice(-6)}`;
+export const hint = (url: string) => `…${url.slice(-6)}`;
 
 type Row = Prisma.CallDestinationGetPayload<object>;
 

@@ -1,4 +1,5 @@
 import { prisma, type Prisma } from "@workforce/database";
+import { toCsv } from "./csv.ts";
 import { factWrites, PROFILE_KEYS, validFact } from "@workforce/memory";
 import {
   customerCountsQuery,
@@ -147,17 +148,13 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
     const conversations = await prisma.conversation.findMany({ where: { id: { in: conversationIds }, ...within(scope) }, select: { id: true, employee: { select: { versions: { orderBy: { number: "desc" }, take: 1, select: { name: true } } } } } });
     const employeeOf = new Map(conversations.map((c) => [c.id, c.employee.versions[0]?.name]));
     const extra = [...new Set(customers.flatMap((c) => c.memories.map((m) => m.key)))].filter((k) => !["lead_captured_at", "name", "phone", "email", "captured_at", "employee"].includes(k)).sort();
-    const cell = (v: string | null | undefined) => {
-      const t = v ?? "";
-      return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`;
-    };
     const rows = customers.map((c) => {
       const mem = new Map(c.memories.map((m) => [m.key, m]));
       const at = mem.get("lead_captured_at");
       return [c.profile?.name, c.profile?.phone, c.profile?.email, ...extra.map((k) => mem.get(k)?.value), at?.value, at?.conversationId && employeeOf.get(at.conversationId)];
     });
     void reply.header("content-type", "text/csv; charset=utf-8");
-    return [["name", "phone", "email", ...extra, "captured_at", "employee"].map(cell), ...rows.map((r) => r.map(cell))].map((r) => r.join(",")).join("\r\n") + "\r\n";
+    return toCsv([["name", "phone", "email", ...extra, "captured_at", "employee"], ...rows]);
   });
 
   app.get("/workspaces/:workspaceId/customers/:customerId", async (req): Promise<CustomerDetail> => {
