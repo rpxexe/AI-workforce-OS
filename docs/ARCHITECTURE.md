@@ -594,6 +594,25 @@ stream (apps/api/src/voice/session.ts), one per call:
 - Billing: bridge minutes use `BILLING_PRICE_BRIDGE_MINUTE` (default the call-minute price) unless the AI answered as
   the fallback; usage `detail.mode`.
 
+## Post-call intelligence and deliveries (2026-12-12, spec `docs/superpowers/specs/2026-12-12-post-call-intelligence-design.md`)
+
+- Sweep (`post-call-sweep` cron, or the 5 s webhook timer without a queue): `postCall.claimDue` sets
+  `Call.postCallClaimedAt` on ended calls (final status, ended 20 s to 3 days ago; bridge: `processedAt` or 15 min),
+  then `call/ended { callId }` runs `postCall.handle`.
+- `handle`: `analyzeCall` (`packages/agent-runtime/src/call-analysis.ts`, task `post_call`) with the call's
+  `postCall.variables` or the employee version's, in `postCall.language` or the employee's; writes `summary`,
+  `sentiment`, `sentimentTrend`, `leadStatus`, `variables`, `analyzedAt` (`analysisError` on failure). Then one
+  `CallDelivery` per enabled `CallDestination` of the employee (or the call's `postCall.destinationIds`) whose filters
+  match, with the `toCall` payload cut to its `include`; then workflows whose trigger is `call_ended`.
+- `deliverDue` sends: webhook (Standard Webhooks signature, event `call.analyzed`), email (`mailer`), Slack (incoming
+  webhook), Sheets (Apps Script, JSON row), crm (`providers.crm` with the connection), WhatsApp (`whatsappSender`,
+  optional template), SMS (`smsSender`). Backoff as webhooks (8 attempts); `sentTo` keeps recipients already sent.
+- Routes (members read, admins change): `GET|POST /workspaces/:ws/employees/:id/destinations`,
+  `PATCH|DELETE .../destinations/:destinationId`, `POST .../:destinationId/test`, `GET .../:destinationId/deliveries`
+  (latest 50), `POST .../:destinationId/deliveries/:deliveryId/redeliver`.
+- Calls: `CallSummary.leadStatus|sentiment`, `CallDetail.sentimentTrend|variables|analyzedAt|analysisError`;
+  public `call.completed` adds the same fields and waits for `analyzedAt` (or 15 min).
+
 ## Channels
 
 ```

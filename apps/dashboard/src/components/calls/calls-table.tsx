@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApiQuery } from "@/lib/api";
 import { formatDuration, statusLabel } from "./call-format";
-import { CallStatusBadge, DirectionIcon, otherParty } from "./call-meta";
+import { CallStatusBadge, DirectionIcon, LeadStatusBadge, otherParty } from "./call-meta";
 import { CallSheet, callTitle, useOpenCall } from "./call-view";
 
 const ALL = "all";
@@ -215,6 +215,7 @@ function CallTableRow({ call, onOpen }: { call: CallSummary; onOpen: () => void 
       <TableCell>
         <span className="flex items-center gap-2">
           <CallStatusBadge status={call.status} />
+          {call.leadStatus && call.leadStatus !== "no_conversation" && <LeadStatusBadge status={call.leadStatus} className="hidden lg:inline-flex" />}
           {call.recorded && <AudioLines className="size-3.5 text-muted-foreground" aria-label="Recorded" />}
           {call.callListId && <ListChecks className="size-3.5 text-muted-foreground" aria-label="From a call list" />}
         </span>

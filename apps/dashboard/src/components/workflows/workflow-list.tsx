@@ -1,7 +1,7 @@
 "use client";
 
 import type { WorkflowExecutionStatus, WorkflowListSummary, WorkflowPage, WorkflowStatus } from "@workforce/shared";
-import { ChevronRight, CirclePlay, FilePen, Hand, History, Search, SearchX, Webhook, Workflow } from "lucide-react";
+import { ChevronRight, CirclePlay, FilePen, Hand, History, PhoneOff, Search, SearchX, Webhook, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Skeleton as Skullet } from "skullet/react";
@@ -216,8 +216,8 @@ export function WorkflowList({ workspaceId, isAdmin, newButton, refresh }: { wor
                           </span>
                           {w.trigger && (
                             <Badge variant="outline" className="hidden md:inline-flex">
-                              {w.trigger === "webhook" ? <Webhook aria-hidden /> : <Hand aria-hidden />}
-                              {w.trigger === "webhook" ? "Webhook" : "Manual"}
+                              {w.trigger === "webhook" ? <Webhook aria-hidden /> : w.trigger === "call_ended" ? <PhoneOff aria-hidden /> : <Hand aria-hidden />}
+                              {w.trigger === "webhook" ? "Webhook" : w.trigger === "call_ended" ? "Call ends" : "Manual"}
                             </Badge>
                           )}
                           <span className="hidden flex-col items-end text-xs lg:flex">

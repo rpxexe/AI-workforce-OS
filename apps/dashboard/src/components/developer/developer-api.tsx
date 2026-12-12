@@ -168,7 +168,7 @@ function WorkspacePicker({ value, onChange }: { value: string; onChange: (id: st
 }
 
 /** Shows a secret that cannot be shown again. */
-function SecretOnce({ label, secret, onDone }: { label: string; secret: string; onDone: () => void }) {
+export function SecretOnce({ label, secret, onDone }: { label: string; secret: string; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-4 p-4">
       <Alert className="border-warning/40 bg-warning/10 *:[svg]:text-warning">

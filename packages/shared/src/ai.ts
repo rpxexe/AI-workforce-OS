@@ -36,7 +36,7 @@ export const AI_PROVIDER_LABELS: Record<AiProviderKind, string> = {
 };
 
 /** What a model call is for. Each can have its own policy; `default` covers tasks without one. */
-export const AI_TASKS = ["default", "chat", "voice", "memory", "copilot", "evaluation", "improvement", "workflow", "assistant"] as const;
+export const AI_TASKS = ["default", "chat", "voice", "memory", "copilot", "evaluation", "improvement", "workflow", "assistant", "post_call"] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 export const AI_TASK_LABELS: Record<AiTask, string> = {
@@ -49,6 +49,7 @@ export const AI_TASK_LABELS: Record<AiTask, string> = {
   improvement: "Improvement proposals",
   workflow: "Workflow yes/no conditions",
   assistant: "Avo, the in-app assistant",
+  post_call: "After-call summary, lead status and variables",
 };
 
 /** Avo, the in-app assistant: the chat so far, kept in the browser (never stored), oldest first, ending with the question. */

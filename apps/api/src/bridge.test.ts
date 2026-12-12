@@ -316,6 +316,9 @@ test("recording: stored with 2 channels, transcribed per person in time order, s
   );
   assert.equal(detail.summary, "Wants a 2 BHK; viewing Saturday.");
 
+  // Phase B: call.completed also waits for the post-call analysis (post-call.test.ts runs it); here it is marked done.
+  assert.equal(await hooks.scan(orgA), 0, "not before the post-call analysis");
+  await prisma.call.update({ where: { id: c.id }, data: { analyzedAt: new Date() } });
   assert.equal(await hooks.scan(orgA), 1);
   const delivery = await prisma.webhookDelivery.findFirstOrThrow({ where: { organizationId: orgA, event: "call.completed" } });
   const data = (delivery.payload as { data: { mode: string; metadata: unknown; transcript: { speaker: string }[]; summary: string; recordingUrl: string } }).data;

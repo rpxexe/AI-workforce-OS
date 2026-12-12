@@ -1,6 +1,7 @@
 // Phone numbers and calls.
 import { z } from "zod";
 import { pagingQuery, type CursorPage } from "./paging.ts";
+import { postCallOverrideSchema, type LeadStatus, type Sentiment, type SentimentTrend, type VariableValue } from "./post-call.ts";
 
 export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +14155550100");
 /** "{name}" is replaced with the employee's name when the call starts. */
@@ -68,6 +69,10 @@ export const placeCallSchema = z.object({
     .record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().trim().max(200))
     .refine((c) => Object.keys(c).length <= 10, "At most 10 context fields")
     .optional(),
+  /** Returned unchanged in call.completed and post-call deliveries. */
+  metadata: callMetadata.optional(),
+  /** Phase B: this call's variables, destinations and summary language. */
+  postCall: postCallOverrideSchema.optional(),
 });
 export type PlaceCall = z.infer<typeof placeCallSchema>;
 
@@ -78,6 +83,7 @@ export const bridgeCallSchema = z.object({
   lead: e164,
   salespersonId: z.string().trim().min(1).max(100).optional(),
   metadata: callMetadata.optional(),
+  postCall: postCallOverrideSchema.optional(),
 });
 export type BridgeCall = z.infer<typeof bridgeCallSchema>;
 
@@ -134,6 +140,9 @@ export type CallSummary = {
   callListId: string | null;
   /** "bridge": connected to a person by the human bridge. */
   mode: "ai" | "bridge";
+  /** Phase B: set once the call is analyzed. */
+  leadStatus: LeadStatus | null;
+  sentiment: Sentiment | null;
 };
 
 export const CALL_STATUSES = ["QUEUED", "RINGING", "IN_PROGRESS", "COMPLETED", "BUSY", "NO_ANSWER", "FAILED", "CANCELED"] as const satisfies readonly CallStatus[];
@@ -197,6 +206,12 @@ export type CallDetail = CallSummary & {
   transcript: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT" | "SALESPERSON"; text: string; offsetMs: number; interrupted: boolean }[];
   /** What the call was about, when a summary was made. */
   summary: string | null;
+  /** Phase B: how the caller's mood moved, and the employee's variables as taken from the call. */
+  sentimentTrend: SentimentTrend | null;
+  variables: Record<string, VariableValue> | null;
+  /** When the post-call analysis finished; null while it is pending (or for calls before Phase B). */
+  analyzedAt: string | null;
+  analysisError: string | null;
   /** Bridge calls: what the routing webhook answered. */
   routing: RoutingOutcome | null;
   /** Bridge calls: the owner's metadata. */

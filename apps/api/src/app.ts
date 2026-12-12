@@ -56,6 +56,8 @@ import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } f
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
+import { postCallService } from "./post-call.ts";
+import { destinationRoutes } from "./destinations.ts";
 import { demoCapacityFromEnv, demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
 import { demoCalendarFromEnv, type DemoCalendar } from "./google-calendar.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
@@ -582,6 +584,24 @@ export async function buildApp(
   });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 
+  // Phase B: post-call analysis, deliveries and call-ended workflows (post-call.ts).
+  const postCall = postCallService({
+    provider: ai.provider,
+    timeoutMs,
+    mailer,
+    sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
+    sendWhatsApp: (scope, message) => whatsappSender(channels.send)(scope, message),
+    crm: (scope, record, connectionId) => providers.crm(scope, record, connectionId),
+    startWorkflow: (scope, workflowId, input, startedBy) => engine.start(scope, workflowId, input, startedBy),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+    log: app.log,
+  });
+  destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
+  const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
+
   // Phase 18: the AI Employee Marketplace.
   marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv() });
 
@@ -716,6 +736,10 @@ export async function buildApp(
       orderedBy: "workspaceId",
       handler: ({ conversationId, ...scope }) => analyzeInsights(scope, [conversationId]),
     },
+    "call/ended": {
+      retries: 1, // a model call; analysis, deliveries and workflows each happen once per call however often it runs
+      handler: ({ callId }) => postCall.handle(callId),
+    },
     "improvement/analyze": {
       retries: 0, // spends model calls; patterns not written are found again by the next analysis
       handler: (scope) =>
@@ -784,6 +808,8 @@ export async function buildApp(
     { id: "usage-meter", cron: "*/5 * * * *", handler: (step) => step.run("meter", () => meterAll()) },
     // Webhooks with a queue: new events and due deliveries every minute (up to 20 rounds of 25), instead of each process's timer.
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
+    // Phase B: ended calls to call/ended, and due post-call deliveries (up to 20 rounds of 25).
+    { id: "post-call-sweep", cron: "* * * * *", handler: (step) => step.run("post-call", () => postCallTick(20)) },
     // The public status page: one round of checks a minute.
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
     // Meeting reminders to attendees, a minute after they fall due at most.
@@ -834,7 +860,11 @@ export async function buildApp(
   const webhookTimer = options.authenticate || queued()
     ? undefined
     : setInterval(() => {
-        webhookRound = webhookRound.then(() => webhooks.tick()).catch((err: unknown) => app.log.error({ err }, "Webhook round failed"));
+        webhookRound = webhookRound
+          .then(() => webhooks.tick())
+          .catch((err: unknown) => app.log.error({ err }, "Webhook round failed"))
+          .then(() => postCallTick())
+          .catch((err: unknown) => app.log.error({ err }, "Post-call round failed"));
       }, WEBHOOK_TICK_MS);
 
   // Status checks: every process ticks each minute, with the queue too, so the page (and its "Background jobs" check) keeps

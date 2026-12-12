@@ -16,6 +16,7 @@ import type { MemoryService } from "@workforce/memory";
 import {
   AI_ANSWERS,
   defaultCallSettings,
+  defaultPostCallSettings,
   defaultEscalation,
   type ConversationMessage,
   type ConversationStatus,
@@ -41,6 +42,7 @@ export { ROLLOUT_INCLUDE, rolloutBucket, servedVersion } from "./rollout.ts";
 export { asciiDigits, extractEntities, parseAmount, regionOf, type ExtractedEntity } from "./entities.ts";
 export { detectLanguage, languageProfile } from "./language.ts";
 export { ANALYZER_VERSION, analyzeConversation, type InsightMessage } from "./insights.ts";
+export { analyzeCall, analysisRequest, parseAnalysis, silentCall, typedValue, type AnalysisLine } from "./call-analysis.ts";
 
 export type TurnInput = {
   provider: AIProvider;
@@ -182,6 +184,7 @@ export const configOf = (v: Prisma.AiEmployeeVersionGetPayload<object>) =>
     // Versions saved before a setting existed get its default.
     escalation: { ...defaultEscalation(), ...(v.escalation as object) },
     calls: { ...defaultCallSettings(), ...(v.calls as object) },
+    postCall: { ...defaultPostCallSettings(), ...(v.postCall as object) },
   }) as EmployeeConfig;
 
 export const toMessage = (m: Prisma.ConversationMessageGetPayload<object>): ConversationMessage => ({

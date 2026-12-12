@@ -251,9 +251,14 @@ export function providerService(deps: ProviderServiceDeps) {
     /** The organization's default connection of a type (telephony numbers, WhatsApp channels without one chosen). */
     defaultOf,
 
-    /** Pushes a person to the organization's default CRM (no overrides, no fallback, no platform account); null without one. */
-    crm: (async ({ organizationId }, record) => {
-      const row = await defaultOf(organizationId, "crm");
+    /**
+     * Pushes a person to the organization's default CRM (no overrides, no fallback, no platform account); null without one.
+     * `connectionId` (post-call destinations): that CRM connection of the organization instead; null when it is gone or off.
+     */
+    crm: (async ({ organizationId }, record, connectionId?: string) => {
+      const row = connectionId
+        ? await prisma.providerConnection.findFirst({ where: { id: connectionId, organizationId, providerType: "crm", status: "active" } })
+        : await defaultOf(organizationId, "crm");
       const entry = row && registryEntry("crm", row.providerId);
       if (!row || !entry) return null;
       const { id, created } = await entry.build(conn(row)).upsertContact(record);

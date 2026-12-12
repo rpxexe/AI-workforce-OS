@@ -13,6 +13,7 @@ import {
   type AmbientAudio,
   DEFAULT_INBOUND_GREETING,
   DEFAULT_OUTBOUND_GREETING,
+  LANGUAGES,
   placeCallSchema,
   type CallDetail,
   type CallPage,
@@ -178,6 +179,8 @@ const toSummary = (
   durationSec: c.durationSec,
   recorded: !!c.recording,
   mode: c.mode === "bridge" ? "bridge" : "ai",
+  leadStatus: (c.leadStatus as CallSummary["leadStatus"]) ?? null,
+  sentiment: (c.sentiment as CallSummary["sentiment"]) ?? null,
   ...names,
 });
 
@@ -1184,6 +1187,15 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    * tenant ids; `createdBy` is null for calls placed by a workflow. A workflow step passes an
    * `idempotencyKey`, and placing again with the same key returns the first call instead of dialing.
    */
+  /** Phase B: a call's own post-call options name a known language and only the employee's destinations. */
+  const checkPostCall = async (scope: Tenant, employeeId: string, postCall: PlaceCall["postCall"]) => {
+    if (postCall?.language && !(postCall.language in LANGUAGES))
+      throw Object.assign(httpError(400, "Unknown language"), { issues: [{ path: "postCall.language", message: "Use one of the employee languages" }] });
+    const ids = [...new Set(postCall?.destinationIds ?? [])];
+    if (ids.length > 0 && (await prisma.callDestination.count({ where: { id: { in: ids }, employeeId, ...within(scope) } })) !== ids.length)
+      throw Object.assign(httpError(400, "Unknown destination"), { issues: [{ path: "postCall.destinationIds", message: "Each destination must belong to this call's employee" }] });
+  };
+
   const placeCall = async (scope: Tenant & { createdBy: string | null; idempotencyKey?: string; workflowId?: string }, id: string, body: PlaceCall) => {
     if (scope.idempotencyKey) {
       const earlier = await prisma.call.findFirst({ where: { idempotencyKey: scope.idempotencyKey, ...within(scope) } });
@@ -1194,6 +1206,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         throw httpError(409, "An earlier try stopped while placing this call, so it may have been placed. Check the employee's calls, then retry the run.");
     }
     await employeeIn(scope, id);
+    await checkPostCall(scope, id, body.postCall);
     const version = await liveVersion(id, body.to);
     if (!version) throw httpError(409, "Publish this employee and make sure it is active before it makes calls");
     const mine = { employeeId: id, ...within(scope), ...(body.phoneNumberId && { id: body.phoneNumberId }) };
@@ -1240,6 +1253,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         createdBy: scope.createdBy,
         idempotencyKey: scope.idempotencyKey,
         ...(body.context && { context: body.context }),
+        ...(body.metadata && { metadata: body.metadata as Prisma.InputJsonValue }),
+        ...(body.postCall && { postCall: body.postCall as Prisma.InputJsonValue }),
         participants: {
           create: [
             { role: "CUSTOMER", phoneNumber: body.to, customerId },
@@ -1283,6 +1298,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const v = ready();
     const telephony = await providerOf(from.provider, from.connectionId);
     if (!telephony.placeBridge || !telephony.bridgeMarkup) throw httpError(409, NO_BRIDGE(telephony.name));
+    await checkPostCall(scope, from.employeeId, body.postCall);
     if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
     const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
     if (refused) throw httpError(402, refused);
@@ -1306,6 +1322,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           mode: "bridge",
           createdBy: scope.createdBy,
           ...(body.metadata && { metadata: body.metadata as Prisma.InputJsonValue }),
+          ...(body.postCall && { postCall: body.postCall as Prisma.InputJsonValue }),
           participants: {
             create: [
               { role: "CUSTOMER", phoneNumber: body.lead, customerId },
@@ -1465,7 +1482,11 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       participants: call.participants.map((p) => ({ role: p.role, phoneNumber: p.phoneNumber, customerId: p.customerId, employeeId: p.employeeId })),
       transcript: call.transcript.map((t) => ({ speaker: t.speaker, text: t.text, offsetMs: t.offsetMs, interrupted: t.interrupted })),
       transfers: call.transfers.map(toTransferRecord),
-      summary: conversation?.summary || null,
+      summary: call.summary || conversation?.summary || null,
+      sentimentTrend: (call.sentimentTrend as CallDetail["sentimentTrend"]) ?? null,
+      variables: (call.variables as CallDetail["variables"]) ?? null,
+      analyzedAt: call.analyzedAt?.toISOString() ?? null,
+      analysisError: call.analysisError,
       routing: (call.routing as RoutingOutcome | null) ?? null,
       metadata: (call.metadata as Record<string, unknown> | null) ?? null,
       recordingChannels: call.recording?.channels ?? null,

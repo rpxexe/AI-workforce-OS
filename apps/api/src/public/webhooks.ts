@@ -99,11 +99,11 @@ export function webhookService(deps: {
         FROM "Handoff" h JOIN ws USING ("organizationId", "workspaceId") JOIN "Conversation" c ON c.id = h."conversationId"
         WHERE c.channel <> ${EVALUATION_CHANNEL} AND h."requestedAt" >= ws.since
         UNION ALL
-        -- A bridge call waits for its recording, transcript and summary (processedAt), or 15 minutes if none comes.
+        -- Phase B: a call waits for its post-call analysis (which waits for a bridge call's recording and transcript), or
+        -- 15 minutes if none comes.
         SELECT 'call.completed', c.id, 'call.completed:' || c.id, c."organizationId", c."workspaceId", t.at
         FROM "Call" c JOIN ws USING ("organizationId", "workspaceId")
-        CROSS JOIN LATERAL (SELECT CASE WHEN c.mode = 'bridge'
-          THEN greatest(c."endedAt", coalesce(c."processedAt", c."endedAt" + interval '15 minutes')) ELSE c."endedAt" END AS at) t
+        CROSS JOIN LATERAL (SELECT greatest(c."endedAt", coalesce(c."analyzedAt", c."endedAt" + interval '15 minutes')) AS at) t
         WHERE c.status IN ('COMPLETED', 'BUSY', 'NO_ANSWER', 'FAILED', 'CANCELED') AND t.at >= ws.since AND t.at <= ${started}
         UNION ALL
         SELECT 'employee.published', r.id, 'employee.published:' || r.id, r."organizationId", r."workspaceId", r."createdAt"

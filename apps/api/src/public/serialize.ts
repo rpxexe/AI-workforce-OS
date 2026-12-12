@@ -161,5 +161,10 @@ export const toCall = (
   metadata: (c.metadata as Record<string, unknown> | null) ?? null,
   recordingUrl: extra.recordingUrl ?? null,
   transcript: (extra.transcript ?? []).map((t) => ({ speaker: lower(t.speaker), text: t.text, offsetMs: t.offsetMs })),
-  summary: extra.summary || null,
+  // Phase B: the call's own analysis first; before it (or without one) the customer's conversation summary.
+  summary: c.summary || extra.summary || null,
+  leadStatus: (c.leadStatus as PublicCall["leadStatus"]) ?? null,
+  sentiment: (c.sentiment as PublicCall["sentiment"]) ?? null,
+  sentimentTrend: (c.sentimentTrend as PublicCall["sentimentTrend"]) ?? null,
+  variables: (c.variables as PublicCall["variables"]) ?? null,
 });

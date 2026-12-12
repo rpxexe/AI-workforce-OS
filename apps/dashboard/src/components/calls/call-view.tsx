@@ -18,7 +18,7 @@ import { useIsAdmin } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "./call-format";
 import { LiveMonitor } from "./live-monitor";
-import { CallStatusBadge, DirectionIcon, otherParty } from "./call-meta";
+import { CallStatusBadge, DirectionIcon, LeadStatusBadge, otherParty } from "./call-meta";
 import { Recording } from "./recording";
 
 // Open things live in the URL (`?call=`, `?list=`), written with history.replaceState like the page tabs, so they can be linked.
@@ -137,12 +137,36 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
         </div>
       )}
 
-      {call.summary && (
+      {(call.summary || call.leadStatus) && (
         <Alert>
           <Sparkles aria-hidden />
-          <AlertTitle>Summary</AlertTitle>
-          <AlertDescription>{call.summary}</AlertDescription>
+          <AlertTitle className="flex flex-wrap items-center gap-2">
+            Summary
+            {call.leadStatus && <LeadStatusBadge status={call.leadStatus} />}
+            {call.sentiment && (
+              <Badge variant="outline" className="capitalize">
+                {call.sentiment}
+                {call.sentimentTrend && `, ${call.sentimentTrend}`}
+              </Badge>
+            )}
+          </AlertTitle>
+          <AlertDescription className="flex flex-col gap-2">
+            {call.summary && <p>{call.summary}</p>}
+            {call.variables && Object.keys(call.variables).length > 0 && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                {Object.entries(call.variables).map(([key, value]) => (
+                  <div key={key} className="contents">
+                    <dt className="font-mono text-muted-foreground">{key}</dt>
+                    <dd>{value === null ? <span className="text-muted-foreground">not given</span> : String(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </AlertDescription>
         </Alert>
+      )}
+      {call.analysisError && (
+        <p className="text-xs text-muted-foreground">The after-call analysis failed: {call.analysisError}</p>
       )}
 
       <ScrollArea className="min-h-0 flex-1 rounded-md border">

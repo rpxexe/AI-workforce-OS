@@ -7,6 +7,7 @@ import { z } from "zod";
 import { MEMORY_CATEGORIES } from "./customer.ts";
 import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
 import { LANGUAGES } from "./employee.ts";
+import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { bridgeCallSchema } from "./voice.ts";
 
 const timestamp = z.iso.datetime();
@@ -197,6 +198,11 @@ export const publicCall = z.object({
   /** What was said, per person, when transcribed (bridge calls with transcript or summary). */
   transcript: z.array(z.object({ speaker: z.enum(["customer", "employee", "agent", "salesperson"]), text: z.string(), offsetMs: z.number().int() })),
   summary: z.string().nullable(),
+  /** Phase B: the post-call analysis (null until it ran, or when there was nothing to analyze). */
+  leadStatus: z.enum(LEAD_STATUSES).nullable(),
+  sentiment: z.enum(SENTIMENTS).nullable(),
+  sentimentTrend: z.enum(SENTIMENT_TRENDS).nullable(),
+  variables: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable(),
 });
 
 /** A call just placed: not ended yet. */

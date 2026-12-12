@@ -16,6 +16,8 @@
 //   status-check (cron, 1 min)   the public status page's checks (claimMinute lets one process run each minute)
 //   meeting-reminders (cron, 1 min) emails attendees whose meeting reminder is due (claimed per meeting)
 //   callback-sweep (cron, 1 min)  places the calls schedule_callback booked, once each (claimed per callback)
+//   call/ended                    Phase B: analyzes a finished call, queues its deliveries, starts call-ended workflows
+//   post-call-sweep (cron, 1 min) claims ended calls for call/ended and sends due post-call deliveries
 //
 // One set of handlers, two backends. BullMQ on Redis (durable: retries, sleeps and per-customer ordering that
 // survive restarts and span API processes) when REDIS_URL is set; otherwise in this process (tests, and
@@ -48,6 +50,7 @@ export type JobEvents = {
   "evaluation/dataset.run": { runId: string };
   "insights/analyze": { organizationId: string; workspaceId: string; conversationId: string };
   "improvement/analyze": { organizationId: string; workspaceId: string };
+  "call/ended": { callId: string };
 };
 export type JobName = keyof JobEvents;
 

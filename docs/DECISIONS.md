@@ -804,3 +804,22 @@ after `confirmSound` without `confirmKey`, Exotel's Programmable Connect query f
 `call.completed` for a bridge call waits for `Call.processedAt` (or 15 minutes), so the owner's system gets the
 transcript and summary in the same event. Processing retries live in the API process (like delegated recordings): a
 restart loses them, and the event then goes out after 15 minutes without a transcript.
+
+## Post-call: found by a sweep, decided in code, sent through destinations (2026-12-12)
+
+Phase B. A call can end in many places (the session, a provider status callback, bridge processing, a failed dial), so
+nothing hooks them: a sweep every minute claims ended calls once (`Call.postCallClaimedAt`, SKIP LOCKED) and queues
+`call/ended`. Bridge calls wait for `processedAt` (or 15 minutes) and are analyzed only when their number keeps a
+summary. The lead status and variables come from one model call after the call, never from a tool the model may skip,
+and `parseAnalysis` keeps only values of the declared type (else null). The job is safe to run again: analysis once,
+deliveries unique per (destination, call), call-ended workflows checked by `startedBy = call_ended` and `input.id`.
+A claimed call whose job is lost is never analyzed (`shortcut:` in `post-call.ts`); its `call.completed` still goes out
+after 15 minutes. `call.completed` now waits for `analyzedAt` for every call, so AI calls' events arrive up to a minute
+later than before. The migration marks every older call as claimed, so deploying never analyzes the backlog.
+Destinations are per employee and not versioned (they hold secrets, like numbers and channels); deliveries are their
+own table (`CallDelivery`), not `WebhookDelivery`, because they are per destination, not per workspace event.
+Google Sheets goes through an Apps Script web app the owner deploys (we POST a JSON row; Apps Script answers 302 after
+running, which counts as delivered) instead of Google OAuth: the Calendar OAuth client would need a sensitive Sheets
+scope, Google verification and every workspace reconnecting. Slack uses incoming webhooks for the same reason. Both
+URLs are secrets: sealed, shown only as a hint. One `crm` type covers HubSpot and Salesforce by naming the connection
+(`providers.crm(scope, record, connectionId)`).

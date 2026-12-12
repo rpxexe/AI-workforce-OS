@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, e164 } from "./voice.ts";
 import type { ChannelKind } from "./channel.ts";
 import type { ToolName } from "./tool.ts";
+import { defaultPostCallSettings, postCallSettingsSchema } from "./post-call.ts";
 
 export const EMPLOYEE_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
@@ -151,6 +152,8 @@ export const employeeConfigSchema = z.object({
   escalation: escalationSchema,
   /** Optional on input (API clients and templates written before call settings): defaults. */
   calls: callSettingsSchema.default(defaultCallSettings()),
+  /** Phase B: what is taken from every call (optional on input: none). */
+  postCall: postCallSettingsSchema.default(defaultPostCallSettings()),
 });
 export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type WorkingHours = EmployeeConfig["workingHours"];
@@ -182,6 +185,7 @@ export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
   },
   escalation: defaultEscalation(),
   calls: defaultCallSettings(),
+  postCall: defaultPostCallSettings(),
 });
 
 /** Also fills in settings added after a version was saved. */

@@ -51,6 +51,7 @@ model Organization {
   billingInvoices    BillingInvoice[]
   apiKeys            ApiKey[]
   webhookEndpoints   WebhookEndpoint[]
+  callDestinations   CallDestination[]
   developerAudit     DeveloperAuditLog[]
   marketplaceListings MarketplaceListing[]
   marketplaceInstalls MarketplaceInstall[]
@@ -114,6 +115,7 @@ model AiEmployee {
   tools            ToolPermission[]
   phoneNumbers     PhoneNumber[]
   calls            Call[]
+  callDestinations CallDestination[]
   callLists        CallList[]
   channels         EmployeeChannel[]
   suggestions      ImprovementSuggestion[]
@@ -153,6 +155,7 @@ model AiEmployeeVersion {
   workingHours       Json
   escalation         Json
   calls              Json @default("{}") // call behaviour; versions saved before it read as {} and get defaults
+  postCall           Json @default("{}") // Phase B: variables taken from every call; {} reads as none
 
   evaluations Evaluation[]
   evalRuns    EvalRun[]
@@ -637,6 +640,18 @@ model Call {
   routing         Json?
   /// A bridge call's recording, transcript and summary are done (or a fallback ran): call.completed may go out.
   processedAt     DateTime?
+  /// Phase B: what was given when the call was placed ({ variables?, destinationIds?, language? }).
+  postCall        Json?
+  /// Phase B: the post-call pipeline claimed the call (once), and when its analysis finished.
+  postCallClaimedAt DateTime?
+  analyzedAt      DateTime?
+  analysisError   String?
+  summary         String?
+  sentiment       String? // SENTIMENTS
+  sentimentTrend  String? // SENTIMENT_TRENDS
+  leadStatus      String? // LEAD_STATUSES
+  /// The employee's (or the call's) variables, typed: { key: string | number | boolean | null }.
+  variables       Json?
 
   participants CallParticipant[]
   transcript   CallTranscript[]
@@ -646,6 +661,8 @@ model Call {
   monitors     CallMonitorSession[]
 
   @@index([organizationId, workspaceId, createdAt])
+  // The post-call sweep: ended calls not claimed yet.
+  @@index([postCallClaimedAt, endedAt])
 }
 
 // The audio of a call: the caller and the employee mixed on one timeline, 8 kHz mu-law (the phone's own format; the API
@@ -1577,6 +1594,62 @@ model WebhookDelivery {
   @@index([organizationId, createdAt])
   // One endpoint's delivery log, newest first, a page at a time.
   @@index([endpointId, createdAt])
+}
+
+/**
+ * Phase B: where an employee's calls are sent after they are analyzed (webhook, email, Slack, Sheets, CRM, WhatsApp, SMS).
+ * Not versioned: it holds credentials, like phone numbers and channels.
+ */
+model CallDestination {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name           String
+  type           String // DESTINATION_TYPES
+  /// The non-secret settings (destinationConfigSchema without the secret URL of slack and sheets).
+  config         Json
+  /// Sealed { secret } (webhook signing secret) or { url } (slack, sheets); null for the other types.
+  encryptedSecret String?
+  /// { outcomes, sendFor, leadStatuses }
+  filters        Json
+  /// { summary, transcript, variables, recording }
+  include        Json
+  enabled        Boolean      @default(true)
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  deliveries CallDelivery[]
+
+  @@index([organizationId, workspaceId, employeeId])
+}
+
+/** One call for one destination, and its log. A test delivery has no call. */
+model CallDelivery {
+  id             String          @id @default(cuid())
+  organizationId String
+  workspaceId    String
+  destinationId  String
+  destination    CallDestination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+  callId         String?
+  payload        Json // the call as analyzed (the call.completed shape), snapshotted when queued
+  status         String          @default("pending") // pending | succeeded | failed (gave up)
+  attempts       Int             @default(0)
+  nextAttemptAt  DateTime?       @default(now())
+  lockedUntil    DateTime?
+  /// Recipients already sent to (email, SMS, WhatsApp), so a retry sends only to the others.
+  sentTo         String[]        @default([])
+  // [{ at, ok, error, durationMs }], oldest first
+  log            Json            @default("[]")
+  deliveredAt    DateTime?
+  createdAt      DateTime        @default(now())
+
+  @@unique([destinationId, callId])
+  @@index([status, nextAttemptAt])
+  @@index([destinationId, createdAt])
 }
 
 /**

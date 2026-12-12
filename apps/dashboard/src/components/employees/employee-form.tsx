@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WorkingHoursEditor } from "@/components/employees/working-hours-editor";
 import { EmployeeCalls } from "@/components/employees/employee-calls";
+import { PostCallVariables } from "@/components/employees/post-call-variables";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -555,6 +556,8 @@ export function EmployeeForm({
       </Section>
 
       <EmployeeCalls value={form.calls} onChange={(calls) => set("calls", calls)} issues={issues} ambientPath={ambientPath} />
+
+      <PostCallVariables value={form.postCall} onChange={(postCall) => set("postCall", postCall)} issues={issues} />
 
       <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t bg-background/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6">
         <p className={cn("mr-auto text-sm", formError ? "text-destructive" : "text-muted-foreground")} role="status">

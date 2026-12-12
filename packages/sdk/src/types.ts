@@ -273,6 +273,10 @@ export type PublicCall = {
     offsetMs: number;
   })[];
   summary: string | null;
+  leadStatus: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation" | null;
+  sentiment: "positive" | "negative" | "neutral" | "mixed" | null;
+  sentimentTrend: "improving" | "steady" | "worsening" | null;
+  variables: Record<string, string | number | boolean | null> | null;
 };
 
 export type PublicRelease = {
@@ -852,6 +856,16 @@ export type BridgeCallBody = {
   lead: string;
   salespersonId?: string;
   metadata?: Record<string, unknown>;
+  postCall?: {
+    variables?: ({
+      key: string;
+      type: "text" | "number" | "boolean" | "date" | "choice";
+      description?: string;
+      options?: string[];
+    })[];
+    destinationIds?: string[];
+    language?: string;
+  };
 };
 
 export type BridgeCallResult = {
@@ -1015,6 +1029,10 @@ export type WebhookEvent =
           offsetMs: number;
         })[];
         summary: string | null;
+        leadStatus: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation" | null;
+        sentiment: "positive" | "negative" | "neutral" | "mixed" | null;
+        sentimentTrend: "improving" | "steady" | "worsening" | null;
+        variables: Record<string, string | number | boolean | null> | null;
       };
     }
   | {
