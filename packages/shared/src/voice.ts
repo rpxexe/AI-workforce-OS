@@ -28,6 +28,25 @@ export const CALL_EVENT_TYPES = [
   "ignored_speech",
 ] as const;
 export type CallEventType = (typeof CALL_EVENT_TYPES)[number];
+
+/** Phase D: one moment on a call's timeline, since the call was answered (the recording's clock). */
+export type CallTimelineEvent = { type: CallEventType; offsetMs: number; data: Record<string, unknown> | null };
+
+/** How fast the employee answered on a call: from the caller's last word to the first audio of each reply. */
+export type CallLatency = { turns: number; p50Ms: number; p95Ms: number; maxMs: number };
+
+/** Nearest-rank percentile of sorted values. */
+export const percentileOf = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
+
+/** The response-time profile from a call's tts_first_audio events; null when the employee never answered. */
+export function latencyOf(events: Pick<CallTimelineEvent, "type" | "data">[]): CallLatency | null {
+  const ms = events
+    .filter((e) => e.type === "tts_first_audio" && typeof e.data?.ms === "number")
+    .map((e) => e.data!.ms as number)
+    .sort((a, b) => a - b);
+  if (ms.length === 0) return null;
+  return { turns: ms.length, p50Ms: percentileOf(ms, 50), p95Ms: percentileOf(ms, 95), maxMs: ms.at(-1)! };
+}
 export const DEFAULT_MAX_CALL_MIN = 30;
 
 export const DEFAULT_INBOUND_GREETING = "Hi, this is {name}. How can I help you today?";
@@ -237,4 +256,7 @@ export type CallDetail = CallSummary & {
   metadata: Record<string, unknown> | null;
   /** 2: the recording has one person per channel (left: the first leg, right: the dialed person). */
   recordingChannels: number | null;
+  /** Phase D: the call's timeline (written when the call ends; empty for calls before Phase C). */
+  events: CallTimelineEvent[];
+  latency: CallLatency | null;
 };

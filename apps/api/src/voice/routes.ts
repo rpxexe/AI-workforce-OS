@@ -16,6 +16,8 @@ import {
   LANGUAGES,
   placeCallSchema,
   type CallDetail,
+  type CallEventType,
+  latencyOf,
   type CallPage,
   listCallsQuery,
   type PlaceCall,
@@ -1469,9 +1471,11 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         transcript: { orderBy: { offsetMs: "asc" } },
         transfers: { orderBy: { createdAt: "asc" } },
         recording: { select: { id: true, channels: true } },
+        events: { orderBy: { offsetMs: "asc" }, select: { type: true, offsetMs: true, data: true } },
       },
     });
     if (!call) throw httpError(404, "Call not found");
+    const events = call.events.map((e) => ({ type: e.type as CallEventType, offsetMs: e.offsetMs, data: (e.data as Record<string, unknown> | null) ?? null }));
     const [names, conversation] = await Promise.all([
       namesFor(within(scope), [call]),
       call.conversationId ? prisma.customerConversation.findUnique({ where: { conversationId: call.conversationId }, select: { summary: true } }) : null,
@@ -1490,6 +1494,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       routing: (call.routing as RoutingOutcome | null) ?? null,
       metadata: (call.metadata as Record<string, unknown> | null) ?? null,
       recordingChannels: call.recording?.channels ?? null,
+      events,
+      latency: latencyOf(events),
     };
   });
 
