@@ -37,7 +37,7 @@ export function elevenLabsSTTProvider({
 }): STTProvider {
   return {
     name: "elevenlabs",
-    open({ language, onEvent, keyterms, endpointingMs = 400 }) {
+    open({ language, onEvent, keyterms, endpointingMs = 400, vadThreshold, minSpeechMs }) {
       const query = new URLSearchParams({
         model_id: model,
         audio_format: "ulaw_8000",
@@ -47,6 +47,8 @@ export function elevenLabsSTTProvider({
       });
       const lang = languageOf(language);
       if (lang) query.set("language_code", lang);
+      if (vadThreshold) query.set("vad_threshold", String(vadThreshold));
+      if (minSpeechMs) query.set("min_speech_duration_ms", String(minSpeechMs));
       let socket: WebSocket;
       let closed = false;
       let failures = 0;

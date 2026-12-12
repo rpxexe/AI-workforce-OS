@@ -32,7 +32,12 @@ writes them in one insert when the call ends. Phase D reads them (replay, latenc
 
 - Key presses (DTMF): removed at the owner's request; calls should not feel like an IVR menu.
 - Noise-reduction switch: none of our live recognizers takes one; the per-call noise level is measured instead.
-- Dynamic (model-written) idle messages, VAD confidence and minimum speech length: kept out to stay small.
-- LLM fallback models and per-model latency: they belong to model routing and analysis (Phase D).
-- Voice catalog filters and side-by-side comparison: the voice picker and speech comparison exist already.
+
+## Added after review (owner, 2026-12-12)
+
+- `listening.confidence` (unsure speech ignored) and `listening.minSpeechMs` (talk this long to interrupt).
+- `idleMode: "ai"`: the model writes each silence prompt from the last 6 transcript lines, within 1.5 s, else the fixed one.
+- P50/P95 time to answer per model on Model routing > Usage. LLM fallback models already existed (policies).
+- Compare voices: one line from up to 3 voices, side by side, with time to first audio.
+- Handover lines sound like a person passing the phone, in English, Hindi and Hinglish.
 - Voicemail "leave a message once" and max call length already work.

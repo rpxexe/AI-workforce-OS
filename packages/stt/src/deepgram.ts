@@ -13,7 +13,7 @@ type Message = {
   type?: string;
   is_final?: boolean;
   speech_final?: boolean;
-  channel?: { alternatives?: { transcript?: string; /** With language=multi: the languages heard, most first. */ languages?: string[] }[] };
+  channel?: { alternatives?: { transcript?: string; confidence?: number; /** With language=multi: the languages heard, most first. */ languages?: string[] }[] };
   description?: string;
 };
 
@@ -60,6 +60,7 @@ export function deepgramProvider({
       let buffered: Buffer[] = [];
       let heard = ""; // final segments of the current turn
       let heardIn: string | undefined; // the language of the turn's last final segment, with language=multi
+      let sure = { sum: 0, parts: 0 }; // confidence of the turn's final segments
       let lastSent = Date.now();
       let lastError: Error | undefined;
 
@@ -69,9 +70,11 @@ export function deepgramProvider({
       const endTurn = () => {
         const text = heard.trim();
         const detected = heardIn;
+        const confidence = sure.parts > 0 ? sure.sum / sure.parts : undefined;
         heard = "";
         heardIn = undefined;
-        if (text) emit({ type: "turn", text, ...(detected && { language: detected }) });
+        sure = { sum: 0, parts: 0 };
+        if (text) emit({ type: "turn", text, ...(detected && { language: detected }), ...(confidence !== undefined && { confidence }) });
       };
 
       const connect = () => {
@@ -90,14 +93,16 @@ export function deepgramProvider({
             return;
           }
           if (m.type === "Results") {
-            const text = m.channel?.alternatives?.[0]?.transcript?.trim() ?? "";
+            const best = m.channel?.alternatives?.[0];
+            const text = best?.transcript?.trim() ?? "";
             if (!m.is_final) {
-              if (text) emit({ type: "partial", text });
+              if (text) emit({ type: "partial", text, ...(best?.confidence !== undefined && { confidence: best.confidence }) });
               return;
             }
             if (text) {
               heard += ` ${text}`;
-              heardIn = m.channel?.alternatives?.[0]?.languages?.[0] ?? heardIn;
+              heardIn = best?.languages?.[0] ?? heardIn;
+              if (best?.confidence !== undefined) sure = { sum: sure.sum + best.confidence, parts: sure.parts + 1 };
             }
             if (m.speech_final) endTurn();
           } else if (m.type === "UtteranceEnd") endTurn();

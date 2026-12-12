@@ -197,6 +197,18 @@ export function providerService(deps: ProviderServiceDeps) {
       return { label: row.displayName, providerId: row.providerId, stt: fallbackSTT([targetOf(row, (c) => entry.build(c), configString(row, "model"))], recorder(scope, "stt", task)) };
     },
 
+    /** One voice connection of the organization (or "platform") on its own, no fallback, optionally another voice: for comparing voices. null: not found or disabled. */
+    async ttsById(scope: ProviderScope, id: string, voice: string | undefined, task: string): Promise<{ label: string; tts: TTSProvider } | null> {
+      if (id === "platform") {
+        const p = deps.platform.tts;
+        return p && { label: "Platform default", tts: fallbackTTS([{ key: "platform", provider: p.name, connectionId: null, value: p }], recorder(scope, "tts", task)) };
+      }
+      const row = await active(scope.organizationId, "tts", id);
+      const entry = row && registryEntry("tts", row.providerId);
+      if (!row || !entry) return null;
+      return { label: row.displayName, tts: fallbackTTS([targetOf(row, (c) => entry.build(c, voice), voice || configString(row, "voice"))], recorder(scope, "tts", task)) };
+    },
+
     /** Speech synthesis for a request, with fallback before the first audio. null: none configured. */
     async tts(scope: ProviderScope, task = "voice"): Promise<TTSProvider | null> {
       const targets: Target<TTSProvider>[] = [];

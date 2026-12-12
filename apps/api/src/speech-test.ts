@@ -1,6 +1,15 @@
 // Speech-to-text comparison: one recording through several of the organization's speech connections, timed and scored.
 import { prisma } from "@workforce/database";
-import { PROVIDER_CATALOG, SPEECH_TEST_MAX_BYTES, SPEECH_TEST_MAX_SECONDS, speechTestSchema, wordErrorRate, type SpeechTestResult } from "@workforce/shared";
+import {
+  PROVIDER_CATALOG,
+  SPEECH_TEST_MAX_BYTES,
+  SPEECH_TEST_MAX_SECONDS,
+  speechTestSchema,
+  voiceCompareSchema,
+  wordErrorRate,
+  type SpeechTestResult,
+  type VoiceCompareResult,
+} from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
@@ -10,6 +19,7 @@ import type { Counter } from "./shared.ts";
 import { wavFromMuLaw } from "./voice/recording.ts";
 
 const RUNS_PER_HOUR = 10;
+const COMPARES_PER_HOUR = 20;
 const HOUR_MS = 3_600_000;
 const PROVIDER_TIMEOUT_MS = 60_000;
 const params = z.object({ workspaceId: z.string().min(1) });
@@ -80,6 +90,36 @@ export function speechTestRoutes(app: FastifyInstance, authenticate: Authenticat
           };
         } catch (err) {
           return { provider: ids[i]!, label, transcript: null, error: err instanceof Error ? err.message.slice(0, 300) : "Failed", wer: null, latencyMs: Date.now() - started, costUsd: null };
+        }
+      }),
+    );
+  });
+
+  // Voices side by side: the same line from up to 3 voices, timed to the first audio (what a caller waits for).
+  app.post("/workspaces/:workspaceId/voice-compare", async (req): Promise<VoiceCompareResult[]> => {
+    const { workspaceId } = params.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const body = voiceCompareSchema.parse(req.body);
+    const found = await Promise.all(body.voices.map((v) => providers.ttsById({ ...within(scope) }, v.connectionId, v.voice || undefined, "voice_compare")));
+    if (found.some((f) => f === null)) throw httpError(400, "One of the voice connections is not available");
+
+    const { count: used } = await count(`voicecompare:${scope.workspaceId}`, HOUR_MS);
+    if (used > COMPARES_PER_HOUR) throw httpError(429, `At most ${COMPARES_PER_HOUR} voice comparisons an hour in this workspace; try again later`);
+
+    return Promise.all(
+      found.map(async (f, i): Promise<VoiceCompareResult> => {
+        const voice = body.voices[i]!.voice || null;
+        const started = Date.now();
+        let firstAudioMs: number | null = null;
+        const chunks: Buffer[] = [];
+        try {
+          for await (const chunk of f!.tts.synthesize(body.text, { language: body.language, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS), speed: body.speed })) {
+            firstAudioMs ??= Date.now() - started;
+            chunks.push(chunk);
+          }
+          return { label: f!.label, voice, audioBase64: wavFromMuLaw(Buffer.concat(chunks)).toString("base64"), firstAudioMs, totalMs: Date.now() - started, error: null };
+        } catch (err) {
+          return { label: f!.label, voice, audioBase64: null, firstAudioMs, totalMs: Date.now() - started, error: err instanceof Error ? err.message.slice(0, 300) : "Failed" };
         }
       }),
     );

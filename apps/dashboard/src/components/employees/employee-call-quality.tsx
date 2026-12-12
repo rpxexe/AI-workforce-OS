@@ -1,6 +1,6 @@
 "use client";
 
-import { LANGUAGE_SWITCH_MODES, LANGUAGES, LISTENING_PRESET_VALUES, LISTENING_PRESETS, type CallSettings } from "@workforce/shared";
+import { IDLE_MODES, LANGUAGE_SWITCH_MODES, LANGUAGES, LISTENING_PRESET_VALUES, LISTENING_PRESETS, type CallSettings } from "@workforce/shared";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +24,7 @@ const SWITCH_LABELS: Record<CallSettings["languageSwitch"], string> = {
   any_time: "Follow the caller at any time",
 };
 const IDLE_SLOTS = 3;
+const IDLE_MODE_LABELS: Record<CallSettings["idleMode"], string> = { fixed: "Say the prompts below", ai: "Let the AI write them from the conversation" };
 type Language = keyof typeof LANGUAGES;
 
 function Toggle({ id, label, hint, checked, onChange }: { id: string; label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -66,7 +67,7 @@ export function EmployeeCallQuality({
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field id="listeningPreset" label="Listening" hint="A preset fills the two values next to it.">
+          <Field id="listeningPreset" label="Listening" hint="A preset fills the values next to it and below.">
             <Select value={value.listening.preset} onValueChange={(p) => set({ listening: { ...LISTENING_PRESET_VALUES[p as CallSettings["listening"]["preset"]] } })}>
               <SelectTrigger id="listeningPreset" className="w-full">
                 <SelectValue />
@@ -85,6 +86,18 @@ export function EmployeeCallQuality({
           </Field>
           <Field id="minWordsToInterrupt" label="Words to interrupt" hint="Words the caller says before the employee stops talking." error={issues["calls.listening.minWordsToInterrupt"]}>
             <Input id="minWordsToInterrupt" type="number" min={1} max={5} value={value.listening.minWordsToInterrupt} onChange={(e) => listen({ minWordsToInterrupt: Number(e.target.value) || 0 })} />
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            id="confidence"
+            label={`Ignore unsure speech (${Math.round((value.listening.confidence ?? 0) * 100)}%)`}
+            hint="Speech the recognizer is less sure of is ignored, like a TV or people nearby. 0% hears everything."
+          >
+            <Slider id="confidence" min={0} max={0.9} step={0.05} value={[value.listening.confidence ?? 0]} onValueChange={([v]) => listen({ confidence: v ?? 0 })} />
+          </Field>
+          <Field id="minSpeechMs" label="Talk this long to interrupt (ms)" hint="A cough or a quick “hmm” does not cut the employee off. 0: any speech." error={issues["calls.listening.minSpeechMs"]}>
+            <Input id="minSpeechMs" type="number" min={0} max={2000} step={50} value={value.listening.minSpeechMs ?? 0} onChange={(e) => listen({ minSpeechMs: Number(e.target.value) || 0 })} />
           </Field>
         </div>
 
@@ -122,7 +135,30 @@ export function EmployeeCallQuality({
           </Select>
         </Field>
 
-        <Field id="idle0" label="Silence prompts" hint={`Said in turn when the caller goes quiet, before the goodbye. Empty: "Are you still there?".`} error={issues["calls.idleMessages"]}>
+        <Field id="idleMode" label="When the caller goes quiet">
+          <Select value={value.idleMode} onValueChange={(m) => set({ idleMode: m as CallSettings["idleMode"] })}>
+            <SelectTrigger id="idleMode" className="w-full sm:w-96">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {IDLE_MODES.map((m) => (
+                <SelectItem key={m} value={m}>
+                  {IDLE_MODE_LABELS[m]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field
+          id="idle0"
+          label={value.idleMode === "ai" ? "Fallback prompts" : "Silence prompts"}
+          hint={
+            value.idleMode === "ai"
+              ? "The AI writes a short line tied to the conversation; these are said if it takes too long. Empty: “Are you still there?”."
+              : "Said in turn when the caller goes quiet, before the goodbye. Empty: “Are you still there?”."
+          }
+          error={issues["calls.idleMessages"]}
+        >
           <div className="flex flex-col gap-2">
             {Array.from({ length: IDLE_SLOTS }, (_, i) => (
               <Input

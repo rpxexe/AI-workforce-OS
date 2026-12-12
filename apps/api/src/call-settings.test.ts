@@ -24,9 +24,10 @@ test("defaults keep today's idle and length limits", () => {
     ambientVolume: 15,
     voicemail: { action: "continue", message: "" },
     keyterms: [],
-    listening: { preset: "default", endpointingMs: 400, minWordsToInterrupt: 1 },
+    listening: { preset: "default", endpointingMs: 400, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
     languages: [],
     languageSwitch: "fixed",
+    idleMode: "fixed",
     idleMessages: [],
     endCallWhen: "",
     fillers: false,
@@ -42,7 +43,7 @@ test("defaults keep today's idle and length limits", () => {
 
 test("call-quality settings saved before Phase C parse to their defaults", () => {
   const before: Record<string, unknown> = { ...defaultCallSettings() };
-  for (const key of ["listening", "languages", "languageSwitch", "idleMessages", "fillers", "screener", "voiceSpeed"]) delete before[key];
+  for (const key of ["listening", "languages", "languageSwitch", "idleMode", "idleMessages", "fillers", "screener", "voiceSpeed"]) delete before[key];
   assert.deepEqual(callSettingsSchema.parse(before), defaultCallSettings());
 });
 
@@ -52,4 +53,8 @@ test("call-quality limits: at most 3 idle messages and 4 extra languages, speed 
   assert.ok(!callSettingsSchema.safeParse({ ...base, languages: ["hi", "es", "fr", "de", "it"] }).success);
   assert.ok(!callSettingsSchema.safeParse({ ...base, voiceSpeed: 1.5 }).success);
   assert.ok(!callSettingsSchema.safeParse({ ...base, listening: { preset: "custom", endpointingMs: 50, minWordsToInterrupt: 1 } }).success);
+  assert.ok(!callSettingsSchema.safeParse({ ...base, listening: { ...base.listening, confidence: 0.95 } }).success);
+  // Listening saved with only the first three values reads the new two as off.
+  const older = callSettingsSchema.parse({ ...base, listening: { preset: "custom", endpointingMs: 500, minWordsToInterrupt: 2 } });
+  assert.deepEqual([older.listening.confidence, older.listening.minSpeechMs], [0, 0]);
 });

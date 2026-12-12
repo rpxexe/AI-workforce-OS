@@ -427,9 +427,12 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
                   <ProviderList type="stt" settings={settings} isAdmin={isAdmin} reload={providers.reload} />
                 </TabsContent>
                 <TabsContent value="tts" className="flex flex-col gap-4">
-                  <div>
+                  <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" asChild>
                       <Link href="/settings?section=voices" scroll={false}>Clone a voice</Link>
+                    </Button>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href="/settings/speech-test">Compare voices side by side</Link>
                     </Button>
                   </div>
                   <ProviderList type="tts" settings={settings} isAdmin={isAdmin} reload={providers.reload} />

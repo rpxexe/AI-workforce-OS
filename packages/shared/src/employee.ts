@@ -105,15 +105,19 @@ export const VOICEMAIL_ACTIONS = ["continue", "hang_up", "leave_message"] as con
 export const LISTENING_PRESETS = ["default", "quiet_office", "noisy_street", "elderly", "custom"] as const;
 export type ListeningPreset = (typeof LISTENING_PRESETS)[number];
 /** What each preset sets; "custom" starts from the default. */
-export const LISTENING_PRESET_VALUES: Record<ListeningPreset, { preset: ListeningPreset; endpointingMs: number; minWordsToInterrupt: number }> = {
-  default: { preset: "default", endpointingMs: 400, minWordsToInterrupt: 1 },
-  quiet_office: { preset: "quiet_office", endpointingMs: 300, minWordsToInterrupt: 1 },
-  // Background voices and traffic: wait longer and need two words before stopping.
-  noisy_street: { preset: "noisy_street", endpointingMs: 600, minWordsToInterrupt: 2 },
+export const LISTENING_PRESET_VALUES: Record<
+  ListeningPreset,
+  { preset: ListeningPreset; endpointingMs: number; minWordsToInterrupt: number; confidence: number; minSpeechMs: number }
+> = {
+  default: { preset: "default", endpointingMs: 400, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
+  quiet_office: { preset: "quiet_office", endpointingMs: 300, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
+  // Background voices and traffic: wait longer, ignore unsure speech, and need two words and 0.3 s before stopping.
+  noisy_street: { preset: "noisy_street", endpointingMs: 600, minWordsToInterrupt: 2, confidence: 0.6, minSpeechMs: 300 },
   // Slower speech with longer pauses mid-sentence.
-  elderly: { preset: "elderly", endpointingMs: 1000, minWordsToInterrupt: 2 },
-  custom: { preset: "custom", endpointingMs: 400, minWordsToInterrupt: 1 },
+  elderly: { preset: "elderly", endpointingMs: 1000, minWordsToInterrupt: 2, confidence: 0, minSpeechMs: 0 },
+  custom: { preset: "custom", endpointingMs: 400, minWordsToInterrupt: 1, confidence: 0, minSpeechMs: 0 },
 };
+export const IDLE_MODES = ["fixed", "ai"] as const;
 export const LANGUAGE_SWITCH_MODES = ["fixed", "first_turn", "any_time"] as const;
 export const AMBIENT_SOUNDS = ["none", "room", "office", "custom"] as const;
 
@@ -147,6 +151,10 @@ export const callSettingsSchema = z.object({
       endpointingMs: z.number().int().min(100, "Use at least 100 ms").max(3000, "Use at most 3000 ms"),
       /** Words the caller must say over the employee before it stops talking. */
       minWordsToInterrupt: z.number().int().min(1).max(5),
+      /** Speech the recognizer is less sure of than this (0 to 0.9) is ignored: TV, people nearby. 0 hears everything. */
+      confidence: z.number().min(0).max(0.9).default(0),
+      /** The caller talks this long before the employee stops speaking: a cough or "hmm" does not cut it off. */
+      minSpeechMs: z.number().int().min(0).max(2000).default(0),
     })
     .default(LISTENING_PRESET_VALUES.default),
   /** Other languages callers may speak (the employee's own is always heard). */
@@ -156,6 +164,8 @@ export const callSettingsSchema = z.object({
     .default([]),
   /** fixed: stay in the employee's language; first_turn: follow the caller's first turn; any_time: follow every turn. */
   languageSwitch: z.enum(LANGUAGE_SWITCH_MODES).default("fixed"),
+  /** fixed: the messages below; ai: the model writes each prompt from the conversation (the messages are the fallback). */
+  idleMode: z.enum(IDLE_MODES).default("fixed"),
   /** Said in turn on silence before the goodbye; none: "Are you still there?". */
   idleMessages: z.array(z.string().trim().min(1, "Message cannot be empty").max(200)).max(3).default([]),
   /** When the employee should end the call (it says its own goodbye); added to its instructions. */
@@ -194,6 +204,7 @@ export const defaultCallSettings = (limits?: { idleMs: number; maxCallMs: number
   listening: { ...LISTENING_PRESET_VALUES.default },
   languages: [],
   languageSwitch: "fixed",
+  idleMode: "fixed",
   idleMessages: [],
   endCallWhen: "",
   fillers: false,

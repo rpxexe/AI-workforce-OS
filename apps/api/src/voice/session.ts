@@ -7,7 +7,7 @@ import { runTurn, type HandoffNotice, type HeldNotice, type SavedNotice } from "
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
 import type { MemoryService } from "@workforce/memory";
-import { isoOf, renderTemplate, type CallEventType, type UsageLimiter } from "@workforce/shared";
+import { isoOf, LANGUAGES, renderTemplate, type CallEventType, type UsageLimiter } from "@workforce/shared";
 import type { STTEvent, STTProvider, STTStream } from "@workforce/stt";
 import type { MediaEvent, Outgoing, TelephonyProvider } from "@workforce/telephony";
 import { ENDED_STATUSES } from "@workforce/telephony";
@@ -75,6 +75,10 @@ const WEB_HANDOFF_WAIT_MS = 60_000;
 const WATCH_MS = 25_000;
 /** Monitors get each side's audio in batches this long. */
 const TAP_MS = 100;
+/** How long the model may take to write a silence prompt before the fixed one is said instead. */
+const AI_IDLE_WAIT_MS = 1500;
+/** Transcript lines the model sees when it writes a silence prompt. */
+const AI_IDLE_CONTEXT_LINES = 6;
 /** A call keeps at most this many timeline events (a 2-hour call has far fewer). */
 const MAX_EVENTS = 3000;
 /** What a call-screening assistant says (Google Call Screen, iPhone Live Voicemail, carrier screeners). */
@@ -333,8 +337,12 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     void speaker.played.then(() => speakers.delete(speaker));
     return speaker;
   };
+  /** The last transcript lines, for silence prompts the model writes. */
+  const recent: string[] = [];
   const line = (speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT", text: string, offsetMs: number, interrupted = false) => {
     if (!text) return;
+    recent.push(`${speaker === "CUSTOMER" ? "Caller" : "You"}: ${text}`);
+    if (recent.length > AI_IDLE_CONTEXT_LINES) recent.shift();
     publish({ type: "line", speaker, text, offsetMs });
     // Browser calls show the transcript live; phones have no screen.
     if (telephony.name === "web") send(JSON.stringify({ event: "line", speaker, text }));
@@ -389,6 +397,11 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   let supervisorStt: STTStream | undefined;
 
   const speaking = () => [...speakers].some((s) => s.active);
+  // `?? 0`: versions saved before these two settings existed have a listening object without them.
+  const minConfidence = settings.listening.confidence ?? 0;
+  const minSpeechMs = settings.listening.minSpeechMs ?? 0;
+  /** When the caller's current stretch of speech started (first partial since their last turn). */
+  let speechSince: number | null = null;
   const fillers = settings.fillers ? new Fillers(tts, settings.voiceSpeed) : null;
   fillers?.warm(language);
   /** The greeting while it plays; the caller cannot talk over it when welcomeInterruptible is off. */
@@ -464,10 +477,34 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     idleTimer = setTimeout(() => {
       if (turn || speaking()) return waitForCaller();
       idleStage++;
-      note("silence", { stage: idleStage });
-      if (idleStage <= prompts.length) void speakLine(prompts[idleStage - 1]!).then(waitForCaller);
+      note("silence", { stage: idleStage, ai: settings.idleMode === "ai" && idleStage <= prompts.length });
+      const stage = idleStage;
+      if (idleStage <= prompts.length)
+        void idlePrompt(prompts[idleStage - 1]!).then((text) => {
+          // The caller spoke while the prompt was being written: it is not said.
+          if (finished || idleStage !== stage || turn) return;
+          return speakLine(text).then(waitForCaller);
+        });
       else void speakLine(lines().idleGoodbye).then(hangUp);
     }, (idleStage < prompts.length ? settings.silencePromptSec : settings.silenceHangUpSec) * 1000);
+  };
+  /** The silence prompt: written by the model from the conversation (idleMode "ai"), else `fixed`. Never waits more than AI_IDLE_WAIT_MS. */
+  const idlePrompt = async (fixed: string) => {
+    if (settings.idleMode !== "ai" || recent.length === 0) return fixed;
+    const tongue = language === "hi-en" ? "Hinglish (Hindi and English mixed, in Roman letters)" : (LANGUAGES[language as keyof typeof LANGUAGES] ?? "English");
+    let text = "";
+    try {
+      for await (const event of provider.stream({
+        system: `You are ${employee.name}, ${employee.role}, on a phone call. The caller has gone quiet. Write one short, warm line (under 15 words) to check they are still there, tied to what you were just discussing. Write it in ${tongue}, as a person would say it. Only the line: no quotes, no notes.`,
+        messages: [{ role: "user", content: recent.join("\n") }],
+        signal: AbortSignal.timeout(AI_IDLE_WAIT_MS),
+      }))
+        if (event.type === "text") text += event.text;
+    } catch {
+      return fixed;
+    }
+    const said = text.trim().replace(/^["'“]+|["'”]+$/g, "");
+    return said && said.length <= 200 ? said : fixed;
   };
   const heardCaller = () => {
     idleStage = 0;
@@ -605,15 +642,25 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       }
       return;
     }
+    // Speech the recognizer is unsure of (a TV, people nearby) is ignored when the employee asks for it.
+    const unsure = e.type !== "error" && e.confidence !== undefined && e.confidence < minConfidence;
     if (e.type === "partial") {
+      if (unsure) return;
       heardCaller();
-      // Enough real words, not noise, while the employee is talking or thinking: barge-in.
+      speechSince ??= Date.now();
+      // Enough real words for long enough, not noise, while the employee is talking or thinking: barge-in.
       const words = e.text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
-      if (words >= settings.listening.minWordsToInterrupt && (turn || speaking()) && !greetingLocked()) {
+      const long = Date.now() - speechSince >= minSpeechMs;
+      if (words >= settings.listening.minWordsToInterrupt && long && (turn || speaking()) && !greetingLocked()) {
         note("barge_in", { words });
         interrupt();
       }
     } else if (e.type === "turn") {
+      speechSince = null;
+      if (unsure) {
+        note("ignored_speech", { confidence: Math.round(e.confidence! * 100) / 100, chars: e.text.length });
+        return;
+      }
       followLanguage(e.language);
       if (screener(e.text)) return;
       const reply = () => respond(e.text).catch((err: unknown) => log.error({ err, callId }, "Voice turn crashed"));
@@ -783,6 +830,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       language: employee.language,
       keyterms,
       endpointingMs: settings.listening.endpointingMs,
+      ...(minConfidence > 0 && { vadThreshold: minConfidence }),
+      ...(minSpeechMs > 0 && { minSpeechMs }),
       ...(switchable.length > 1 && { languages: switchable }),
       onEvent: onSpeech,
     });

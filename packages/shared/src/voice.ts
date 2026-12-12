@@ -23,6 +23,7 @@ export const CALL_EVENT_TYPES = [
   "filler",
   "language",
   "noise",
+  "ignored_speech",
 ] as const;
 export type CallEventType = (typeof CALL_EVENT_TYPES)[number];
 export const DEFAULT_MAX_CALL_MIN = 30;

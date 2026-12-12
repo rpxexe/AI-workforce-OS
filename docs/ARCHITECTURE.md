@@ -623,6 +623,9 @@ stream (apps/api/src/voice/session.ts), one per call:
 - Session (`voice/session.ts`): `lines()` and speech follow the current language; fillers (`voice/fillers.ts`); ring,
   tone and `NoiseMeter` (`voice/ambient.ts`); the prompt adds hesitation and end-call lines (`callSection` in `agent-runtime/src/context.ts`).
 - `CallEvent { callId, type (CALL_EVENT_TYPES), offsetMs, data }`, inserted once in `finish`.
+- `POST /workspaces/:ws/voice-compare` (admins, 20 an hour): `providers.ttsById` per voice, WAV back with time to first
+  audio (`components/settings/voice-compare.tsx`). `GET /ai/usage` adds `p50LatencyMs`/`p95LatencyMs` per model
+  (successful calls, `percentile_cont`).
 
 ## Channels
 

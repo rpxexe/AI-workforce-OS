@@ -838,3 +838,11 @@ to a person, not an old IVR menu. Language switching needs a recognizer that rep
 employee's language. The noise-reduction switch was not built: none of our live recognizers takes one, so the call's
 noise floor is measured instead (the quietest tenth of 20 ms frames). The event timeline is kept in memory and written
 in one `createMany` when the call ends; a crashed instance loses it (`shortcut:` in `session.ts`).
+The handover on calls is one spoken line in the call's language ("one moment, let me pass you to my colleague"),
+passed to `runTurn` as `handoffMessage`, instead of the chat handoff line plus "Please hold": the owner wants it to
+sound like a person passing the phone. Hindi lines avoid gendered first-person verbs (the voice's gender is unknown).
+Silence prompts written by the model get 1.5 s and fall back to the fixed lines, and are dropped if the caller speaks
+meanwhile. Listening confidence and minimum speech are applied in the session for every recognizer that reports
+confidence (Deepgram), and passed to ElevenLabs as its own VAD threshold and minimum speech. The TTS fallback wrapper
+names its voice as `<connection>/<voice>`, because the filler cache is keyed on it: without that, two organizations
+on the same provider would have shared clips.

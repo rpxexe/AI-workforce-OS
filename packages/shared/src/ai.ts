@@ -180,6 +180,9 @@ export type AiUsageGroup = {
   outputTokens: number;
   costUsd: number;
   avgLatencyMs: number;
+  /** Time to answer of successful calls: typical (median) and slowest 5%. null when none succeeded. */
+  p50LatencyMs: number | null;
+  p95LatencyMs: number | null;
 };
 
 /** Body of GET /ai/usage. A call is one attempt at one model; a fallback is a later attempt of the same request. */

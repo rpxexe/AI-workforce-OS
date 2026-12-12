@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import { systemPrompt } from "@workforce/agent-runtime";
 import { defaultCallSettings, defaultEmployeeConfig } from "@workforce/shared";
 import type { TTSProvider } from "@workforce/tts";
+import { fallbackTTS } from "@workforce/providers";
 import { NoiseMeter, ringTone } from "./voice/ambient.ts";
 import { FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
 import { greetingText, knowledgeTermsOf } from "./voice/session.ts";
@@ -59,6 +60,14 @@ test("filler clips are synthesized once per voice and language, and rotate", asy
   assert.ok(first && second && first.text !== second.text);
   assert.equal(first.audio.toString(), first.text);
   assert.equal(a.next("ja"), null, "no phrases in that language: no filler");
+});
+
+test("cached fillers are kept per connection and voice: two organizations never share one", () => {
+  const tts: TTSProvider = { name: "elevenlabs", synthesize: async function* () {} };
+  const of = (connectionId: string | null, model?: string) => fallbackTTS([{ key: "k", provider: "elevenlabs", connectionId, value: tts, model }], () => {}).voice;
+  assert.notEqual(of("org-a-conn"), of("org-b-conn"));
+  assert.notEqual(of("conn", "voice-1"), of("conn", "voice-2"));
+  assert.equal(of(null), "platform/");
 });
 
 test("the ring tone has the right length", () => {

@@ -3,6 +3,7 @@
 import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { SpeechTest } from "@/components/settings/speech-test";
+import { VoiceCompare } from "@/components/settings/voice-compare";
 import { PageHeader } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { withWorkspace } from "@/lib/workspace";
@@ -10,7 +11,7 @@ import { withWorkspace } from "@/lib/workspace";
 export default withWorkspace(function SpeechTestPage({ workspace }) {
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Speech to text comparison" description="Run one recording through several providers and compare accuracy, speed and cost.">
+      <PageHeader title="Speech comparison" description="Run one recording through several speech-to-text providers, and hear one line from several voices side by side.">
         <Button variant="outline" size="sm" asChild>
           <Link href="/settings?section=ai-providers" scroll={false}>
             <ChevronLeft /> Settings
@@ -18,6 +19,7 @@ export default withWorkspace(function SpeechTestPage({ workspace }) {
         </Button>
       </PageHeader>
       <SpeechTest workspaceId={workspace.id} />
+      <VoiceCompare workspaceId={workspace.id} />
     </div>
   );
 });
