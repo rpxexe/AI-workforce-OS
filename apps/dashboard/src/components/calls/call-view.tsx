@@ -1,13 +1,15 @@
 "use client";
 
 import type { CallDetail } from "@workforce/shared";
-import { ListChecks, MessagesSquare, Sparkles } from "lucide-react";
+import { ListChecks, MessagesSquare, PhoneForwarded, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { RelativeTime } from "@/components/customers/meta";
 import { ErrorState, LoadingState } from "@/components/states";
+import { outcomeLabel } from "@/components/employees/number-routing";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -80,6 +82,7 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
         <DirectionIcon direction={call.direction} />
         <CallStatusBadge status={call.status} />
+        {call.mode === "bridge" && <Badge variant="secondary">Bridge</Badge>}
         <span className="tabular-nums">{formatDuration(call.durationSec)}</span>
         <span>{call.employeeName}</span>
         <RelativeTime iso={call.createdAt} />
@@ -99,9 +102,33 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
         </Alert>
       )}
 
+      {call.mode === "bridge" && (call.routing || call.transfers.length > 0) && (
+        <Alert>
+          <PhoneForwarded aria-hidden />
+          <AlertTitle>Bridge</AlertTitle>
+          <AlertDescription>
+            {call.routing && (
+              <span>
+                Routing webhook: {outcomeLabel(call.routing)}
+                {call.routing.fallback && ` · ${call.routing.fallback === "ai" ? "the AI employee answered" : "callback message"}`}
+              </span>
+            )}
+            {call.transfers.map((t) => (
+              <span key={t.id} className="tabular-nums">
+                Salesperson {t.salespersonId ? `${t.salespersonId} (${t.to})` : t.to}: {t.status.toLowerCase().replace("_", " ")}
+                {t.talkSec !== null && `, talked ${formatDuration(t.talkSec)}`}
+              </span>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {call.recorded && (
         <div className="flex flex-wrap items-center gap-2">
-          <Recording path={`${path}/recording`} />
+          <Recording
+            path={`${path}/recording`}
+            channels={call.recordingChannels === 2 ? (call.direction === "INBOUND" ? ["Caller", "Salesperson"] : ["Salesperson", "Customer"]) : undefined}
+          />
           {isAdmin && (
             <Button size="sm" variant="ghost" onClick={deleteRecording}>
               Delete recording
@@ -127,7 +154,8 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
               <li key={i} className={cn("flex max-w-[85%] flex-col gap-1", caller ? "self-start" : "items-end self-end")}>
                 <span className={cn("rounded-lg px-3 py-2", caller ? "bg-muted" : "bg-primary/10")}>{t.text}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {caller ? (call.customerName ?? "Caller") : t.speaker === "AGENT" ? "Agent" : call.employeeName} · {formatDuration(Math.round(t.offsetMs / 1000))}
+                  {caller ? (call.customerName ?? "Caller") : t.speaker === "AGENT" ? "Agent" : t.speaker === "SALESPERSON" ? "Salesperson" : call.employeeName} ·{" "}
+                  {formatDuration(Math.round(t.offsetMs / 1000))}
                   {t.interrupted && " · interrupted"}
                 </span>
               </li>

@@ -31,6 +31,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { formatDate } from "@/components/employees/meta";
+import { BridgeCallDialog } from "@/components/customers/bridge-call-dialog";
 import { CustomerAvatar, RelativeTime } from "@/components/customers/meta";
 import { CHANNEL_LABELS, ConversationStatusBadge } from "@/components/inbox/meta";
 import { EmptyState, ErrorState, StatTile } from "@/components/states";
@@ -306,6 +307,7 @@ export default withWorkspace(function CustomerPage({ workspace }) {
           </div>
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-2">
+              {data.phone && <BridgeCallDialog workspaceId={workspace.id} lead={data.phone} />}
               <Button variant="outline" onClick={download} disabled={exporting}>
                 <Download aria-hidden />
                 {exporting ? "Exporting" : "Export JSON"}

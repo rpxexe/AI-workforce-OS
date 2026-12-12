@@ -40,6 +40,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
   const params = useSearchParams();
   const [employeeId, setEmployeeId] = useState<string>(() => params.get("employeeId") ?? ALL);
   const [direction, setDirection] = useState<Direction>(ALL);
+  const [mode, setMode] = useState<typeof ALL | "ai" | "bridge">(ALL);
   const [status, setStatus] = useState<typeof ALL | CallStatus>(ALL);
   const [range, setRange] = useState<Range>(ALL);
   const [query, setQuery] = useState("");
@@ -55,6 +56,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
   const filters = new URLSearchParams();
   if (employeeId !== ALL) filters.set("employeeId", employeeId);
   if (direction !== ALL) filters.set("direction", direction);
+  if (mode !== ALL) filters.set("mode", mode);
   if (status !== ALL) filters.set("status", status);
   const from = rangeStart(range);
   if (from) filters.set("from", from);
@@ -114,6 +116,17 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
           </ToggleGroupItem>
           <ToggleGroupItem value="OUTBOUND" className="px-3">
             Outgoing
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <ToggleGroup type="single" variant="outline" size="sm" value={mode} onValueChange={(v) => v && setMode(v as typeof mode)} aria-label="Who talked">
+          <ToggleGroupItem value={ALL} className="px-3">
+            Any
+          </ToggleGroupItem>
+          <ToggleGroupItem value="ai" className="px-3">
+            AI
+          </ToggleGroupItem>
+          <ToggleGroupItem value="bridge" className="px-3">
+            Bridge
           </ToggleGroupItem>
         </ToggleGroup>
         <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && setRange(v as Range)} aria-label="Date range">
