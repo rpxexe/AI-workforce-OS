@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, type CallPage, type EmployeeDetail, type SavedCallView, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type CallAnalytics, type CallPage, type EmployeeDetail, type SavedCallView, type Workspace } from "@workforce/shared";
 import { adminOf, deleteOrgs, memberOf, newOrg, testApp } from "./testing.ts";
 
 const orgA = newOrg();
@@ -75,4 +75,27 @@ test("saved views: members save and list them; only the author or an admin delet
   const mine = (await call("POST", `/workspaces/${ws}/call-views`, { name: "Admin's", filters: {} })).json<SavedCallView>();
   assert.equal((await call("DELETE", `/workspaces/${ws}/call-views/${mine.id}`, undefined, memberOf(orgA))).statusCode, 403);
   assert.equal((await call("DELETE", `/workspaces/${ws}/call-views/${view.id}`)).statusCode, 204, "an admin deletes a member's view");
+});
+
+test("call analytics: connect rate, funnel, best time, per employee and provider, time to answer", async () => {
+  const answered = new Date(Date.now() - 60_000);
+  const human = await addCall({ to: "+914", answeredAt: answered, answeredBy: "human", durationSec: 60, leadStatus: "interested" });
+  await addCall({ to: "+915", answeredAt: answered, answeredBy: "machine", durationSec: 20 });
+  const inbound = await addCall({ to: "+14155550100", from: "+916", direction: "INBOUND", provider: "plivo", answeredAt: answered, durationSec: 120 });
+  const answer = (callId: string, ms: number) => ({ organizationId: orgA, workspaceId: ws, callId, type: "tts_first_audio", offsetMs: 1000, data: { ms } });
+  await prisma.callEvent.createMany({ data: [answer(human.id, 800), answer(human.id, 1200), answer(inbound.id, 2000)] });
+
+  const res = await call("GET", `/workspaces/${ws}/calls/analytics?days=7&tz=Asia/Kolkata`, undefined, memberOf(orgA));
+  assert.equal(res.statusCode, 200, res.payload);
+  const report = res.json<CallAnalytics>();
+  // The 3 calls from before() are outbound and unanswered, with lead statuses interested, callback and not_interested.
+  assert.deepEqual(report.now, { calls: 6, connected: 2, outbound: 5, outboundConnected: 1, conversations: 4, interested: 2, callback: 1, avgTalkSec: 90 });
+  assert.equal(report.before.calls, 0);
+  assert.equal(report.heatmap.reduce((s, h) => s + h.calls, 0), 5, "the heatmap counts outbound calls");
+  const [ava0] = report.byEmployee;
+  assert.deepEqual([ava0?.name, ava0?.calls, ava0?.connected, ava0?.p50Ms, ava0?.p95Ms], ["Ava", 6, 2, 1200, 1920]);
+  assert.deepEqual(report.byProvider.find((p) => p.provider === "plivo"), { provider: "plivo", calls: 1, p50Ms: 2000, p95Ms: 2000 });
+  assert.equal(report.latencyWeekly.length >= 1, true);
+  assert.equal((await call("GET", `/workspaces/${ws}/calls/analytics?tz=Mars/Base`)).statusCode, 400);
+  assert.equal((await call("GET", `/workspaces/${ws}/calls/analytics`, undefined, adminOf(orgB))).statusCode, 404);
 });

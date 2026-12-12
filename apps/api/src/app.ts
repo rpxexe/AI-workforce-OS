@@ -36,6 +36,7 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { callListRoutes } from "./call-lists.ts";
+import { callAnalyticsRoutes } from "./call-analytics.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
@@ -271,6 +272,7 @@ export async function buildApp(
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
   callViewRoutes(app, authenticate);
+  callAnalyticsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
   callListRoutes(app, authenticate);
   toolRoutes(app, authenticate);

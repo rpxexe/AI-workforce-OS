@@ -7,6 +7,7 @@ import {
   ENTITY_TYPES,
   HANDOFF_TRIGGER_LABELS,
   INTENTS,
+  type CallAnalytics,
   type DurationStats,
   type HandoffAnalytics,
   type InsightsOverview,
@@ -19,7 +20,8 @@ import { formatDuration } from "@/components/inbox/meta";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { Skeleton as Skullet } from "skullet/react";
-import { ErrorState, PageHeader, StatTile } from "@/components/states";
+import { ErrorState, LoadingState, PageHeader, StatTile } from "@/components/states";
+import { CallsTab } from "@/components/analytics/calls-tab";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -532,6 +534,14 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
   const [intelligenceOpened, setIntelligenceOpened] = useState(false);
   if (tab === "intelligence" && !intelligenceOpened) setIntelligenceOpened(true);
   const insights = useApiQuery<InsightsOverview>(intelligenceOpened || tab === "intelligence" ? `/workspaces/${workspace.id}/insights?days=${days}` : null, { keepPrevious: true });
+  // Calls load the same way: once their tab is first opened.
+  const [callsOpened, setCallsOpened] = useState(false);
+  if (tab === "calls" && !callsOpened) setCallsOpened(true);
+  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const calls = useApiQuery<CallAnalytics>(
+    callsOpened || tab === "calls" ? `/workspaces/${workspace.id}/calls/analytics?days=${days}&tz=${encodeURIComponent(timeZone)}` : null,
+    { keepPrevious: true },
+  );
   const { nameOf } = useMembers();
   // Charts animate on the first load only; after a tab switch (click, Alt+number or the command menu) they appear straight away.
   const [shownTab, setShownTab] = useState(tab);
@@ -541,13 +551,13 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
     setSwitched(true);
   }
   // A new period is loading while the last one is still shown.
-  const stale = (handoffsLoading && data !== undefined) || (insights.loading && insights.data !== undefined);
+  const stale = (handoffsLoading && data !== undefined) || (insights.loading && insights.data !== undefined) || (calls.loading && calls.data !== undefined);
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Analytics"
-        description="How often AI employees hand conversations to people, why, how quickly people and the AI answer, and what customers talk about."
+        description="How often AI employees hand conversations to people, why, how quickly people and the AI answer, how calls go, and what customers talk about."
       >
         <div className="flex items-center gap-2">
         {stale && <Spinner className="text-muted-foreground" aria-label="Loading the new period" />}
@@ -574,6 +584,7 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
               {t.label}
             </TabsTrigger>
           ))}
+          <TabsTrigger value="calls">Calls</TabsTrigger>
           <TabsTrigger value="intelligence">Conversation intelligence</TabsTrigger>
         </TabsList>
 
@@ -590,6 +601,16 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
             )}
           </TabsContent>
         ))}
+
+        <TabsContent value="calls" className={cn("flex flex-col gap-4 transition-opacity duration-200", stale && "opacity-60")} aria-busy={stale}>
+          {calls.error && !calls.data ? (
+            <ErrorState message={calls.error.message} onRetry={calls.reload} />
+          ) : calls.data ? (
+            <CallsTab data={calls.data} />
+          ) : (
+            <LoadingState rows={6} />
+          )}
+        </TabsContent>
 
         <TabsContent value="intelligence" className={cn("flex flex-col gap-4 transition-opacity duration-200", stale && "opacity-60")} aria-busy={stale}>
           {insights.error && !insights.data ? (

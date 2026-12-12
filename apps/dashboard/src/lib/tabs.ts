@@ -8,6 +8,7 @@ export const PAGE_TABS = {
     { value: "overview", label: "Overview" },
     { value: "handoffs", label: "Handoffs" },
     { value: "replies", label: "Reply times" },
+    { value: "calls", label: "Calls" },
     { value: "intelligence", label: "Conversation intelligence" },
   ],
   "/quality": [
