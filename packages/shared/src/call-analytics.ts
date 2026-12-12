@@ -53,3 +53,52 @@ export type CallAnalytics = {
   /** What the phone lines cost in the period (platform lines; your own lines are 0); null before any call is priced. */
   lineSpendUsd: number | null;
 };
+
+/** Phase D: what a call alert watches. */
+export const ALERT_METRICS = ["slow_answers", "connect_rate", "failed_calls", "low_quality"] as const;
+export type AlertMetric = (typeof ALERT_METRICS)[number];
+export const ALERT_CHANNELS = ["email", "slack", "webhook"] as const;
+export type AlertChannel = (typeof ALERT_CHANNELS)[number];
+
+/** How each metric reads, its threshold's unit, and the fewest samples in the window before it can fire. */
+export const ALERT_METRIC_INFO: Record<AlertMetric, { label: string; when: string; unit: string; minSamples: number; max: number }> = {
+  slow_answers: { label: "Slow answers", when: "the slowest 5% of answers take longer than", unit: "seconds", minSamples: 5, max: 60 },
+  connect_rate: { label: "Connect rate drop", when: "fewer outbound calls reach a person than", unit: "%", minSamples: 10, max: 100 },
+  failed_calls: { label: "Failed calls", when: "at least this many calls fail:", unit: "calls", minSamples: 1, max: 10_000 },
+  low_quality: { label: "Low quality score", when: "the average quality score is below", unit: "points", minSamples: 3, max: 100 },
+};
+
+const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+export const callAlertSchema = z
+  .object({
+    metric: z.enum(ALERT_METRICS),
+    threshold: z.number().min(0),
+    /** Minutes looked back at each check, and the quiet time after an alert goes out. */
+    windowMin: z.number().int().min(15).max(1440).default(60),
+    channel: z.enum(ALERT_CHANNELS),
+    /** Email: addresses separated by commas. Slack: an incoming webhook URL. Webhook: an https URL. */
+    target: z.string().trim().min(1).max(500),
+  })
+  .superRefine((a, ctx) => {
+    if (a.threshold > ALERT_METRIC_INFO[a.metric].max) ctx.addIssue({ code: "custom", path: ["threshold"], message: `At most ${ALERT_METRIC_INFO[a.metric].max}` });
+    const bad = (message: string) => ctx.addIssue({ code: "custom", path: ["target"], message });
+    if (a.channel === "email") {
+      const to = a.target.split(",").map((t) => t.trim());
+      if (to.length > 5 || !to.every((t) => EMAIL.test(t))) bad("Up to 5 email addresses, separated by commas");
+    } else if (a.channel === "slack" && !a.target.startsWith("https://hooks.slack.com/")) bad("A Slack incoming webhook URL (https://hooks.slack.com/...)");
+    else if (a.channel === "webhook" && !/^https:\/\/[^\s]+$/.test(a.target)) bad("An https URL");
+  });
+export type CallAlertInput = z.infer<typeof callAlertSchema>;
+
+export type CallAlert = Omit<CallAlertInput, "target"> & {
+  id: string;
+  /** Email addresses, or the URL's host and the end of its path (the URL itself is kept encrypted). */
+  target: string;
+  enabled: boolean;
+  lastFiredAt: string | null;
+  /** The value that fired it last. */
+  lastValue: number | null;
+  createdAt: string;
+  /** Webhook alerts: the signing secret, returned once when the alert is created. */
+  secret?: string;
+};

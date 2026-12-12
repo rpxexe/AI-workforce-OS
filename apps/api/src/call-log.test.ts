@@ -99,3 +99,31 @@ test("call analytics: connect rate, funnel, best time, per employee and provider
   assert.equal((await call("GET", `/workspaces/${ws}/calls/analytics?tz=Mars/Base`)).statusCode, 400);
   assert.equal((await call("GET", `/workspaces/${ws}/calls/analytics`, undefined, adminOf(orgB))).statusCode, 404);
 });
+
+test("call alerts: measured over their window, with too few samples never firing; admins manage them", async () => {
+  const { measure } = await import("./call-alerts.ts");
+  const ended = new Date();
+  await prisma.call.createMany({
+    data: Array.from({ length: 10 }, (_, i) => ({
+      organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "OUTBOUND" as const, status: i < 3 ? ("COMPLETED" as const) : ("NO_ANSWER" as const),
+      from: "+14155550100", to: `+9170000000${i}`, greeting: "Hi", endedAt: ended, ...(i < 3 && { answeredAt: ended, answeredBy: "human" }),
+    })),
+  });
+  await addCall({ to: "+917", status: "FAILED" });
+  const alert = (metric: string, threshold: number) => ({ organizationId: orgA, workspaceId: ws, metric, threshold, windowMin: 60 });
+  assert.deepEqual(await measure(alert("connect_rate", 50)), { value: 30, samples: 10, fired: true });
+  assert.equal((await measure(alert("connect_rate", 20)))?.fired, false);
+  assert.deepEqual(await measure(alert("failed_calls", 1)), { value: 1, samples: 1, fired: true });
+  assert.equal(await measure(alert("slow_answers", 1)), null, "3 timed answers are too few to judge");
+
+  const created = await call("POST", `/workspaces/${ws}/call-alerts`, { metric: "connect_rate", threshold: 30, channel: "email", target: "ops@example.com, lead@example.com" });
+  assert.equal(created.statusCode, 201, created.payload);
+  const { id } = created.json<{ id: string }>();
+  assert.equal((await call("POST", `/workspaces/${ws}/call-alerts`, { metric: "connect_rate", threshold: 30, channel: "slack", target: "https://example.com/x" })).statusCode, 400);
+  assert.equal((await call("POST", `/workspaces/${ws}/call-alerts`, { metric: "connect_rate", threshold: 300, channel: "email", target: "a@b.co" })).statusCode, 400);
+  assert.equal((await call("POST", `/workspaces/${ws}/call-alerts`, { metric: "failed_calls", threshold: 1, channel: "email", target: "a@b.co" }, memberOf(orgA))).statusCode, 403);
+  assert.equal((await call("GET", `/workspaces/${ws}/call-alerts`, undefined, memberOf(orgA))).json<unknown[]>().length, 1);
+  assert.equal((await call("DELETE", `/workspaces/${wsB}/call-alerts/${id}`, undefined, adminOf(orgB))).statusCode, 404);
+  assert.equal((await app.inject({ method: "PATCH", url: `/workspaces/${ws}/call-alerts/${id}`, headers: adminOf(orgA), payload: { enabled: false } })).json<{ enabled: boolean }>().enabled, false);
+  assert.equal((await call("DELETE", `/workspaces/${ws}/call-alerts/${id}`)).statusCode, 204);
+});

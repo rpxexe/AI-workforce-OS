@@ -239,6 +239,11 @@ GET   .../calls/analytics                       member; ?days= &tz=; CallAnalyti
 GET   /workspaces/:workspaceId/call-views       member; saved call-log views (SavedCallView), shared with the workspace
 POST  .../call-views                            member; { name, filters (CALL_VIEW_KEYS) }; at most 50 per workspace; 201
 DELETE .../call-views/:viewId                   its author or an admin; 204
+GET   /workspaces/:workspaceId/call-alerts      member; CallAlert[] (Phase D)
+POST  .../call-alerts                           admin; { metric (ALERT_METRICS), threshold, windowMin, channel email|slack|webhook, target }; Slack/webhook URLs sealed (AI_CREDENTIALS_KEY); a webhook's secret returned once; at most 20
+PATCH .../call-alerts/:alertId                  admin; { enabled?, threshold?, windowMin? }
+DELETE .../call-alerts/:alertId                 admin; 204
+POST  .../call-alerts/:alertId/test             admin; sends a sample now (502 with the reason when it fails); 204
                                                 &q= (digits of either number) &callListId=; rows carry employeeName, customerName, callListId
 GET   .../calls/:callId                         member; participants, transcript and the conversation's summary; Phase D: events (timeline) and latency (P50/P95 of tts_first_audio)
 POST  /workspaces/:workspaceId/call-lists/preview  admin; { phones[] } -> each number's last answered call (30 days)

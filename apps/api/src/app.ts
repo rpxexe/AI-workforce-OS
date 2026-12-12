@@ -36,6 +36,7 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { callListRoutes } from "./call-lists.ts";
+import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
@@ -604,6 +605,8 @@ export async function buildApp(
     log: app.log,
   });
   destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
+  const callAlerts = callAlertService({ mailer, fetch: options.webhooks?.fetch ?? safeFetch, secret: credentialsKey, previousSecret: previousSecretFromEnv(), log: app.log });
+  callAlertRoutes(app, authenticate, { secret: credentialsKey, service: callAlerts });
   const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
 
   // Phase 18: the AI Employee Marketplace.
@@ -814,6 +817,8 @@ export async function buildApp(
     { id: "webhook-sweep", cron: "* * * * *", handler: (step) => step.run("webhooks", () => webhooks.tick(null, 20)) },
     // Phase B: ended calls to call/ended, and due post-call deliveries (up to 20 rounds of 25).
     { id: "post-call-sweep", cron: "* * * * *", handler: (step) => step.run("post-call", () => postCallTick(20)) },
+    // Phase D: call alerts past their threshold (each claimed, so several processes are safe).
+    { id: "call-alerts", cron: "*/5 * * * *", handler: (step) => step.run("check", () => callAlerts.check()) },
     // The public status page: one round of checks a minute.
     { id: "status-check", cron: "* * * * *", handler: (step) => step.run("status", statusTick) },
     // Meeting reminders to attendees, a minute after they fall due at most.
@@ -846,7 +851,9 @@ export async function buildApp(
           .then(() => sweepInsights({ run: (_id, fn) => fn() }))
           .catch((err: unknown) => app.log.error({ err }, "Insights sweep failed"))
           .then(meterAll)
-          .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"));
+          .catch((err: unknown) => app.log.error({ err }, "Usage meter failed"))
+          .then(() => callAlerts.check())
+          .catch((err: unknown) => app.log.error({ err }, "Call alerts failed"));
       }, 5 * 60_000)
     : undefined;
   // Meeting reminders without a queue: every minute in process (claimed per meeting, so several processes are safe).

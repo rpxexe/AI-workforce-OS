@@ -59,6 +59,7 @@ model Organization {
   marketplaceReports  MarketplaceReport[]
   marketplaceAudit    MarketplaceAuditLog[]
   savedCallViews      SavedCallView[]
+  callAlerts          CallAlert[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -2097,4 +2098,29 @@ model SavedCallView {
   createdAt      DateTime     @default(now())
 
   @@index([organizationId, workspaceId])
+}
+
+/// Phase D: watches a workspace's calls and tells people when they go wrong (ALERT_METRICS), by email, Slack or webhook.
+model CallAlert {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId     String
+  metric          String // ALERT_METRICS
+  threshold       Float // in the metric's unit (ALERT_METRIC_INFO)
+  windowMin       Int
+  channel         String // email | slack | webhook
+  /// Email: the addresses. Slack and webhook: a hint of the URL; the URL (and a webhook's signing secret) is sealed.
+  target          String
+  encryptedSecret String?
+  enabled         Boolean      @default(true)
+  /// Claimed by a check (every 5 minutes, one process at a time).
+  checkedAt       DateTime?
+  lastFiredAt     DateTime?
+  lastValue       Float?
+  createdBy       String
+  createdAt       DateTime     @default(now())
+
+  @@index([organizationId, workspaceId])
+  @@index([enabled, checkedAt])
 }

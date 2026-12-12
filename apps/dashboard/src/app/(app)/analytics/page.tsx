@@ -606,7 +606,7 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
           {calls.error && !calls.data ? (
             <ErrorState message={calls.error.message} onRetry={calls.reload} />
           ) : calls.data ? (
-            <CallsTab data={calls.data} />
+            <CallsTab data={calls.data} workspaceId={workspace.id} />
           ) : (
             <LoadingState rows={6} />
           )}

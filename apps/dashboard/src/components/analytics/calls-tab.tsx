@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CallAlerts } from "./call-alerts";
 import { bestTimes, connectRate, funnelOf } from "./call-stats";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -28,9 +29,20 @@ function RateChange({ now, before }: { now: number | null; before: number | null
   return <Badge variant={points > 0 ? "secondary" : "outline"}>{`${points > 0 ? "+" : ""}${points} pts`}</Badge>;
 }
 
-export function CallsTab({ data }: { data: CallAnalytics }) {
-  if (data.now.calls === 0)
-    return <EmptyState icon={PhoneOutgoing} title="No calls in this period" description="Call results appear here once employees take or make calls." />;
+export function CallsTab({ data, workspaceId }: { data: CallAnalytics; workspaceId: string }) {
+  return (
+    <div className="flex flex-col gap-4">
+      {data.now.calls === 0 ? (
+        <EmptyState icon={PhoneOutgoing} title="No calls in this period" description="Call results appear here once employees take or make calls." />
+      ) : (
+        <CallResults data={data} />
+      )}
+      <CallAlerts workspaceId={workspaceId} />
+    </div>
+  );
+}
+
+function CallResults({ data }: { data: CallAnalytics }) {
   const rate = connectRate(data.now);
   const best = bestTimes(data.heatmap);
   const funnel = funnelOf(data.now);
