@@ -268,7 +268,8 @@ export const defaultEmployeeConfig = (timezone = "UTC"): EmployeeConfig => ({
     days: DAYS.map((day, i) => ({ day, enabled: i < 5, start: "09:00", end: "17:00" })),
   },
   escalation: defaultEscalation(),
-  calls: defaultCallSettings(),
+  // New employees sound human from the start; versions saved without these keep them off (defaultCallSettings).
+  calls: { ...defaultCallSettings(), fillers: true, hesitations: true },
   postCall: defaultPostCallSettings(),
 });
 
