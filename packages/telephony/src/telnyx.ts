@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { twimlAnsweredByOf, twimlMachineDetection, twimlStatusOf, xml } from "./twilio.ts";
-import { TelephonyError, type TelephonyProvider } from "./types.ts";
+import { twimlAnsweredByOf, twimlBridge, twimlMachineDetection, twimlRecordingOf, twimlStatusOf, xml } from "./twilio.ts";
+import { downloadRecording, TelephonyError, type TelephonyProvider } from "./types.ts";
 
 type Credentials = {
   apiKey: string;
@@ -104,6 +104,27 @@ export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectio
       // Telnyx's API reference shows no call id in this answer; then the first status callback supplies it.
       return { providerCallId: call.sid ?? call.call_sid ?? null };
     },
+
+    // TeXML's <Number url> may hold only <Gather> and <Hangup>, so there is no whisper: the dialed person hears no notice.
+    bridgeMarkup: (o) => twimlBridge({ ...o, actionUrl: withToken(o.actionUrl), recordingUrl: withToken(o.recordingUrl) }, false),
+    bridgeRecordingOf: twimlRecordingOf,
+
+    async placeBridge({ from, first, answerUrl, statusCallbackUrl, timeLimitSec }) {
+      const call = await request<{ sid?: string; call_sid?: string }>("POST", await calls(), {
+        To: first,
+        From: from,
+        ApplicationSid: applicationId,
+        Url: withToken(answerUrl),
+        Method: "POST",
+        StatusCallback: withToken(statusCallbackUrl),
+        StatusCallbackMethod: "POST",
+        StatusCallbackEvent: "initiated ringing answered completed",
+        TimeLimit: Math.min(Math.max(timeLimitSec, 30), 14_400),
+      });
+      return { providerCallId: call.sid ?? call.call_sid ?? null };
+    },
+
+    fetchRecording: (url) => downloadRecording(url, { http, auth: `Bearer ${apiKey}`, hosts: ["telnyx.com"], name: "Telnyx" }),
 
     async sendSms({ from, to, text }) {
       const sent = await request<{ data?: { id?: string } }>("POST", "/v2/messages", { from, to, text });

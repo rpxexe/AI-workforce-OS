@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { TelephonyError, type AnsweredBy, type CallStatus, type TelephonyProvider } from "./types.ts";
+import { downloadRecording, TelephonyError, type AnsweredBy, type BridgeOptions, type CallStatus, type TelephonyProvider } from "./types.ts";
 
 const STATUS: Record<string, CallStatus> = {
   queued: "QUEUED",
@@ -44,6 +44,20 @@ export function twimlAnsweredByOf(params: Record<string, string>): AnsweredBy | 
     answeredBy === "human" ? "human" : answeredBy === "unknown" ? "unknown" : answeredBy && (MESSAGE_ENDED.includes(answeredBy) || answeredBy === "machine_start" || answeredBy === "fax") ? "machine" : null;
   return result && { providerCallId: params.CallSid ?? "", result, beepDone: MESSAGE_ENDED.includes(answeredBy!) };
 }
+
+/** Human bridge markup in TwiML (Telnyx TeXML takes the same, without the whisper). `whisper`: false leaves out <Number url>. */
+export function twimlBridge({ to, notice, actionUrl, recordingUrl, whisperUrl, timeoutSec }: BridgeOptions, whisper = true) {
+  const number = whisper ? `<Number url="${xml(whisperUrl)}" method="POST">${xml(to)}</Number>` : `<Number>${xml(to)}</Number>`;
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${xml(notice)}</Say>` +
+    `<Dial action="${xml(actionUrl)}" method="POST" timeout="${timeoutSec}" record="record-from-answer-dual" ` +
+    `recordingStatusCallback="${xml(recordingUrl)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed">${number}</Dial></Response>`
+  );
+}
+
+/** A recordingStatusCallback (Twilio's fields; Telnyx TeXML sends the same). */
+export const twimlRecordingOf = (params: Record<string, string>) =>
+  params.RecordingUrl && params.RecordingSid ? { recordingId: params.RecordingSid, url: params.RecordingUrl } : null;
 
 /** X-Twilio-Signature: base64 HMAC-SHA1 of the URL followed by every parameter, sorted, as name+value. */
 export function twilioSignature(authToken: string, url: string, params: Record<string, string>) {
@@ -130,6 +144,21 @@ export function twilioProvider(
       const call = await request<{ sid: string }>("/Calls.json", form);
       return { providerCallId: call.sid };
     },
+
+    bridgeMarkup: (o) => twimlBridge(o),
+    // Runs on the dialed person's leg after they answer, before the two are connected.
+    whisperMarkup: (notice) => `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${xml(notice)}</Say></Response>`,
+    bridgeRecordingOf: twimlRecordingOf,
+
+    async placeBridge({ from, first, answerUrl, statusCallbackUrl, timeLimitSec }) {
+      const form = new URLSearchParams({ To: first, From: from, Url: answerUrl, Method: "POST", StatusCallback: statusCallbackUrl, TimeLimit: String(timeLimitSec) });
+      for (const event of ["initiated", "ringing", "answered", "completed"]) form.append("StatusCallbackEvent", event);
+      const call = await request<{ sid: string }>("/Calls.json", form);
+      return { providerCallId: call.sid };
+    },
+
+    // RecordingUrl names the recording without a format; ".wav" asks for the two-channel WAV.
+    fetchRecording: (url) => downloadRecording(/\.(wav|mp3)$/.test(url) ? url : `${url}.wav`, { http, auth, hosts: [new URL(api).hostname], name: name === "twilio" ? "Twilio" : "SignalWire" }),
 
     async sendSms({ from, to, text }) {
       // Twilio has no DLT parameters: India's template is matched on Twilio's side by its text.

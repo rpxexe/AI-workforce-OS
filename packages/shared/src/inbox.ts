@@ -28,6 +28,8 @@ export const HANDOFF_TRIGGERS = [
   "tool_failure",
   /** A person took over or assigned it from the inbox. */
   "agent",
+  /** A bridge call nobody took, on a number whose fallback is a callback message. */
+  "missed_call",
 ] as const;
 export type HandoffTrigger = (typeof HANDOFF_TRIGGERS)[number];
 
@@ -40,6 +42,7 @@ export const HANDOFF_TRIGGER_LABELS: Record<HandoffTrigger, string> = {
   workflow_condition: "Configured condition",
   tool_failure: "Tool failure",
   agent: "Taken over by an agent",
+  missed_call: "Missed call: call back",
 };
 
 /** Inbox views: queue = waiting with no one assigned; mine = assigned to the caller and still open. */

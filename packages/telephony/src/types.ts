@@ -153,4 +153,53 @@ export interface TelephonyProvider {
   attach?(streamId: string, io: { send(message: string | Buffer): void; emit(event: MediaEvent): void }): () => void;
   /** Content type of the markup webhooks answer; text/xml without it. */
   readonly markupType?: string;
+
+  // ---- Human bridge (optional: providers without them cannot bridge) ----
+
+  /**
+   * Webhook answer that says `notice` to the caller, then dials `to` (ringing at most `timeoutSec`) with the notice
+   * whispered to them where the provider can, recording both people in two channels. The dial's result goes to
+   * `actionUrl` (read it with `dialResultOf`), the recording to `recordingUrl` (read it with `bridgeRecordingOf`), and
+   * the whisper is fetched from `whisperUrl` (answered with `whisperMarkup`).
+   */
+  bridgeMarkup?(o: BridgeOptions): string;
+  /** What the dialed person hears before being connected. */
+  whisperMarkup?(notice: string): string;
+  /**
+   * Click-to-call: rings `first` from `from`; when they answer the provider fetches `answerUrl` (which answers
+   * `bridgeMarkup` dialing `then`). Providers that connect two numbers themselves (Exotel) dial `then` directly, record,
+   * and post the recording with the status callback.
+   */
+  placeBridge?(o: { from: string; first: string; then: string; answerUrl: string; statusCallbackUrl: string; recordingUrl: string; timeLimitSec: number }): Promise<{ providerCallId: string | null }>;
+  /** Reads a recording callback (or a status callback that carries the recording): null when it names none. */
+  bridgeRecordingOf?(params: Record<string, string>): { recordingId: string; url: string } | null;
+  /** Downloads a bridge recording: credentials go only to the provider's own host. */
+  fetchRecording?(url: string): Promise<DelegatedRecording>;
+}
+
+export type BridgeOptions = { to: string; notice: string; actionUrl: string; recordingUrl: string; whisperUrl: string; timeoutSec: number };
+
+/** The largest recording we download (a 4-hour two-channel WAV at 8 kHz is about 230 MB; calls are far shorter). */
+const MAX_RECORDING_BYTES = 200 * 1024 * 1024;
+
+/**
+ * Downloads a recording. `auth` (an Authorization header) is sent only when the URL is https on one of `hosts` (exact
+ * host, or a subdomain of it): a URL pointing elsewhere (a presigned storage link) is fetched without credentials.
+ */
+export async function downloadRecording(url: string, o: { http: typeof fetch; auth?: string; hosts: string[]; name: string }): Promise<DelegatedRecording> {
+  const u = new URL(url);
+  if (u.protocol !== "https:") throw new TelephonyError(`${o.name} gave a recording URL that is not https`);
+  const ours = o.hosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  let res: Response;
+  try {
+    res = await o.http(u.toString(), { headers: ours && o.auth ? { authorization: o.auth } : {}, redirect: "follow", signal: AbortSignal.timeout(60_000) });
+  } catch (err) {
+    throw new TelephonyError(`${o.name} recording could not be downloaded`, { cause: err });
+  }
+  if (!res.ok) throw new TelephonyError(`${o.name} answered ${res.status} for the recording`, { cause: { status: res.status } });
+  const audio = Buffer.from(await res.arrayBuffer());
+  if (audio.length > MAX_RECORDING_BYTES) throw new TelephonyError(`${o.name} recording is too large`);
+  const head = audio.subarray(0, 4).toString("latin1");
+  const sniffed = head === "RIFF" ? "audio/wav" : head === "OggS" ? "audio/ogg" : "audio/mpeg";
+  return { audio, contentType: sniffed };
 }

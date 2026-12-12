@@ -24,8 +24,38 @@ export const addPhoneNumberSchema = z.object({
 });
 export type AddPhoneNumber = z.infer<typeof addPhoneNumberSchema>;
 
-/** `greeting: null` goes back to the default, which is said in the employee's language. */
-export const updatePhoneNumberSchema = z.object({ greeting: greeting.nullable() });
+// ---- Human bridge ----
+
+/** "bridge": the organization's routing webhook says who takes each incoming call, and the call is connected to them. */
+export const BRIDGE_ROUTINGS = ["ai", "bridge"] as const;
+/** When nobody is bridged (webhook failed, no number, no answer): the employee answers, or a callback message (no AI). */
+export const BRIDGE_FALLBACKS = ["ai", "message"] as const;
+/** What a bridge call keeps: the recording, plus a per-person transcript, plus a summary. */
+export const BRIDGE_AFTER_CALL = ["record", "transcript", "summary"] as const;
+export type BridgeRouting = (typeof BRIDGE_ROUTINGS)[number];
+export type BridgeFallback = (typeof BRIDGE_FALLBACKS)[number];
+export type BridgeAfterCall = (typeof BRIDGE_AFTER_CALL)[number];
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .max(2000)
+  .url("Enter a full URL")
+  .refine((u) => u.startsWith("https://"), "The routing webhook must use https");
+
+/** The owner's metadata, returned unchanged in webhooks: a JSON object of at most 4 KB. */
+export const callMetadata = z
+  .record(z.string(), z.unknown())
+  .refine((m) => JSON.stringify(m).length <= 4096, "Metadata can be at most 4 KB of JSON");
+
+/** `greeting: null` goes back to the default, which is said in the employee's language. Omitted fields stay as they are. */
+export const updatePhoneNumberSchema = z.object({
+  greeting: greeting.nullable().optional(),
+  routing: z.enum(BRIDGE_ROUTINGS).optional(),
+  routingUrl: httpsUrl.nullable().optional(),
+  bridgeFallback: z.enum(BRIDGE_FALLBACKS).optional(),
+  bridgeAfterCall: z.enum(BRIDGE_AFTER_CALL).optional(),
+});
 export type UpdatePhoneNumber = z.infer<typeof updatePhoneNumberSchema>;
 
 export const placeCallSchema = z.object({
@@ -40,6 +70,19 @@ export const placeCallSchema = z.object({
     .optional(),
 });
 export type PlaceCall = z.infer<typeof placeCallSchema>;
+
+/** Click-to-call: rings the salesperson first, then the lead, from one of the workspace's numbers. */
+export const bridgeCallSchema = z.object({
+  phoneNumberId: z.string().min(1),
+  salesperson: e164,
+  lead: e164,
+  salespersonId: z.string().trim().min(1).max(100).optional(),
+  metadata: callMetadata.optional(),
+});
+export type BridgeCall = z.infer<typeof bridgeCallSchema>;
+
+/** What the routing webhook answered: shown on the call and by the number's "Send test". */
+export type RoutingOutcome = { outcome: "bridge" | "no_number" | "error" | "timeout"; latencyMs: number; status?: number; fallback?: BridgeFallback };
 
 // ---- API responses (dates are ISO strings) ----
 
@@ -56,6 +99,12 @@ export type PhoneNumberInfo = {
   verifyExpiresAt?: string;
   /** SIP numbers: what to point the trunk at. */
   sipUrls?: { voiceUrl: string; statusUrl: string };
+  routing: BridgeRouting;
+  routingUrl: string | null;
+  bridgeFallback: BridgeFallback;
+  bridgeAfterCall: BridgeAfterCall;
+  /** A routing secret exists (it is shown only once, when made). */
+  hasRoutingSecret: boolean;
 };
 
 export type CallStatus = "QUEUED" | "RINGING" | "IN_PROGRESS" | "COMPLETED" | "BUSY" | "NO_ANSWER" | "FAILED" | "CANCELED";
@@ -81,6 +130,8 @@ export type CallSummary = {
   customerName: string | null;
   /** The call list that placed it. */
   callListId: string | null;
+  /** "bridge": connected to a person by the human bridge. */
+  mode: "ai" | "bridge";
 };
 
 export const CALL_STATUSES = ["QUEUED", "RINGING", "IN_PROGRESS", "COMPLETED", "BUSY", "NO_ANSWER", "FAILED", "CANCELED"] as const satisfies readonly CallStatus[];
@@ -95,6 +146,7 @@ export const listCallsQuery = z.object({
   /** Part of the caller's or the called number. */
   q: z.string().trim().max(40).optional(),
   callListId: z.string().min(1).optional(),
+  mode: z.enum(["ai", "bridge"]).optional(),
   ...pagingQuery,
 });
 export type ListCallsQuery = z.infer<typeof listCallsQuery>;
@@ -117,17 +169,20 @@ export type CallTransferRecord = {
   status: "INITIATED" | "COMPLETED" | "NO_ANSWER" | "BUSY" | "CANCELED" | "FAILED";
   error: string | null;
   talkSec: number | null;
+  /** The owner's id for the person (human bridge). */
+  salespersonId: string | null;
   createdAt: string;
   endedAt: string | null;
 };
 
-export const toTransferRecord = (t: { id: string; callId: string; to: string; status: CallTransferRecord["status"]; error: string | null; talkSec: number | null; createdAt: Date; endedAt: Date | null }): CallTransferRecord => ({
+export const toTransferRecord = (t: { id: string; callId: string; to: string; status: CallTransferRecord["status"]; error: string | null; talkSec: number | null; salespersonId?: string | null; createdAt: Date; endedAt: Date | null }): CallTransferRecord => ({
   id: t.id,
   callId: t.callId,
   to: t.to,
   status: t.status,
   error: t.error,
   talkSec: t.talkSec,
+  salespersonId: t.salespersonId ?? null,
   createdAt: t.createdAt.toISOString(),
   endedAt: t.endedAt?.toISOString() ?? null,
 });
@@ -135,9 +190,15 @@ export const toTransferRecord = (t: { id: string; callId: string; to: string; st
 export type CallDetail = CallSummary & {
   transfers: CallTransferRecord[];
   employeeVersion: number;
-  participants: { role: "CUSTOMER" | "EMPLOYEE" | "AGENT"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
-  /** AGENT: a person who took the call over. */
-  transcript: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT"; text: string; offsetMs: number; interrupted: boolean }[];
+  participants: { role: "CUSTOMER" | "EMPLOYEE" | "AGENT" | "SALESPERSON"; phoneNumber: string | null; customerId: string | null; employeeId: string | null }[];
+  /** AGENT: a person who took the call over. SALESPERSON: the person a bridge call connected to. */
+  transcript: { speaker: "CUSTOMER" | "EMPLOYEE" | "AGENT" | "SALESPERSON"; text: string; offsetMs: number; interrupted: boolean }[];
   /** What the call was about, when a summary was made. */
   summary: string | null;
+  /** Bridge calls: what the routing webhook answered. */
+  routing: RoutingOutcome | null;
+  /** Bridge calls: the owner's metadata. */
+  metadata: Record<string, unknown> | null;
+  /** 2: the recording has one person per channel (left: the first leg, right: the dialed person). */
+  recordingChannels: number | null;
 };

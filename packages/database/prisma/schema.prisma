@@ -567,6 +567,12 @@ model PhoneNumber {
   verifyTries      Int          @default(0)
   verifyWindows    Int          @default(0)
   verifyDay        String? // UTC date the windows are counted for
+  // Human bridge: "bridge" asks the organization's routing webhook who takes each incoming call and connects them.
+  routing             String  @default("ai")
+  routingUrl          String? // https, public
+  routingSecretSealed String? // signs routing requests; sealed with AI_CREDENTIALS_KEY, shown once
+  bridgeFallback      String  @default("ai") // "ai": the employee answers; "message": a callback message, no AI
+  bridgeAfterCall     String  @default("summary") // "record" | "transcript" | "summary"
 
   @@index([organizationId, workspaceId])
 }
@@ -623,6 +629,14 @@ model Call {
   endReason       String? // why the employee ended the call: "voicemail" (hung up on a machine), "message_left"
   /// The lead's details sent with the call (call lists): { customer_name, location, budget }.
   context         Json?
+  /// "bridge": connected to a person (human bridge); "ai": the employee talks.
+  mode            String           @default("ai")
+  /// The owner's metadata for a bridge call, returned unchanged in webhooks.
+  metadata        Json?
+  /// The routing webhook's outcome: { outcome, latencyMs, status?, fallback? }.
+  routing         Json?
+  /// A bridge call's recording, transcript and summary are done (or a fallback ran): call.completed may go out.
+  processedAt     DateTime?
 
   participants CallParticipant[]
   transcript   CallTranscript[]
@@ -658,6 +672,7 @@ model CallRecording {
   sizeBytes           Int
   /// audio/basic: our own 8 kHz mu-law, served as WAV. Anything else (a delegated provider's file) is served as stored.
   contentType         String   @default("audio/basic")
+  channels            Int      @default(1) // 2: a bridge recording, one person per channel
   content             Bytes?
   storageConnectionId String?
   storageKey          String?
@@ -670,6 +685,7 @@ enum CallParticipantRole {
   CUSTOMER
   EMPLOYEE
   AGENT // a person who took the call over (transcript lines only)
+  SALESPERSON // the person a bridge call connected to
 }
 
 // A member listening to a live call (Live panel), and whether they took it over ("browser" or "phone").
@@ -999,6 +1015,7 @@ model CallTransfer {
   status         CallTransferStatus @default(INITIATED)
   error          String?
   talkSec        Int? // how long the person and the caller talked
+  salespersonId  String? // the owner's id for the person (human bridge)
   createdAt      DateTime           @default(now())
   endedAt        DateTime?
 

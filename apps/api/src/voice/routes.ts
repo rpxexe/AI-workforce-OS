@@ -5,6 +5,8 @@ import { prisma, type Prisma } from "@workforce/database";
 import { factWrites, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
+  BRIDGE_AFTER_CALL,
+  type RoutingOutcome,
   AMBIENT_MAX_BYTES,
   type AmbientAudio,
   DEFAULT_INBOUND_GREETING,
@@ -121,6 +123,11 @@ const toNumber = (n: Prisma.PhoneNumberGetPayload<object>, sipUrls?: PhoneNumber
   verified: n.via !== "sip" || !!n.verifiedAt,
   ...(n.via === "sip" && n.verifyExpiresAt && n.verifyExpiresAt > new Date() && { verifyExpiresAt: n.verifyExpiresAt.toISOString() }),
   ...(sipUrls && { sipUrls }),
+  routing: n.routing === "bridge" ? "bridge" : "ai",
+  routingUrl: n.routingUrl,
+  bridgeFallback: n.bridgeFallback === "message" ? "message" : "ai",
+  bridgeAfterCall: (BRIDGE_AFTER_CALL as readonly string[]).includes(n.bridgeAfterCall) ? (n.bridgeAfterCall as PhoneNumberInfo["bridgeAfterCall"]) : "summary",
+  hasRoutingSecret: !!n.routingSecretSealed,
 });
 
 /** Call context keys remembered on the customer: memory category and key. */
@@ -162,6 +169,7 @@ const toSummary = (
   endedAt: c.endedAt?.toISOString() ?? null,
   durationSec: c.durationSec,
   recorded: !!c.recording,
+  mode: c.mode === "bridge" ? "bridge" : "ai",
   ...names,
 });
 
@@ -996,7 +1004,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         participants: true,
         transcript: { orderBy: { offsetMs: "asc" } },
         transfers: { orderBy: { createdAt: "asc" } },
-        recording: { select: { id: true } },
+        recording: { select: { id: true, channels: true } },
       },
     });
     if (!call) throw httpError(404, "Call not found");
@@ -1011,6 +1019,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       transcript: call.transcript.map((t) => ({ speaker: t.speaker, text: t.text, offsetMs: t.offsetMs, interrupted: t.interrupted })),
       transfers: call.transfers.map(toTransferRecord),
       summary: conversation?.summary || null,
+      routing: (call.routing as RoutingOutcome | null) ?? null,
+      metadata: (call.metadata as Record<string, unknown> | null) ?? null,
+      recordingChannels: call.recording?.channels ?? null,
     };
   });
 
