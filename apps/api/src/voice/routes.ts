@@ -20,6 +20,8 @@ import {
   latencyOf,
   type CallPage,
   listCallsQuery,
+  callFiltersQuery,
+  type CallFilters,
   type PlaceCall,
   type CallRecordingSetting,
   type CallSummary,
@@ -145,6 +147,34 @@ const toNumber = (n: Prisma.PhoneNumberGetPayload<object>, sipUrls?: PhoneNumber
 const LEAD_FACTS: Record<string, ["identity" | "lead", string]> = { customer_name: ["identity", "name"], location: ["lead", "location"], budget: ["lead", "budget"] };
 
 /** Employee and customer names and the call list of each call, for list entries. */
+/** The calls of a workspace that match the call log's filters. */
+export function callsWhere(scope: { organizationId: string; workspaceId: string }, f: CallFilters): Prisma.CallWhereInput {
+  const digits = f.q?.replace(/\D/g, "");
+  const [key, ...rest] = f.variable?.split("=") ?? [];
+  const value = rest.join("=");
+  return {
+    AND: [
+      within(scope),
+      { employeeId: f.employeeId, direction: f.direction, status: f.status, mode: f.mode, leadStatus: f.leadStatus, sentiment: f.sentiment },
+      f.from || f.to ? { createdAt: { ...(f.from && { gte: f.from }), ...(f.to && { lt: f.to }) } } : {},
+      f.minSec !== undefined || f.maxSec !== undefined ? { durationSec: { ...(f.minSec !== undefined && { gte: f.minSec }), ...(f.maxSec !== undefined && { lte: f.maxSec }) } } : {},
+      digits ? { OR: [{ to: { contains: digits } }, { from: { contains: digits } }] } : {},
+      f.callListId ? { callListEntry: { callListId: f.callListId } } : {},
+      f.transferred ? { transfers: { some: {} } } : {},
+      // Variables keep their type (3, true); the filter is text, so it matches the value written any of those ways.
+      key
+        ? {
+            OR: [
+              { variables: { path: [key], equals: value } },
+              ...(value.trim() !== "" && Number.isFinite(Number(value)) ? [{ variables: { path: [key], equals: Number(value) } }] : []),
+              ...(value === "true" || value === "false" ? [{ variables: { path: [key], equals: value === "true" } }] : []),
+            ],
+          }
+        : {},
+    ],
+  };
+}
+
 async function namesFor(scope: { organizationId: string; workspaceId: string }, calls: { id: string; employeeId: string; customerId: string | null }[]) {
   const customerIds = [...new Set(calls.flatMap((c) => (c.customerId ? [c.customerId] : [])))];
   const [nameOf, profiles, entries] = await Promise.all([
@@ -1437,21 +1467,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
   app.get("/workspaces/:workspaceId/calls", async (req): Promise<CallPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const { employeeId, direction, status, from, to, q, callListId, mode, ...paging } = listCallsQuery.parse(req.query);
+    const { limit, cursor, before, last, ...filters } = listCallsQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the list it came from: same workspace and filters.
-    const k = keysetQuery(paging, pagingContext(scope.workspaceId, employeeId, direction, status, from?.toISOString(), to?.toISOString(), q, callListId, mode), "date", "createdAt");
-    const digits = q?.replace(/\D/g, "");
+    const k = keysetQuery({ limit, cursor, before, last }, pagingContext(scope.workspaceId, JSON.stringify(filters)), "date", "createdAt");
     const calls = await prisma.call.findMany({
-      where: {
-        AND: [
-          within(scope),
-          { employeeId, direction, status, mode, ...((from || to) && { createdAt: { ...(from && { gte: from }), ...(to && { lt: to }) } }) },
-          digits ? { OR: [{ to: { contains: digits } }, { from: { contains: digits } }] } : {},
-          callListId ? { callListEntry: { callListId } } : {},
-          k.where,
-        ],
-      },
+      where: { AND: [callsWhere(scope, filters), k.where] },
       include: { recording: { select: { id: true } } },
       orderBy: [{ createdAt: k.order }, { id: k.order }],
       take: k.take,
@@ -1459,6 +1480,35 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const { page, nextCursor, prevCursor } = k.page(calls, (c) => c.createdAt);
     const names = await namesFor(within(scope), page);
     return { data: page.map((c) => toSummary(c, names(c))), nextCursor, prevCursor };
+  });
+
+  // The filtered call log as CSV, newest first. Admins only: it holds numbers, names and summaries.
+  // Cells that start like a formula are prefixed with ' so a spreadsheet shows them as text.
+  // shortcut: newest 10,000 calls, no paging; stream when a workspace needs more
+  app.get("/workspaces/:workspaceId/calls/export", async (req, reply) => {
+    const { workspaceId } = workspaceParams.parse(req.params);
+    const filters = callFiltersQuery.parse(req.query);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const calls = await prisma.call.findMany({
+      where: callsWhere(scope, filters),
+      include: { recording: { select: { id: true } }, _count: { select: { transfers: true } } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 10_000,
+    });
+    const names = await namesFor(within(scope), calls);
+    const keys = [...new Set(calls.flatMap((c) => Object.keys((c.variables as object | null) ?? {})))].sort();
+    const cell = (v: unknown) => {
+      const t = v === null || v === undefined ? "" : String(v);
+      return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replaceAll('"', '""')}"`;
+    };
+    const header = ["created_at", "direction", "status", "from", "to", "employee", "customer", "duration_sec", "lead_status", "sentiment", "transferred", "recorded", "summary", ...keys.map((k) => `var_${k}`)];
+    const rows = calls.map((c) => {
+      const n = names(c);
+      const vars = (c.variables as Record<string, unknown> | null) ?? {};
+      return [c.createdAt.toISOString(), c.direction, c.status, c.from, c.to, n.employeeName, n.customerName, c.durationSec, c.leadStatus, c.sentiment, c._count.transfers > 0, !!c.recording, c.summary, ...keys.map((k) => vars[k])];
+    });
+    void reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", 'attachment; filename="calls.csv"').header("cache-control", "no-store");
+    return [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
   });
 
   app.get("/workspaces/:workspaceId/calls/:callId", async (req): Promise<CallDetail> => {

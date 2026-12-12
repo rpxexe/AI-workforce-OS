@@ -1,7 +1,8 @@
 // Phone numbers and calls.
 import { z } from "zod";
 import { pagingQuery, type CursorPage } from "./paging.ts";
-import { postCallOverrideSchema, type LeadStatus, type Sentiment, type SentimentTrend, type VariableValue } from "./post-call.ts";
+import { SENTIMENTS } from "./insights.ts";
+import { LEAD_STATUSES, postCallOverrideSchema, type LeadStatus, type Sentiment, type SentimentTrend, type VariableValue } from "./post-call.ts";
 
 export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +14155550100");
 /** "{name}" is replaced with the employee's name when the call starts. */
@@ -185,8 +186,8 @@ export type CallSummary = {
 
 export const CALL_STATUSES = ["QUEUED", "RINGING", "IN_PROGRESS", "COMPLETED", "BUSY", "NO_ANSWER", "FAILED", "CANCELED"] as const satisfies readonly CallStatus[];
 
-/** Filters and cursor paging of `GET /workspaces/:workspaceId/calls`, newest first. */
-export const listCallsQuery = z.object({
+/** The call log's filters: `GET .../calls` (with paging) and `GET .../calls/export` (CSV). */
+export const callFiltersQuery = z.object({
   employeeId: z.string().min(1).optional(),
   direction: z.enum(["INBOUND", "OUTBOUND"]).optional(),
   status: z.enum(CALL_STATUSES).optional(),
@@ -196,9 +197,32 @@ export const listCallsQuery = z.object({
   q: z.string().trim().max(40).optional(),
   callListId: z.string().min(1).optional(),
   mode: z.enum(["ai", "bridge"]).optional(),
-  ...pagingQuery,
+  /** Phase D: what the post-call analysis found. "callback" finds the leads who asked to be called back. */
+  leadStatus: z.enum(LEAD_STATUSES).optional(),
+  sentiment: z.enum(SENTIMENTS).optional(),
+  /** "true": calls handed to a person by a live transfer. */
+  transferred: z.literal("true").optional(),
+  /** Talk time in seconds, inclusive. */
+  minSec: z.coerce.number().int().min(0).max(86_400).optional(),
+  maxSec: z.coerce.number().int().min(0).max(86_400).optional(),
+  /** An extracted variable's value, as "key=value" (the value as text: 3, true and three all match as written). */
+  variable: z.string().trim().max(200).regex(/^[A-Za-z0-9_.-]{1,60}=.+$/, "Write it as name=value").optional(),
 });
+export type CallFilters = z.infer<typeof callFiltersQuery>;
+
+/** Filters and cursor paging of `GET /workspaces/:workspaceId/calls`, newest first. */
+export const listCallsQuery = callFiltersQuery.extend(pagingQuery);
 export type ListCallsQuery = z.infer<typeof listCallsQuery>;
+
+/** The calls page's filter controls a saved view keeps ("range" is relative: today, 7 or 30 days). */
+export const CALL_VIEW_KEYS = ["employeeId", "direction", "mode", "status", "range", "q", "leadStatus", "sentiment", "transferred", "minSec", "maxSec", "variable"] as const;
+/** A workspace's saved call-log view: a name and the filters it applies. */
+export const savedCallViewSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  filters: z.partialRecord(z.enum(CALL_VIEW_KEYS), z.string().max(200)),
+});
+export type SavedCallViewInput = z.infer<typeof savedCallViewSchema>;
+export type SavedCallView = SavedCallViewInput & { id: string; createdBy: string; createdAt: string };
 export type CallPage = CursorPage<CallSummary>;
 
 /** Whether an employee records its phone calls (callers hear that they are recorded). */

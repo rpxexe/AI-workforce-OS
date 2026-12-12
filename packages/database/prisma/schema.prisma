@@ -58,6 +58,7 @@ model Organization {
   marketplaceReviews  MarketplaceReview[]
   marketplaceReports  MarketplaceReport[]
   marketplaceAudit    MarketplaceAuditLog[]
+  savedCallViews      SavedCallView[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -2079,6 +2080,21 @@ model VoiceClone {
   consentBy       String
   createdBy       String
   createdAt       DateTime @default(now())
+
+  @@index([organizationId, workspaceId])
+}
+
+/// Phase D: a named set of call-log filters, shared with the workspace.
+model SavedCallView {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  name           String
+  /// The calls page's filter controls (CALL_VIEW_KEYS): { leadStatus: "interested", range: "7" }.
+  filters        Json
+  createdBy      String // Clerk user id
+  createdAt      DateTime     @default(now())
 
   @@index([organizationId, workspaceId])
 }
