@@ -14,11 +14,14 @@ export const FILLER_PHRASES: Phrases = {
   hi: ["एक पल।", "मैं देखता हूँ।", "जी, एक सेकंड।"],
   "hi-en": ["Ek second.", "Main check karta hoon.", "Haan, ek minute."],
 };
-/** Listening sounds, said while the caller talks for a long time. */
+/**
+ * Listening sounds, said while the caller talks for a long time. Real words only: speech models say made-up sounds
+ * ("mm-hmm", "hmm") unreliably, and a clip is cached, so a bad take would repeat on every call.
+ */
 export const BACKCHANNEL_PHRASES: Phrases = {
-  en: ["Mm-hmm.", "Okay.", "Right."],
-  hi: ["हाँ।", "अच्छा।", "जी।"],
-  "hi-en": ["Haan.", "Achha.", "Hmm."],
+  en: ["Okay.", "Right.", "I see."],
+  hi: ["हाँ जी।", "अच्छा।", "जी।"],
+  "hi-en": ["Haan ji.", "Achha.", "Okay."],
 };
 
 const clips = new Map<string, Promise<Buffer | null>>();
