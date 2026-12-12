@@ -831,10 +831,10 @@ gives older versions today's behaviour (fillers off, ring 0, one "Are you still 
 default: it only acts on outbound calls whose first words match screener phrases, and never asks the model.
 Fillers are synthesized once per process per TTS provider, voice, speed, language and phrase (`TTSProvider.voice`
 names the voice), and only played when the reply has no audio after 700 ms; the clip goes into the same output queue
-as the reply, so the reply follows it and a barge-in clears both. Ringing and DTMF are tones we generate and send as
-call audio, not provider features: no provider API, the same on every provider, recorded like everything else. In-band
-DTMF works with phone menus that listen to the audio; menus that only take out-of-band (RFC 2833) digits will not hear
-it. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
+as the reply, so the reply follows it and a barge-in clears both. The ring is a tone we generate and send as
+call audio, not a provider feature: the same on every provider, recorded like everything else. Key presses (DTMF in or
+out, a `send_dtmf` tool) were built and then removed at the owner's request (2026-12-12): calls should feel like talking
+to a person, not an old IVR menu. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
 employee's language. The noise-reduction switch was not built: none of our live recognizers takes one, so the call's
 noise floor is measured instead (the quietest tenth of 20 ms frames). The event timeline is kept in memory and written
 in one `createMany` when the call ends; a crashed instance loses it (`shortcut:` in `session.ts`).

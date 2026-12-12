@@ -621,8 +621,7 @@ stream (apps/api/src/voice/session.ts), one per call:
 - STT `open` takes `endpointingMs` and `languages`; turns carry the detected `language` (Deepgram). TTS `synthesize`
   takes `speed`; providers expose `voice`.
 - Session (`voice/session.ts`): `lines()` and speech follow the current language; fillers (`voice/fillers.ts`); ring,
-  DTMF tones and `NoiseMeter` (`voice/ambient.ts`); pressed keys become a turn after 1.5 s; `send_dtmf` tool input is
-  played as tones; the prompt adds hesitation and end-call lines (`callSection` in `agent-runtime/src/context.ts`).
+  tone and `NoiseMeter` (`voice/ambient.ts`); the prompt adds hesitation and end-call lines (`callSection` in `agent-runtime/src/context.ts`).
 - `CallEvent { callId, type (CALL_EVENT_TYPES), offsetMs, data }`, inserted once in `finish`.
 
 ## Channels

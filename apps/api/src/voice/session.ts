@@ -18,7 +18,7 @@ import type { WebSocket } from "ws";
 import { recordMessage } from "../channels/service.ts";
 import { configOf } from "../employees.ts";
 import { assignConversation, returnToAi } from "../inbox.ts";
-import { dtmfTones, DTMF_DIGITS, NoiseMeter, officeTone, PacedMixer, ringTone, roomTone } from "./ambient.ts";
+import { NoiseMeter, officeTone, PacedMixer, ringTone, roomTone } from "./ambient.ts";
 import type { CallBus, CallCommand, CallEvent } from "./bus.ts";
 import { Fillers, whenLate } from "./fillers.ts";
 import { CallRecorder, type RecordingInput } from "./recording.ts";
@@ -75,8 +75,6 @@ const WEB_HANDOFF_WAIT_MS = 60_000;
 const WATCH_MS = 25_000;
 /** Monitors get each side's audio in batches this long. */
 const TAP_MS = 100;
-/** Digits the caller presses are one turn once no other digit comes for this long. */
-const DTMF_TURN_MS = 1500;
 /** A call keeps at most this many timeline events (a 2-hour call has far fewer). */
 const MAX_EVENTS = 3000;
 /** What a call-screening assistant says (Google Call Screen, iPhone Live Voicemail, carrier screeners). */
@@ -396,9 +394,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   /** The greeting while it plays; the caller cannot talk over it when welcomeInterruptible is off. */
   let greeting: Speaker | undefined;
   const greetingLocked = () => !settings.welcomeInterruptible && !!greeting?.active;
-  /** Digits pressed and not yet sent as a turn. */
-  let digits = "";
-  let digitsTimer: NodeJS.Timeout | undefined;
   /** Times the employee introduced itself to a call screener (at most twice). */
   let screened = 0;
 
@@ -572,12 +567,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         logTurn(userText, replyText, null, Date.now() - turnStarted);
       } else if (result.type === "tool" && result.status !== "running") {
         note("tool_call", { tool: result.tool, status: result.status });
-        // The employee presses keys in a phone menu: touch tones go out after what it has said so far.
-        const keys = (result.input as { digits?: unknown } | undefined)?.digits;
-        if (result.tool === "send_dtmf" && result.status === "SUCCEEDED" && typeof keys === "string" && DTMF_DIGITS.test(keys)) {
-          out.audio(dtmfTones(keys));
-          note("dtmf", { digits: keys, direction: "out" });
-        }
       } else if (result.type === "error") {
         log.error({ err: result.cause, kind: result.kind, callId }, "Voice turn failed");
         logTurn(userText, null, result.message, Date.now() - turnStarted);
@@ -817,21 +806,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       .catch((err: unknown) => log.error({ err, callId }, "Reading who answered failed"));
   }
 
-  /** A key the caller pressed: the keys become one turn ("Pressed 1 2") once no other comes for DTMF_TURN_MS. */
-  const pressed = (digit: string) => {
-    if (finished || voicemail || waitingForPerson || holding || person) return;
-    heardCaller();
-    note("dtmf", { digit, direction: "in" });
-    digits += digit;
-    clearTimeout(digitsTimer);
-    digitsTimer = setTimeout(() => {
-      const keys = digits;
-      digits = "";
-      if (finished || person) return;
-      respond(`(Pressed ${keys.split("").join(" ")})`).catch((err: unknown) => log.error({ err, callId }, "Voice turn crashed"));
-    }, DTMF_TURN_MS);
-  };
-
   const session = {
     handle(e: MediaEvent) {
       if (e.type === "audio") {
@@ -841,7 +815,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
         stt?.send(e.audio);
       }
       else if (e.type === "mark") for (const speaker of speakers) speaker.heard(e.name);
-      else if (e.type === "dtmf" && /^[0-9*#A-D]$/.test(e.digit)) pressed(e.digit);
     },
 
     /** The call ended (hang-up or stream closed). Runs once. */
@@ -856,7 +829,6 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       clearTimeout(personTimer);
       clearTimeout(tapTimer);
       clearTimeout(supervisorTimer);
-      clearTimeout(digitsTimer);
       detach?.();
       stt?.close();
       supervisorStt?.close();

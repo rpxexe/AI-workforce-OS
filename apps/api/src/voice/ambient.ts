@@ -68,15 +68,6 @@ export function ringTone(seconds: number): Buffer {
   return encode(Array.from({ length: samples }, (_, i) => cycle[i % cycle.length]!));
 }
 
-const DTMF_ROWS: Record<string, number> = { "1": 697, "2": 697, "3": 697, A: 697, "4": 770, "5": 770, "6": 770, B: 770, "7": 852, "8": 852, "9": 852, C: 852, "*": 941, "0": 941, "#": 941, D: 941 };
-const DTMF_COLUMNS: Record<string, number> = { "1": 1209, "4": 1209, "7": 1209, "*": 1209, "2": 1336, "5": 1336, "8": 1336, "0": 1336, "3": 1477, "6": 1477, "9": 1477, "#": 1477, A: 1633, B: 1633, C: 1633, D: 1633 };
-export const DTMF_DIGITS = /^[0-9*#A-D]+$/;
-
-/** In-band touch tones for `digits` (0-9, *, #, A-D): 150 ms each, 100 ms apart. Works on any phone line, no provider API. */
-export function dtmfTones(digits: string): Buffer {
-  return encode(digits.split("").flatMap((d) => [...tones([DTMF_ROWS[d]!, DTMF_COLUMNS[d]!], 0.15, 6000), ...silence(0.1)]));
-}
-
 /**
  * The caller's background noise: the level (dBFS) of the quietest tenth of 20 ms frames, which are the pauses between
  * words. Kept as a histogram, so a long call costs no memory.

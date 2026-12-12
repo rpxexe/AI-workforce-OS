@@ -131,8 +131,7 @@ export type HeldNotice = {
 export type TurnEvent =
   | { type: "text"; text: string }
   /** A tool call starting ("running") and how it ended; the web chat widget shows it while it works. */
-  /** `input`: the tool's arguments, once it finished (phone calls act on send_dtmf's digits). */
-  | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus; input?: unknown }
+  | { type: "tool"; tool: string; status: "running" | ToolExecutionStatus }
   /** `handoff`: this turn handed the conversation to people; the reply ends with the handoff message. */
   | { type: "done"; conversation: ConversationSummary; messages: [ConversationMessage, ConversationMessage]; handoff?: TurnHandoff; endCall?: true }
   /** People have the conversation: the message was saved and the AI did not answer. */
@@ -493,7 +492,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
           signal,
         );
         toolsUsed.push({ executionId: outcome.executionId, tool: call.name, status: outcome.status });
-        yield { type: "tool", tool: call.name, status: outcome.status, input: call.input };
+        yield { type: "tool", tool: call.name, status: outcome.status };
         results.push(outcome.result);
         // The model still answers (and explains the failure); people take over after this reply.
         if (outcome.status === "FAILED" && escalation.enabled && escalation.onToolFailure)

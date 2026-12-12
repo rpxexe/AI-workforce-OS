@@ -23,17 +23,14 @@ versions saved earlier read the same as before (`configOf` merges defaults).
 
 Greetings fill `{{variables}}` from the call's lead details and variables; unknown ones are dropped.
 
-**DTMF.** Digits the caller presses (Twilio, SignalWire, Plivo, Telnyx, Exotel already parse them) become a caller turn
-("Pressed 1 2") after 1.5 s without another digit. A new `send_dtmf` tool lets the employee press digits in a phone menu:
-the session plays in-band DTMF tones into the call, so it works on every provider with no provider API.
-
 **Call event timeline (F2).** A `CallEvent` table (`callId`, `type`, `offsetMs`, `data`). The session always records
 `stt_final`, `llm_first_token`, `tts_first_audio`, `barge_in`, `tool_call`, `transfer`, `silence`, `voicemail`,
-`screener`, `filler`, `dtmf`, `language` and a `noise` level (dBFS of the quietest tenth of the caller's audio), and
+`screener`, `filler`, `language` and a `noise` level (dBFS of the quietest tenth of the caller's audio), and
 writes them in one insert when the call ends. Phase D reads them (replay, latency profile).
 
 ## Not built, and why
 
+- Key presses (DTMF): removed at the owner's request; calls should not feel like an IVR menu.
 - Noise-reduction switch: none of our live recognizers takes one; the per-call noise level is measured instead.
 - Dynamic (model-written) idle messages, VAD confidence and minimum speech length: kept out to stay small.
 - LLM fallback models and per-model latency: they belong to model routing and analysis (Phase D).

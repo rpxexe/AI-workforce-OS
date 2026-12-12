@@ -5,7 +5,7 @@ import { mock, test } from "node:test";
 import { systemPrompt } from "@workforce/agent-runtime";
 import { defaultCallSettings, defaultEmployeeConfig } from "@workforce/shared";
 import type { TTSProvider } from "@workforce/tts";
-import { dtmfTones, NoiseMeter, ringTone } from "./voice/ambient.ts";
+import { NoiseMeter, ringTone } from "./voice/ambient.ts";
 import { FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
 import { greetingText, knowledgeTermsOf } from "./voice/session.ts";
 
@@ -61,10 +61,8 @@ test("filler clips are synthesized once per voice and language, and rotate", asy
   assert.equal(a.next("ja"), null, "no phrases in that language: no filler");
 });
 
-test("ring and touch tones have the right lengths", () => {
+test("the ring tone has the right length", () => {
   assert.equal(ringTone(3).length, 24_000);
-  // 150 ms tone + 100 ms gap per digit at 8 kHz.
-  assert.equal(dtmfTones("12#").length, 3 * 2000);
 });
 
 test("noise meter reads the quiet floor between words", () => {
@@ -72,7 +70,7 @@ test("noise meter reads the quiet floor between words", () => {
   assert.equal(meter.level(), null);
   // 2 s of the quietest mu-law value (silence), then a loud tone.
   meter.add(Buffer.alloc(16_000, 0xff));
-  meter.add(dtmfTones("5555"));
+  meter.add(ringTone(1));
   const level = meter.level();
   assert.ok(level !== null && level <= -60, `quiet floor, got ${level}`);
 });
