@@ -24,12 +24,13 @@ export function playHTProvider({
 }): TTSProvider {
   return {
     name: "playht",
-    synthesize(text, { language, signal }) {
+    voice,
+    synthesize(text, { language, signal, speed }) {
       const languageName = languageNames.of(language.split("-")[0] || "en")?.toLowerCase();
       const response = fetchImpl(`${api}/api/v2/tts/stream`, {
         method: "POST",
         headers: { AUTHORIZATION: apiKey, "X-USER-ID": userId, accept: "audio/basic", "content-type": "application/json" },
-        body: JSON.stringify({ text, voice, voice_engine: model, output_format: "mulaw", sample_rate: 8000, language: languageName }),
+        body: JSON.stringify({ text, voice, voice_engine: model, output_format: "mulaw", sample_rate: 8000, language: languageName, ...(speed && speed !== 1 && { speed }) }),
         signal,
       });
       response.catch(() => {}); // reported when read

@@ -24,6 +24,7 @@ const COPY: Record<ToolName, Copy> = {
   send_whatsapp: { label: "WhatsApp", blurb: "Messages the customer on WhatsApp.", group: "Messages" },
   schedule_callback: { label: "Schedule a callback", blurb: "Calls the customer back at a time they choose.", group: "Phone calls" },
   end_call: { label: "End the call", blurb: "Hangs up politely once the caller is done.", group: "Phone calls" },
+  send_dtmf: { label: "Press keys", blurb: "Chooses options in automated phone menus.", group: "Phone calls" },
   run_workflow: { label: "Start a workflow", blurb: "Runs one of the workflows you allow.", group: "Automations & integrations" },
   http_request: { label: "Call approved APIs", blurb: "Looks up or sends data on websites you approve.", group: "Automations & integrations" },
   send_webhook: { label: "Webhook to your systems", blurb: "Tells your own systems when something happens.", group: "Automations & integrations" },

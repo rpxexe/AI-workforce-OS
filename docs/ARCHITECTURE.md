@@ -613,6 +613,18 @@ stream (apps/api/src/voice/session.ts), one per call:
 - Calls: `CallSummary.leadStatus|sentiment`, `CallDetail.sentimentTrend|variables|analyzedAt|analysisError`;
   public `call.completed` adds the same fields and waits for `analyzedAt` (or 15 min).
 
+## Call quality (2026-12-12, spec `docs/superpowers/specs/2026-12-12-call-quality-design.md`)
+
+- Settings: `callSettingsSchema` (`packages/shared/src/employee.ts`) adds `listening`, `languages`, `languageSwitch`,
+  `idleMessages`, `endCallWhen`, `fillers`, `hesitations`, `ringSeconds`, `screener`, `welcomeInterruptible`,
+  `voiceSpeed`, `knowledgeTerms`. Dashboard: `components/employees/employee-call-quality.tsx`.
+- STT `open` takes `endpointingMs` and `languages`; turns carry the detected `language` (Deepgram). TTS `synthesize`
+  takes `speed`; providers expose `voice`.
+- Session (`voice/session.ts`): `lines()` and speech follow the current language; fillers (`voice/fillers.ts`); ring,
+  DTMF tones and `NoiseMeter` (`voice/ambient.ts`); pressed keys become a turn after 1.5 s; `send_dtmf` tool input is
+  played as tones; the prompt adds hesitation and end-call lines (`callSection` in `agent-runtime/src/context.ts`).
+- `CallEvent { callId, type (CALL_EVENT_TYPES), offsetMs, data }`, inserted once in `finish`.
+
 ## Channels
 
 ```

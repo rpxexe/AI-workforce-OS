@@ -30,9 +30,11 @@ export function assemblyAIProvider({
 }): STTProvider {
   return {
     name: "assemblyai",
-    open({ onEvent, keyterms }) {
+    open({ onEvent, keyterms, endpointingMs }) {
       const query = new URLSearchParams({ sample_rate: "8000", encoding: "pcm_mulaw", format_turns: "true" });
       if (keyterms?.length) query.set("keyterms_prompt", JSON.stringify(keyterms));
+      // Silence that ends a turn when the model is confident it is over.
+      if (endpointingMs) query.set("min_end_of_turn_silence_when_confident", String(endpointingMs));
       let socket: WebSocket;
       let closed = false;
       let failures = 0;

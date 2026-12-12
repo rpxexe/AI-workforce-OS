@@ -25,7 +25,7 @@ const VOICEMAIL_LABELS: Record<CallSettings["voicemail"]["action"], string> = {
 };
 const AMBIENT_LABELS: Record<CallSettings["ambient"], string> = { none: "None", room: "Room", office: "Office", custom: "Your own sound" };
 
-function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
+export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>

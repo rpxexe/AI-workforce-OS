@@ -1,0 +1,96 @@
+// Phase C, call quality: fillers, tones, the noise meter, greeting variables, knowledge terms and the call prompt lines.
+// No database needed.
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { systemPrompt } from "@workforce/agent-runtime";
+import { defaultCallSettings, defaultEmployeeConfig } from "@workforce/shared";
+import type { TTSProvider } from "@workforce/tts";
+import { dtmfTones, NoiseMeter, ringTone } from "./voice/ambient.ts";
+import { FILLER_AFTER_MS, Fillers, whenLate } from "./voice/fillers.ts";
+import { greetingText, knowledgeTermsOf } from "./voice/session.ts";
+
+test("the filler plays only when the reply is late", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let played = 0;
+    // Audio arrived before 700 ms: no filler.
+    let firstAudio: number | null = null;
+    whenLate(() => firstAudio === null, () => played++);
+    mock.timers.tick(FILLER_AFTER_MS - 1);
+    firstAudio = Date.now();
+    mock.timers.tick(1);
+    assert.equal(played, 0);
+
+    // Still silent at 700 ms: one filler.
+    whenLate(() => true, () => played++);
+    mock.timers.tick(FILLER_AFTER_MS);
+    assert.equal(played, 1);
+
+    // The turn finished (cancelled) before 700 ms: none.
+    const cancel = whenLate(() => true, () => played++);
+    mock.timers.tick(100);
+    cancel();
+    mock.timers.tick(FILLER_AFTER_MS);
+    assert.equal(played, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("filler clips are synthesized once per voice and language, and rotate", async () => {
+  const asked: string[] = [];
+  const tts: TTSProvider = {
+    name: "fake",
+    voice: `v-${Math.random()}`,
+    synthesize(text) {
+      asked.push(text);
+      return (async function* () {
+        yield Buffer.from(text);
+      })();
+    },
+  };
+  const a = new Fillers(tts);
+  a.warm("en");
+  new Fillers(tts).warm("en");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(asked.length, 3, "each English phrase once, shared by both calls");
+  const first = a.next("en");
+  const second = a.next("en");
+  assert.ok(first && second && first.text !== second.text);
+  assert.equal(first.audio.toString(), first.text);
+  assert.equal(a.next("ja"), null, "no phrases in that language: no filler");
+});
+
+test("ring and touch tones have the right lengths", () => {
+  assert.equal(ringTone(3).length, 24_000);
+  // 150 ms tone + 100 ms gap per digit at 8 kHz.
+  assert.equal(dtmfTones("12#").length, 3 * 2000);
+});
+
+test("noise meter reads the quiet floor between words", () => {
+  const meter = new NoiseMeter();
+  assert.equal(meter.level(), null);
+  // 2 s of the quietest mu-law value (silence), then a loud tone.
+  meter.add(Buffer.alloc(16_000, 0xff));
+  meter.add(dtmfTones("5555"));
+  const level = meter.level();
+  assert.ok(level !== null && level <= -60, `quiet floor, got ${level}`);
+});
+
+test("greetings fill {{variables}} and drop unknown ones", () => {
+  assert.equal(greetingText("Hi {{customer_name}}, this is Asha about {{plan}}.", { customer_name: "Ravi" }, { plan: "Gold" }), "Hi Ravi, this is Asha about Gold.");
+  assert.equal(greetingText("Hi {{customer_name}}, this is Asha.", null, undefined), "Hi, this is Asha.");
+});
+
+test("knowledge terms: names used mid-sentence at least twice", () => {
+  const terms = knowledgeTermsOf(["Our plan Avodah Gold costs less. Buy Avodah Gold today.", "The office is in Pune. Visit Pune soon. This is it."]);
+  assert.deepEqual(terms.sort(), ["Avodah Gold", "Pune"]);
+});
+
+test("hesitations and the end-call condition reach the phone prompt only", () => {
+  const employee = { ...defaultEmployeeConfig(), name: "Asha", role: "Sales", calls: { ...defaultCallSettings(), hesitations: true, endCallWhen: "the caller booked a visit" } };
+  const voice = systemPrompt(employee, [], undefined, false, "voice");
+  assert.match(voice, /"um"/);
+  assert.match(voice, /End the call when: the caller booked a visit/);
+  assert.doesNotMatch(systemPrompt(employee, [], undefined, false, "whatsapp"), /End the call when/);
+});

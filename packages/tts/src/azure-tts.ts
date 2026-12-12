@@ -21,7 +21,8 @@ export function azureTTSProvider({
 }): TTSProvider {
   return {
     name: "azure_speech",
-    synthesize(text, { language, signal }) {
+    voice,
+    synthesize(text, { language, signal, speed }) {
       const locale = localeOf(language);
       const response = fetchImpl(`${host}/cognitiveservices/v1`, {
         method: "POST",
@@ -31,7 +32,7 @@ export function azureTTSProvider({
           "X-Microsoft-OutputFormat": "raw-8khz-8bit-mono-mulaw",
           "User-Agent": "ai-workforce-os",
         },
-        body: `<speak version="1.0" xml:lang="${escapeXml(locale)}"><voice name="${escapeXml(voice)}">${escapeXml(text)}</voice></speak>`,
+        body: `<speak version="1.0" xml:lang="${escapeXml(locale)}"><voice name="${escapeXml(voice)}">${speed && speed !== 1 ? `<prosody rate="${Math.round((speed - 1) * 100)}%">${escapeXml(text)}</prosody>` : escapeXml(text)}</voice></speak>`,
         signal,
       });
       response.catch(() => {}); // reported when read

@@ -18,6 +18,7 @@ export function cartesiaProvider({
 }): TTSProvider {
   return {
     name: "cartesia",
+    voice,
     synthesize(text, { language, signal }) {
       const response = fetchImpl(`${api}/tts/bytes`, {
         method: "POST",

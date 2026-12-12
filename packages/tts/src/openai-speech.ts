@@ -37,11 +37,12 @@ export function openAISpeechProvider({
 }): TTSProvider {
   return {
     name,
-    synthesize(text, { signal }) {
+    voice,
+    synthesize(text, { signal, speed }) {
       const response = fetchImpl(`${baseUrl}/audio/speech`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-        body: JSON.stringify({ model, voice, input: text, response_format: "wav" }),
+        body: JSON.stringify({ model, voice, input: text, response_format: "wav", ...(speed && speed !== 1 && { speed }) }),
         signal,
       });
       response.catch(() => {}); // reported when read

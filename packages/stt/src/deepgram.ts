@@ -2,8 +2,9 @@ import WebSocket from "ws";
 import { isMixedLanguage } from "@workforce/shared";
 import type { STTEvent, STTProvider } from "./types.ts";
 
-// Hinglish callers switch language mid-sentence: Nova-3's "multi" follows Hindi and English together.
-const listenFor = (language: string) => (isMixedLanguage(language) ? "multi" : language);
+// Hinglish callers switch language mid-sentence: Nova-3's "multi" follows Hindi and English together, and so does a
+// caller who may speak any of several languages.
+const listenFor = (language: string, languages: string[] = []) => (isMixedLanguage(language) || languages.length > 1 ? "multi" : language);
 
 // Nova-3 takes `keyterm`; older models only know `keywords`.
 const termsFor = (model: string, keyterms: string[] = []): [string, string][] => keyterms.map((t) => [model.startsWith("nova-3") ? "keyterm" : "keywords", t]);
@@ -12,7 +13,7 @@ type Message = {
   type?: string;
   is_final?: boolean;
   speech_final?: boolean;
-  channel?: { alternatives?: { transcript?: string }[] };
+  channel?: { alternatives?: { transcript?: string; /** With language=multi: the languages heard, most first. */ languages?: string[] }[] };
   description?: string;
 };
 
@@ -37,17 +38,18 @@ export function deepgramProvider({
 }): STTProvider {
   return {
     name: "deepgram",
-    open({ language, onEvent, keyterms }) {
+    open({ language, onEvent, keyterms, endpointingMs = 400, languages }) {
       const query = new URLSearchParams({
         model,
-        language: listenFor(language),
+        language: listenFor(language, languages),
         encoding: "mulaw",
         sample_rate: "8000",
         channels: "1",
         interim_results: "true",
         // A pause this long ends the caller's turn. Shorter answers faster but cuts people off.
-        endpointing: "400",
-        utterance_end_ms: "1000",
+        endpointing: String(endpointingMs),
+        // Deepgram's minimum is 1000 ms.
+        utterance_end_ms: String(Math.max(1000, endpointingMs * 2)),
         smart_format: "true",
         punctuate: "true",
       });
@@ -57,6 +59,7 @@ export function deepgramProvider({
       let failures = 0;
       let buffered: Buffer[] = [];
       let heard = ""; // final segments of the current turn
+      let heardIn: string | undefined; // the language of the turn's last final segment, with language=multi
       let lastSent = Date.now();
       let lastError: Error | undefined;
 
@@ -65,8 +68,10 @@ export function deepgramProvider({
       };
       const endTurn = () => {
         const text = heard.trim();
+        const detected = heardIn;
         heard = "";
-        if (text) emit({ type: "turn", text });
+        heardIn = undefined;
+        if (text) emit({ type: "turn", text, ...(detected && { language: detected }) });
       };
 
       const connect = () => {
@@ -90,7 +95,10 @@ export function deepgramProvider({
               if (text) emit({ type: "partial", text });
               return;
             }
-            if (text) heard += ` ${text}`;
+            if (text) {
+              heard += ` ${text}`;
+              heardIn = m.channel?.alternatives?.[0]?.languages?.[0] ?? heardIn;
+            }
             if (m.speech_final) endTurn();
           } else if (m.type === "UtteranceEnd") endTurn();
         });

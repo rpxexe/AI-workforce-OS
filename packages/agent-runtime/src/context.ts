@@ -75,6 +75,15 @@ function localeSection(employee: EmployeeConfig, channel: string) {
   return lines.join(" ");
 }
 
+/** Phone-call settings that are instructions: natural hesitations, and when to end the call. */
+function callSection(employee: EmployeeConfig) {
+  const calls = employee.calls as Partial<EmployeeConfig["calls"]> | undefined;
+  const lines = [];
+  if (calls?.hesitations) lines.push('Sound natural: now and then start a reply with a short hesitation such as "um", "hmm" or "let me see", but not in every reply.');
+  if (calls?.endCallWhen) lines.push(`End the call when: ${calls.endCallWhen}. Say a short goodbye that fits the conversation, then end the call (with the end_call tool if you have it).`);
+  return lines.join(" ");
+}
+
 /**
  * Turns an employee's configuration into the instructions the model runs under. `memory` is
  * given when the conversation is with a known customer; `customerMessage` (the latest one) steers the reply language.
@@ -111,6 +120,7 @@ export function systemPrompt(
       : "You have no tools: you cannot book, send or change anything. Say so if asked.",
     `It is now ${weekday}, ${clock} (${timezone}).`,
     CHANNEL_STYLE[channel],
+    channel === "voice" && callSection(employee),
   ];
   return sections.filter(Boolean).join("\n\n");
 }

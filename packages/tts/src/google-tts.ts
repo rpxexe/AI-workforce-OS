@@ -20,14 +20,15 @@ export function googleTTSProvider({
 }): TTSProvider {
   return {
     name: "google_tts",
-    synthesize(text, { language, signal }) {
+    voice,
+    synthesize(text, { language, signal, speed }) {
       const response = fetchImpl(`${api}/v1/text:synthesize?key=${encodeURIComponent(apiKey)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           input: { text },
           voice: { languageCode: localeOf(language), ...(voice ? { name: voice } : {}) },
-          audioConfig: { audioEncoding: "MULAW", sampleRateHertz: 8000 },
+          audioConfig: { audioEncoding: "MULAW", sampleRateHertz: 8000, ...(speed && speed !== 1 && { speakingRate: speed }) },
         }),
         signal,
       });

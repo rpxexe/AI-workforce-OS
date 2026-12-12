@@ -66,9 +66,11 @@ export class Speaker {
   private readonly language: string;
   private readonly out: Output;
   private readonly onError: (err: unknown) => void;
+  private readonly speed: number | undefined;
 
-  constructor(tts: TTSProvider, language: string, out: Output, onError: (err: unknown) => void) {
+  constructor(tts: TTSProvider, language: string, out: Output, onError: (err: unknown) => void, speed?: number) {
     this.tts = tts;
+    this.speed = speed;
     this.language = language;
     this.out = out;
     this.onError = onError;
@@ -124,7 +126,7 @@ export class Speaker {
     if (!sentence || this.interrupted) return;
     this.spoken += (this.spoken ? " " : "") + sentence;
     const name = `${this.id}-${++this.sentences}`;
-    const options = { language: this.language, signal: this.abort.signal };
+    const options = { language: this.language, signal: this.abort.signal, speed: this.speed };
     // The request starts here, while the sentence before is still playing, once a request slot is free.
     const audio = this.slot().then(() => this.retried(this.tts.synthesize(sentence, options), sentence, options));
     this.pending++;
@@ -168,7 +170,7 @@ export class Speaker {
   private async *retried(
     first: AsyncIterable<Buffer>,
     sentence: string,
-    options: { language: string; signal: AbortSignal },
+    options: { language: string; signal: AbortSignal; speed?: number },
   ): AsyncGenerator<Buffer> {
     let received = false;
     try {

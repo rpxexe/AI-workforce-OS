@@ -31,13 +31,14 @@ export function elevenLabsProvider({
 
   return {
     name: "elevenlabs",
-    synthesize(text, { language, signal }) {
+    voice: voiceId,
+    synthesize(text, { language, signal, speed }) {
       const response = voiceToUse().then((id) =>
         fetchImpl(`${baseUrl}/v1/text-to-speech/${id}/stream?output_format=ulaw_8000`, {
           method: "POST",
           headers: { "xi-api-key": apiKey, "content-type": "application/json", accept: "audio/basic" },
           // Normalization reads numbers, times and prices out properly; Flash leaves it off by default.
-          body: JSON.stringify({ text, model_id: model, ...(isMixedLanguage(language) ? {} : { language_code: isoOf(language) }), apply_text_normalization: "on" }),
+          body: JSON.stringify({ text, model_id: model, ...(isMixedLanguage(language) ? {} : { language_code: isoOf(language) }), apply_text_normalization: "on", ...(speed && speed !== 1 && { voice_settings: { speed: Math.min(speed, 1.2) } }) }),
           signal,
         }),
       );

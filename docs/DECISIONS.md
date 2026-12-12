@@ -823,3 +823,18 @@ running, which counts as delivered) instead of Google OAuth: the Calendar OAuth 
 scope, Google verification and every workspace reconnecting. Slack uses incoming webhooks for the same reason. Both
 URLs are secrets: sealed, shown only as a hint. One `crm` type covers HubSpot and Salesforce by naming the connection
 (`providers.crm(scope, record, connectionId)`).
+
+## Call quality: settings in the version, tones made in the session, timeline written at the end (2026-12-12)
+
+Phase C. Every new setting sits in the employee's versioned `calls` with a zod default, so `configOf`'s shallow merge
+gives older versions today's behaviour (fillers off, ring 0, one "Are you still there?"). Screener handling is on by
+default: it only acts on outbound calls whose first words match screener phrases, and never asks the model.
+Fillers are synthesized once per process per TTS provider, voice, speed, language and phrase (`TTSProvider.voice`
+names the voice), and only played when the reply has no audio after 700 ms; the clip goes into the same output queue
+as the reply, so the reply follows it and a barge-in clears both. Ringing and DTMF are tones we generate and send as
+call audio, not provider features: no provider API, the same on every provider, recorded like everything else. In-band
+DTMF works with phone menus that listen to the audio; menus that only take out-of-band (RFC 2833) digits will not hear
+it. Language switching needs a recognizer that reports the language (Deepgram `multi`); the others stay in the
+employee's language. The noise-reduction switch was not built: none of our live recognizers takes one, so the call's
+noise floor is measured instead (the quietest tenth of 20 ms frames). The event timeline is kept in memory and written
+in one `createMany` when the call ends; a crashed instance loses it (`shortcut:` in `session.ts`).

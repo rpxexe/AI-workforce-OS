@@ -9,6 +9,23 @@ const greeting = z.string().trim().min(1).max(300);
 
 /** The voice session's idle and maximum call length defaults (the API's VoiceLimits); also the defaults of an employee's call settings. */
 export const DEFAULT_IDLE_SEC = 15;
+/** Phase C (F2): what a call's event timeline records (CallEvent.type). */
+export const CALL_EVENT_TYPES = [
+  "stt_final",
+  "llm_first_token",
+  "tts_first_audio",
+  "barge_in",
+  "tool_call",
+  "transfer",
+  "silence",
+  "voicemail",
+  "screener",
+  "filler",
+  "dtmf",
+  "language",
+  "noise",
+] as const;
+export type CallEventType = (typeof CALL_EVENT_TYPES)[number];
 export const DEFAULT_MAX_CALL_MIN = 30;
 
 export const DEFAULT_INBOUND_GREETING = "Hi, this is {name}. How can I help you today?";
