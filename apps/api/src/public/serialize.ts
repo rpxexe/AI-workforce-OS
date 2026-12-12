@@ -3,6 +3,7 @@
 import type { Prisma } from "@workforce/database";
 import type {
   PublicCall,
+  PublicPlacedCall,
   PublicConversation,
   PublicCustomer,
   PublicEmployee,
@@ -129,7 +130,23 @@ export const toHandoff = (h: Prisma.HandoffGetPayload<object>): PublicHandoff =>
   requestedAt: iso(h.requestedAt),
 });
 
-export const toCall = (c: Prisma.CallGetPayload<object>): PublicCall => ({
+export const toPlacedCall = (c: Prisma.CallGetPayload<object>): PublicPlacedCall => ({
+  id: c.id,
+  employeeId: c.employeeId,
+  direction: lower(c.direction),
+  status: lower(c.status),
+  from: c.from,
+  to: c.to,
+  mode: c.mode === "bridge" ? "bridge" : "ai",
+  metadata: (c.metadata as Record<string, unknown> | null) ?? null,
+  createdAt: iso(c.createdAt),
+});
+
+/** `extra`: what call.completed adds when known (bridge calls: the recording link, transcript and summary). */
+export const toCall = (
+  c: Prisma.CallGetPayload<object>,
+  extra: { recordingUrl?: string | null; transcript?: { speaker: string; text: string; offsetMs: number }[]; summary?: string | null } = {},
+): PublicCall => ({
   id: c.id,
   employeeId: c.employeeId,
   conversationId: c.conversationId,
@@ -140,4 +157,9 @@ export const toCall = (c: Prisma.CallGetPayload<object>): PublicCall => ({
   durationSec: c.durationSec,
   createdAt: iso(c.createdAt),
   endedAt: isoOrNull(c.endedAt),
+  mode: c.mode === "bridge" ? "bridge" : "ai",
+  metadata: (c.metadata as Record<string, unknown> | null) ?? null,
+  recordingUrl: extra.recordingUrl ?? null,
+  transcript: (extra.transcript ?? []).map((t) => ({ speaker: lower(t.speaker), text: t.text, offsetMs: t.offsetMs })),
+  summary: extra.summary || null,
 });

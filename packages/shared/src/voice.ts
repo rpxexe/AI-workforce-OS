@@ -105,6 +105,8 @@ export type PhoneNumberInfo = {
   bridgeAfterCall: BridgeAfterCall;
   /** A routing secret exists (it is shown only once, when made). */
   hasRoutingSecret: boolean;
+  /** Only in the answer that made it (turning the bridge on): the routing secret, shown once. */
+  routingSecret?: string;
 };
 
 export type CallStatus = "QUEUED" | "RINGING" | "IN_PROGRESS" | "COMPLETED" | "BUSY" | "NO_ANSWER" | "FAILED" | "CANCELED";

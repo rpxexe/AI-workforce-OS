@@ -17,7 +17,7 @@ const answer = (status: number, body: string | object, delayMs = 0) =>
 
 test("askRouting: a signed POST; a valid answer bridges", async () => {
   let seen: { headers: Headers; body: string } | undefined;
-  const fetch = (async (_url: string, init?: RequestInit) => {
+  const fetch: typeof globalThis.fetch = (async (_url: string, init?: RequestInit) => {
     seen = { headers: new Headers(init?.headers), body: String(init?.body) };
     return Response.json({ to: "+919811000002", salespersonId: "rahul-01", metadata: { lead: 7 } });
   }) as unknown as typeof fetch;

@@ -1,3 +1,4 @@
+import { recordingLink } from "./voice/bridge.ts";
 import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -569,10 +570,16 @@ export async function buildApp(
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count });
+  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall } });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
-  const webhooks = webhookService({ secret: credentialsKey, previousSecret: previousSecretFromEnv(), fetch: options.webhooks?.fetch ?? safeFetch, log: app.log });
+  const webhooks = webhookService({
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    log: app.log,
+    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+  });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 
   // Phase 18: the AI Employee Marketplace.

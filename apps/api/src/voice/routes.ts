@@ -6,6 +6,8 @@ import { factWrites, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
   BRIDGE_AFTER_CALL,
+  type BridgeCall,
+  bridgeCallSchema,
   type RoutingOutcome,
   AMBIENT_MAX_BYTES,
   type AmbientAudio,
@@ -26,7 +28,8 @@ import {
 } from "@workforce/shared";
 import { openKey, sealKey } from "@workforce/providers";
 import type { STTProvider } from "@workforce/stt";
-import { dialResultOf, ENDED_STATUSES, HANG_UP, numberFromSipUri, TelephonyError, type DelegatedReport, type TelephonyProvider } from "@workforce/telephony";
+import { dialResultOf, ENDED_STATUSES, exotelNumber, HANG_UP, numberFromSipUri, TelephonyError, type DelegatedReport, type TelephonyProvider } from "@workforce/telephony";
+import { safeFetch } from "@workforce/tools";
 import type { ToolExecutor } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -43,7 +46,10 @@ import { AmbientError, loopFromWav } from "./ambient.ts";
 import type { CallBus } from "./bus.ts";
 import { extensionOf, SAMPLE_RATE, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { monitorRoutes } from "./monitor.ts";
-import { runCallSession, streamToken, type VoiceLimits } from "./session.ts";
+import { recordingNotice, runCallSession, streamToken, type VoiceLimits } from "./session.ts";
+import { askRouting, monoWav, recordingLinkValid, speechSegments, splitWav } from "./bridge.ts";
+import { assertPublicBaseUrl } from "../ai.ts";
+import { newWebhookSecret } from "../public/webhooks.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
 export type VoiceConfig = {
@@ -63,6 +69,8 @@ export type VoiceConfig = {
   limits: VoiceLimits;
   /** How long a browser call may wait for its media stream before it is ended unanswered (default 60 s). */
   webRingMs?: number;
+  /** The network routing webhooks are asked over; safeFetch (public https only) by default. Tests pass a fake. */
+  routingFetch?: typeof fetch;
 };
 
 type Ai = {
@@ -192,6 +200,14 @@ function jsonParams(rawBody: string): Record<string, string> {
 /** What the caller hears when no one picked up the transferred call. */
 const TRANSFER_UNANSWERED = "Sorry, no one from our team could take your call right now. Someone will call you back shortly. Goodbye.";
 
+/** Bridge calls: how long the dialed person's phone rings. */
+const BRIDGE_RING_SEC = 20;
+/** What a caller hears when nobody took a bridge call and the number's fallback is a message (no AI). */
+const BRIDGE_CALLBACK = "Sorry, no one could take your call right now. We will call you back shortly. Goodbye.";
+/** What the salesperson hears when the lead of a click-to-call did not answer. */
+const LEAD_UNANSWERED = "The customer did not answer. Goodbye.";
+const NO_BRIDGE = (name: string) => `${name} cannot bridge calls: use a Twilio, SignalWire, Telnyx, Plivo, Vonage or Exotel number`;
+
 /** Starts a browser call: the call's id, the media stream's address and the token it presents. */
 export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> }) => Promise<{ callId: string; streamUrl: string; token: string }>;
 
@@ -226,6 +242,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           answerUrl: `${publicUrl}${path}/answer`,
           transferUrl: `${publicUrl}${path}/transfer`,
           amdUrl: `${publicUrl}${path}/amd`,
+          recordingUrl: `${publicUrl}${path}/recording`,
+          noticeUrl: `${publicUrl}${path}/notice`,
+          bridgeAnswerUrl: `${publicUrl}${path}/bridge-answer`,
         };
       },
     };
@@ -309,7 +328,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    * A delegated call's transcript (the provider's agent talked): saved once as the call's conversation, transcript and
    * message log, with the summary and what was learned in the customer's memory. Retried webhooks find it saved.
    */
-  const saveReport = async (call: Prisma.CallGetPayload<object>, report: DelegatedReport, log: FastifyBaseLogger) => {
+  type Turn = { speaker: "CUSTOMER" | "EMPLOYEE" | "SALESPERSON"; text: string; offsetMs: number };
+  /** `learn`: customer memory (and so the summary) in the background, awaited (bridge calls send call.completed after it), or not at all. */
+  const saveReport = async (call: Prisma.CallGetPayload<object>, report: { summary: string; turns: Turn[] } | DelegatedReport, log: FastifyBaseLogger, learn: "background" | "await" | "skip" = "background") => {
     if (call.conversationId || report.turns.length === 0) return;
     const scope = { organizationId: call.organizationId, workspaceId: call.workspaceId };
     const firstWords = report.turns.find((t) => t.speaker === "CUSTOMER")?.text;
@@ -336,7 +357,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
             organizationId: conversation.organizationId,
             workspaceId: conversation.workspaceId,
             conversationId: conversation.id,
-            role: t.speaker === "CUSTOMER" ? ("USER" as const) : ("ASSISTANT" as const),
+            // The salesperson is a person, written like an agent's message in the inbox.
+            role: t.speaker === "CUSTOMER" ? ("USER" as const) : t.speaker === "SALESPERSON" ? ("AGENT" as const) : ("ASSISTANT" as const),
             content: t.text,
             ...(t.speaker === "EMPLOYEE" && { employeeVersion: call.employeeVersion, provider: call.provider }),
             createdAt: new Date(base + i), // keeps the turn order
@@ -365,15 +387,17 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       });
     if (saved) ai.onSaved?.({ organizationId: saved.organizationId, workspaceId: saved.workspaceId, employeeId: saved.employeeId, conversationId: saved.id });
     if (!saved || !call.customerId) return;
-    const said = (speaker: "CUSTOMER" | "EMPLOYEE") =>
+    if (learn === "skip") return;
+    const said = (customer: boolean) =>
       report.turns
-        .filter((t) => t.speaker === speaker)
+        .filter((t) => customer === (t.speaker === "CUSTOMER"))
         .map((t) => t.text)
         .join("\n");
-    void ai
+    const learning = ai
       .memory(scope)
-      .remember({ ...scope, customerId: call.customerId, conversationId: saved.id, customerMessage: said("CUSTOMER"), reply: said("EMPLOYEE") })
+      .remember({ ...scope, customerId: call.customerId, conversationId: saved.id, customerMessage: said(true), reply: said(false) })
       .catch((err: unknown) => log.error({ err, callId: call.id }, "Updating customer memory failed"));
+    if (learn === "await") await learning;
   };
 
   const liveVersion = async (employeeId: string, customer: string) => {
@@ -385,7 +409,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    * Takes an inbound call to one of our numbers: the Call row (once per provider call id, since providers retry), or
    * what the caller should hear instead. The number must be on the account the call came in on.
    */
-  const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: { id: string } }> => {
+  const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: Prisma.CallGetPayload<object>; number: Prisma.PhoneNumberGetPayload<object>; aiReady: boolean }> => {
     to = numberFromSipUri(to);
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
     // The number must be on the account that called: another organization's connection cannot ring it.
@@ -401,10 +425,13 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         return { refused: "This number is not in service." }; // sealed under another key: the window is unusable
       }
     }
+    const bridge = number.routing === "bridge";
     const version = await liveVersion(number.employeeId, from);
-    if (!version) return { refused: "Sorry, no one is available to take your call right now. Please try again later." };
-    const speech = await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null });
-    if (!speech.stt?.open || !speech.tts) return { refused: "Sorry, this line is not set up to take calls yet. Please try again later." };
+    // A bridge number needs no AI to bridge: whether the employee could answer decides only the fallback.
+    if (!version && !bridge) return { refused: "Sorry, no one is available to take your call right now. Please try again later." };
+    const speech = version ? await speechFor({ organizationId: number.organizationId, workspaceId: number.workspaceId, employeeId: number.employeeId, workflowId: null }) : null;
+    const speechReady = !!speech?.stt?.open && !!speech.tts;
+    if (!speechReady && !bridge) return { refused: "Sorry, this line is not set up to take calls yet. Please try again later." };
     // Plan limits (Phase 16): no new calls once the period's voice minutes are used up; a call in progress finishes.
     if (await ai.planLimits?.(number.organizationId, ["voiceMinutes"])) return { refused: "Sorry, this line cannot take calls right now. Please try again later." };
 
@@ -417,7 +444,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         data: {
           ...scope,
           employeeId: number.employeeId,
-          employeeVersion: version.number,
+          employeeVersion: version?.number ?? (await latestVersionNumber(number.employeeId)),
           customerId,
           direction: "INBOUND",
           status: "RINGING",
@@ -426,7 +453,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           provider: telephony.name,
           connectionId,
           providerCallId: sid,
-          greeting: greetingFor(number.greeting, version),
+          greeting: version ? greetingFor(number.greeting, version) : "",
+          mode: bridge ? "bridge" : "ai",
           participants: {
             create: [
               { role: "CUSTOMER", phoneNumber: from, customerId },
@@ -436,7 +464,206 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         },
       });
     }
-    return { call };
+    return { call, number, aiReady: !!version && speechReady };
+  };
+
+  const latestVersionNumber = async (employeeId: string) =>
+    (await prisma.aiEmployeeVersion.findFirst({ where: { employeeId }, orderBy: { number: "desc" }, select: { number: true } }))?.number ?? 1;
+
+  /** The recording notice in the language of the employee version the call is on. */
+  const noticeFor = async (call: { employeeId: string; employeeVersion: number }) => {
+    const version = await prisma.aiEmployeeVersion.findFirst({ where: { employeeId: call.employeeId, number: call.employeeVersion }, select: { language: true } });
+    return recordingNotice(version?.language ?? "en");
+  };
+
+  /** The number a bridge call came in on or went out from, for its settings. */
+  const bridgeNumberOf = (call: { direction: string; from: string; to: string }) => prisma.phoneNumber.findUnique({ where: { number: call.direction === "INBOUND" ? call.to : call.from } });
+
+  /** The markup that dials the bridge leg: the notice, the dial with its whisper, and the two-channel recording. */
+  const bridgeAnswer = async (telephony: TelephonyProvider, connectionId: string | null, call: Prisma.CallGetPayload<object>, transfer: { id: string; to: string }) => {
+    const urls = ready().urls(telephony, connectionId);
+    return telephony.bridgeMarkup!({
+      to: transfer.to,
+      notice: await noticeFor(call),
+      actionUrl: `${urls.transferUrl}?transferId=${transfer.id}`,
+      recordingUrl: `${urls.recordingUrl}?callId=${call.id}`,
+      whisperUrl: `${urls.noticeUrl}?callId=${call.id}`,
+      timeoutSec: BRIDGE_RING_SEC,
+    });
+  };
+
+  /**
+   * The "call back" task of a bridge call nobody took (fallback "message"): a voice conversation waiting in the inbox
+   * queue, with a missed_call handoff. Once per call.
+   */
+  const logMissedCall = async (call: Prisma.CallGetPayload<object>) => {
+    if (call.conversationId) return;
+    const scope = { organizationId: call.organizationId, workspaceId: call.workspaceId };
+    const saved = await prisma
+      .$transaction(async (tx) => {
+        const conversation = await tx.conversation.create({
+          data: {
+            ...scope,
+            employeeId: call.employeeId,
+            channel: "voice",
+            title: `Missed call from ${call.from}`,
+            createdBy: "voice",
+            status: "WAITING_FOR_HUMAN",
+            ...(call.customerId && { customer: { create: { customerId: call.customerId } } }),
+          },
+        });
+        const { count } = await tx.call.updateMany({ where: { id: call.id, conversationId: null }, data: { conversationId: conversation.id } });
+        if (count === 0) throw new AlreadySaved();
+        await tx.handoff.create({
+          data: { ...scope, conversationId: conversation.id, employeeId: call.employeeId, trigger: "missed_call", reason: `Nobody took the call to ${call.to}. Call ${call.from} back.` },
+        });
+        return conversation;
+      })
+      .catch((err: unknown) => {
+        if (err instanceof AlreadySaved) return null;
+        throw err;
+      });
+    if (saved) ai.onSaved?.({ ...scope, employeeId: call.employeeId, conversationId: saved.id });
+  };
+
+  /**
+   * Nobody is bridged (webhook failed, no number, no answer): the number's fallback. "ai" (when the employee can take
+   * calls): the call joins our media stream like any AI call; "message": the callback message and a callback task.
+   */
+  const runFallback = async (
+    telephony: TelephonyProvider,
+    connectionId: string | null,
+    call: Prisma.CallGetPayload<object>,
+    o: { aiReady: boolean; routing?: RoutingOutcome; log: FastifyBaseLogger },
+  ) => {
+    const number = await bridgeNumberOf(call);
+    const fallback = number?.bridgeFallback === "ai" && o.aiReady ? "ai" : "message";
+    const routing = { ...((o.routing ?? call.routing ?? {}) as object), fallback } as Prisma.InputJsonValue;
+    // An AI fallback ends like any AI call; a message ends here. Either way there is no bridge recording to wait for.
+    await prisma.call.update({ where: { id: call.id }, data: { routing, processedAt: new Date() } });
+    o.log.info({ callId: call.id, fallback }, "Bridge fallback");
+    const v = ready();
+    if (fallback === "ai") return telephony.connectToStream(v.urls(telephony, connectionId).streamUrl, { callId: call.id, token: streamToken(v.secret, call.id) });
+    await logMissedCall(call);
+    // Exotel's Connect applet takes JSON: no number moves the flow on to its next applet.
+    if (telephony.name === "exotel") return JSON.stringify({ destination: { numbers: [] } });
+    return telephony.sayAndHangUp(BRIDGE_CALLBACK);
+  };
+
+  /** Inbound on a bridge number: ask the routing webhook, then bridge, or run the fallback. Provider retries reuse the first answer. */
+  const bridgeInbound = async (
+    telephony: TelephonyProvider,
+    connectionId: string | null,
+    admitted: { call: Prisma.CallGetPayload<object>; number: Prisma.PhoneNumberGetPayload<object>; aiReady: boolean },
+    log: FastifyBaseLogger,
+  ) => {
+    const { call, number } = admitted;
+    const earlier = await prisma.callTransfer.findFirst({ where: { callId: call.id }, orderBy: { createdAt: "desc" } });
+    if (earlier?.status === "INITIATED" && telephony.bridgeMarkup) return bridgeAnswer(telephony, connectionId, call, earlier);
+    if (earlier || call.routing) return runFallback(telephony, connectionId, call, { aiReady: admitted.aiReady, log });
+    let routing: RoutingOutcome;
+    let answer: Awaited<ReturnType<typeof askRouting>> | null = null;
+    if (!telephony.bridgeMarkup || !number.routingUrl || !number.routingSecretSealed || !voice.credentialsKey) {
+      routing = { outcome: "error", latencyMs: 0 };
+      log.warn({ callId: call.id }, telephony.bridgeMarkup ? "Bridge number has no routing webhook or secret" : NO_BRIDGE(telephony.name));
+    } else {
+      const profile = call.customerId ? await prisma.customerProfile.findUnique({ where: { customerId: call.customerId }, select: { name: true } }) : null;
+      answer = await askRouting({
+        url: number.routingUrl,
+        secret: openKey(number.routingSecretSealed, voice.credentialsKey),
+        fetch: voice.routingFetch ?? safeFetch,
+        body: { event: "call.routing", callId: call.id, from: call.from, to: call.to, customer: call.customerId ? { id: call.customerId, ...(profile?.name && { name: profile.name }) } : null },
+      });
+      routing = { outcome: answer.outcome, latencyMs: answer.latencyMs, ...(answer.status !== undefined && { status: answer.status }) };
+    }
+    if (answer?.outcome !== "bridge") return runFallback(telephony, connectionId, call, { aiReady: admitted.aiReady, routing, log });
+    const bridged = answer;
+    const transfer = await prisma.$transaction(async (tx) => {
+      await tx.call.update({ where: { id: call.id }, data: { routing: routing as Prisma.InputJsonValue, ...(bridged.metadata && { metadata: bridged.metadata as Prisma.InputJsonValue }) } });
+      await tx.callParticipant.create({ data: { callId: call.id, role: "SALESPERSON", phoneNumber: bridged.to } });
+      return tx.callTransfer.create({ data: { organizationId: call.organizationId, workspaceId: call.workspaceId, callId: call.id, to: bridged.to, salespersonId: bridged.salespersonId } });
+    });
+    return bridgeAnswer(telephony, connectionId, call, transfer);
+  };
+
+  /**
+   * A bridge call's recording: stored, then (per the number's setting) transcribed per person and summarized, then the
+   * call is marked processed so call.completed goes out. In the background, retried like delegated recordings.
+   * shortcut: retries live in this process and are lost on a restart (call.completed then goes out 15 minutes after the
+   * call without a recording); move to a queued job if recordings go missing.
+   */
+  const processing = new Set<string>();
+  const processBridgeRecording = (telephony: TelephonyProvider, callId: string, url: string, log: FastifyBaseLogger) => {
+    if (processing.has(callId) || !telephony.fetchRecording) return;
+    processing.add(callId);
+    const RETRY_AFTER_MS = [30_000, 120_000, 600_000];
+    const done = () => processing.delete(callId);
+    const attempt = async (i: number): Promise<void> => {
+      const call = await prisma.call.findUnique({ where: { id: callId }, include: { recording: { select: { id: true } } } });
+      if (!call || call.recording) return void done(); // a retried webhook: already saved
+      let file: { audio: Buffer; contentType: string };
+      try {
+        file = await telephony.fetchRecording!(url);
+      } catch (err) {
+        if (i >= RETRY_AFTER_MS.length) {
+          done();
+          await prisma.call.update({ where: { id: callId }, data: { processedAt: new Date() } });
+          return log.warn({ err, callId }, "Bridge recording not saved");
+        }
+        setTimeout(
+          () =>
+            void attempt(i + 1).catch((e: unknown) => {
+              done();
+              log.warn({ err: e, callId }, "Bridge recording not saved");
+            }),
+          RETRY_AFTER_MS[i]!,
+        ).unref();
+        return;
+      }
+      try {
+        const split = splitWav(file.audio);
+        const durationMs = split ? Math.round((split.channels[0]!.length / split.sampleRate) * 1000) : (call.durationSec ?? 0) * 1000;
+        await saveRecording((organizationId) => voice.providers.storage(organizationId), {
+          organizationId: call.organizationId,
+          workspaceId: call.workspaceId,
+          callId,
+          audio: file.audio,
+          durationMs,
+          contentType: file.contentType,
+          channels: split?.channels.length ?? 2,
+        });
+        const after = (await bridgeNumberOf(call))?.bridgeAfterCall ?? "summary";
+        if (after !== "record") await transcribeBridge(call, split, after === "summary" ? "await" : "skip", log);
+      } finally {
+        await prisma.call.update({ where: { id: callId }, data: { processedAt: new Date() } });
+        done();
+      }
+    };
+    void attempt(0).catch((err: unknown) => {
+      done();
+      log.warn({ err, callId }, "Bridge recording not processed");
+    });
+  };
+
+  /** Each channel's speech segments transcribed, labelled by who is on that channel, merged by time, saved with the call. */
+  const transcribeBridge = async (call: Prisma.CallGetPayload<object>, split: ReturnType<typeof splitWav>, learn: "await" | "skip", log: FastifyBaseLogger) => {
+    if (!split || split.channels.length < 2) return log.warn({ callId: call.id }, "Bridge recording is not a two-channel WAV: not transcribed");
+    const stt = await voice.providers.stt({ organizationId: call.organizationId, workspaceId: call.workspaceId, employeeId: call.employeeId }, "voice");
+    if (!stt?.transcribe) return log.warn({ callId: call.id }, "No speech recognition that takes files: bridge call not transcribed");
+    const version = await prisma.aiEmployeeVersion.findFirst({ where: { employeeId: call.employeeId, number: call.employeeVersion }, select: { language: true } });
+    // Left is the call's first leg: the caller inbound, the salesperson outbound.
+    const speakers: Turn["speaker"][] = call.direction === "INBOUND" ? ["CUSTOMER", "SALESPERSON"] : ["SALESPERSON", "CUSTOMER"];
+    const turns: Turn[] = [];
+    for (const [c, speaker] of speakers.entries()) {
+      const samples = split.channels[c]!;
+      for (const { startMs, endMs } of speechSegments(samples, split.sampleRate)) {
+        const part = samples.subarray(Math.floor((startMs * split.sampleRate) / 1000), Math.ceil((endMs * split.sampleRate) / 1000));
+        const text = (await stt.transcribe(monoWav(part, split.sampleRate), { mimeType: "audio/wav", language: version?.language ?? "en" })).trim();
+        if (text) turns.push({ speaker, text, offsetMs: startMs });
+      }
+    }
+    turns.sort((a, b) => a.offsetMs - b.offsetMs);
+    await saveReport(call, { summary: "", turns }, log, learn);
   };
 
   // ---- Provider webhooks and the media stream (public, signature-checked) ----
@@ -469,6 +696,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       const { providerCallId, from, to } = telephony.inboundOf?.(params) ?? { providerCallId: params.CallSid ?? "", from: params.From ?? "", to: params.To ?? "" };
       const admitted = await admit(telephony, connectionId, providerCallId, from, to);
       if ("refused" in admitted) return telephony.sayAndHangUp(admitted.refused);
+      if (admitted.call.mode === "bridge") return bridgeInbound(telephony, connectionId, admitted, req.log);
       return telephony.connectToStream(v.urls(telephony, connectionId).streamUrl, { callId: admitted.call.id, token: streamToken(v.secret, admitted.call.id) });
     });
 
@@ -493,6 +721,38 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       if (!attempt || attempt.status !== "INITIATED" || attempt.call.provider !== telephony.name || (attempt.call.connectionId ?? null) !== connectionId || !telephony.dialMarkup)
         return telephony.sayAndHangUp(TRANSFER_UNANSWERED);
       return telephony.dialMarkup(attempt.to, `${v.urls(telephony, connectionId).transferUrl}?transferId=${attempt.id}`);
+    });
+
+    // Click-to-call: the salesperson answered; dial the lead.
+    both("/bridge-answer", async (req, reply) => {
+      const { telephony, params, connectionId } = await verified(req);
+      reply.type(telephony.markupType ?? "text/xml");
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, direction: "OUTBOUND", mode: "bridge" } });
+      const transfer = call && (await prisma.callTransfer.findFirst({ where: { callId: call.id, status: "INITIATED" }, orderBy: { createdAt: "desc" } }));
+      if (!call || !transfer || ENDED_STATUSES.includes(call.status) || !telephony.bridgeMarkup) return telephony.sayAndHangUp("Goodbye.");
+      const providerCallId = telephony.inboundOf?.(params).providerCallId;
+      if (!call.providerCallId && providerCallId) await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
+      return bridgeAnswer(telephony, connectionId, call, transfer);
+    });
+
+    // What the dialed person hears before the two are connected (the whisper).
+    both("/notice", async (req, reply) => {
+      const { telephony, connectionId } = await verified(req);
+      reply.type(telephony.markupType ?? "text/xml");
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, mode: "bridge" } });
+      return telephony.whisperMarkup?.(call ? await noticeFor(call) : recordingNotice("en")) ?? "";
+    });
+
+    // A bridge call's two-channel recording is ready.
+    both("/recording", async (req, reply) => {
+      const { telephony, params, connectionId } = await verified(req);
+      const { callId } = z.object({ callId: z.string().min(1) }).parse(req.query);
+      const call = await prisma.call.findFirst({ where: { id: callId, provider: telephony.name, connectionId, mode: "bridge" }, select: { id: true } });
+      const recording = telephony.bridgeRecordingOf?.(params);
+      if (call && recording) processBridgeRecording(telephony, call.id, recording.url, req.log);
+      return reply.code(204).send();
     });
 
     both("/status", async (req, reply) => {
@@ -533,6 +793,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       if (call && report) await saveReport(call, report, req.log);
       const recording = call && telephony.recordingOf?.(params);
       if (call && recording) fetchRecording(call, recording, req.log);
+      // Exotel sends a bridge call's recording with its status.
+      const bridged = call?.mode === "bridge" && telephony.bridgeRecordingOf?.(params);
+      if (call && bridged) processBridgeRecording(telephony, call.id, bridged.url, req.log);
       return reply.code(204).send();
     });
 
@@ -554,7 +817,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // call ends when they hang up. Not answered: the caller hears that someone will call back, and the
     // conversation stays in the inbox queue.
     both("/transfer", async (req, reply) => {
-      const { telephony, params } = await verified(req);
+      const { telephony, params, connectionId } = await verified(req);
       reply.type(telephony.markupType ?? "text/xml");
       const { transferId } = z.object({ transferId: z.string().min(1) }).parse(req.query);
       const result = (telephony.dialResultOf ?? dialResultOf)(params);
@@ -562,7 +825,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       if (!result) return reply.code(204).send();
       const { status, talkSec } = result;
       const now = new Date();
-      const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId } });
+      const attempt = await prisma.callTransfer.findUnique({ where: { id: transferId }, include: { call: true } });
       // A retried webhook changes nothing.
       if (attempt?.status === "INITIATED") {
         await prisma.callTransfer.update({ where: { id: attempt.id }, data: { status, talkSec, endedAt: now } });
@@ -578,9 +841,45 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         }
       }
       if ((attempt?.status === "INITIATED" ? status : attempt?.status) === "COMPLETED") return telephony.hangUp ?? HANG_UP;
+      // A bridge leg nobody took: the number's fallback inbound, a short goodbye to the salesperson outbound.
+      const call = attempt?.call;
+      if (call?.mode === "bridge" && call.provider === telephony.name && (call.connectionId ?? null) === connectionId) {
+        if (call.direction === "OUTBOUND") return telephony.sayAndHangUp(LEAD_UNANSWERED);
+        const version = await liveVersion(call.employeeId, call.from);
+        const speech = version ? await speechFor({ organizationId: call.organizationId, workspaceId: call.workspaceId, employeeId: call.employeeId, workflowId: null }) : null;
+        return runFallback(telephony, connectionId, call, { aiReady: !!speech?.stt?.open && !!speech.tts, log: req.log });
+      }
       return telephony.sayAndHangUp(TRANSFER_UNANSWERED);
     });
+
+    // Exotel inbound bridge: a Connect applet's Programmable Connect dynamic URL (GET) asks whom to dial; we answer JSON.
+    // unconfirmed against a live call: the query's field names (CallSid, CallFrom, CallTo).
+    const connectTo = async (req: FastifyRequest, reply: FastifyReply) => {
+      const v = ready();
+      const { provider, connection = null } = providerParams.parse(req.params);
+      const telephony = await providerOf(provider, connection);
+      const params = z.record(z.string(), z.string()).parse(req.query ?? {});
+      if (telephony.name !== "exotel" || !telephony.verifyWebhook({ url: v.publicUrl + req.url, params, rawBody: "", headers: req.headers })) throw httpError(403, "Invalid webhook signature");
+      reply.type("application/json");
+      const admitted = await admit(telephony, connection, params.CallSid ?? "", exotelNumber(params.CallFrom ?? params.From ?? ""), exotelNumber(params.CallTo ?? params.To ?? ""));
+      if ("refused" in admitted || admitted.call.mode !== "bridge") return JSON.stringify({ destination: { numbers: [] } });
+      return bridgeInbound(telephony, connection, admitted, req.log);
+    };
+    hooks.get("/voice/:provider/connect-to", connectTo);
+    hooks.get("/voice/:provider/c/:connection/connect-to", connectTo);
   });
+
+  // A bridge call's recording for the owner's system: the signed link call.completed carries (no session).
+  app.get("/voice/recordings/:callId", async (req, reply) => {
+    const { callId } = z.object({ callId: z.string().min(1) }).parse(req.params);
+    const { exp, sig } = z.object({ exp: z.coerce.number().int(), sig: z.string().min(1).max(128) }).parse(req.query);
+    const { secret } = ready();
+    if (!recordingLinkValid(secret, callId, exp, sig)) throw httpError(403, "This recording link is not valid or has expired");
+    const recording = await prisma.callRecording.findUnique({ where: { callId } });
+    if (!recording) throw httpError(404, "This call has no recording");
+    return sendRecording(reply, recording, callId);
+  });
+
 
   const stream = (socket: WebSocket, req: FastifyRequest) => {
     // Media arriving before the provider is known is buffered, then replayed to the session.
@@ -642,6 +941,23 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   };
   app.get("/voice/:provider/stream", { websocket: true }, stream);
   app.get("/voice/:provider/c/:connection/stream", { websocket: true }, stream);
+
+  /** Plays a stored recording: our own mu-law as WAV, a provider's file as stored. Never cached (personal data). */
+  const sendRecording = async (reply: FastifyReply, recording: Prisma.CallRecordingGetPayload<object>, callId: string) => {
+    const audio =
+      recording.content ??
+      (recording.storageConnectionId && recording.storageKey
+        ? await (await voice.providers.storageById(recording.organizationId, recording.storageConnectionId)).get(recording.storageKey)
+        : null);
+    if (!audio) throw httpError(404, "This call has no recording");
+    const ours = recording.contentType === "audio/basic";
+    const contentType = ours ? "audio/wav" : recording.contentType;
+    return reply
+      .header("content-type", contentType)
+      .header("cache-control", "private, no-store")
+      .header("content-disposition", `inline; filename="call-${callId}.${extensionOf(contentType)}"`)
+      .send(ours ? wavFromMuLaw(Buffer.from(audio)) : Buffer.from(audio));
+  };
 
   // ---- Dashboard ----
 
@@ -787,15 +1103,71 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return toNumber(number);
   });
 
-  // What callers hear first. Calls already ringing keep the greeting they started with.
+  /** A new routing secret, sealed for storage; the plain one is shown once. */
+  const newRoutingSecret = () => {
+    if (!voice.credentialsKey) throw httpError(503, "Routing webhooks need AI_CREDENTIALS_KEY on the server");
+    const secret = newWebhookSecret();
+    return { secret, sealed: sealKey(secret, voice.credentialsKey) };
+  };
+
+  // What callers hear first, and how the number routes calls (AI employee, or bridged to a person). Calls already
+  // ringing keep what they started with. Turning the bridge on makes a routing secret, shown in this answer only.
   app.patch("/workspaces/:workspaceId/phone-numbers/:numberId", async (req): Promise<PhoneNumberInfo> => {
     const { workspaceId, numberId } = numberParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
     const body = updatePhoneNumberSchema.parse(req.body);
     const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) } });
     if (!number) throw httpError(404, "Phone number not found");
-    const updated = await prisma.phoneNumber.update({ where: { id: number.id }, data: { greeting: body.greeting ?? DEFAULT_INBOUND_GREETING } });
-    return toNumber(updated, updated.via === "sip" ? await sipUrlsOf(updated) : undefined);
+    if (body.routingUrl) await assertPublicBaseUrl(body.routingUrl);
+    const routing = body.routing ?? number.routing;
+    const routingUrl = body.routingUrl === undefined ? number.routingUrl : body.routingUrl;
+    if (routing === "bridge") {
+      if (!routingUrl) throw httpError(400, "Add the routing webhook URL before bridging calls");
+      const telephony = await providerOf(number.provider, number.connectionId);
+      if (!telephony.bridgeMarkup) throw httpError(409, NO_BRIDGE(telephony.name));
+    }
+    const fresh = routing === "bridge" && !number.routingSecretSealed ? newRoutingSecret() : null;
+    const updated = await prisma.phoneNumber.update({
+      where: { id: number.id },
+      data: {
+        ...(body.greeting !== undefined && { greeting: body.greeting ?? DEFAULT_INBOUND_GREETING }),
+        routing,
+        routingUrl,
+        ...(body.bridgeFallback && { bridgeFallback: body.bridgeFallback }),
+        ...(body.bridgeAfterCall && { bridgeAfterCall: body.bridgeAfterCall }),
+        ...(fresh && { routingSecretSealed: fresh.sealed }),
+      },
+    });
+    return { ...toNumber(updated, updated.via === "sip" ? await sipUrlsOf(updated) : undefined), ...(fresh && { routingSecret: fresh.secret }) };
+  });
+
+  // A new routing secret (the old one stops working at once); shown in this answer only.
+  app.post("/workspaces/:workspaceId/phone-numbers/:numberId/routing-secret", async (req): Promise<{ secret: string }> => {
+    const { workspaceId, numberId } = numberParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) }, select: { id: true } });
+    if (!number) throw httpError(404, "Phone number not found");
+    const { secret, sealed } = newRoutingSecret();
+    await prisma.phoneNumber.update({ where: { id: number.id }, data: { routingSecretSealed: sealed } });
+    return { secret };
+  });
+
+  // Sends the routing webhook a sample call and says what it answered, and how fast.
+  app.post("/workspaces/:workspaceId/phone-numbers/:numberId/routing-test", async (req): Promise<RoutingOutcome & { to?: string; salespersonId?: string | null }> => {
+    const { workspaceId, numberId } = numberParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const number = await prisma.phoneNumber.findFirst({ where: { id: numberId, ...within(scope) } });
+    if (!number) throw httpError(404, "Phone number not found");
+    if (!number.routingUrl || !number.routingSecretSealed || !voice.credentialsKey) throw httpError(400, "Set up the routing webhook first");
+    const answer = await askRouting({
+      url: number.routingUrl,
+      secret: openKey(number.routingSecretSealed, voice.credentialsKey),
+      fetch: voice.routingFetch ?? safeFetch,
+      body: { event: "call.routing", test: true, callId: "test", from: "+910000000000", to: number.number, customer: null },
+    });
+    return answer.outcome === "bridge"
+      ? { outcome: "bridge", latencyMs: answer.latencyMs, status: answer.status, to: answer.to, salespersonId: answer.salespersonId }
+      : { outcome: answer.outcome, latencyMs: answer.latencyMs, ...(answer.status !== undefined && { status: answer.status }) };
   });
 
   // Stops answering the number. The provider keeps pointing it here; calls get "not in service".
@@ -900,6 +1272,81 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     }
   };
 
+  /**
+   * Click-to-call (human bridge): rings the salesperson first from one of the workspace's numbers, then the lead. The
+   * caller has authorized the tenant ids. No AI and no speech providers are used.
+   */
+  const placeBridgeCall = async (scope: Tenant & { createdBy: string | null }, body: BridgeCall) => {
+    const from = await prisma.phoneNumber.findFirst({ where: { id: body.phoneNumberId, ...within(scope) } });
+    if (!from) throw httpError(404, "Phone number not found");
+    if (from.via === "sip" && !from.verifiedAt) throw httpError(409, REFUSE_UNVERIFIED);
+    const v = ready();
+    const telephony = await providerOf(from.provider, from.connectionId);
+    if (!telephony.placeBridge || !telephony.bridgeMarkup) throw httpError(409, NO_BRIDGE(telephony.name));
+    if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
+    const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
+    if (refused) throw httpError(402, refused);
+    const urls = v.urls(telephony, from.connectionId);
+    const customerId = await ai.memory(scope).identify(scope, body.lead);
+    const version = await liveVersion(from.employeeId, body.lead);
+    const { call, transfer } = await prisma.$transaction(async (tx) => {
+      const call = await tx.call.create({
+        data: {
+          ...within(scope),
+          employeeId: from.employeeId,
+          employeeVersion: version?.number ?? (await latestVersionNumber(from.employeeId)),
+          customerId,
+          direction: "OUTBOUND",
+          status: "QUEUED",
+          from: from.number,
+          to: body.lead,
+          provider: telephony.name,
+          connectionId: from.connectionId,
+          greeting: "",
+          mode: "bridge",
+          createdBy: scope.createdBy,
+          ...(body.metadata && { metadata: body.metadata as Prisma.InputJsonValue }),
+          participants: {
+            create: [
+              { role: "CUSTOMER", phoneNumber: body.lead, customerId },
+              { role: "SALESPERSON", phoneNumber: body.salesperson },
+            ],
+          },
+        },
+      });
+      const transfer = await tx.callTransfer.create({ data: { ...within(scope), callId: call.id, to: body.lead, salespersonId: body.salespersonId ?? null } });
+      return { call, transfer };
+    });
+    try {
+      const { providerCallId } = await telephony.placeBridge({
+        from: from.number,
+        first: body.salesperson,
+        then: body.lead,
+        answerUrl: `${urls.bridgeAnswerUrl}?callId=${call.id}`,
+        statusCallbackUrl: `${urls.statusUrl}?callId=${call.id}`,
+        recordingUrl: `${urls.recordingUrl}?callId=${call.id}`,
+        timeLimitSec: Math.round(voice.limits.maxCallMs / 1000) + 60,
+      });
+      return await prisma.call.update({ where: { id: call.id }, data: { providerCallId } });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : "The call could not be placed";
+      await prisma.$transaction([
+        prisma.call.update({ where: { id: call.id }, data: { status: "FAILED", endedAt: new Date(), processedAt: new Date(), error } }),
+        prisma.callTransfer.update({ where: { id: transfer.id }, data: { status: "FAILED", error, endedAt: new Date() } }),
+      ]);
+      throw telephonyError(err);
+    }
+  };
+
+  app.post("/workspaces/:workspaceId/calls/bridge", async (req, reply): Promise<CallSummary> => {
+    const { workspaceId } = workspaceParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    const body = bridgeCallSchema.parse(req.body);
+    const placed = await placeBridgeCall({ ...within(scope), createdBy: scope.userId }, body);
+    reply.code(201);
+    return toSummary(placed);
+  });
+
   app.post("/workspaces/:workspaceId/employees/:id/calls", async (req, reply): Promise<CallSummary> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
@@ -971,16 +1418,16 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
   app.get("/workspaces/:workspaceId/calls", async (req): Promise<CallPage> => {
     const { workspaceId } = workspaceParams.parse(req.params);
-    const { employeeId, direction, status, from, to, q, callListId, ...paging } = listCallsQuery.parse(req.query);
+    const { employeeId, direction, status, from, to, q, callListId, mode, ...paging } = listCallsQuery.parse(req.query);
     const scope = await inWorkspace(member(req), workspaceId);
     // A cursor only continues the list it came from: same workspace and filters.
-    const k = keysetQuery(paging, pagingContext(scope.workspaceId, employeeId, direction, status, from?.toISOString(), to?.toISOString(), q, callListId), "date", "createdAt");
+    const k = keysetQuery(paging, pagingContext(scope.workspaceId, employeeId, direction, status, from?.toISOString(), to?.toISOString(), q, callListId, mode), "date", "createdAt");
     const digits = q?.replace(/\D/g, "");
     const calls = await prisma.call.findMany({
       where: {
         AND: [
           within(scope),
-          { employeeId, direction, status, ...((from || to) && { createdAt: { ...(from && { gte: from }), ...(to && { lt: to }) } }) },
+          { employeeId, direction, status, mode, ...((from || to) && { createdAt: { ...(from && { gte: from }), ...(to && { lt: to }) } }) },
           digits ? { OR: [{ to: { contains: digits } }, { from: { contains: digits } }] } : {},
           callListId ? { callListEntry: { callListId } } : {},
           k.where,
@@ -1031,19 +1478,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const scope = await inWorkspace(member(req), workspaceId);
     const recording = await prisma.callRecording.findFirst({ where: { callId, ...within(scope) } });
     if (!recording) throw httpError(404, "This call has no recording");
-    const audio =
-      recording.content ??
-      (recording.storageConnectionId && recording.storageKey
-        ? await (await voice.providers.storageById(scope.organizationId, recording.storageConnectionId)).get(recording.storageKey)
-        : null);
-    if (!audio) throw httpError(404, "This call has no recording");
-    const ours = recording.contentType === "audio/basic";
-    const contentType = ours ? "audio/wav" : recording.contentType;
-    return reply
-      .header("content-type", contentType)
-      .header("cache-control", "private, no-store")
-      .header("content-disposition", `inline; filename="call-${callId}.${extensionOf(contentType)}"`)
-      .send(ours ? wavFromMuLaw(Buffer.from(audio)) : Buffer.from(audio));
+    return sendRecording(reply, recording, callId);
   });
 
   // Admins delete a recording (the transcript stays).
@@ -1127,5 +1562,5 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return reply.code(204).send();
   });
 
-  return { placeCall, webCall };
+  return { placeCall, webCall, placeBridgeCall };
 }

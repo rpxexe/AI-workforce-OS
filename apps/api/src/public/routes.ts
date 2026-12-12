@@ -24,6 +24,7 @@ import {
   type PublicRoutes,
   type StreamEvent,
   type UsageLimiter,
+  type BridgeCall,
 } from "@workforce/shared";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
@@ -50,6 +51,7 @@ import {
   toToolExecution,
   toWorkflow,
   workflowInclude,
+  toPlacedCall,
 } from "./serialize.ts";
 
 /** The channel name of conversations started through the API. */
@@ -73,6 +75,8 @@ type Deps = {
   knowledge: { uploadDocument: (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyRequest["log"]) => Promise<{ id: string }> };
   /** Per-key request counts, shared by every API instance. */
   count: Counter;
+  /** Human bridge click-to-call (voice routes' placeBridgeCall). */
+  calls?: { bridge: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, body: BridgeCall) => Promise<Prisma.CallGetPayload<object>> };
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
 type Handlers = {
@@ -121,7 +125,7 @@ const checkConfig = (config: EmployeeConfig) => {
 
 const isUniqueViolation = (err: unknown) => (err as { code?: string }).code === "P2002";
 
-function handlers({ ai, engine, employees, knowledge }: Deps): Handlers {
+function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers {
   const findEmployee = async (id: string, tenant: Context["tenant"]) => {
     const employee = await prisma.aiEmployee.findFirst({ where: { id, ...tenant }, include: employeeInclude });
     if (!employee) throw notFound("Employee");
@@ -432,6 +436,11 @@ function handlers({ ai, engine, employees, knowledge }: Deps): Handlers {
       const workflow = await prisma.workflow.findFirst({ where: { id: params.id, ...tenant, deletedAt: null }, include: workflowInclude });
       if (!workflow) throw notFound("Workflow");
       return toWorkflow(workflow);
+    },
+
+    async bridgeCall({ body }, { key, tenant }) {
+      if (!deps.calls) throw httpError(503, "Voice is not configured on this server");
+      return toPlacedCall(await deps.calls.bridge({ ...tenant, createdBy: `api:${key.id}` }, body));
     },
 
     async startExecution({ params, body }, { key, tenant }) {

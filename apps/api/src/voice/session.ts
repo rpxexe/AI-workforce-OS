@@ -116,6 +116,9 @@ const LINES_BY_LANGUAGE: Record<string, typeof LINES_EN> = {
 };
 
 /** The stream token proves a media stream belongs to a call we set up (Twilio does not sign the socket). */
+/** The recording notice in a language (bridge calls play it to both people). */
+export const recordingNotice = (language: string) => (LINES_BY_LANGUAGE[language] ?? LINES_EN).recorded;
+
 export const streamToken = (secret: string, callId: string) => createHmac("sha256", secret).update(`stream:${callId}`).digest("hex");
 
 const tokenValid = (secret: string, callId: string, token: string) => {
