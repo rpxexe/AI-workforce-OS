@@ -18,6 +18,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, PolarAngleAxis, Po
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { timeAgo } from "@/components/inbox/meta";
+import { CallAudits } from "@/components/quality/call-audits";
 import { formatRate, formatScore, Provenance, ResultBadge } from "@/components/quality/meta";
 import { Skeleton as Skullet } from "skullet/react";
 import { ChartMotionProvider, useGrowMotion } from "@/components/chart-motion";
@@ -865,6 +866,7 @@ export default withWorkspace(function QualityPage({ workspace }) {
           <TabsTrigger value="failures">Failures</TabsTrigger>
           <TabsTrigger value="evaluators">Evaluators</TabsTrigger>
           <TabsTrigger value="datasets">Datasets</TabsTrigger>
+          <TabsTrigger value="audits">Call audits</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
           <Overview workspaceId={workspace.id} />
@@ -877,6 +879,9 @@ export default withWorkspace(function QualityPage({ workspace }) {
         </TabsContent>
         <TabsContent value="datasets">
           <Datasets workspaceId={workspace.id} />
+        </TabsContent>
+        <TabsContent value="audits">
+          <CallAudits workspaceId={workspace.id} />
         </TabsContent>
       </Tabs>
       </ChartMotionProvider>

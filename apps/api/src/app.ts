@@ -37,6 +37,7 @@ import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { callListRoutes } from "./call-lists.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
+import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
@@ -607,6 +608,15 @@ export async function buildApp(
   destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
   const callAlerts = callAlertService({ mailer, fetch: options.webhooks?.fetch ?? safeFetch, secret: credentialsKey, previousSecret: previousSecretFromEnv(), log: app.log });
   callAlertRoutes(app, authenticate, { secret: credentialsKey, service: callAlerts });
+  const callAudits = callAuditService({
+    queue: send,
+    provider: ai.provider,
+    stt: (scope) => providers.stt(scope, "audit"),
+    fetch: options.webhooks?.fetch ?? safeFetch,
+    timeoutMs,
+    log: app.log,
+  });
+  callAuditRoutes(app, authenticate, { queue: send });
   const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
 
   // Phase 18: the AI Employee Marketplace.
@@ -746,6 +756,10 @@ export async function buildApp(
     "call/ended": {
       retries: 1, // a model call; analysis, deliveries and workflows each happen once per call however often it runs
       handler: ({ callId }) => postCall.handle(callId),
+    },
+    "call-audit/run": {
+      retries: 0, // claimed once (pending to transcribing); a failure is recorded on the audit for people to see
+      handler: ({ auditId }) => callAudits.run(auditId),
     },
     "improvement/analyze": {
       retries: 0, // spends model calls; patterns not written are found again by the next analysis

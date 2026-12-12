@@ -849,3 +849,15 @@ meanwhile. Listening confidence and minimum speech are applied in the session fo
 confidence (Deepgram), and passed to ElevenLabs as its own VAD threshold and minimum speech. The TTS fallback wrapper
 names its voice as `<connection>/<voice>`, because the filler cache is keyed on it: without that, two organizations
 on the same provider would have shared clips.
+
+## Call analysis: reuse the evaluation sweep, alerts by claim, audits as evaluation conversations (2026-12-12)
+
+Phase D. The quality score on a call is the latest completed evaluation of its conversation: the evaluation sweep
+already grades voice conversations, so no second grader was written. Analytics is raw SQL in one request (heatmap
+grouped `AT TIME ZONE` the viewer's zone, checked with `Intl` before it reaches the query). Alerts are claimed with
+`UPDATE ... FOR UPDATE SKIP LOCKED` so two API instances never send the same alert, need a minimum number of calls
+before they judge a rate, and stay quiet for one window after firing. Slack and webhook targets are sealed like
+destinations and shown by the same `hint`. Audits of outside recordings become a conversation on the "evaluation"
+channel (kept out of the inbox, the meter and the sweep), so the existing evaluators and evaluation page grade and show
+them. Speakers are split by the model from the transcript (one track, no diarization from every STT); the audio is
+cleared once transcribed. Uploads are base64 in JSON, capped at 10 MB, rather than a new multipart path.

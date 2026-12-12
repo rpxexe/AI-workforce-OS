@@ -60,6 +60,7 @@ model Organization {
   marketplaceAudit    MarketplaceAuditLog[]
   savedCallViews      SavedCallView[]
   callAlerts          CallAlert[]
+  callAudits          CallAudit[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -2123,4 +2124,30 @@ model CallAlert {
 
   @@index([organizationId, workspaceId])
   @@index([enabled, checkedAt])
+}
+
+/// Phase D: a recording made outside the platform, transcribed, split into speakers and graded by the evaluators.
+model CallAudit {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  employeeId     String // graded against this employee's instructions
+  name           String
+  source         String // upload | url
+  sourceUrl      String?
+  /// The uploaded file, until it is transcribed (then cleared).
+  audio          Bytes?
+  mimeType       String?
+  language       String
+  status         String // CALL_AUDIT_STATUSES
+  error          String?
+  transcript     String?
+  conversationId String?
+  evaluationId   String?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  finishedAt     DateTime?
+
+  @@index([organizationId, workspaceId, createdAt])
 }

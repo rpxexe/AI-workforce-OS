@@ -127,3 +127,35 @@ test("call alerts: measured over their window, with too few samples never firing
   assert.equal((await app.inject({ method: "PATCH", url: `/workspaces/${ws}/call-alerts/${id}`, headers: adminOf(orgA), payload: { enabled: false } })).json<{ enabled: boolean }>().enabled, false);
   assert.equal((await call("DELETE", `/workspaces/${ws}/call-alerts/${id}`)).statusCode, 204);
 });
+
+test("call audits: an upload is transcribed, split into turns, saved off the inbox and queued for grading", async () => {
+  const { callAuditService } = await import("./call-audits.ts");
+  const queued: string[] = [];
+  const turns = { turns: [{ speaker: "agent", text: "Hello, this is Ava from Acme." }, { speaker: "customer", text: "Hi, I want a quote for 50 seats." }] };
+  const service = callAuditService({
+    queue: async (name) => void queued.push(name),
+    provider: () => ({ stream: async function* () { yield { type: "text", text: JSON.stringify(turns) }; } }) as never,
+    stt: async () => ({ name: "fake", transcribe: async () => "Hello, this is Ava from Acme. Hi, I want a quote for 50 seats." }) as never,
+    fetch,
+    timeoutMs: 5000,
+    log: app.log,
+  });
+  // Members cannot start one; the API takes a file or a link, not both.
+  assert.equal((await call("POST", `/workspaces/${ws}/call-audits`, { name: "x", employeeId: ava, audioBase64: "AAAA" }, memberOf(orgA))).statusCode, 403);
+  assert.equal((await call("POST", `/workspaces/${ws}/call-audits`, { name: "x", employeeId: ava, audioBase64: "AAAA", url: "https://example.com/a.mp3" })).statusCode, 400);
+
+  const audit = await prisma.callAudit.create({
+    data: { organizationId: orgA, workspaceId: ws, employeeId: ava, name: "Agency call 12", source: "upload", audio: Buffer.from("RIFF"), mimeType: "audio/wav", language: "en", status: "pending", createdBy: "user_admin" },
+  });
+  await service.run(audit.id);
+  await service.run(audit.id); // claimed once: the second run does nothing
+  const done = await prisma.callAudit.findUniqueOrThrow({ where: { id: audit.id } });
+  assert.equal(done.status, "done", done.error ?? "");
+  assert.equal(done.audio, null, "the file is not kept after transcription");
+  const conversation = await prisma.conversation.findUniqueOrThrow({ where: { id: done.conversationId! }, include: { messages: { orderBy: { createdAt: "asc" } } } });
+  assert.equal(conversation.channel, "evaluation");
+  assert.deepEqual(conversation.messages.map((m) => m.role), ["ASSISTANT", "USER"]);
+  assert.deepEqual(queued, ["evaluation/requested"]);
+  const listed = (await call("GET", `/workspaces/${ws}/call-audits`, undefined, memberOf(orgA))).json<{ id: string; status: string; employeeName: string }[]>();
+  assert.deepEqual(listed.map((a) => [a.status, a.employeeName]), [["done", "Ava"]]);
+});

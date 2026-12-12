@@ -244,6 +244,8 @@ POST  .../call-alerts                           admin; { metric (ALERT_METRICS),
 PATCH .../call-alerts/:alertId                  admin; { enabled?, threshold?, windowMin? }
 DELETE .../call-alerts/:alertId                 admin; 204
 POST  .../call-alerts/:alertId/test             admin; sends a sample now (502 with the reason when it fails); 204
+GET   /workspaces/:workspaceId/call-audits      member; CallAudit[] (newest 100) with status and quality score (Phase D)
+POST  .../call-audits                           admin; { name, employeeId, language?, audioBase64 + mimeType | https url } (callAuditSchema, 10 MB); 30 per hour; 202, job call-audit/run transcribes, splits speakers and grades on the "evaluation" channel
                                                 &q= (digits of either number) &callListId=; rows carry employeeName, customerName, callListId
 GET   .../calls/:callId                         member; participants, transcript and the conversation's summary; Phase D: events (timeline) and latency (P50/P95 of tts_first_audio)
 POST  /workspaces/:workspaceId/call-lists/preview  admin; { phones[] } -> each number's last answered call (30 days)

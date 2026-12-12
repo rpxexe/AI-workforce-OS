@@ -43,6 +43,7 @@ export { asciiDigits, extractEntities, parseAmount, regionOf, type ExtractedEnti
 export { detectLanguage, languageProfile } from "./language.ts";
 export { ANALYZER_VERSION, analyzeConversation, type InsightMessage } from "./insights.ts";
 export { analyzeCall, analysisRequest, parseAnalysis, silentCall, typedValue, type AnalysisLine } from "./call-analysis.ts";
+export { parseTurns, splitSpeakers, type AuditTurn } from "./audit.ts";
 
 export type TurnInput = {
   provider: AIProvider;

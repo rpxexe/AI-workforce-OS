@@ -18,3 +18,13 @@ test("an alert reads as one sentence with the value, the threshold and the windo
   );
   assert.equal(alertText("connect_rate", 18, 30, 120, "Sales"), "Connect rate drop in Sales: 18% of outbound calls reached a person (alert below 30%) in the last 120 minutes.");
 });
+
+test("speaker turns from the model: valid ones kept, the same speaker's turns joined, code fences ignored", async () => {
+  const { parseTurns } = await import("@workforce/agent-runtime");
+  const text = 'Sure:\n```json\n{"turns":[{"speaker":"agent","text":"Hello, Acme."},{"speaker":"agent","text":"How can I help?"},{"speaker":"robot","text":"x"},{"speaker":"customer","text":"  I want a quote. "}]}\n```';
+  assert.deepEqual(parseTurns(text), [
+    { speaker: "agent", text: "Hello, Acme. How can I help?" },
+    { speaker: "customer", text: "I want a quote." },
+  ]);
+  assert.deepEqual(parseTurns("no json here"), []);
+});

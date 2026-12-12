@@ -16,6 +16,7 @@ export const PAGE_TABS = {
     { value: "failures", label: "Failures" },
     { value: "evaluators", label: "Evaluators" },
     { value: "datasets", label: "Datasets" },
+    { value: "audits", label: "Call audits" },
   ],
   "/model-routing": [
     { value: "policies", label: "Policies" },

@@ -102,3 +102,39 @@ export type CallAlert = Omit<CallAlertInput, "target"> & {
   /** Webhook alerts: the signing secret, returned once when the alert is created. */
   secret?: string;
 };
+
+/** Phase D: grading a recording made outside the platform with the workspace's evaluators. */
+export const CALL_AUDIT_STATUSES = ["pending", "transcribing", "grading", "done", "failed"] as const;
+export type CallAuditStatus = (typeof CALL_AUDIT_STATUSES)[number];
+/** Largest uploaded recording (base64 in the request body). */
+export const CALL_AUDIT_MAX_BYTES = 10 * 1024 * 1024;
+
+export const callAuditSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    /** The employee whose instructions and goals the call is graded against. */
+    employeeId: z.string().min(1),
+    language: z.string().min(2).max(10).default("en"),
+    /** Either a file (base64) with its type, or an https link to one. */
+    audioBase64: z.string().max(Math.ceil((CALL_AUDIT_MAX_BYTES * 4) / 3) + 4).optional(),
+    mimeType: z.string().max(100).optional(),
+    url: z.url({ protocol: /^https$/ }).max(2000).optional(),
+  })
+  .refine((a) => (a.audioBase64 === undefined) !== (a.url === undefined), { message: "Send a file or a link, not both", path: ["url"] });
+export type CallAuditInput = z.infer<typeof callAuditSchema>;
+
+export type CallAudit = {
+  id: string;
+  name: string;
+  employeeId: string;
+  employeeName: string;
+  source: "upload" | "url";
+  status: CallAuditStatus;
+  error: string | null;
+  /** The graded conversation (channel "evaluation"), once the speakers are split. */
+  conversationId: string | null;
+  /** The quality score, once the evaluators finish (0-100). */
+  score: number | null;
+  passed: boolean | null;
+  createdAt: string;
+};

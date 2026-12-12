@@ -17,6 +17,7 @@
 //   meeting-reminders (cron, 1 min) emails attendees whose meeting reminder is due (claimed per meeting)
 //   callback-sweep (cron, 1 min)  places the calls schedule_callback booked, once each (claimed per callback)
 //   call/ended                    Phase B: analyzes a finished call, queues its deliveries, starts call-ended workflows
+//   call-audit/run                Phase D: transcribes an outside recording, splits the speakers, queues its grading
 //   post-call-sweep (cron, 1 min) claims ended calls for call/ended and sends due post-call deliveries
 //
 // One set of handlers, two backends. BullMQ on Redis (durable: retries, sleeps and per-customer ordering that
@@ -51,6 +52,7 @@ export type JobEvents = {
   "insights/analyze": { organizationId: string; workspaceId: string; conversationId: string };
   "improvement/analyze": { organizationId: string; workspaceId: string };
   "call/ended": { callId: string };
+  "call-audit/run": { auditId: string };
 };
 export type JobName = keyof JobEvents;
 
