@@ -161,6 +161,8 @@ export function callsWhere(scope: { organizationId: string; workspaceId: string 
       digits ? { OR: [{ to: { contains: digits } }, { from: { contains: digits } }] } : {},
       f.callListId ? { callListEntry: { callListId: f.callListId } } : {},
       f.transferred ? { transfers: { some: {} } } : {},
+      f.quality === "failed" ? { conversation: { evaluations: { some: { status: "COMPLETED", passed: false } } } } : {},
+      f.quality === "passed" ? { conversation: { evaluations: { some: { status: "COMPLETED", passed: true }, none: { status: "COMPLETED", passed: false } } } } : {},
       // Variables keep their type (3, true); the filter is text, so it matches the value written any of those ways.
       key
         ? {
@@ -1526,9 +1528,16 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     });
     if (!call) throw httpError(404, "Call not found");
     const events = call.events.map((e) => ({ type: e.type as CallEventType, offsetMs: e.offsetMs, data: (e.data as Record<string, unknown> | null) ?? null }));
-    const [names, conversation] = await Promise.all([
+    const [names, conversation, evaluation] = await Promise.all([
       namesFor(within(scope), [call]),
       call.conversationId ? prisma.customerConversation.findUnique({ where: { conversationId: call.conversationId }, select: { summary: true } }) : null,
+      call.conversationId
+        ? prisma.evaluation.findFirst({
+            where: { conversationId: call.conversationId, ...within(scope), status: "COMPLETED", trigger: { not: "dataset" } },
+            orderBy: { createdAt: "desc" },
+            include: { results: { orderBy: { createdAt: "asc" }, include: { evaluatorVersion: { select: { name: true } } } } },
+          })
+        : null,
     ]);
     return {
       ...toSummary(call, names(call)),
@@ -1546,6 +1555,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       recordingChannels: call.recording?.channels ?? null,
       events,
       latency: latencyOf(events),
+      quality: evaluation && {
+        evaluationId: evaluation.id,
+        score: evaluation.score === null ? null : Math.round(evaluation.score),
+        passed: evaluation.passed,
+        results: evaluation.results.map((r) => ({ evaluator: r.evaluatorVersion.name, dimension: r.dimension, score: r.score, passed: r.passed, reason: r.reason })),
+      },
     };
   });
 

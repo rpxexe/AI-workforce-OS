@@ -1,7 +1,7 @@
 "use client";
 
 import type { CallDetail } from "@workforce/shared";
-import { ChevronDown, Gauge, ListChecks, MessagesSquare, PhoneForwarded, Sparkles } from "lucide-react";
+import { ChevronDown, ClipboardCheck, Gauge, ListChecks, MessagesSquare, PhoneForwarded, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
@@ -200,6 +200,28 @@ export function CallView({ workspaceId, callId, onChanged }: { workspaceId: stri
           <StatTile label="Slowest 5%" value={formatSeconds(call.latency.p95Ms)} hint={`Slowest answer: ${formatSeconds(call.latency.maxMs)}`} />
           <StatTile label="Answers" value={call.latency.turns} />
         </div>
+      )}
+
+      {call.quality && (
+        <Alert variant={call.quality.passed === false ? "destructive" : "default"}>
+          <ClipboardCheck aria-hidden />
+          <AlertTitle className="flex flex-wrap items-center gap-2">
+            Quality score {call.quality.score ?? "—"}
+            <Badge variant={call.quality.passed === false ? "destructive" : "secondary"}>{call.quality.passed === false ? "Needs work" : "Passed"}</Badge>
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="flex flex-col gap-1">
+              {call.quality.results
+                .filter((r) => r.passed === false)
+                .map((r, i) => (
+                  <li key={i}>
+                    <span className="font-medium">{r.evaluator}</span> ({r.score ?? "—"}): {r.reason}
+                  </li>
+                ))}
+              {call.quality.passed !== false && <li>Every check passed. Failed checks across calls become suggestions under Improvements.</li>}
+            </ul>
+          </AlertDescription>
+        </Alert>
       )}
 
       {timeline.length > 0 && (

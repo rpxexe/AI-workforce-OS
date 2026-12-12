@@ -233,8 +233,14 @@ POST  .../employees/:id/calls                   admin; body { to, phoneNumberId?
                                                 fields): stored on the call, merged into a delegated agent's call_context, and
                                                 customer_name/location/budget remembered on the customer (name: identity, rest: lead)
 GET   /workspaces/:workspaceId/calls            member; CallPage, newest first, cursor pages; ?employeeId= &direction= &status= &from= &to=
+                                                Phase D (callFiltersQuery): &leadStatus= &sentiment= &transferred=true &minSec= &maxSec= &variable=name=value
+GET   .../calls/export                          admin; the same filters as CSV (newest 10,000), a var_<key> column per variable, formula cells prefixed '
+GET   .../calls/analytics                       member; ?days= &tz=; CallAnalytics: connect rate, funnel, lead statuses, heatmap, per employee/provider, P50/P95 by week, line spend
+GET   /workspaces/:workspaceId/call-views       member; saved call-log views (SavedCallView), shared with the workspace
+POST  .../call-views                            member; { name, filters (CALL_VIEW_KEYS) }; at most 50 per workspace; 201
+DELETE .../call-views/:viewId                   its author or an admin; 204
                                                 &q= (digits of either number) &callListId=; rows carry employeeName, customerName, callListId
-GET   .../calls/:callId                         member; participants, transcript and the conversation's summary
+GET   .../calls/:callId                         member; participants, transcript and the conversation's summary; Phase D: events (timeline) and latency (P50/P95 of tts_first_audio)
 POST  /workspaces/:workspaceId/call-lists/preview  admin; { phones[] } -> each number's last answered call (30 days)
 POST  /workspaces/:workspaceId/call-lists       admin; { name, employeeId, phoneNumberId?, defaultCountryCode, maxConcurrent,
                                                 skipCalledWithinDays, rows[≤5000] } -> DRAFT; the server normalizes numbers and skips

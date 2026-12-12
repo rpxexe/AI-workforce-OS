@@ -207,6 +207,8 @@ export const callFiltersQuery = z.object({
   maxSec: z.coerce.number().int().min(0).max(86_400).optional(),
   /** An extracted variable's value, as "key=value" (the value as text: 3, true and three all match as written). */
   variable: z.string().trim().max(200).regex(/^[A-Za-z0-9_.-]{1,60}=.+$/, "Write it as name=value").optional(),
+  /** The automatic quality score: "failed" when any evaluation of the call's conversation failed, "passed" when none did. */
+  quality: z.enum(["passed", "failed"]).optional(),
 });
 export type CallFilters = z.infer<typeof callFiltersQuery>;
 
@@ -215,7 +217,7 @@ export const listCallsQuery = callFiltersQuery.extend(pagingQuery);
 export type ListCallsQuery = z.infer<typeof listCallsQuery>;
 
 /** The calls page's filter controls a saved view keeps ("range" is relative: today, 7 or 30 days). */
-export const CALL_VIEW_KEYS = ["employeeId", "direction", "mode", "status", "range", "q", "leadStatus", "sentiment", "transferred", "minSec", "maxSec", "variable"] as const;
+export const CALL_VIEW_KEYS = ["employeeId", "direction", "mode", "status", "range", "q", "leadStatus", "sentiment", "transferred", "minSec", "maxSec", "variable", "quality"] as const;
 /** A workspace's saved call-log view: a name and the filters it applies. */
 export const savedCallViewSchema = z.object({
   name: z.string().trim().min(1).max(60),
@@ -283,4 +285,15 @@ export type CallDetail = CallSummary & {
   /** Phase D: the call's timeline (written when the call ends; empty for calls before Phase C). */
   events: CallTimelineEvent[];
   latency: CallLatency | null;
+  /** The latest automatic quality score of the call's conversation (Phase 11 evaluators); null until it is graded. */
+  quality: CallQuality | null;
+};
+
+/** How the call scored with the workspace's evaluators. */
+export type CallQuality = {
+  evaluationId: string;
+  /** 0-100, the average of the evaluators that scored it. */
+  score: number | null;
+  passed: boolean | null;
+  results: { evaluator: string; dimension: string; score: number | null; passed: boolean | null; reason: string }[];
 };

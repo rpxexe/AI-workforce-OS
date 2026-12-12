@@ -21,7 +21,7 @@ export type ViewFilters = Partial<Record<(typeof CALL_VIEW_KEYS)[number], string
 
 const ANY = "any";
 /** The filters this popover owns; the rest are on the page. */
-const MORE = ["leadStatus", "sentiment", "transferred", "minSec", "maxSec", "variable"] as const;
+const MORE = ["leadStatus", "sentiment", "quality", "transferred", "minSec", "maxSec", "variable"] as const;
 
 /** Lead status, sentiment, transferred, talk time and an extracted value. */
 export function MoreFilters({ value, onChange }: { value: ViewFilters; onChange: (next: ViewFilters) => void }) {
@@ -65,6 +65,19 @@ export function MoreFilters({ value, onChange }: { value: ViewFilters; onChange:
                   {s}
                 </SelectItem>
               ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="filter-quality">Quality score</Label>
+          <Select value={value.quality ?? ANY} onValueChange={(v) => set("quality", v === ANY ? undefined : v)}>
+            <SelectTrigger id="filter-quality" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ANY}>Any</SelectItem>
+              <SelectItem value="failed">Failed a check</SelectItem>
+              <SelectItem value="passed">Passed every check</SelectItem>
             </SelectContent>
           </Select>
         </div>
