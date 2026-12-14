@@ -48,6 +48,7 @@ const routingFetch = (async (_url: string, init?: RequestInit) => {
 let placedBridges: Parameters<NonNullable<TelephonyProvider["placeBridge"]>>[0][] = [];
 let recordingFile = Buffer.alloc(0);
 let downloads = 0;
+let bridgeSeq = 0; // provider call ids must stay unique when placedBridges is reset
 const real = twilioProvider({ accountSid: "ACtest", authToken: TOKEN });
 const telephony: TelephonyProvider = {
   ...real,
@@ -56,7 +57,7 @@ const telephony: TelephonyProvider = {
   },
   async placeBridge(o) {
     placedBridges.push(o);
-    return { providerCallId: `CA-bridge-${placedBridges.length}` };
+    return { providerCallId: `CA-bridge-${++bridgeSeq}` };
   },
   async fetchRecording() {
     downloads++;
@@ -259,7 +260,7 @@ test("outbound click-to-call: the salesperson first, then the lead; scope and SI
   assert.equal(placedBridges[0]!.then, CALLER);
   assert.equal(placedBridges[0]!.answerUrl, `${PUBLIC}/voice/twilio/bridge-answer?callId=${id}`);
   const answered = await twilioPost(`/voice/twilio/bridge-answer?callId=${id}`, { CallSid: "CA-bridge-1" });
-  assert.match(answered.payload, new RegExp(`<Number url="[^"]+">\\${CALLER}</Number>`));
+  assert.match(answered.payload, new RegExp(`<Number url="[^"]+"(?: method="POST")?>\\${CALLER}</Number>`));
   // The lead does not answer: the salesperson hears so.
   const transfer = await prisma.callTransfer.findFirstOrThrow({ where: { callId: id } });
   assert.match((await twilioPost(`/voice/twilio/transfer?transferId=${transfer.id}`, { CallSid: "CA-bridge-1", DialCallStatus: "no-answer" })).payload, /The customer did not answer/);
@@ -366,6 +367,8 @@ test("recording settings: record keeps the file only; transcript skips the summa
 test("a bridge call whose recording never comes still sends call.completed after 15 minutes", async () => {
   const hooks = webhookService({ secret: KEY, fetch: routingFetch, log: app.log });
   const ended = new Date(Date.now() - 16 * 60_000);
+  // The event time (ended + 15 min) is before the endpoint was created, so a scan would skip it: backdate the endpoint.
+  await prisma.webhookEndpoint.updateMany({ where: { organizationId: orgA }, data: { createdAt: new Date(Date.now() - 3600_000), scannedAt: null } });
   await prisma.call.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND", status: "COMPLETED", from: CALLER, to: NUMBER, provider: "twilio", providerCallId: `CA-lost-${Date.now()}`, greeting: "", mode: "bridge", endedAt: ended } });
   assert.ok((await hooks.scan(orgA)) >= 1);
 });

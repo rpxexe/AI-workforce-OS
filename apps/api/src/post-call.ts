@@ -18,6 +18,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { openCredentials } from "@workforce/providers";
 import {
   destinationConfigSchema,
+  SECRET_URL_TYPES,
   destinationFiltersSchema,
   destinationIncludeSchema,
   LANGUAGES,
@@ -275,7 +276,9 @@ export function postCallService(deps: PostCallDeps) {
 
   /** Sends one delivery. Returns the recipients now sent to; throws (or returns an error) when it must be retried. */
   async function send(destination: Destination, delivery: { id: string; callId: string | null; payload: PublicCall; sentTo: string[] }, employeeName: string): Promise<{ sentTo: string[]; error: string | null }> {
-    const config = destinationConfigSchema.parse({ ...(destination.config as object), type: destination.type }) as DestinationConfig;
+    // Slack and Sheets keep their URL sealed, outside `config`; open it before the config is validated.
+    const sealedUrl = (SECRET_URL_TYPES as string[]).includes(destination.type) && destination.encryptedSecret ? { url: open(destination.encryptedSecret).url } : {};
+    const config = destinationConfigSchema.parse({ ...(destination.config as object), ...sealedUrl, type: destination.type }) as DestinationConfig;
     const call = delivery.payload;
     const scope = { organizationId: destination.organizationId, workspaceId: destination.workspaceId };
     const text = reportText(call, employeeName);
@@ -293,8 +296,7 @@ export function postCallService(deps: PostCallDeps) {
       }
       case "slack":
       case "sheets": {
-        const url = destination.encryptedSecret ? open(destination.encryptedSecret).url : undefined;
-        if (!url) throw new Error("The URL is missing: enter it again");
+        const url = config.url;
         if (config.type === "slack") await post(url, JSON.stringify({ text }), {});
         // Apps Script runs the script, then answers 302 to its output page (never followed): 302 means it ran.
         else await post(url, JSON.stringify(sheetRow(call)), {}, (status) => (status >= 200 && status < 300) || status === 302);
