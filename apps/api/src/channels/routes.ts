@@ -25,6 +25,7 @@ import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeParams, within } from "../employees.ts";
+import { handleSandbox, isSandboxAddress } from "../whatsapp-sandbox.ts";
 import { smsWebhookPath } from "./sms.ts";
 import { whatsappProviderOf, type ChannelRow, type ChannelService } from "./service.ts";
 
@@ -146,6 +147,8 @@ export function channelRoutes(
         for (const update of parsed.statuses) await service.delivery("whatsapp", update);
         await Promise.all(
           parsed.messages.map(async (inbound) => {
+            // The platform's own Twilio sandbox number serves the dashboard's QR test, not an employee's channel.
+            if (provider.name === "twilio" && !connection && isSandboxAddress(inbound.address)) return handleSandbox({ service, provider, log: req.log }, inbound);
             const channel = await prisma.employeeChannel.findUnique({ where: { kind_address: { kind: "whatsapp", address: inbound.address } } });
             if (!channel) return req.log.warn({ provider: provider.name, address: inbound.address }, "No employee answers this WhatsApp number");
             // The number must be on the account that sent the webhook: another organization's connection cannot reach it.

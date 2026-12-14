@@ -1,11 +1,12 @@
 // Virtual channels: web chats that are not an EmployeeChannel row. A public demo link looks like a web_chat channel
 // (id "demo:<link id>", address = its token) so the widget routes, message log and answering need no second path.
-import { prisma, type DemoLink } from "@workforce/database";
+import { prisma, type DemoLink, type WhatsAppSandboxSession } from "@workforce/database";
 import { DEFAULT_CHAT_GREETING, DEMO_BUSY } from "@workforce/shared";
 import { httpError } from "../auth.ts";
 import type { ChannelRow } from "./service.ts";
 
 const DEMO = "demo:";
+const SANDBOX = "sandbox:";
 /** Demo link tokens start with this; every widget key that does is a demo link, not an EmployeeChannel address. */
 export const DEMO_TOKEN_PREFIX = "dl_";
 
@@ -35,8 +36,35 @@ export function demoChannel(link: DemoLink, origin: string): ChannelRow {
   };
 }
 
-/** The channel a stored `channelId` names: a real row, or a virtual one (`demo:<id>`). */
+/** The platform's Twilio WhatsApp sandbox number (env), or null when the QR test is off. */
+export const sandboxNumber = () => process.env.TWILIO_WHATSAPP_SANDBOX_NUMBER?.trim() || null;
+
+/** A phone bound to an employee on the sandbox: a WhatsApp channel (id "sandbox:<session id>") sent from the sandbox number. */
+export function sandboxChannel(session: WhatsAppSandboxSession): ChannelRow {
+  const number = sandboxNumber() ?? "";
+  return {
+    id: `${SANDBOX}${session.id}`,
+    organizationId: session.organizationId,
+    workspaceId: session.workspaceId,
+    employeeId: session.employeeId,
+    kind: "whatsapp",
+    address: number,
+    enabled: session.expiresAt > new Date(),
+    config: { provider: "twilio", number },
+    allowedTools: null,
+    secret: "",
+    createdBy: "sandbox",
+    createdAt: session.expiresAt,
+    updatedAt: session.expiresAt,
+  };
+}
+
+/** The channel a stored `channelId` names: a real row, or a virtual one (`demo:<id>`, `sandbox:<id>`). */
 export async function channelById(id: string): Promise<ChannelRow | null> {
+  if (id.startsWith(SANDBOX)) {
+    const session = await prisma.whatsAppSandboxSession.findUnique({ where: { id: id.slice(SANDBOX.length) } });
+    return session ? sandboxChannel(session) : null;
+  }
   if (id.startsWith(DEMO)) {
     const link = await prisma.demoLink.findUnique({ where: { id: id.slice(DEMO.length) } });
     return link ? demoChannel(link, dashboardOrigin()) : null;

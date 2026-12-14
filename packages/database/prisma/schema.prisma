@@ -123,6 +123,8 @@ model AiEmployee {
   broadcasts       Broadcast[]
   channels         EmployeeChannel[]
   demoLinks        DemoLink[]
+  whatsappSandboxCodes    WhatsAppSandboxCode[]
+  whatsappSandboxSessions WhatsAppSandboxSession[]
   suggestions      ImprovementSuggestion[]
   rollouts         EmployeeRollout[]      @relation("Rollouts")
   // The rollout serving a share of customers a candidate version right now (at most one).
@@ -2253,4 +2255,26 @@ model DemoLink {
   conversations          Conversation[]
 
   @@index([organizationId, workspaceId, employeeId])
+}
+
+/// A 15-minute code the dashboard's QR carries ("test <code>"): sent from a phone to the Twilio sandbox, it binds that phone to the employee.
+model WhatsAppSandboxCode {
+  code           String     @id // 6 characters, A-Z and 2-9
+  organizationId String
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  userId         String
+  expiresAt      DateTime
+}
+
+/// A phone bound to an employee for 24 hours on the platform's Twilio WhatsApp sandbox. A new binding replaces the phone's old one.
+model WhatsAppSandboxSession {
+  id             String     @id @default(cuid())
+  phone          String     @unique
+  organizationId String
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
 }

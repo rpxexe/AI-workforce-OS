@@ -42,6 +42,7 @@ import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
 import { whatsappInsightsRoutes } from "./whatsapp-insights.ts";
+import { whatsappSandboxRoutes } from "./whatsapp-sandbox.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
@@ -550,6 +551,7 @@ export async function buildApp(
   const broadcasts = broadcastRoutes(app, authenticate, { whatsapp: whatsappFor, markup: meterConfig.markup, flatPrice: meterConfig.prices.whatsappTemplatePerSend ?? null });
   const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log);
   channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers });
+  whatsappSandboxRoutes(app, authenticate);
   smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });
   providerRoutes(app, authenticate, {
     service: providers,
