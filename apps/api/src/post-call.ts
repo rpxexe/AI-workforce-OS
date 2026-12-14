@@ -275,7 +275,10 @@ export function postCallService(deps: PostCallDeps) {
 
   /** Sends one delivery. Returns the recipients now sent to; throws (or returns an error) when it must be retried. */
   async function send(destination: Destination, delivery: { id: string; callId: string | null; payload: PublicCall; sentTo: string[] }, employeeName: string): Promise<{ sentTo: string[]; error: string | null }> {
-    const config = destinationConfigSchema.parse({ ...(destination.config as object), type: destination.type }) as DestinationConfig;
+    // Slack and Sheets URLs are stored sealed, not in `config`: put them back before checking the config.
+    const sealedUrl = (destination.type === "slack" || destination.type === "sheets") && destination.encryptedSecret ? open(destination.encryptedSecret).url : undefined;
+    if ((destination.type === "slack" || destination.type === "sheets") && !sealedUrl) throw new Error("The URL is missing: enter it again");
+    const config = destinationConfigSchema.parse({ ...(destination.config as object), type: destination.type, ...(sealedUrl && { url: sealedUrl }) }) as DestinationConfig;
     const call = delivery.payload;
     const scope = { organizationId: destination.organizationId, workspaceId: destination.workspaceId };
     const text = reportText(call, employeeName);
@@ -293,8 +296,7 @@ export function postCallService(deps: PostCallDeps) {
       }
       case "slack":
       case "sheets": {
-        const url = destination.encryptedSecret ? open(destination.encryptedSecret).url : undefined;
-        if (!url) throw new Error("The URL is missing: enter it again");
+        const url = sealedUrl!;
         if (config.type === "slack") await post(url, JSON.stringify({ text }), {});
         // Apps Script runs the script, then answers 302 to its output page (never followed): 302 means it ran.
         else await post(url, JSON.stringify(sheetRow(call)), {}, (status) => (status >= 200 && status < 300) || status === 302);

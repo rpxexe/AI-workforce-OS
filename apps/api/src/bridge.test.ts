@@ -45,6 +45,9 @@ const routingFetch = (async (_url: string, init?: RequestInit) => {
   return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: routing.status ?? 200 });
 }) as unknown as typeof fetch;
 
+// providerCallId is unique across the database: never repeat one, in this run or an earlier one.
+const RUN = Date.now();
+let bridgeSeq = 0;
 let placedBridges: Parameters<NonNullable<TelephonyProvider["placeBridge"]>>[0][] = [];
 let recordingFile = Buffer.alloc(0);
 let downloads = 0;
@@ -56,7 +59,7 @@ const telephony: TelephonyProvider = {
   },
   async placeBridge(o) {
     placedBridges.push(o);
-    return { providerCallId: `CA-bridge-${placedBridges.length}` };
+    return { providerCallId: `CA-bridge-${RUN}-${++bridgeSeq}` };
   },
   async fetchRecording() {
     downloads++;
@@ -258,11 +261,12 @@ test("outbound click-to-call: the salesperson first, then the lead; scope and SI
   assert.equal(placedBridges[0]!.first, SALES);
   assert.equal(placedBridges[0]!.then, CALLER);
   assert.equal(placedBridges[0]!.answerUrl, `${PUBLIC}/voice/twilio/bridge-answer?callId=${id}`);
-  const answered = await twilioPost(`/voice/twilio/bridge-answer?callId=${id}`, { CallSid: "CA-bridge-1" });
-  assert.match(answered.payload, new RegExp(`<Number url="[^"]+">\\${CALLER}</Number>`));
+  const { providerCallId: sid } = await prisma.call.findUniqueOrThrow({ where: { id } });
+  const answered = await twilioPost(`/voice/twilio/bridge-answer?callId=${id}`, { CallSid: sid! });
+  assert.match(answered.payload, new RegExp(`<Number url="[^"]+"[^>]*>\\${CALLER}</Number>`));
   // The lead does not answer: the salesperson hears so.
   const transfer = await prisma.callTransfer.findFirstOrThrow({ where: { callId: id } });
-  assert.match((await twilioPost(`/voice/twilio/transfer?transferId=${transfer.id}`, { CallSid: "CA-bridge-1", DialCallStatus: "no-answer" })).payload, /The customer did not answer/);
+  assert.match((await twilioPost(`/voice/twilio/transfer?transferId=${transfer.id}`, { CallSid: sid!, DialCallStatus: "no-answer" })).payload, /The customer did not answer/);
 
   assert.equal((await call("POST", `/workspaces/${wsB}/calls/bridge`, { phoneNumberId: numberId, salesperson: SALES, lead: CALLER }, adminOf(orgB))).statusCode, 404);
   const sip = await prisma.phoneNumber.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: "+919811100009", provider: "twilio", providerNumberId: "sip", via: "sip", greeting: "Hi", createdBy: "user_admin" } });
@@ -366,6 +370,8 @@ test("recording settings: record keeps the file only; transcript skips the summa
 test("a bridge call whose recording never comes still sends call.completed after 15 minutes", async () => {
   const hooks = webhookService({ secret: KEY, fetch: routingFetch, log: app.log });
   const ended = new Date(Date.now() - 16 * 60_000);
+  // The event is timed 15 minutes after the call ended: the endpoint must already exist then.
+  await prisma.webhookEndpoint.updateMany({ where: { organizationId: orgA }, data: { createdAt: new Date(Date.now() - 20 * 60_000), scannedAt: null } });
   await prisma.call.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND", status: "COMPLETED", from: CALLER, to: NUMBER, provider: "twilio", providerCallId: `CA-lost-${Date.now()}`, greeting: "", mode: "bridge", endedAt: ended } });
   assert.ok((await hooks.scan(orgA)) >= 1);
 });

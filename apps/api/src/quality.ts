@@ -56,7 +56,7 @@ type EvaluationRow = Prisma.EvaluationGetPayload<{ include: typeof evaluationInc
 /** Employee display names: the published version's name, else the latest. */
 export async function employeeNames(scope: Scope, ids: string[]) {
   const rows = await prisma.aiEmployee.findMany({
-    where: { ...scope, id: { in: [...new Set(ids)] } },
+    where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, id: { in: [...new Set(ids)] } },
     select: { id: true, publishedVersion: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1, select: { name: true } } },
   });
   const names = new Map(rows.map((r) => [r.id, r.publishedVersion?.name ?? r.versions[0]?.name ?? "Employee"]));
