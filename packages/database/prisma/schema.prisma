@@ -2070,6 +2070,17 @@ model InvalidNumber {
   @@id([organizationId, phone])
 }
 
+/// A customer who replied STOP: no SMS (or WhatsApp broadcast) from any of the organization's numbers until START.
+model OptOut {
+  organizationId  String
+  phone           String
+  channel         String // sms | whatsapp
+  sourceMessageId String?
+  createdAt       DateTime @default(now())
+
+  @@id([organizationId, phone, channel])
+}
+
 /// A demo booked from the public /demo page (no account). One booking per slot.
 model DemoRequest {
   id        String   @id @default(cuid())

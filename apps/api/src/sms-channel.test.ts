@@ -118,6 +118,7 @@ beforeEach(() => {
 });
 after(async () => {
   await app.close();
+  await prisma.optOut.deleteMany({ where: { organizationId: { in: [orgA, orgB] } } });
   await deleteOrgs(orgA, orgB);
 });
 
@@ -244,4 +245,60 @@ test("an Exotel number's webhook URL carries the token Exotel's verification ask
   const listed = (await call("GET", `/workspaces/${ws}/employees/${ava}/channels`)).json<EmployeeChannels>().channels.find((c) => c.kind === "sms");
   assert.equal(listed?.url, null);
   assert.equal(listed?.secret, null);
+});
+
+// Opt-outs: STOP reaches every SMS number of the organization (Task 5).
+const FAN = "+15551230099";
+const FAN_INBOUND = (o: { to?: string; body: string }) => {
+  const params = { MessageSid: `SMopt${++count}${Date.now()}`, From: FAN, To: o.to ?? NUMBER, Body: o.body, SmsStatus: "received" };
+  return { sid: params.MessageSid, res: app.inject({ method: "POST", url: "/sms/twilio", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": twilioSignature(TOKEN, `${PUBLIC}/sms/twilio`, params) }, payload: new URLSearchParams(params).toString() }) };
+};
+const optRow = (channel = "sms") => prisma.optOut.findUnique({ where: { organizationId_phone_channel: { organizationId: orgA, phone: FAN, channel } } });
+const NUMBER_B = `+1557${SUFFIX}`;
+
+test("SMS STOP opts the number out of every SMS in the organization", async () => {
+  assert.equal((await saveSms(numberId)).statusCode, 200);
+  const numberB = await prisma.phoneNumber.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: NUMBER_B, provider: "twilio", providerNumberId: "PN2", greeting: "Hi", createdBy: "user_admin" } });
+  // A second employee answers on number B.
+  const bea = (await app.inject({ method: "POST", url: `/workspaces/${ws}/employees`, headers: adminOf(orgA), payload: { ...defaultEmployeeConfig("UTC"), name: "Bea", role: "Receptionist" } })).json<EmployeeDetail>().id;
+  assert.equal((await app.inject({ method: "POST", url: `/workspaces/${ws}/employees/${bea}/publish`, headers: adminOf(orgA), payload: { version: 1 } })).statusCode, 200);
+  await prisma.phoneNumber.update({ where: { id: numberB.id }, data: { employeeId: bea } });
+  assert.equal((await call("PUT", `/workspaces/${ws}/employees/${bea}/channels/sms`, { config: { phoneNumberId: numberB.id } })).statusCode, 200);
+
+  reply = "SHOULD NOT BE SENT";
+  const stop = FAN_INBOUND({ body: " Stop. " });
+  assert.equal((await stop.res).statusCode, 200);
+  await settled(stop.sid);
+  assert.deepEqual(texts.map((t) => t.get("Body")), ["You're unsubscribed and won't get more messages from us. Reply START to subscribe again."]);
+  assert.equal(texts[0]?.get("To"), FAN);
+  assert.ok(await optRow());
+  assert.equal((await rows(stop.sid))[0]?.status, "ANSWERED");
+
+  // Number B, same organization: logged and not answered.
+  texts = [];
+  const other = FAN_INBOUND({ to: NUMBER_B, body: "Are you open?" });
+  assert.equal((await other.res).statusCode, 200);
+  await settled(other.sid);
+  assert.equal(texts.length, 0);
+  const row = (await rows(other.sid))[0];
+  assert.equal(row?.status, "REJECTED");
+  assert.equal(row?.error, "opted out");
+
+  // The send_sms tool refuses the phone.
+  const sendSms = await import("./sms.ts").then((m) => m.smsSender(async () => twilio));
+  await assert.rejects(sendSms({ organizationId: orgA, workspaceId: ws } as never, { phoneNumberId: numberId, to: FAN, text: "Hello" } as never), /opted out/);
+  assert.equal(texts.length, 0);
+
+  // START opts back in.
+  const start = FAN_INBOUND({ body: "start" });
+  assert.equal((await start.res).statusCode, 200);
+  await settled(start.sid);
+  assert.equal(await optRow(), null);
+  assert.deepEqual(texts.map((t) => t.get("Body")), ["You're subscribed again."]);
+  texts = [];
+  reply = "Yes, we are open.";
+  const again = FAN_INBOUND({ to: NUMBER_B, body: "Are you open?" });
+  await again.res;
+  await settled(again.sid);
+  assert.deepEqual(texts.map((t) => t.get("Body")), ["Yes, we are open."]);
 });

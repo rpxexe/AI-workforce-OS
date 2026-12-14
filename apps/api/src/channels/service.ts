@@ -15,6 +15,7 @@ import {
   CHANNEL_CAPABILITIES,
   knowledgeKindOf,
   MAX_UPLOAD_BYTES,
+  optOutKeyword,
   type ChannelKind,
   type ChannelMedia,
   type ChannelMessageStatus,
@@ -27,6 +28,7 @@ import type { TelephonyProvider } from "@workforce/telephony";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
 import { configOf } from "../employees.ts";
+import { optedOut } from "../opt-outs.ts";
 import { suspended } from "../suspension.ts";
 import { smsChannelSender } from "./sms.ts";
 import { channelById, demoLinkIdOf } from "./virtual.ts";
@@ -58,6 +60,8 @@ const DOCUMENT_CHARS = 8000;
 
 const LINES = {
   apology: "Sorry, I had trouble answering that. Please try again in a moment.",
+  stopped: "You're unsubscribed and won't get more messages from us. Reply START to subscribe again.",
+  started: "You're subscribed again.",
   unsupported: "Sorry, I can only read text, voice messages and documents here. Could you write your question instead?",
 };
 
@@ -268,8 +272,9 @@ export function channelService(deps: {
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean },
   ) => {
+    if (channel.kind === "sms" && !context.confirmation && (await optedOut(channel.organizationId, to, "sms"))) return "The customer has opted out of SMS";
     const sender = await senderFor(channel);
     // A template is one message whatever its length: WhatsApp fills it in from the approved text.
     const parts = context.template ? [text] : splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
@@ -327,6 +332,20 @@ export function channelService(deps: {
     if (await suspended(channel.organizationId)) return reject("organization suspended");
     if (!channel.enabled) return reject("The channel is turned off");
     if (await overLimit(channel.id, inbound.from)) return reject(`Rate limited: more than ${RATE_LIMIT_PER_MINUTE} messages in a minute`);
+    // STOP and START are honoured before anything else, even for a paused employee. A WhatsApp STOP only blocks
+    // broadcasts and template sends (Task 8); free-form messages are still answered.
+    if (channel.kind === "sms" || channel.kind === "whatsapp") {
+      const keyword = optOutKeyword(inbound.text, channel.kind);
+      if (keyword) {
+        const key = { organizationId: channel.organizationId, phone: inbound.from, channel: channel.kind };
+        if (keyword === "stop") await prisma.optOut.upsert({ where: { organizationId_phone_channel: key }, create: { ...key, sourceMessageId: rowId }, update: {} });
+        else await prisma.optOut.deleteMany({ where: key });
+        const customerId = await ai.memory(scope).identify(scope, inbound.from);
+        const failed = await send(channel, inbound.from, keyword === "stop" ? LINES.stopped : LINES.started, { customerId, startedAt, confirmation: true });
+        return updateMessage(log, rowId, failed ? { customerId, status: "FAILED", error: failed } : { customerId, status: "ANSWERED" });
+      }
+      if (channel.kind === "sms" && (await optedOut(channel.organizationId, inbound.from, "sms"))) return reject("opted out");
+    }
     const live = await liveEmployee(channel.employeeId, inbound.from);
     if (!live) return reject("The employee is not published, or is paused");
 

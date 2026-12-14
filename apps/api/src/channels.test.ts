@@ -284,6 +284,7 @@ beforeEach(() => {
 });
 after(async () => {
   await app.close();
+  await prisma.optOut.deleteMany({ where: { organizationId: { in: [orgA, orgB] } } });
   await deleteOrgs(orgA, orgB);
 });
 
@@ -858,4 +859,30 @@ test("WhatsApp through Telnyx: Ed25519-signed webhooks, idempotent sends retried
   await post(received(sms, { type: "text", text: { body: "sms" } }, "SMS"));
   await sleep(100);
   assert.equal(await inboundRow(sms), null);
+});
+
+test("opt-outs: a WhatsApp STOP blocks broadcasts only; an SMS opt-out does not touch WhatsApp", async () => {
+  const from = "15559990001";
+  const phone = "+15559990001";
+  const row = (channel: string) => prisma.optOut.findUnique({ where: { organizationId_phone_channel: { organizationId: orgA, phone, channel } } });
+  await prisma.optOut.create({ data: { organizationId: orgA, phone, channel: "sms" } });
+  sent.length = 0;
+  script = [() => ({ text: "Sure, here you go." })];
+  const stop = await waSend({ type: "text", text: { body: "STOP" } }, from);
+  assert.equal((await settled(stop)).status, "ANSWERED");
+  assert.deepEqual(sent.map((s) => s.text), ["You're unsubscribed and won't get more messages from us. Reply START to subscribe again."]);
+  assert.ok(await row("whatsapp"));
+  assert.ok(await row("sms"), "the SMS opt-out stays");
+  assert.equal(requests.length, 0, "no model call for a keyword");
+
+  // Free-form messages are still answered.
+  sent.length = 0;
+  const chat = await waSend({ type: "text", text: { body: "What are your hours?" } }, from);
+  assert.equal((await settled(chat)).status, "ANSWERED");
+  assert.deepEqual(sent.map((s) => s.text), ["Sure, here you go."]);
+
+  const start = await waSend({ type: "text", text: { body: "START" } }, from);
+  await settled(start);
+  assert.equal(await row("whatsapp"), null);
+  assert.ok(await row("sms"));
 });
