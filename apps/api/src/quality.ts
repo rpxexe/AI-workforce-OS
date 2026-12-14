@@ -326,8 +326,9 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     await ensureDefaultEvaluators(scope);
     const evaluation = await createEvaluation({ scope, conversationId, trigger: "manual", requestedBy: auth.userId });
     if (!evaluation) throw httpError(400, "This conversation has no messages to evaluate yet.");
-    await queue("evaluation/requested", { evaluationId: evaluation.id });
+    // Read before queuing: the worker may start (RUNNING) before a later read, and 202 answers with the queued row.
     const row = await prisma.evaluation.findUniqueOrThrow({ where: { id: evaluation.id }, include: evaluationInclude });
+    await queue("evaluation/requested", { evaluationId: evaluation.id });
     return reply.code(202).send((await records(scope, [row]))[0]);
   });
 
