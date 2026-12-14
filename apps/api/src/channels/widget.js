@@ -69,7 +69,7 @@
     .i-close { opacity: 0; transform: rotate(-90deg) scale(.4); }
     .is-open .i-chat { opacity: 0; transform: rotate(90deg) scale(.4); }
     .is-open .i-close { opacity: 1; transform: none; }
-    .icon[hidden] { display: none; }
+    .icon[hidden], .logo[hidden] { display: none; }
     .logo { display: block; object-fit: cover; border-radius: 50%; }
     .launcher .logo { width: 100%; height: 100%; }
     header .logo { width: 28px; height: 28px; flex-shrink: 0; }
