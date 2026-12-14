@@ -38,6 +38,7 @@ import type { EmployeeActions, Scope } from "../employees.ts";
 import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
+import { insightRange, whatsappInsights } from "../whatsapp-insights.ts";
 import { addRowsToList } from "../call-lists.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
@@ -524,6 +525,11 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
         ...paged(query),
       });
       return pageOf(rows, query.limit, toToolExecution);
+    },
+
+    async getWhatsAppInsights({ query }, { tenant }) {
+      const { from, to } = insightRange(query);
+      return whatsappInsights(tenant, from, to, query.employeeId);
     },
 
     async getAnalytics({ query }, { tenant }) {

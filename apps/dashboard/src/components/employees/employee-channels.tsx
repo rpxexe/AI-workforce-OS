@@ -36,6 +36,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiRequestError, useApi, useApiQuery } from "@/lib/api";
+import { WhatsAppInsights } from "@/components/analytics/whatsapp-insights";
 import { cleanAppearance, WidgetCustomize } from "./widget-customize";
 
 /** What each WhatsApp provider needs in the server's .env. */
@@ -188,6 +189,12 @@ export function EmployeeChannels({
                 name={name}
                 onSaved={saved}
               />
+              {kind === "whatsapp" && channel && (
+                <div className="flex flex-col gap-3 pt-6">
+                  <h3 className="text-sm font-medium">Insights, last 30 days</h3>
+                  <WhatsAppInsights workspaceId={workspaceId} employeeId={employeeId} />
+                </div>
+              )}
             </TabsContent>
           );
         })}

@@ -11,6 +11,7 @@ import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
 import { bridgeCallSchema } from "./voice.ts";
+import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
 const timestamp = z.iso.datetime();
 const id = z.string();
@@ -467,6 +468,10 @@ export const PUBLIC_ROUTES = {
   getAnalytics: {
     method: "GET", path: "/v1/analytics", scope: "analytics:read", tag: "Analytics", summary: "Totals and a daily series for a date range (to is exclusive, at most 366 days)",
     query: z.object({ from: z.iso.date(), to: z.iso.date() }), response: publicAnalytics,
+  },
+  getWhatsAppInsights: {
+    method: "GET", path: "/v1/whatsapp/insights", scope: "analytics:read", tag: "Analytics", summary: "WhatsApp delivery, read and reply rates, top errors and a split by template (to is exclusive, at most 92 days)",
+    query: whatsappInsightsQuery, response: whatsappInsights,
   },
   createDemoLink: {
     method: "POST", path: "/v1/employees/{id}/demo-links", scope: "employees:write", tag: "Employees",

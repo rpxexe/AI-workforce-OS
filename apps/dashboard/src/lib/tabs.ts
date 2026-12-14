@@ -9,6 +9,7 @@ export const PAGE_TABS = {
     { value: "handoffs", label: "Handoffs" },
     { value: "replies", label: "Reply times" },
     { value: "calls", label: "Calls" },
+    { value: "whatsapp", label: "WhatsApp" },
     { value: "intelligence", label: "Conversation intelligence" },
   ],
   "/quality": [

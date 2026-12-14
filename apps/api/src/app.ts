@@ -41,6 +41,7 @@ import { demoLinkRoutes } from "./demo-links.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
+import { whatsappInsightsRoutes } from "./whatsapp-insights.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
@@ -280,6 +281,7 @@ export async function buildApp(
   customerRoutes(app, authenticate);
   callViewRoutes(app, authenticate);
   callAnalyticsRoutes(app, authenticate);
+  whatsappInsightsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
   callListRoutes(app, authenticate, { minutePriceUsd });
   demoLinkRoutes(app, authenticate);

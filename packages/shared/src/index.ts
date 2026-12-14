@@ -44,3 +44,4 @@ export * from "./demo.ts";
 export * from "./post-call.ts";
 export * from "./demo-link.ts";
 export * from "./opt-out.ts";
+export * from "./whatsapp-insights.ts";

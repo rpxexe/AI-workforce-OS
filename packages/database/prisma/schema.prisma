@@ -959,6 +959,7 @@ model ChannelMessage {
   error             String?
   attempts          Int                  @default(0)
   latencyMs         Int?
+  template          String? // WhatsApp template sends: the template name, for insights and broadcast billing
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 

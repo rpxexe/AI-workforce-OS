@@ -294,6 +294,7 @@ export function channelService(deps: {
         from: channel.address,
         to,
         text: part,
+        template: context.template?.name,
       });
       try {
         if (!sender) throw new ChannelError(`The ${channel.kind === "whatsapp" ? `${whatsappProviderOf(channel)} WhatsApp provider` : channel.kind} is not configured on the server`);
