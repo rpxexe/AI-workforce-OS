@@ -24,7 +24,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import { invalidNumbersIn } from "./call-lists.ts";
-import type { ChannelRow } from "./channels/service.ts";
+import { whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
 import { within } from "./employees.ts";
 import { employeeNames } from "./quality.ts";
 import { listTemplates } from "./whatsapp-templates-list.ts";
@@ -169,7 +169,11 @@ export async function startBroadcast(scope: Tenant, id: string, from: BroadcastS
   if (b.status !== from) throw httpError(409, `Only a ${from.toLowerCase()} broadcast can be ${from === "DRAFT" ? "launched" : "resumed"}`);
   const channel = await whatsappChannel(scope, b.employeeId);
   const provider = await deps.whatsapp(channel).catch(() => null);
-  const tier = await provider?.messagingLimit?.(channel.address).catch(() => null);
+  // Meta tells the number's tier; Twilio and Telnyx numbers use the channel's setting.
+  const tier =
+    whatsappProviderOf(channel) === "meta"
+      ? await provider?.messagingLimit?.(channel.address).catch(() => null)
+      : (channel.config as { broadcastDailyLimit?: number }).broadcastDailyLimit;
   const { count } = await prisma.broadcast.updateMany({
     where: { id, ...within(scope), status: from },
     data: { status: "SENDING", pauseReason: null, dailyLimit: tier ?? DEFAULT_LIMIT, startedAt: b.startedAt ?? new Date() },

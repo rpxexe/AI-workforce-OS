@@ -11,8 +11,8 @@ import { optedOut } from "./opt-outs.ts";
 /** Recipients one broadcast sends per tick at most. */
 const PER_TICK = 80;
 const STALE_CLAIM_MS = 10 * 60_000;
-/** Statuses that count as a send toward the tier limit. */
-const SENT = ["SENDING", "SENT", "DELIVERED", "READ", "REPLIED"];
+/** Statuses that never count toward the tier limit: everything else claimed in the last 24 h does, failures included (they may have gone out). */
+const NOT_SENT = ["QUEUED", "SKIPPED"];
 const RANK: Record<string, number> = { SENT: 1, DELIVERED: 2, READ: 3, REPLIED: 4 };
 
 export type BroadcastSend = (
@@ -34,13 +34,9 @@ export function channelSend(service: Pick<ChannelService, "send">, identify: (sc
     const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId };
     const startedAt = Date.now();
     const customerId = await identify(scope, to);
-    const error = await service.send(channel, to, text, { customerId, template, startedAt });
-    const row = await prisma.channelMessage.findFirst({
-      where: { channelId: channel.id, direction: "OUTBOUND", to, template: template.name, createdAt: { gte: new Date(startedAt) } },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
-    return { error, channelMessageId: row?.id ?? null, code: codeOf(error) };
+    let channelMessageId: string | null = null;
+    const error = await service.send(channel, to, text, { customerId, template, startedAt, onRecorded: (id) => (channelMessageId = id) });
+    return { error, channelMessageId, code: codeOf(error) };
   };
 }
 
@@ -69,7 +65,7 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
         // One claimer per number at a time: the count and the claim must see each other's sends.
         await tx.$executeRaw`SELECT 1 FROM "EmployeeChannel" WHERE id = ${channel.id} FOR UPDATE`;
         if ((await tx.broadcast.count({ where: { id: b.id, status: "SENDING" } })) === 0) return [];
-        const used = await tx.broadcastRecipient.count({ where: { broadcast: { employeeId: b.employeeId }, status: { in: SENT }, sentAt: { gte: dayAgo } } });
+        const used = await tx.broadcastRecipient.count({ where: { broadcast: { employeeId: b.employeeId }, status: { notIn: NOT_SENT }, sentAt: { gte: dayAgo } } });
         const limit = Math.min(PER_TICK, b.dailyLimit - used);
         if (limit <= 0) return [];
         return tx.$queryRaw<{ id: string; phone: string; data: Prisma.JsonValue }[]>`
@@ -83,29 +79,36 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
       const invalid = await invalidNumbersIn(b.organizationId, claimed.map((r) => r.phone));
       const requeue = (ids: string[]) => prisma.broadcastRecipient.updateMany({ where: { id: { in: ids }, status: "SENDING" }, data: { status: "QUEUED", sentAt: null } });
       for (const [i, r] of claimed.entries()) {
-        // Paused or canceled meanwhile (a person, or a failed-delivery receipt with a quality error).
-        if ((await prisma.broadcast.count({ where: { id: b.id, status: "SENDING" } })) === 0) {
-          await requeue(claimed.slice(i).map((c) => c.id));
-          break;
-        }
-        const skipReason = invalid.has(r.phone) ? "invalid_number" : (await optedOut(b.organizationId, r.phone, "whatsapp")) ? "opted_out" : null;
-        if (skipReason) {
-          await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "SKIPPED", skipReason, sentAt: null } });
-          continue;
-        }
-        const variables = fill(mapping, (r.data ?? {}) as Record<string, string>);
-        const text = `${template.name}${variables.length > 0 ? `: ${variables.join(" | ")}` : ""}`;
-        const result = await send(channel, r.phone, text, { name: template.name, language: template.language, variables, contentSid: template.contentSid }, { broadcastId: b.id, recipientId: r.id });
-        if (!result.error) {
-          await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "SENT", channelMessageId: result.channelMessageId } });
-          sent++;
-          continue;
-        }
-        await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "FAILED", error: result.error, channelMessageId: result.channelMessageId } });
-        if (pauses(result.code ?? codeOf(result.error))) {
-          await pause(b.id, `Meta reported a quality or rate problem: ${result.error}`);
-          await requeue(claimed.slice(i + 1).map((c) => c.id));
-          log.warn?.({ broadcastId: b.id, code: result.code }, "Broadcast paused");
+        try {
+          // Paused or canceled meanwhile (a person, or a failed-delivery receipt with a quality error).
+          if ((await prisma.broadcast.count({ where: { id: b.id, status: "SENDING" } })) === 0) {
+            await requeue(claimed.slice(i).map((c) => c.id));
+            break;
+          }
+          const skipReason = invalid.has(r.phone) ? "invalid_number" : (await optedOut(b.organizationId, r.phone, "whatsapp")) ? "opted_out" : null;
+          if (skipReason) {
+            await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "SKIPPED", skipReason, sentAt: null } });
+            continue;
+          }
+          const variables = fill(mapping, (r.data ?? {}) as Record<string, string>);
+          const text = `${template.name}${variables.length > 0 ? `: ${variables.join(" | ")}` : ""}`;
+          const result = await send(channel, r.phone, text, { name: template.name, language: template.language, variables, contentSid: template.contentSid }, { broadcastId: b.id, recipientId: r.id });
+          if (!result.error) {
+            await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "SENT", channelMessageId: result.channelMessageId } });
+            sent++;
+            continue;
+          }
+          await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "FAILED", error: result.error, channelMessageId: result.channelMessageId } });
+          if (pauses(result.code ?? codeOf(result.error))) {
+            await pause(b.id, `Meta reported a quality or rate problem: ${result.error}`);
+            await requeue(claimed.slice(i + 1).map((c) => c.id));
+            log.warn?.({ broadcastId: b.id, code: result.code }, "Broadcast paused");
+            break;
+          }
+        } catch (err) {
+          // The row in hand may have gone out: the reaper fails it. The rest were never tried and go back in the queue.
+          await requeue(claimed.slice(i + 1).map((c) => c.id)).catch(() => {});
+          log.error({ err, broadcastId: b.id, recipientId: r.id }, "Broadcast send failed");
           break;
         }
       }

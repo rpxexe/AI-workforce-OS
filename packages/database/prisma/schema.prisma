@@ -2061,7 +2061,6 @@ model CallListEntry {
   @@index([callListId, status])
 }
 
-/// A number found invalid or wrong in one call list; skipped in every list of the organization.
 // A WhatsApp template sent to a list of numbers; the broadcast sweep sends it (see broadcast-sweep.ts).
 model Broadcast {
   id               String               @id @default(cuid())
@@ -2104,6 +2103,7 @@ model BroadcastRecipient {
   @@index([organizationId, phone])
 }
 
+/// A number found invalid or wrong in one call list; skipped in every list of the organization.
 model InvalidNumber {
   organizationId String
   phone          String

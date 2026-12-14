@@ -273,7 +273,7 @@ export function channelService(deps: {
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
   ) => {
     if (channel.kind === "sms" && !context.confirmation && (await optedOut(channel.organizationId, to, "sms"))) return "The customer has opted out of SMS";
     if (channel.kind === "whatsapp" && context.template && !context.confirmation && (await optedOut(channel.organizationId, to, "whatsapp")))
@@ -297,6 +297,7 @@ export function channelService(deps: {
         text: part,
         template: context.template?.name,
       });
+      if (row) context.onRecorded?.(row.id);
       try {
         if (!sender) throw new ChannelError(`The ${channel.kind === "whatsapp" ? `${whatsappProviderOf(channel)} WhatsApp provider` : channel.kind} is not configured on the server`);
         const sent = await sender.send({

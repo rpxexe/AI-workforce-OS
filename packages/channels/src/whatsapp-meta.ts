@@ -51,9 +51,9 @@ type WaWebhook = {
 };
 
 const MEDIA_TYPES = ["image", "audio", "video", "document", "sticker"] as const;
-/** Error codes that mean "not sent, try again later": throughput and rate limits, a busy service. */
 /** Meta's messaging tiers as sends per rolling 24 hours. */
 const TIERS: Record<string, number> = { TIER_250: 250, TIER_1K: 1000, TIER_10K: 10_000, TIER_100K: 100_000, TIER_UNLIMITED: 1_000_000 };
+/** Error codes that mean "not sent, try again later": throughput and rate limits, a busy service. */
 const RETRYABLE = new Set([4, 80007, 130429, 131016, 131056]);
 /** What the codes an admin is likely to meet mean, in plain words. */
 const MEANING: Record<number, string> = {

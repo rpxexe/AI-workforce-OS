@@ -11,6 +11,7 @@ import { EXTRACTION_PROMPT, memoryService } from "@workforce/memory";
 import { defaultEmployeeConfig, type BroadcastCreated, type BroadcastDetail, type CreatedApiKey, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { meter } from "./billing/meter.ts";
+import { runBroadcasts } from "./broadcast-sweep.ts";
 import { inlineJobs, type Schedule } from "./jobs.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
@@ -221,6 +222,61 @@ test("the sweep sends within the daily limit and never twice", async () => {
   assert.equal(done.counts.SENT, 5);
   assert.ok(done.finishedAt);
   assert.ok((await recipients(b.id)).every((r) => r.channelMessageId));
+});
+
+test("a send that throws leaves only its own row for the reaper; the rest go back in the queue", async () => {
+  const { id: employeeId } = await newEmployee();
+  const b = await create(employeeId, ["+919818000001", "+919818000002", "+919818000003", "+919818000004"]);
+  await act(b.id, "launch");
+  let calls = 0;
+  const errors: unknown[] = [];
+  const result = await runBroadcasts(
+    async () => {
+      if (++calls === 2) throw new Error("database blip");
+      return { error: null, channelMessageId: null, code: null };
+    },
+    { error: (obj) => errors.push(obj), warn() {} },
+  );
+  assert.equal(result.sent, 1);
+  assert.equal(errors.length, 1);
+  const rows = await recipients(b.id);
+  assert.deepEqual(rows.map((r) => r.status), ["SENT", "SENDING", "QUEUED", "QUEUED"]);
+
+  // Ten minutes on, the reaper fails the row in hand (it may have gone out); the others are sent.
+  await prisma.broadcastRecipient.update({ where: { id: rows[1]!.id }, data: { sentAt: new Date(Date.now() - 11 * 60_000) } });
+  await sweep();
+  assert.deepEqual(sent.map((s) => s.to).sort(), ["919818000003", "919818000004"]);
+  const after = await recipients(b.id);
+  assert.equal(after[1]!.status, "FAILED");
+  assert.equal(after[1]!.error, "Stopped while sending");
+  assert.equal((await detail(b.id)).status, "DONE");
+});
+
+test("failed sends of the last 24 hours count toward the tier", async () => {
+  const { id: employeeId } = await newEmployee();
+  const b = await create(employeeId, ["+919819000001", "+919819000002", "+919819000003", "+919819000004"]);
+  await act(b.id, "launch");
+  await prisma.broadcast.update({ where: { id: b.id }, data: { dailyLimit: 3 } });
+  const [first] = await recipients(b.id);
+  await prisma.broadcastRecipient.update({ where: { id: first!.id }, data: { status: "FAILED", error: "Stopped while sending", sentAt: new Date(Date.now() - 3_600_000) } });
+  await sweep();
+  assert.equal(sent.length, 2);
+  assert.equal((await detail(b.id)).counts.QUEUED, 1);
+});
+
+test("Twilio and Telnyx numbers take their daily limit from the channel setting, else 250", async () => {
+  const { id: employeeId } = await newEmployee();
+  const number = `+1555${String(Date.now()).slice(-7)}`;
+  const set = (config: object) => call("PUT", `/workspaces/${ws}/employees/${employeeId}/channels/whatsapp`, { config });
+  assert.equal((await set({ provider: "twilio", number, broadcastDailyLimit: 0 })).statusCode, 400);
+  assert.equal((await set({ provider: "twilio", number, broadcastDailyLimit: 40 })).statusCode, 200);
+  const limited = await create(employeeId, ["+919820000001"]);
+  assert.equal((await act(limited.id, "launch")).dailyLimit, 40);
+  await act(limited.id, "cancel");
+  assert.equal((await set({ provider: "telnyx", number })).statusCode, 200);
+  const plain = await create(employeeId, ["+919820000002"]);
+  assert.equal((await act(plain.id, "launch")).dailyLimit, 250);
+  await act(plain.id, "cancel");
 });
 
 test("variables are filled from the mapping", async () => {

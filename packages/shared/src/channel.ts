@@ -6,6 +6,8 @@ import { TOOL_NAMES, type ToolName } from "./tool.ts";
 import { e164 } from "./voice.ts";
 
 const connectionId = z.string().min(1).optional();
+/** Twilio and Telnyx numbers: broadcast sends allowed per rolling 24 hours (Meta numbers read their tier from Meta); unset: 250. */
+const broadcastDailyLimit = z.number().int().min(1).max(1_000_000).optional();
 
 export const CHANNEL_KINDS = ["web_chat", "whatsapp", "email", "sms", "voice"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
@@ -100,8 +102,8 @@ export const channelConfigSchemas = {
         connectionId,
       }),
       /** Twilio and Telnyx route by the WhatsApp number itself. */
-      z.object({ provider: z.literal("twilio"), number: e164, connectionId }),
-      z.object({ provider: z.literal("telnyx"), number: e164, connectionId }),
+      z.object({ provider: z.literal("twilio"), number: e164, connectionId, broadcastDailyLimit }),
+      z.object({ provider: z.literal("telnyx"), number: e164, connectionId, broadcastDailyLimit }),
     ]),
   ),
   email: z.object({ address: z.string().trim().toLowerCase().pipe(z.email("Enter an email address")) }),
