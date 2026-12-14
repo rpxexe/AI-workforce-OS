@@ -879,3 +879,23 @@ budget without a configured call price is refused. Best-time retry ranks hours b
 rate over 30 days in the list's window zone and only looks 24 hours past the normal retry time, so a retry is never
 pushed days out. Workflows add contacts through their own step type (`call_list`) rather than an option on Voice Call;
 the workflow generator is not offered that step, because it cannot know list ids.
+
+## Channels F1: virtual channel ids, org-wide opt-outs, SIP, billed broadcasts (2026-12-14)
+
+- **Virtual channel ids.** Demo links and sandbox phones are not `EmployeeChannel` rows (that table allows one
+  `web_chat` row per employee). They get ids `demo:<id>` and `sandbox:<id>` and a built `ChannelRow`, so the existing
+  web chat code answers them unchanged. The cost is that `channelId` on their `ChannelMessage` rows is null.
+- **Opt-out reach.** An opt-out applies to the whole organization, per channel (SMS or WhatsApp), not to one number or
+  employee: a customer who said STOP to one line must not hear from a sibling line. Calls are untouched.
+- **Broadcast billing.** Template sends from platform-account numbers are metered as `whatsapp_template` at the Meta
+  per-country price plus `BILLING_MARKUP`; a flat `BILLING_PRICE_WHATSAPP_TEMPLATE` also gets the markup, like every
+  other price. Sends on the organization's own connection are not billed. Billed when SENT, not reversed by a later
+  FAILED receipt.
+- **SIP, not WebRTC, for WhatsApp calling.** Meta sends the call over SIP to the organization's Twilio or Telnyx
+  endpoint, which reaches the voice session we already run; WebRTC would need a second media stack.
+- **The WhatsApp calling number is verified against Meta's `display_phone_number`.** Inbound calls are routed by the
+  number, so without the check any organization could enter another's number and take its calls or lock the owner out.
+  Ambiguous numbers (two accounts) are refused.
+- **Genesys is deferred.** There is no sandbox to test against; it stays a "coming soon" placeholder.
+- **Trap: Telnyx profile webhook.** Saving an SMS number overwrites the messaging profile's webhook, which can redirect
+  WhatsApp on the same profile; the card warns.

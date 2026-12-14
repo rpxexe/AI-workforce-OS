@@ -704,6 +704,34 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
   settings, tool limits, embed code and identity secret, Meta callback URL, email hook) and Message log
   (`channel-log.tsx`, filter by channel). The widget is `apps/api/src/channels/widget.js`, plain JS in a shadow root.
 
+## Channels, Phase F1 (2026-12-14, spec `docs/superpowers/specs/2026-12-14-channels-integrations-design.md`)
+
+- **Virtual channels** (`channels/virtual.ts`): web chats that are not an `EmployeeChannel` row get a `ChannelRow` built
+  on the fly. A demo link is `demo:<DemoLink id>` (address = its `dl_` token), a WhatsApp sandbox phone is
+  `sandbox:<id>`. `channelById` resolves all three, so the widget routes, message log and answering have one path.
+- **Demo links** (`demo-links.ts`, `/try/[token]` in the dashboard, no sign-in): `DemoLink` caps conversations and call
+  minutes per UTC day, and each IP gets 5 conversations an hour (needs `TRUST_PROXY` behind a proxy). Messages are
+  `ChannelMessage` rows with channel `web_chat` and `channelId` null; `Conversation.demoLinkId` tags them.
+- **SMS channel** (`channels/sms.ts`, `POST /sms/:provider`): a `PhoneNumber` of a provider that sends SMS carries it.
+  Each telephony adapter has `parseSms` and `verifyWebhook`; replies go through the adapter's `sendSms`, split at 1600.
+- **Opt-outs** (`opt-outs.ts`, table `OptOut`: organization, E.164 phone, channel `sms | whatsapp`): STOP words add a
+  row and get one confirmation, START removes it. SMS opt-outs block every SMS from the organization; WhatsApp
+  opt-outs block broadcasts and business-started templates. Calls are not affected. A STOP is recorded even when the
+  channel is disabled or rate-limited.
+- **WhatsApp insights** (`whatsapp-insights.ts`): delivery, read and reply rates from `ChannelMessage` receipts.
+- **Broadcasts** (`broadcasts.ts`, `broadcast-sweep.ts`; models `Broadcast`, `BroadcastRecipient`): the sweep claims
+  QUEUED rows, sends at most the tier per rolling 24 h (Meta: read from the phone number API; others: channel config
+  `broadcastDailyLimit`, default 250), skips invalid and opted-out numbers, and pauses on Meta quality errors. Unsent
+  claimed rows return to QUEUED after an error. Templates are listed by `whatsapp-templates-list.ts`. Prices are in
+  `packages/shared`; platform-number sends are metered as `whatsapp_template`. `/v1/broadcasts`.
+- **WhatsApp QR test** (`whatsapp-sandbox.ts`, `WhatsAppSandboxSession`): `test <code>` from a phone on Twilio's sandbox
+  binds it to an employee for 24 h; hidden unless `TWILIO_WHATSAPP_SANDBOX_NUMBER` is set.
+- **WhatsApp calling** (WhatsApp channel `config.calling`, Meta provider only): saving sets calling `ENABLED` and the SIP
+  server on the Meta number, stores the sealed SIP password, and the call arrives at the voice webhook like a SIP call,
+  routed by the number Meta calls (`To`), marked `via: whatsapp`. Twilio and Telnyx steps Meta cannot be given by API
+  are shown on the card.
+- **`@workforce/web`** (`packages/web`): browser SDK for chat sessions.
+
 ## Workflows
 
 ```
