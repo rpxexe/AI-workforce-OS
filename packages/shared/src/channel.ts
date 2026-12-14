@@ -34,6 +34,14 @@ export const WHATSAPP_PROVIDERS = ["meta", "twilio", "telnyx"] as const;
 export type WhatsAppProviderName = (typeof WHATSAPP_PROVIDERS)[number];
 export const WHATSAPP_PROVIDER_LABELS: Record<WhatsAppProviderName, string> = { meta: "Meta (Cloud API)", twilio: "Twilio", telnyx: "Telnyx" };
 
+/** Meta's SIP domain: user-initiated WhatsApp calls carry the caller as sip:+<number>@wa.meta.vc (read 2026-12-14). */
+export const WHATSAPP_SIP_HOST = "wa.meta.vc";
+/** True when a SIP From value (bare URI or `"name" <uri>`) is a WhatsApp user at Meta's SIP host. */
+export const isWhatsAppSip = (from: string) => {
+  const uri = from.match(/<([^>]+)>/)?.[1] ?? from;
+  return /^sips?:/i.test(uri) && uri.split("@")[1]?.split(/[;?:>]/)[0]?.toLowerCase() === WHATSAPP_SIP_HOST;
+};
+
 export const DEFAULT_CHAT_GREETING = "Hi! How can I help you today?";
 
 const ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
@@ -100,6 +108,8 @@ export const channelConfigSchemas = {
         /** The WhatsApp Business Account id: Meta lists message templates under it (broadcasts). */
         wabaId: z.string().trim().regex(/^\d{5,30}$/, "Digits only").optional(),
         connectionId,
+        /** Calls from WhatsApp over SIP: Meta sends them to the Twilio or Telnyx SIP endpoint of `phoneNumberId` (a PhoneNumber row, whose employee answers). */
+        calling: z.object({ enabled: z.boolean(), sipProvider: z.enum(["twilio", "telnyx"]), phoneNumberId: z.string().min(1) }).optional(),
       }),
       /** Twilio and Telnyx route by the WhatsApp number itself. */
       z.object({ provider: z.literal("twilio"), number: e164, connectionId, broadcastDailyLimit }),

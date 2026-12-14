@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ChannelError, resendEmail, toInboundEmail, type EmailProvider, type WhatsAppProvider } from "@workforce/channels";
 import { Prisma, prisma } from "@workforce/database";
+import { sealKey } from "@workforce/providers";
 import {
   ADMIN_ROLE,
   channelConfigSchemas,
@@ -9,6 +10,7 @@ import {
   MESSAGING_CHANNELS,
   setChannelSchema,
   WHATSAPP_PROVIDERS,
+  type ChannelConfigs,
   type ChannelKind,
   type ChannelMedia,
   type ChannelMessageRecord,
@@ -98,7 +100,7 @@ export const toRecord = (m: Prisma.ChannelMessageGetPayload<object>): ChannelMes
 export function channelRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { service: ChannelService; whatsapp: WhatsAppProvider[]; resend: EmailProvider | null; publicUrl: string | null; providers: ProviderService },
+  deps: { service: ChannelService; whatsapp: WhatsAppProvider[]; resend: EmailProvider | null; publicUrl: string | null; providers: ProviderService; secret?: string | null },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const { service, whatsapp } = deps;
@@ -247,6 +249,38 @@ export function channelRoutes(
     }
   };
 
+  /**
+   * Turns WhatsApp calling on or off at Meta for a saved-to-be Meta channel. Returns the sealed SIP password to store
+   * (null: clear it), or undefined when nothing changed. Meta's own settings are the only part the provider API can do:
+   * the SIP domain/trunk on Twilio or Telnyx is set up by hand (see the dashboard notice).
+   */
+  const applyCalling = async (
+    scope: { organizationId: string; workspaceId: string },
+    config: Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>,
+    was: boolean,
+  ): Promise<string | null | undefined> => {
+    const wanted = config.calling;
+    if (!wanted?.enabled && !was) return undefined;
+    const meta = await deps.providers.whatsapp("meta", config.connectionId ?? null);
+    if (!meta?.enableCalling) throw httpError(503, "WhatsApp through Meta is not configured. Missing in .env: " + MISSING.meta);
+    let sipUri = "";
+    if (wanted?.enabled) {
+      if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set, so the SIP password cannot be stored");
+      const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, ...within(scope) } });
+      if (!number) throw httpError(400, "Choose one of this workspace's phone numbers to answer calls");
+      const host = wanted.sipProvider === "twilio" ? process.env.TWILIO_SIP_DOMAIN : process.env.TELNYX_SIP_HOST;
+      if (!host) throw httpError(503, `Missing in .env: ${wanted.sipProvider === "twilio" ? "TWILIO_SIP_DOMAIN" : "TELNYX_SIP_HOST"}`);
+      sipUri = `sip:${number.number}@${host}`;
+    }
+    try {
+      const { sipPassword } = await meta.enableCalling({ phoneNumberId: config.phoneNumberId, sipUri, enabled: !!wanted?.enabled });
+      return sipPassword && deps.secret ? sealKey(sipPassword, deps.secret) : null;
+    } catch (err) {
+      if (err instanceof ChannelError) throw httpError(502, err.message);
+      throw err;
+    }
+  };
+
   app.get(base, async (req): Promise<EmployeeChannels> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
@@ -276,6 +310,12 @@ export function channelRoutes(
     const body = setChannelSchema.parse(req.body);
     const config = channelConfigSchemas[kind].parse(body.config);
     const existing = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: id, kind } } });
+    if (kind === "whatsapp" && (body.config as { calling?: unknown }).calling && (config as { provider: string }).provider !== "meta")
+      throw httpError(400, "Calls from WhatsApp need the Meta (Cloud API) provider");
+    const secretsSealed =
+      kind === "whatsapp" && (config as { provider: string }).provider === "meta"
+        ? await applyCalling(scope, config as Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>, !!(existing?.config as { calling?: { enabled?: boolean } } | null)?.calling?.enabled)
+        : undefined;
     // SMS: the workspace's own number, on a provider that sends SMS. The channel's address is the number.
     const sms = kind === "sms" ? await smsNumberOf(scope, (config as { phoneNumberId: string }).phoneNumberId) : null;
     const address =
@@ -285,6 +325,7 @@ export function channelRoutes(
       enabled: body.enabled,
       config: config as Prisma.InputJsonValue,
       allowedTools: body.allowedTools ?? Prisma.DbNull,
+      ...(secretsSealed !== undefined && { secretsSealed }),
     };
     try {
       const saved = existing

@@ -77,11 +77,16 @@ type Draft = {
   /** SMS (with `phoneNumberId`): India's DLT registration, both or neither. */
   dltEntity: string;
   dltTemplate: string;
+  /** Meta: calls from WhatsApp over SIP, answered on one of the employee's Twilio or Telnyx numbers. */
+  callEnabled: boolean;
+  callProvider: "twilio" | "telnyx";
+  callNumberId: string;
 };
 
 const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
   const config = (c?.config ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof config[key] === "string" ? (config[key] as string) : "");
+  const calling = config.calling as { enabled?: boolean; sipProvider?: "twilio" | "telnyx"; phoneNumberId?: string } | undefined;
   return {
     enabled: c?.enabled ?? true,
     restrictTools: c?.allowedTools != null,
@@ -102,6 +107,9 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     address: text("address"),
     dltEntity: (config.dlt as { entityId?: string } | undefined)?.entityId ?? "",
     dltTemplate: (config.dlt as { templateId?: string } | undefined)?.templateId ?? "",
+    callEnabled: calling?.enabled === true,
+    callProvider: calling?.sipProvider ?? "twilio",
+    callNumberId: calling?.phoneNumberId ?? "",
   };
 };
 
@@ -117,7 +125,7 @@ const configOf = (kind: MessagingChannel, d: Draft) =>
     : kind === "whatsapp"
       ? {
           ...(d.provider === "meta"
-            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }), ...(d.wabaId.trim() && { wabaId: d.wabaId.trim() }) }
+            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }), ...(d.wabaId.trim() && { wabaId: d.wabaId.trim() }), ...((d.callEnabled || d.callNumberId) && { calling: { enabled: d.callEnabled, sipProvider: d.callProvider, phoneNumberId: d.callNumberId } }) }
             : { provider: d.provider, number: d.number.trim(), ...(d.broadcastDailyLimit.trim() && { broadcastDailyLimit: Number(d.broadcastDailyLimit) }) }),
           ...(d.connectionId !== PLATFORM_ACCOUNT && { connectionId: d.connectionId }),
         }
@@ -470,6 +478,59 @@ function ChannelForm({
               <Field id={id("waba")} label="WhatsApp Business Account ID (optional)" hint="Lets broadcasts list your approved templates. In Meta's WhatsApp Manager, next to the account name." error={errors.wabaId}>
                 <Input id={id("waba")} value={draft.wabaId} onChange={(e) => update({ wabaId: e.target.value })} disabled={disabled} inputMode="numeric" className="font-mono" {...invalid("wabaId")} />
               </Field>
+            )}
+            {draft.provider === "meta" && (
+              <div className="flex flex-col gap-3">
+                <SwitchRow
+                  id={id("calling")}
+                  label="Calls from WhatsApp"
+                  hint="Customers tap Call in WhatsApp and talk to the employee. Meta sends the call over SIP to your Twilio or Telnyx number."
+                  checked={draft.callEnabled}
+                  disabled={disabled}
+                  onChange={(callEnabled) => update({ callEnabled })}
+                />
+                {draft.callEnabled && (
+                  <>
+                    <Field id={id("callprov")} label="SIP provider">
+                      <Select value={draft.callProvider} onValueChange={(callProvider) => update({ callProvider: callProvider as Draft["callProvider"], callNumberId: "" })} disabled={disabled}>
+                        <SelectTrigger id={id("callprov")} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="twilio">Twilio</SelectItem>
+                          <SelectItem value="telnyx">Telnyx</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field id={id("callnum")} label="Number that answers" hint="One of this employee's phone numbers on that provider." error={errors.calling}>
+                      <Select value={draft.callNumberId} onValueChange={(callNumberId) => update({ callNumberId })} disabled={disabled}>
+                        <SelectTrigger id={id("callnum")} className="w-full font-mono">
+                          <SelectValue placeholder="Choose a number" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {smsNumbers
+                            .filter((n) => n.provider === draft.callProvider)
+                            .map((n) => (
+                              <SelectItem key={n.id} value={n.id} className="font-mono">
+                                {n.number}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Alert role="status">
+                      <AlertDescription>
+                        <p>Saving turns calling on at Meta and stores the SIP password it makes. These steps are yours:</p>
+                        <ul className="mt-1 list-disc pl-5">
+                          <li>Twilio: create a SIP domain and set its voice URL to this API&apos;s inbound voice webhook; Telnyx: use the number&apos;s SIP connection. Put the host in the server&apos;s TWILIO_SIP_DOMAIN or TELNYX_SIP_HOST.</li>
+                          <li>Meta: the number must use the Cloud API, the business must be verified, and the number needs a messaging limit of 2,000 a day or more (test numbers are exempt).</li>
+                          <li>Meta: the app must be Live. Allow calling in the number&apos;s WhatsApp Manager settings.</li>
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  </>
+                )}
+              </div>
             )}
             {draft.provider !== "meta" && (
               <Field id={id("daily")} label="Broadcast messages per day (optional)" hint="Default 250. Set it to the number's Meta messaging tier (250, 1,000, 10,000...)." error={errors.broadcastDailyLimit}>

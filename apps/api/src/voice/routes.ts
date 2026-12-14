@@ -17,6 +17,7 @@ import {
   placeCallSchema,
   type CallDetail,
   type CallEventType,
+  isWhatsAppSip,
   latencyOf,
   type CallPage,
   listCallsQuery,
@@ -452,6 +453,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    */
   const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: Prisma.CallGetPayload<object>; number: Prisma.PhoneNumberGetPayload<object>; aiReady: boolean }> => {
     to = numberFromSipUri(to);
+    // Calls from WhatsApp arrive over SIP from Meta: the caller is the WhatsApp user in the From header.
+    const via = isWhatsAppSip(from) ? "whatsapp" : null;
+    if (via) from = numberFromSipUri(from.match(/<([^>]+)>/)?.[1] ?? from);
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
     // The number must be on the account that called: another organization's connection cannot ring it.
     if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId) return { refused: "This number is not in service." };
@@ -496,6 +500,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           providerCallId: sid,
           greeting: version ? greetingFor(number.greeting, version) : "",
           mode: bridge ? "bridge" : "ai",
+          via,
           participants: {
             create: [
               { role: "CUSTOMER", phoneNumber: from, customerId },

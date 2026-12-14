@@ -249,6 +249,22 @@ export function metaWhatsApp(options: {
       await graph(`${address}/messages`, { messaging_product: "whatsapp", status: "read", message_id: providerMessageId, typing_indicator: { type: "text" } });
     },
 
+    // Body and password endpoint read from Meta's call-settings and SIP docs on 2026-12-14 (one SIP server per number, TLS, default port 5061).
+    async enableCalling({ phoneNumberId, sipUri, enabled }) {
+      const id = encodeURIComponent(phoneNumberId);
+      if (!enabled) {
+        await graph(`${id}/settings`, { calling: { status: "DISABLED", sip: { status: "DISABLED" } } });
+        return { sipPassword: null };
+      }
+      const host = sipUri.replace(/^sips?:/i, "").split("@").pop()!.split(/[;?]/)[0]!;
+      const [hostname = "", port] = host.split(":");
+      await graph(`${id}/settings`, { calling: { status: "ENABLED", sip: { status: "ENABLED", servers: [{ hostname, port: Number(port) || 5061 }] } } });
+      const data = (await graph(`${id}/settings?include_sip_credentials=true`)) as { calling?: { sip?: { servers?: { sip_user_password?: string }[] } } } | null;
+      const sipPassword = data?.calling?.sip?.servers?.[0]?.sip_user_password;
+      if (!sipPassword || sipPassword === "[REDACTED]") throw new ChannelError("Meta enabled calling but did not return the SIP password (the app needs whatsapp_business_management Advanced access)");
+      return { sipPassword };
+    },
+
     async downloadMedia(media, _address, maxBytes) {
       if (!media.providerMediaId) throw new ChannelError("The file has no media id");
       const meta = (await graph(encodeURIComponent(media.providerMediaId))) as { url?: string; mime_type?: string; file_size?: number | string } | null;

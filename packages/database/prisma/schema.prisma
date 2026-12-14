@@ -645,6 +645,8 @@ model Call {
   context         Json?
   /// "bridge": connected to a person (human bridge); "ai": the employee talks.
   mode            String           @default("ai")
+  /// "whatsapp": the customer called from WhatsApp (SIP from Meta); null otherwise.
+  via             String?
   /// The owner's metadata for a bridge call, returned unchanged in webhooks.
   metadata        Json?
   /// The routing webhook's outcome: { outcome, latencyMs, status?, fallback? }.
@@ -911,6 +913,8 @@ model EmployeeChannel {
   allowedTools   Json?
   // Web chat: signs visitor identities and session tokens. Email: part of the inbound webhook URL.
   secret         String
+  // WhatsApp calling: the SIP password Meta generated for the number, sealed (AI_CREDENTIALS_KEY); never returned.
+  secretsSealed  String?
   createdBy      String // Clerk user id
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
