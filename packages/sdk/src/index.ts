@@ -184,6 +184,13 @@ export function createClient(options: ClientOptions) {
     analytics: {
       get: (query: T.GetAnalyticsQuery, opts?: RequestOptions) => request<T.GetAnalyticsResult>("GET", "/v1/analytics", { query, ...opts }),
     },
+    callLists: {
+      /** The workspace's call lists, newest first (at most 100). */
+      list: (opts?: RequestOptions) => request<T.ListCallListsResult>("GET", "/v1/call-lists", opts),
+      /** Adds contacts to a running list; each is checked like a new list. A completed list runs again. */
+      addEntries: (callListId: string, body: T.AddCallListEntriesBody, opts?: RequestOptions) =>
+        request<T.AddCallListEntriesResult>("POST", `/v1/call-lists/${id(callListId)}/entries`, { body, idempotent: true, ...opts }),
+    },
     calls: {
       /** Rings the salesperson from one of your numbers, then connects them to the lead; both hear that the call is recorded. */
       bridge: (body: T.BridgeCallBody, opts?: RequestOptions) => request<T.BridgeCallResult>("POST", "/v1/calls/bridge", { body, idempotent: true, ...opts }),

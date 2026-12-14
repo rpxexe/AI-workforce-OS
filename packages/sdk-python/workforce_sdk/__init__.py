@@ -67,6 +67,7 @@ class Client:
         self.tools = _Tools(self)
         self.analytics = _Analytics(self)
         self.calls = _Calls(self)
+        self.call_lists = _CallLists(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -247,6 +248,16 @@ class _Analytics(_Namespace):
     def get(self, from_date: str, to_date: str) -> dict:
         """Dates as YYYY-MM-DD; `to_date` is exclusive."""
         return self._c._request("GET", "/v1/analytics", query={"from": from_date, "to": to_date})
+
+
+class _CallLists(_Namespace):
+    def list(self) -> dict:
+        """The workspace's call lists, newest first (at most 100)."""
+        return self._c._request("GET", "/v1/call-lists")
+
+    def add_entries(self, call_list_id: str, rows: list, idempotency_key: Optional[str] = None) -> dict:
+        """Adds contacts ({"phone", "name"?, "location"?, "budget"?, "data"?}) to a list while it runs; a completed list runs again."""
+        return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/entries", body={"rows": rows}, idempotent=True, idempotency_key=idempotency_key)
 
 
 class _Calls(_Namespace):

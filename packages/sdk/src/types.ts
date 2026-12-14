@@ -850,6 +850,40 @@ export type GetAnalyticsResult = {
   }[];
 };
 
+export type ListCallListsResult = {
+  data: ({
+    id: string;
+    name: string;
+    employeeId: string;
+    status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+    total: number;
+    pending: number;
+    createdAt: string;
+  })[];
+};
+
+export type AddCallListEntriesBody = {
+  rows: {
+    phone: string;
+    name?: string;
+    location?: string;
+    budget?: string;
+    data?: Record<string, string>;
+  }[];
+};
+
+export type AddCallListEntriesResult = {
+  added: number;
+  skipped: number;
+  entries: ({
+    id: string;
+    row: number;
+    phone: string;
+    status: "PENDING" | "SKIPPED" | "CALLING" | "REACHED" | "MESSAGE_LEFT" | "NOT_REACHED" | "FAILED";
+    skipReason: "called_before" | "duplicate" | "invalid_number" | null;
+  })[];
+};
+
 export type BridgeCallBody = {
   phoneNumberId: string;
   salesperson: string;

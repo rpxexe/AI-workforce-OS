@@ -2012,6 +2012,13 @@ model CallList {
   createdAt            DateTime        @default(now())
   startedAt            DateTime?
   completedAt          DateTime?
+  retryMinutes         Int[]           @default([]) // waits before try 2, 3, ...; the last repeats; empty: retryAfterMinutes
+  retryNoConversation  Boolean         @default(false) // a reached call with lead status no_conversation is retried
+  bestTimeRetry        Boolean         @default(false) // retries move to the best connect-rate hour of the next 24 hours
+  rescheduleCallbacks  Boolean         @default(true) // lead status "callback" puts the row back (up to 2 times)
+  dailyCapPerNumber    Int? // calls a number may place in any 24 hours (every call from it); null: no cap
+  maxInFlight          Int? // calls in flight for the whole list; null: only maxConcurrent per number
+  budgetUsd            Float? // the list pauses when its calls' minutes reach this spend
   entries              CallListEntry[]
 
   @@index([organizationId, workspaceId, createdAt])
@@ -2029,6 +2036,8 @@ model CallListEntry {
   name           String?
   location       String?
   budget         String?
+  data           Json? // the sheet's other columns, sent as call context: { key: value }
+  rescheduled    Int       @default(0) // times the lead asked to be called back and the row was put back
   status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | MESSAGE_LEFT | NOT_REACHED | FAILED
   skipReason     String? // called_before | duplicate | invalid_number
   previousCallId String?
@@ -2043,6 +2052,17 @@ model CallListEntry {
 
   @@unique([callListId, row])
   @@index([callListId, status])
+}
+
+/// A number found invalid or wrong in one call list; skipped in every list of the organization.
+model InvalidNumber {
+  organizationId String
+  phone          String
+  reason         String // wrong_number | invalid
+  callId         String?
+  createdAt      DateTime @default(now())
+
+  @@id([organizationId, phone])
 }
 
 /// A demo booked from the public /demo page (no account). One booking per slot.

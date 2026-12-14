@@ -861,3 +861,21 @@ destinations and shown by the same `hint`. Audits of outside recordings become a
 channel (kept out of the inbox, the meter and the sweep), so the existing evaluators and evaluation page grade and show
 them. Speakers are split by the model from the transcript (one track, no diarization from every STT); the audio is
 cleared once transcribed. Uploads are base64 in JSON, capped at 10 MB, rather than a new multipart path.
+
+## Campaigns: a follow-up pass for the lead status, spend from billed minutes (2026-12-14)
+
+Phase E. Call lists stay the campaign; no new model. The lead status comes from the post-call analysis about 20
+seconds or more after a call ends, so settling does not wait for it: a reached row settles at once, and a follow-up
+pass (every sweep, rows whose call was analyzed in the last hour) acts on wrong number, no conversation and callback.
+Waiting in settle instead would have delayed every "Reached" and the list's completion. "Call me later" re-queues the
+row (at least 18 hours, at most twice) rather than booking a calendar callback, because the analysis has no time to
+book; when the employee booked one with `schedule_callback` in that call, the callback sweep owns it. A wrong number
+or a provider "invalid number" error goes into `InvalidNumber`, which every list of the organization skips; there is
+no dashboard to remove one yet. The daily cap per number counts every outbound call from it in the last 24 hours, not
+only the list's, because carriers flag the number, not the list. List spend is billed minutes (rounded up per call, as
+the meter bills) times `BILLING_PRICE_CALL_MINUTE` with the markup, found through the calls' idempotency keys
+(`calllist:<entryId>:<try>`), because a row's `callId` only keeps its last try; AI and speech usage are not in it. A
+budget without a configured call price is refused. Best-time retry ranks hours by the organization's outbound connect
+rate over 30 days in the list's window zone and only looks 24 hours past the normal retry time, so a retry is never
+pushed days out. Workflows add contacts through their own step type (`call_list`) rather than an option on Voice Call;
+the workflow generator is not offered that step, because it cannot know list ids.

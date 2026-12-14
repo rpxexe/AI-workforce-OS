@@ -8,6 +8,7 @@ import { MEMORY_CATEGORIES } from "./customer.ts";
 import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
 import { LANGUAGES } from "./employee.ts";
 import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
+import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
 import { bridgeCallSchema } from "./voice.ts";
 
 const timestamp = z.iso.datetime();
@@ -241,6 +242,20 @@ export const publicError = z.object({
 });
 
 /** A list answer: pass `nextCursor` back as `cursor` for the next page; null on the last one. */
+const publicCallList = z.object({
+  id: z.string(),
+  name: z.string(),
+  employeeId: z.string(),
+  status: z.enum(CALL_LIST_STATUSES),
+  total: z.number(),
+  pending: z.number(),
+  createdAt: z.string(),
+});
+const publicAddedEntries = z.object({
+  added: z.number(),
+  skipped: z.number(),
+  entries: z.array(z.object({ id: z.string(), row: z.number(), phone: z.string(), status: z.enum(CALL_ENTRY_STATUSES), skipReason: z.enum(["called_before", "duplicate", "invalid_number"]).nullable() })),
+});
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
 // ---- Requests ----
@@ -437,6 +452,15 @@ export const PUBLIC_ROUTES = {
   getAnalytics: {
     method: "GET", path: "/v1/analytics", scope: "analytics:read", tag: "Analytics", summary: "Totals and a daily series for a date range (to is exclusive, at most 366 days)",
     query: z.object({ from: z.iso.date(), to: z.iso.date() }), response: publicAnalytics,
+  },
+  listCallLists: {
+    method: "GET", path: "/v1/call-lists", scope: "calls:write", tag: "Call lists", summary: "List the workspace's call lists, newest first (at most 100)",
+    response: z.object({ data: z.array(publicCallList) }),
+  },
+  addCallListEntries: {
+    method: "POST", path: "/v1/call-lists/{id}/entries", scope: "calls:write", tag: "Call lists",
+    summary: "Add contacts to a call list while it runs; checked like a new list (invalid, duplicate, answered recently). A completed list runs again",
+    params: idParams, body: addCallListRowsSchema, response: publicAddedEntries, status: 201, idempotent: true,
   },
   bridgeCall: {
     method: "POST", path: "/v1/calls/bridge", scope: "calls:write", tag: "Calls",

@@ -12,6 +12,7 @@ export const NODE_TYPES = [
   "webhook",
   "wait",
   "voice_call",
+  "call_list",
   "message",
   "crm_update",
   "human_handoff",
@@ -28,6 +29,7 @@ export const NODE_LABELS: Record<NodeType, string> = {
   webhook: "Webhook",
   wait: "Wait",
   voice_call: "Voice Call",
+  call_list: "Add to Call List",
   message: "Message",
   crm_update: "CRM Update",
   human_handoff: "Human Handoff",
@@ -106,6 +108,14 @@ export const nodeConfigSchemas = {
     employeeId,
     to: required(200, "the number to call"),
     greeting: text(300).default(""),
+  }),
+  /** Adds a contact to a call list (dynamic campaigns); the list's employee calls them when their turn comes. */
+  call_list: z.object({
+    callListId: required(200, "a call list"),
+    phone: required(200, "the number to add"),
+    name: text(200).default(""),
+    /** Extra details sent with the call, like a sheet's other columns (at most 7). */
+    data: pairs.max(7).default([]),
   }),
   message: z.object({
     channel: z.literal("email").default("email"),
@@ -240,7 +250,7 @@ export function validateWorkflow(definition: WorkflowDefinition): WorkflowIssue[
 }
 
 /** Fields that decide who is contacted. */
-const TARGET_FIELDS = [["voice_call", "to"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"], ["http_request", "url"], ["webhook", "url"]] as const;
+const TARGET_FIELDS = [["voice_call", "to"], ["call_list", "phone"], ["message", "to"], ["crm_update", "customer"], ["ai_employee", "customer"], ["http_request", "url"], ["webhook", "url"]] as const;
 
 /**
  * {{steps.<id>...}} must name a step that runs before this one on every path (a dominator);

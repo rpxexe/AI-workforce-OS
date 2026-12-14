@@ -2,7 +2,7 @@ import multipart from "@fastify/multipart";
 import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
-import { factWrites, type MemoryService } from "@workforce/memory";
+import { factWrites, validFact, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
   BRIDGE_AFTER_CALL,
@@ -1264,7 +1264,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
     const customerId = await ai.memory(scope).identify(scope, body.to);
     // A lead's details are remembered on the customer, so our own runtime recalls them on this call (and the inbox shows the name).
-    const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
+    // Other keys (a call list's extra sheet columns) are kept as lead facts under their own name.
+    const lead = Object.entries(body.context ?? {}).flatMap(([key, value]) => {
+      const [category, fact] = LEAD_FACTS[key] ?? ["lead", key];
+      // A sheet cell is not trusted: no secrets, card numbers or government ids are remembered.
+      return validFact({ category, key: fact, value }) ?? [];
+    });
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = greetingFor(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version);
     // Voicemail detection only when the employee does something about a machine and the provider can detect one. Stored

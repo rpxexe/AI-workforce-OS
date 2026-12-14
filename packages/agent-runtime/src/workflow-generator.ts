@@ -27,6 +27,7 @@ const NODE_ID = /^[a-z][a-z0-9_]{0,62}$/;
 /** Fields that say who is contacted or called: kept only as a {{...}} value or as the owner wrote them. */
 const TARGETS: Partial<Record<NodeType, string[]>> = {
   voice_call: ["to"],
+  call_list: ["phone"],
   message: ["to"],
   crm_update: ["customer"],
   ai_employee: ["customer"],
@@ -59,7 +60,7 @@ Rules:
 - Never ask again, in any wording, a question the owner answered or chose not to answer; use the answers in the draft.
 
 Node types (type | settings schema):
-${NODE_TYPES.map((t) => `- ${t} (${NODE_LABELS[t]}) | ${nodeConfigJsonSchema(t)}`).join("\n")}
+${NODE_TYPES.filter((t) => t !== "call_list").map((t) => `- ${t} (${NODE_LABELS[t]}) | ${nodeConfigJsonSchema(t)}`).join("\n")}
 
 Employees (id: name, role):
 ${catalog.employees.map((e) => `- ${e.id}: ${e.name}, ${e.role}`).join("\n") || "(none)"}`;

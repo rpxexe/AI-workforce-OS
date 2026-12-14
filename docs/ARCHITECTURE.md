@@ -147,6 +147,9 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
   `location`, `budget`), `status` (PENDING, SKIPPED, CALLING, REACHED, NOT_REACHED, FAILED), `skipReason` (called_before,
   duplicate, invalid_number), `previousCallId`, `callId` (unique), `attempts`, `claimedAt`, `placedAt`. `Call.context`: the
   lead's details sent with the call (`customer_name`, `location`, `budget`).
+  Campaigns (Phase E, 2026-12-14): `CallList.retryMinutes` (ladder), `retryNoConversation`, `bestTimeRetry`,
+  `rescheduleCallbacks`, `dailyCapPerNumber`, `maxInFlight`, `budgetUsd`; `CallListEntry.data` (other sheet columns, sent
+  as call context) and `rescheduled`. `InvalidNumber` (organizationId + phone): skipped by every list of the organization.
 - `AiModelPolicy`: per organization and task (`AI_TASKS`; `default` covers tasks without a row): `primary` and `fallbacks`
   ({ credentialId | null = platform, model }), `maxCostUsd`, `timeoutMs`, `allowedProviders`, `strategy` (ordered, fastest, cheapest).
 - `AiUsage`: one row per attempt at one provider: `providerType` (Phase 14; llm before), `task`, `operation` (chat,
@@ -257,6 +260,9 @@ GET   .../call-lists/:id                        member; the list, its rows and w
 POST  .../call-lists/:id/start|pause|cancel|retry  admin; start needs a published employee and a number (409); retry re-queues
                                                 NOT_REACHED and FAILED rows (a completed list runs again)
 DELETE .../call-lists/:id                       admin; not while RUNNING; the calls stay
+POST  /workspaces/:workspaceId/call-lists/estimate  admin; { calls, maxAttempts } -> { usdPerMinute, minutesPerCall, usd } (null without a call price)
+POST  .../call-lists/:id/entries                admin; { rows[≤500] } -> added after the last row, checked like a new list; reopens a COMPLETED list, 409 when CANCELED
+PATCH .../call-lists/:id                        admin; { budgetUsd } (400 without a call price)
 GET   .../calls/:callId/recording               member; the call's audio as 8 kHz 16-bit WAV (stored as mu-law), no-store; 404 without one
 DELETE .../calls/:callId/recording              admin; deletes the audio (storage object too), the transcript stays; 204
 GET/PUT .../employees/:id/call-recording         member reads / admin sets { enabled }: AiEmployee.recordCalls, not versioned; next call on

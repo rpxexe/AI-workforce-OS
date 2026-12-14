@@ -18,7 +18,7 @@ import { sttFromEnv } from "@workforce/stt";
 import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce/telephony";
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
-import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
+import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, addCallListRowsSchema, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
 import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
@@ -35,7 +35,7 @@ import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
-import { callListRoutes } from "./call-lists.ts";
+import { addRowsToList, callListRoutes } from "./call-lists.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
@@ -254,7 +254,10 @@ export async function buildApp(
   // Phase 16: the usage ledger, plan limits and Stripe. Limits apply when billing is on, else nothing is limited.
   const stripeConfig = options.billing ? (options.billing.stripe ?? null) : options.authenticate ? null : stripeFromEnv();
   const stripe = stripeConfig ? stripeClient(stripeConfig) : null;
-  const billing = billingService({ ...(options.billing?.meter ?? meterConfigFromEnv()), enforced: options.billing?.enforced ?? stripe !== null }, app.log);
+  const meterConfig = options.billing?.meter ?? meterConfigFromEnv();
+  // A call minute as billed (with the markup): call-list estimates and budgets; null when no price is set.
+  const minutePriceUsd = meterConfig.prices.callPerMinute === null ? null : meterConfig.prices.callPerMinute * (1 + meterConfig.markup);
+  const billing = billingService({ ...meterConfig, enforced: options.billing?.enforced ?? stripe !== null }, app.log);
   const planLimits = billing.check;
   // Phase 19: platform administration. First, so its suspension hook covers every route registered after it.
   const platformConfig =
@@ -276,7 +279,7 @@ export async function buildApp(
   callViewRoutes(app, authenticate);
   callAnalyticsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
-  callListRoutes(app, authenticate);
+  callListRoutes(app, authenticate, { minutePriceUsd });
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
@@ -518,7 +521,7 @@ export async function buildApp(
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai, options.callBus ?? callBus(shared.broadcast));
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
-  const dialCallLists = () => runCallLists(voice.placeCall, app.log);
+  const dialCallLists = () => runCallLists(voice.placeCall, app.log, { minutePriceUsd });
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
   const channels = channelService({
@@ -562,6 +565,16 @@ export async function buildApp(
         // httpError messages (not configured, not published, provider refused) are meant to be shown.
         const shown = (err as { expose?: boolean }).expose && err instanceof Error;
         throw new StepError(shown ? err.message : "The call could not be placed");
+      }
+    },
+    async addToCallList(scope, callListId, row) {
+      const body = addCallListRowsSchema.safeParse({ rows: [row] });
+      if (!body.success) throw new StepError(`Cannot add "${row.phone}": ${body.error.issues[0]?.message}`);
+      try {
+        return await addRowsToList(scope, callListId, body.data);
+      } catch (err) {
+        const shown = (err as { expose?: boolean }).expose && err instanceof Error;
+        throw new StepError(shown ? err.message : "The contact could not be added");
       }
     },
     mailer,

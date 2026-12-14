@@ -35,7 +35,7 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "executions:read": "Read workflow runs",
   "tools:read": "Read the tool catalog and tool executions",
   "analytics:read": "Read analytics",
-  "calls:write": "Place bridge calls (ring a salesperson, then a lead)",
+  "calls:write": "Place bridge calls (ring a salesperson, then a lead) and add contacts to call lists",
 };
 
 /** Events an endpoint can subscribe to. */

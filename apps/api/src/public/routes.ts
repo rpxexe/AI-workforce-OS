@@ -25,6 +25,7 @@ import {
   type StreamEvent,
   type UsageLimiter,
   type BridgeCall,
+  type CallListStatus,
 } from "@workforce/shared";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
@@ -36,6 +37,7 @@ import type { EmployeeActions, Scope } from "../employees.ts";
 import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
+import { addRowsToList } from "../call-lists.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
@@ -436,6 +438,17 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       const workflow = await prisma.workflow.findFirst({ where: { id: params.id, ...tenant, deletedAt: null }, include: workflowInclude });
       if (!workflow) throw notFound("Workflow");
       return toWorkflow(workflow);
+    },
+
+    async listCallLists(_input, { tenant }) {
+      const lists = await prisma.callList.findMany({ where: tenant, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, name: true, employeeId: true, status: true, createdAt: true } });
+      const counts = await prisma.callListEntry.groupBy({ by: ["callListId", "status"], where: { callListId: { in: lists.map((l) => l.id) } }, _count: { _all: true } });
+      const count = (id: string, pending?: boolean) => counts.filter((c) => c.callListId === id && (!pending || c.status === "PENDING")).reduce((sum, c) => sum + c._count._all, 0);
+      return { data: lists.map((l) => ({ ...l, status: l.status as CallListStatus, total: count(l.id), pending: count(l.id, true), createdAt: l.createdAt.toISOString() })) };
+    },
+
+    async addCallListEntries({ params, body }, { tenant }) {
+      return addRowsToList(tenant, params.id, body);
     },
 
     async bridgeCall({ body }, { key, tenant }) {
