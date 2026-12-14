@@ -17,6 +17,7 @@ function Step({ n, title, text, url }: { n: number; title: string; text: string;
       <p className="text-sm font-medium">
         {n}. {title}
       </p>
+      {/* QR scanners need dark modules on white, in either theme: not a theme token on purpose. */}
       <div className="rounded-lg border bg-white p-3">
         <QRCodeSVG value={url} size={152} />
       </div>

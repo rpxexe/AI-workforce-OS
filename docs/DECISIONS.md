@@ -884,13 +884,17 @@ the workflow generator is not offered that step, because it cannot know list ids
 
 - **Virtual channel ids.** Demo links and sandbox phones are not `EmployeeChannel` rows (that table allows one
   `web_chat` row per employee). They get ids `demo:<id>` and `sandbox:<id>` and a built `ChannelRow`, so the existing
-  web chat code answers them unchanged. The cost is that `channelId` on their `ChannelMessage` rows is null.
+  web chat code answers them unchanged. Their `ChannelMessage` rows carry the virtual id (`demo:<id>`,
+  `sandbox:<id>`) as `channelId`, with no foreign key, so replies and insights still match a message to its channel.
 - **Opt-out reach.** An opt-out applies to the whole organization, per channel (SMS or WhatsApp), not to one number or
   employee: a customer who said STOP to one line must not hear from a sibling line. Calls are untouched.
 - **Broadcast billing.** Template sends from platform-account numbers are metered as `whatsapp_template` at the Meta
   per-country price plus `BILLING_MARKUP`; a flat `BILLING_PRICE_WHATSAPP_TEMPLATE` also gets the markup, like every
-  other price. Sends on the organization's own connection are not billed. Billed when SENT, not reversed by a later
-  FAILED receipt.
+  other price. Sends on the organization's own connection are not billed. The price uses the category the provider
+  lists for the template (stored on the message as `templateCategory` when sent), never the one the client typed;
+  unknown is billed as marketing, the highest. The meter bills every send whose status is not FAILED or PENDING when
+  it runs: a FAILED receipt that arrives before the meter runs is not billed, and one that arrives after does not
+  reverse the charge.
 - **SIP, not WebRTC, for WhatsApp calling.** Meta sends the call over SIP to the organization's Twilio or Telnyx
   endpoint, which reaches the voice session we already run; WebRTC would need a second media stack.
 - **The WhatsApp calling number is verified against Meta's `display_phone_number`.** Inbound calls are routed by the

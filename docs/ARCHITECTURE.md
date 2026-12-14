@@ -711,7 +711,8 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
   `sandbox:<id>`. `channelById` resolves all three, so the widget routes, message log and answering have one path.
 - **Demo links** (`demo-links.ts`, `/try/[token]` in the dashboard, no sign-in): `DemoLink` caps conversations and call
   minutes per UTC day, and each IP gets 5 conversations an hour (needs `TRUST_PROXY` behind a proxy). Messages are
-  `ChannelMessage` rows with channel `web_chat` and `channelId` null; `Conversation.demoLinkId` tags them.
+  `ChannelMessage` rows with channel `web_chat` and `channelId` set to the virtual id `demo:<id>` (no foreign
+  key); `Conversation.demoLinkId` tags them.
 - **SMS channel** (`channels/sms.ts`, `POST /sms/:provider`): a `PhoneNumber` of a provider that sends SMS carries it.
   Each telephony adapter has `parseSms` and `verifyWebhook`; replies go through the adapter's `sendSms`, split at 1600.
 - **Opt-outs** (`opt-outs.ts`, table `OptOut`: organization, E.164 phone, channel `sms | whatsapp`): STOP words add a
