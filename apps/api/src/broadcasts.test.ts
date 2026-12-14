@@ -11,7 +11,7 @@ import { EXTRACTION_PROMPT, memoryService } from "@workforce/memory";
 import { defaultEmployeeConfig, type BroadcastCreated, type BroadcastDetail, type CreatedApiKey, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
 import { meter } from "./billing/meter.ts";
-import { runBroadcasts } from "./broadcast-sweep.ts";
+import { codeOf, pauses, runBroadcasts } from "./broadcast-sweep.ts";
 import { inlineJobs, type Schedule } from "./jobs.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
@@ -39,10 +39,18 @@ let sent: Sent[] = [];
 /** Error codes Meta answers the next sends with (undefined: accepted). */
 let refusals: (number | undefined)[] = [];
 let tier = "TIER_250";
+/** The templates Meta lists for a business account (channels with a `wabaId`). */
+const listed = [
+  { name: "offer", language: "en", category: "MARKETING", status: "APPROVED", components: [{ type: "BODY", text: "Offer" }] },
+  { name: "reminder", language: "en", category: "UTILITY", status: "APPROVED", components: [{ type: "BODY", text: "Reminder" }] },
+];
 const json = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const graph = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = String(input).replace("https://graph.test/v26.0/", "");
-  if (init?.method !== "POST") return path.includes("fields=messaging_limit_tier") ? json(200, { messaging_limit_tier: tier, id: path.split("?")[0] }) : json(404, {});
+  if (init?.method !== "POST") {
+    if (path.includes("message_templates")) return json(200, { data: listed });
+    return path.includes("fields=messaging_limit_tier") ? json(200, { messaging_limit_tier: tier, id: path.split("?")[0] }) : json(404, {});
+  }
   const body = JSON.parse(String(init.body)) as {
     status?: string;
     to?: string;
@@ -370,8 +378,12 @@ test("platform-number template sends are metered; own-connection sends are not",
   const [r] = await recipients(b.id);
   const channel = await prisma.employeeChannel.findUniqueOrThrow({ where: { employeeId_kind: { employeeId, kind: "whatsapp" } } });
   const base = { organizationId: org, workspaceId: ws, employeeId, channel: "whatsapp", direction: "OUTBOUND" as const, text: "x", from: channel.address };
-  // A template the employee sent on its own (send_whatsapp): priced as utility. A failed one is not billed.
-  const tool = await prisma.channelMessage.create({ data: { ...base, channelId: channel.id, status: "DELIVERED", to: "+14155550100", template: "reminder" } });
+  // A template the employee sent on its own (send_whatsapp): priced by the category the provider listed. A failed one is not billed.
+  const tool = await prisma.channelMessage.create({ data: { ...base, channelId: channel.id, status: "DELIVERED", to: "+14155550100", template: "reminder", templateCategory: "utility" } });
+  // No category known (an older row): billed as marketing, the highest.
+  const unknown = await prisma.channelMessage.create({ data: { ...base, channelId: channel.id, status: "DELIVERED", to: "+14155550101", template: "reminder" } });
+  // Its channel deleted before the meter ran: still billed.
+  const orphan = await prisma.channelMessage.create({ data: { ...base, channelId: "deleted-channel", status: "SENT", to: "+14155550102", template: "reminder", templateCategory: "utility" } });
   const failed = await prisma.channelMessage.create({ data: { ...base, channelId: channel.id, status: "FAILED", to: "+14155550100", template: "reminder" } });
   // Through the organization's own connection: Meta bills them, we do not.
   const { id: ownEmployee } = await newEmployee();
@@ -388,6 +400,8 @@ test("platform-number template sends are metered; own-connection sends are not",
   assert.ok(Math.abs(broadcastUsage!.amountUsd! - 0.0107 * 1.5) < 1e-9);
   const toolUsage = await usage(tool.id);
   assert.ok(Math.abs(toolUsage!.costUsd! - 0.004) < 1e-9, "US utility");
+  assert.ok(Math.abs((await usage(unknown.id))!.costUsd! - 0.025) < 1e-9, "US marketing");
+  assert.ok(Math.abs((await usage(orphan.id))!.costUsd! - 0.004) < 1e-9, "deleted channel still billed");
   assert.equal(await usage(failed.id), null);
   assert.equal(await usage(ownSend.id), null);
 
@@ -428,4 +442,66 @@ test("/v1/broadcasts needs messages:write; idempotent replay returns the same br
   assert.equal((await app.inject({ method: "GET", url: "/v1/broadcasts/nope", headers: { authorization: reader } })).statusCode, 404);
   // Stop it so later sweeps (other test runs) never pick it up.
   await act(created.id, "cancel");
+});
+
+test("the provider's template category is billed, not the one typed: a marketing template sent as utility bills as marketing", async () => {
+  const { id: employeeId, pnid } = await newEmployee();
+  assert.equal((await call("PUT", `/workspaces/${ws}/employees/${employeeId}/channels/whatsapp`, { config: { phoneNumberId: pnid, wabaId: "1234567" } })).statusCode, 200);
+  const b = await create(employeeId, ["+919821000001"], { template: { ...TEMPLATE, category: "utility" } });
+  assert.equal(((await prisma.broadcast.findUniqueOrThrow({ where: { id: b.id } })).template as { category: string }).category, "marketing");
+  await act(b.id, "launch");
+  await sweep();
+  const [r] = await recipients(b.id);
+  assert.equal((await prisma.channelMessage.findUniqueOrThrow({ where: { id: r!.channelMessageId! } })).templateCategory, "marketing");
+  const prices = { sttPerMinute: null, ttsPer1kChars: null, callPerMinute: null, emailPerSend: null, smsPerSend: null, whatsappTemplatePerSend: null };
+  await meter(org, new Date(Date.now() - 3_600_000), { markup: 0, prices });
+  const usage = await prisma.usageEvent.findUnique({ where: { id: `channel_message:${r!.channelMessageId}` } });
+  assert.ok(Math.abs(usage!.costUsd! - 0.0107) < 1e-9, "India marketing, not utility");
+  // A template Meta lists as utility keeps utility.
+  const u = await create(employeeId, ["+919821000002"], { template: { name: "reminder", language: "en", category: "marketing" } });
+  assert.equal(((await prisma.broadcast.findUniqueOrThrow({ where: { id: u.id } })).template as { category: string }).category, "utility");
+});
+
+test("a suspended organization's sending broadcast is paused, not sent", async () => {
+  const { id: employeeId } = await newEmployee();
+  const b = await create(employeeId, ["+919822000001"]);
+  await act(b.id, "launch");
+  await prisma.organization.update({ where: { id: org }, data: { status: "SUSPENDED" } });
+  try {
+    await sweep();
+  } finally {
+    await prisma.organization.update({ where: { id: org }, data: { status: "ACTIVE" } });
+  }
+  assert.equal(sent.length, 0);
+  const d = await detail(b.id);
+  assert.equal(d.status, "PAUSED");
+  assert.match(d.pauseReason ?? "", /suspended/);
+  // Past the plan's limit: the same.
+  const limited = await create(employeeId, ["+919822000002"]);
+  await act(limited.id, "launch");
+  await runBroadcasts(async () => ({ error: null, channelMessageId: null, code: null }), { error() {} }, { planLimits: async () => "Your plan's AI usage is used up" });
+  assert.equal((await detail(limited.id)).pauseReason, "Your plan's AI usage is used up");
+});
+
+test("a turned-off WhatsApp channel pauses its broadcast", async () => {
+  const { id: employeeId } = await newEmployee();
+  const b = await create(employeeId, ["+919823000001"]);
+  await act(b.id, "launch");
+  await prisma.employeeChannel.update({ where: { employeeId_kind: { employeeId, kind: "whatsapp" } }, data: { enabled: false } });
+  await sweep();
+  assert.equal(sent.length, 0);
+  assert.equal((await detail(b.id)).pauseReason, "The WhatsApp channel is turned off");
+});
+
+test("quality and rate codes pause on every provider", () => {
+  assert.equal(codeOf("WhatsApp refused (131048): spam rate limit hit"), "131048");
+  assert.equal(codeOf("Twilio error 63018: rate limit exceeded"), "63018");
+  assert.equal(codeOf("Twilio error 63049: Meta chose not to deliver"), "63049");
+  assert.equal(codeOf("Telnyx error 131056: pair rate limit"), "131056");
+  assert.ok(pauses(codeOf("Twilio error 63018: rate limit exceeded")));
+  assert.ok(pauses(codeOf("Twilio error 63049: Meta chose not to deliver")));
+  assert.ok(pauses(codeOf("WhatsApp refused (130429): throughput")));
+  assert.equal(pauses(codeOf("Twilio error 63016: outside the 24-hour window")), false);
+  assert.equal(pauses(codeOf("WhatsApp refused (131026): undeliverable")), false);
+  assert.equal(pauses(codeOf(null)), false);
 });

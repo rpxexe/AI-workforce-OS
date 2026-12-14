@@ -549,7 +549,7 @@ export async function buildApp(
   });
   // WhatsApp broadcasts: routes, and the minute sweep that sends them through the channel service.
   const broadcasts = broadcastRoutes(app, authenticate, { whatsapp: whatsappFor, markup: meterConfig.markup, flatPrice: meterConfig.prices.whatsappTemplatePerSend ?? null });
-  const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log);
+  const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log, { planLimits });
   channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers, secret: credentialsKey });
   whatsappSandboxRoutes(app, authenticate);
   smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });

@@ -1,12 +1,13 @@
 // The broadcast sweep (every minute): sends the next recipients of each sending broadcast, within the number's Meta
 // tier per rolling 24 hours (all its broadcasts together). Recipients are claimed under a lock on the channel, so two
-// sweeps or instances never send one twice nor go past the limit. Meta's quality or rate errors pause the broadcast.
+// sweeps or instances never send one twice nor go past the limit. Quality or rate errors (Meta's, Twilio's) pause the broadcast.
 import type { WhatsAppTemplateSend } from "@workforce/channels";
 import { prisma, type Prisma } from "@workforce/database";
-import { BROADCAST_PAUSE_CODES, type BroadcastMapping, type BroadcastTemplate } from "@workforce/shared";
+import { BROADCAST_PAUSE_CODES, type BroadcastMapping, type BroadcastTemplate, type TemplateCategory, type UsageLimiter } from "@workforce/shared";
 import { invalidNumbersIn } from "./call-lists.ts";
 import type { ChannelRow, ChannelService } from "./channels/service.ts";
 import { optedOut } from "./opt-outs.ts";
+import { SUSPENDED_MESSAGE, suspended } from "./suspension.ts";
 
 /** Recipients one broadcast sends per tick at most. */
 const PER_TICK = 80;
@@ -20,22 +21,28 @@ export type BroadcastSend = (
   to: string,
   text: string,
   template: WhatsAppTemplateSend,
-  ctx: { broadcastId: string; recipientId: string },
+  ctx: { broadcastId: string; recipientId: string; category: TemplateCategory },
 ) => Promise<{ error: string | null; channelMessageId: string | null; code: string | null }>;
 type Log = { error: (obj: unknown, msg: string) => void; warn?: (obj: unknown, msg: string) => void };
 
-/** The Meta error code in a send error ("WhatsApp refused (131048): ..."), if any. */
-const codeOf = (error: string | null) => error?.match(/\b(1\d{5})\b/)?.[1] ?? null;
-const pauses = (code: string | null) => code !== null && BROADCAST_PAUSE_CODES.includes(code);
+/** Twilio's WhatsApp codes that pause like Meta's: 63018 (rate limit) and 63049 (Meta chose not to deliver: quality). */
+const TWILIO_PAUSE_CODES = ["63018", "63049"];
+/**
+ * The provider's error code in a send error or receipt: Meta's ("WhatsApp refused (131048): ..."), or Twilio's
+ * ("Twilio error 63018: ..."), if any. Telnyx passes Meta's codes through ("Telnyx error 131048: ...").
+ * shortcut: Telnyx's own rate and quality codes are not mapped (not verified); confirm them against live errors.
+ */
+export const codeOf = (error: string | null) => error?.match(/\b(1\d{5})\b/)?.[1] ?? error?.match(/^Twilio error (\d{5})\b/)?.[1] ?? null;
+export const pauses = (code: string | null) => code !== null && (BROADCAST_PAUSE_CODES.includes(code) || TWILIO_PAUSE_CODES.includes(code));
 
 /** `send` on the channel service, with the logged ChannelMessage and Meta's error code. */
 export function channelSend(service: Pick<ChannelService, "send">, identify: (scope: { organizationId: string; workspaceId: string }, phone: string) => Promise<string>): BroadcastSend {
-  return async (channel, to, text, template) => {
+  return async (channel, to, text, template, { category }) => {
     const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId };
     const startedAt = Date.now();
     const customerId = await identify(scope, to);
     let channelMessageId: string | null = null;
-    const error = await service.send(channel, to, text, { customerId, template, startedAt, onRecorded: (id) => (channelMessageId = id) });
+    const error = await service.send(channel, to, text, { customerId, template, templateCategory: category, startedAt, onRecorded: (id) => (channelMessageId = id) });
     return { error, channelMessageId, code: codeOf(error) };
   };
 }
@@ -45,7 +52,7 @@ export const fill = (mapping: BroadcastMapping, data: Record<string, string>) =>
 
 const pause = (id: string, pauseReason: string) => prisma.broadcast.updateMany({ where: { id, status: "SENDING" }, data: { status: "PAUSED", pauseReason } });
 
-export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new Date() }: { now?: Date } = {}): Promise<{ sent: number }> {
+export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new Date(), planLimits }: { now?: Date; planLimits?: UsageLimiter } = {}): Promise<{ sent: number }> {
   let sent = 0;
   // A sweep that died mid-send leaves its claims behind; they may have gone out, so they are not sent again.
   await prisma.broadcastRecipient.updateMany({
@@ -58,6 +65,16 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
       const channel = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: b.employeeId, kind: "whatsapp" } } });
       if (!channel) {
         await pause(b.id, "The employee no longer has a WhatsApp number");
+        continue;
+      }
+      if (!channel.enabled) {
+        await pause(b.id, "The WhatsApp channel is turned off");
+        continue;
+      }
+      // Like call lists: a suspended organization, or one past its plan's AI usage, stops sending (and being billed).
+      const refused = (await suspended(b.organizationId)) ? SUSPENDED_MESSAGE : await planLimits?.(b.organizationId, ["aiUsageUsd"]);
+      if (refused) {
+        await pause(b.id, refused);
         continue;
       }
       const dayAgo = new Date(now.getTime() - 86_400_000);
@@ -92,7 +109,7 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
           }
           const variables = fill(mapping, (r.data ?? {}) as Record<string, string>);
           const text = `${template.name}${variables.length > 0 ? `: ${variables.join(" | ")}` : ""}`;
-          const result = await send(channel, r.phone, text, { name: template.name, language: template.language, variables, contentSid: template.contentSid }, { broadcastId: b.id, recipientId: r.id });
+          const result = await send(channel, r.phone, text, { name: template.name, language: template.language, variables, contentSid: template.contentSid }, { broadcastId: b.id, recipientId: r.id, category: template.category });
           if (!result.error) {
             await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "SENT", channelMessageId: result.channelMessageId } });
             sent++;
@@ -100,7 +117,7 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
           }
           await prisma.broadcastRecipient.update({ where: { id: r.id }, data: { status: "FAILED", error: result.error, channelMessageId: result.channelMessageId } });
           if (pauses(result.code ?? codeOf(result.error))) {
-            await pause(b.id, `Meta reported a quality or rate problem: ${result.error}`);
+            await pause(b.id, `WhatsApp reported a quality or rate problem: ${result.error}`);
             await requeue(claimed.slice(i + 1).map((c) => c.id));
             log.warn?.({ broadcastId: b.id, code: result.code }, "Broadcast paused");
             break;
@@ -140,7 +157,7 @@ export async function broadcastDelivery(channelMessageIds: string[], status: str
     await prisma.broadcastRecipient.updateMany({ where: { ...where, status: { in: ["SENT", "DELIVERED", "READ"] } }, data: { status: "FAILED", error: error ?? "Delivery failed" } });
     if (pauses(codeOf(error))) {
       const rows = await prisma.broadcastRecipient.findMany({ where, select: { broadcastId: true } });
-      for (const r of rows) await pause(r.broadcastId, `Meta reported a quality or rate problem: ${error}`);
+      for (const r of rows) await pause(r.broadcastId, `WhatsApp reported a quality or rate problem: ${error}`);
     }
     return;
   }
