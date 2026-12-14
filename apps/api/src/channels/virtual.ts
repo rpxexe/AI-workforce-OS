@@ -57,13 +57,10 @@ const DEMO_CONVERSATIONS_PER_IP_HOUR = 5;
 /** shortcut: per process, so with several API instances a visitor gets 5 an hour on each; count in Redis/the database if abuse shows up. */
 const ipHits = new Map<string, number[]>();
 
-/** A new visitor starts a demo chat: refuses past the link's conversations per UTC day, or 5 an hour from one IP. */
+/** A visitor opens a demo chat: refuses past 5 new chats an hour from one IP. */
 export async function checkDemoSession(channel: ChannelRow, ip: string) {
   const linkId = demoLinkIdOf(channel);
   if (!linkId) return;
-  const link = await prisma.demoLink.findUniqueOrThrow({ where: { id: linkId }, select: { maxConversationsPerDay: true } });
-  const today = await prisma.conversation.count({ where: { demoLinkId: linkId, createdAt: { gte: startOfUtcDay() } } });
-  if (today >= link.maxConversationsPerDay) throw httpError(429, DEMO_BUSY);
   const now = Date.now();
   const hits = (ipHits.get(`${linkId}:${ip}`) ?? []).filter((t) => now - t < 3_600_000);
   if (hits.length >= DEMO_CONVERSATIONS_PER_IP_HOUR) throw httpError(429, DEMO_BUSY);
@@ -71,22 +68,43 @@ export async function checkDemoSession(channel: ChannelRow, ip: string) {
   if (ipHits.size > 5000) for (const [key, times] of ipHits) if (times.every((t) => now - t >= 3_600_000)) ipHits.delete(key);
 }
 
-/** A visitor starts a browser call: refuses once the link's calls today add up to its minutes. */
+/**
+ * A visitor's first message would start a conversation: refuses past the link's conversations per UTC day. Counted here,
+ * not when the session is issued, because sessions are free to mint and conversations are what cost.
+ * shortcut: parallel first messages can pass the count together; lock per link if that matters.
+ */
+export async function checkDemoConversations(channel: ChannelRow) {
+  const linkId = demoLinkIdOf(channel);
+  if (!linkId) return;
+  const link = await prisma.demoLink.findUniqueOrThrow({ where: { id: linkId }, select: { maxConversationsPerDay: true } });
+  const today = await prisma.conversation.count({ where: { organizationId: channel.organizationId, demoLinkId: linkId, createdAt: { gte: startOfUtcDay() } } });
+  if (today >= link.maxConversationsPerDay) throw httpError(429, DEMO_BUSY);
+}
+
+/** A visitor starts a browser call: refuses once the link's calls today (ended, plus the time live ones have run) add up to its minutes. */
 export async function checkDemoCall(channel: ChannelRow) {
   const linkId = demoLinkIdOf(channel);
   if (!linkId) return;
   const link = await prisma.demoLink.findUniqueOrThrow({ where: { id: linkId }, select: { maxCallMinutesPerDay: true } });
-  const { _sum } = await prisma.call.aggregate({
-    where: { provider: "web", createdAt: { gte: startOfUtcDay() }, OR: [{ conversation: { demoLinkId: linkId } }, { metadata: { path: ["demoLinkId"], equals: linkId } }] },
-    _sum: { durationSec: true },
-  });
-  if ((_sum.durationSec ?? 0) >= link.maxCallMinutesPerDay * 60) throw httpError(429, DEMO_BUSY);
+  const where = { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web", createdAt: { gte: startOfUtcDay() } };
+  const [ended, live] = await Promise.all([
+    prisma.call.aggregate({ where: { ...where, OR: [{ conversation: { demoLinkId: linkId } }, { metadata: { path: ["demoLinkId"], equals: linkId } }] }, _sum: { durationSec: true } }),
+    prisma.call.findMany({ where: { ...where, status: { in: ["RINGING", "IN_PROGRESS"] }, metadata: { path: ["demoLinkId"], equals: linkId } }, select: { createdAt: true, answeredAt: true } }),
+  ]);
+  const now = Date.now();
+  const running = live.reduce((sum, c) => sum + Math.max(0, Math.round((now - (c.answeredAt ?? c.createdAt).getTime()) / 1000)), 0);
+  if ((ended._sum.durationSec ?? 0) + running >= link.maxCallMinutesPerDay * 60) throw httpError(429, DEMO_BUSY);
 }
 
-/** Marks a conversation as coming through the demo link (no-op on real channels). */
-export async function tagDemoConversation(channel: ChannelRow, conversationId: string) {
-  const linkId = demoLinkIdOf(channel);
-  if (linkId) await prisma.conversation.updateMany({ where: { id: conversationId, demoLinkId: null }, data: { demoLinkId: linkId } });
+/**
+ * The demo link a finished browser call counts against: only a web call, whose metadata (set by `webCall`) names a link
+ * of the same organization and workspace. Metadata is the caller's own on other calls, so it is never trusted there.
+ */
+export async function demoLinkOfCall(call: { provider: string; organizationId: string; workspaceId: string; metadata: unknown }) {
+  const id = (call.metadata as { demoLinkId?: unknown } | null)?.demoLinkId;
+  if (call.provider !== "web" || typeof id !== "string") return null;
+  const link = await prisma.demoLink.findFirst({ where: { id, organizationId: call.organizationId, workspaceId: call.workspaceId }, select: { id: true } });
+  return link?.id ?? null;
 }
 
 const startOfUtcDay = () => new Date(new Date().toISOString().slice(0, 10));

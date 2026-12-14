@@ -195,6 +195,7 @@ export function channelService(deps: {
       },
       tools: specs.length > 0 ? { executor: ai.tools, specs } : undefined,
       channel: channel.kind,
+      demoLinkId: demoLinkIdOf(channel) ?? undefined,
       timeoutMs: ai.timeoutMs,
       onHandoff: ai.onHandoff,
       onHeld: ai.onHeld,
@@ -371,9 +372,10 @@ export function channelService(deps: {
      * Delivers a human agent's message to the customer on the conversation's channel. Web chat and test
      * chat read it from the conversation, so there is nothing to send. Returns the error if sending failed.
      */
-    async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string }, text: string) {
+    async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string; demoLinkId?: string | null }, text: string) {
       // Test chat and the public API read it from the conversation (the API also through the message.sent webhook).
-      // Demo-link chats are not delivered here either (they have no EmployeeChannel): the visitor's widget polls the conversation for the agent's messages.
+      // Demo links have no EmployeeChannel and are for trying the employee: people do not reply in them.
+      if (conversation.demoLinkId) return "Agents cannot reply in demo chats";
       if (conversation.channel === "test" || conversation.channel === "api") return null;
       const channel = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: conversation.employeeId, kind: conversation.channel } } });
       if (!channel) return `The employee no longer has a ${conversation.channel} channel`;

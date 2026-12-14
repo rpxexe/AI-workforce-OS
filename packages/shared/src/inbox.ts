@@ -113,6 +113,8 @@ export type InboxItem = {
   id: string;
   title: string;
   channel: string;
+  /** Set when the conversation came through a public demo link. */
+  demoLink?: { label: string } | null;
   status: ConversationStatus;
   assignedTo: string | null;
   employee: { id: string; name: string };

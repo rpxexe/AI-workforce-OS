@@ -56,6 +56,7 @@ import { askRouting, monoWav, recordingLinkValid, speechSegments, splitWav } fro
 import { assertPublicBaseUrl } from "../ai.ts";
 import { newWebhookSecret } from "../public/webhooks.ts";
 import { toCsv } from "../csv.ts";
+import { demoLinkOfCall } from "../channels/virtual.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
 export type VoiceConfig = {
@@ -383,8 +384,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
             channel: "voice",
             title: (firstWords ?? `Call with ${callerNumber}`).slice(0, 80),
             createdBy: "voice",
-            // Browser calls made through a public demo link (set by webCall).
-            demoLinkId: (call.metadata as { demoLinkId?: string } | null)?.demoLinkId ?? null,
+            demoLinkId: await demoLinkOfCall(call),
             ...(call.customerId && { customer: { create: { customerId: call.customerId, summary: report.summary } } }),
           },
         });

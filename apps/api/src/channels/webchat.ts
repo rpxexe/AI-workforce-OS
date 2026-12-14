@@ -19,7 +19,7 @@ import { httpError } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import type { CustomerPresence, Presence } from "../live.ts";
 import type { WebCall } from "../voice/routes.ts";
-import { checkDemoCall, demoLinkIdOf, checkDemoSession, DEMO_TOKEN_PREFIX, tagDemoConversation, webChatByKey } from "./virtual.ts";
+import { checkDemoCall, checkDemoConversations, checkDemoSession, demoLinkIdOf, DEMO_TOKEN_PREFIX, webChatByKey } from "./virtual.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
 /** A script served to browsers, read again when the file changes: `node --watch` restarts only for imported modules, not this file. */
@@ -252,6 +252,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
     }
     const conversationId = await service.findConversation(channel, session.u);
     if (conversationId) visitors?.seen(channel.workspaceId, conversationId);
+    else await checkDemoConversations(channel);
     let input: ReturnType<ChannelService["turnInput"]>;
     try {
       input = service.turnInput(channel, live, session.u, conversationId);
@@ -275,12 +276,10 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
         } else if (event.type === "held") {
           ended = true;
           await mark({ status: "HELD", conversationId: event.conversation.id });
-          await tagDemoConversation(channel, event.conversation.id);
           yield frame(event);
         } else if (event.type === "done") {
           ended = true;
           await mark({ status: "ANSWERED", conversationId: event.conversation.id });
-          await tagDemoConversation(channel, event.conversation.id);
           await recordMessage(req.log, {
             ...base,
             direction: "OUTBOUND",

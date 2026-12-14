@@ -7,10 +7,11 @@ import { prisma } from "@workforce/database";
 import { memoryService } from "@workforce/memory";
 import { DEMO_BUSY, DEMO_ENDED, defaultEmployeeConfig, type DemoLinkInfo, type EmployeeDetail, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
-import { dashboardOrigin } from "./channels/virtual.ts";
+import { dashboardOrigin, demoLinkOfCall } from "./channels/virtual.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const org = newOrg();
+const orgB = newOrg();
 let app: Awaited<ReturnType<typeof buildApp>>;
 let ws: string;
 let ava: string;
@@ -57,7 +58,7 @@ before(async () => {
 });
 after(async () => {
   await app.close();
-  await deleteOrgs(org);
+  await deleteOrgs(org, orgB);
 });
 
 test("create, list and revoke a demo link (admin only)", async () => {
@@ -95,14 +96,21 @@ test("a demo link chats with the published employee and tags the conversation", 
   assert.equal(otherOrigin.statusCode, 403);
 });
 
-test("limits: conversations per day and per IP", async () => {
+test("limits: conversations per day (counted at the first message) and per IP", async () => {
   const small = await link();
   await prisma.demoLink.update({ where: { id: small.id }, data: { maxConversationsPerDay: 2 } });
-  assert.equal((await talk(small.token, "10.0.0.1")).reply?.statusCode, 200);
-  assert.equal((await talk(small.token, "10.0.0.2")).reply?.statusCode, 200);
-  const third = await visit(small.token, "10.0.0.3");
-  assert.equal(third.statusCode, 429);
-  assert.equal(third.json<{ error: string }>().error, DEMO_BUSY);
+  // Sessions are free to mint: the cap counts conversations, which the first message starts.
+  const tokens: string[] = [];
+  for (const ip of ["10.0.0.1", "10.0.0.2", "10.0.0.3"]) {
+    const session = await visit(small.token, ip);
+    assert.equal(session.statusCode, 200);
+    tokens.push(session.json<{ token: string }>().token);
+  }
+  const replies = [];
+  for (const t of tokens) replies.push(await chat(small.token, "messages", { message: "Hi" }, { authorization: `Bearer ${t}` }));
+  assert.deepEqual(replies.map((r) => r.statusCode), [200, 200, 429]);
+  assert.equal(replies[2]?.json<{ error: string }>().error, DEMO_BUSY);
+  assert.equal(await prisma.conversation.count({ where: { demoLinkId: small.id } }), 2);
 
   const open = await link();
   for (let i = 0; i < 5; i++) assert.equal((await visit(open.token, "10.0.1.1")).statusCode, 200);
@@ -141,4 +149,49 @@ test("call minutes cap", async () => {
   const res = await chat(demo.token, "call", {}, { authorization: `Bearer ${token}` });
   assert.equal(res.statusCode, 429, res.payload);
   assert.equal(res.json<{ error: string }>().error, DEMO_BUSY);
+});
+
+test("live calls count toward the minutes cap", async () => {
+  const demo = await link();
+  const { session } = await talk(demo.token);
+  const { token } = session.json<{ token: string }>();
+  await prisma.call.create({
+    data: {
+      organizationId: org, workspaceId: ws, employeeId: ava, employeeVersion: 1, direction: "INBOUND", status: "IN_PROGRESS", from: "web:y", to: "web", provider: "web",
+      greeting: "Hi", createdAt: new Date(Date.now() - 31 * 60_000), answeredAt: new Date(Date.now() - 31 * 60_000), metadata: { demoLinkId: demo.id },
+    },
+  });
+  const res = await chat(demo.token, "call", {}, { authorization: `Bearer ${token}` });
+  assert.equal(res.statusCode, 429, res.payload);
+});
+
+test("another organization's calls cannot name this link in their metadata", async () => {
+  const mine = await link();
+  const wsB = (await api("GET", "/workspaces", undefined, adminOf(orgB))).json<Workspace[]>()[0]?.id ?? "";
+  const employeeB = (await api("POST", `/workspaces/${wsB}/employees`, { ...defaultEmployeeConfig("UTC"), name: "Bee", role: "Sales assistant" }, adminOf(orgB))).json<EmployeeDetail>().id;
+  const outbound = await prisma.call.create({
+    data: {
+      organizationId: orgB, workspaceId: wsB, employeeId: employeeB, employeeVersion: 1, direction: "OUTBOUND", status: "COMPLETED", from: "+15550001", to: "+15550002",
+      provider: "twilio", greeting: "Hi", durationSec: 60 * 60, metadata: { demoLinkId: mine.id },
+    },
+  });
+  assert.equal(await demoLinkOfCall(outbound), null, "not a web call");
+  assert.equal(await demoLinkOfCall({ ...outbound, provider: "web" }), null, "a link of another organization");
+  assert.equal(await demoLinkOfCall({ ...outbound, organizationId: org, workspaceId: ws, provider: "web" }), mine.id);
+  assert.equal(await demoLinkOfCall({ ...outbound, organizationId: org, workspaceId: ws, provider: "web", metadata: { demoLinkId: 5 } }), null);
+  // Its minutes do not count against the link either.
+  const { session } = await talk(mine.token);
+  const res = await chat(mine.token, "call", {}, { authorization: `Bearer ${session.json<{ token: string }>().token}` });
+  assert.notEqual(res.statusCode, 429);
+});
+
+test("people cannot reply in a demo chat, and the conversation shows its link", async () => {
+  const demo = await link(ava, { label: "Pitch deck", voice: false });
+  await talk(demo.token);
+  const conversation = await prisma.conversation.findFirstOrThrow({ where: { demoLinkId: demo.id } });
+  const shown = await api("GET", `/workspaces/${ws}/conversations/${conversation.id}`);
+  assert.equal(shown.json<{ demoLink: { label: string } | null }>().demoLink?.label, "Pitch deck");
+  const reply = await api("POST", `/workspaces/${ws}/conversations/${conversation.id}/messages`, { text: "Hello" });
+  assert.equal(reply.statusCode, 502, reply.payload);
+  assert.match(reply.payload, /Agents cannot reply in demo chats/);
 });

@@ -196,6 +196,7 @@ model Conversation {
   resolvedAt     DateTime?
   // The public demo link this conversation came through, if any.
   demoLinkId     String?
+  demoLink       DemoLink?    @relation(fields: [demoLinkId], references: [id], onDelete: SetNull)
 
   messages  ConversationMessage[]
   customer  CustomerConversation?
@@ -2194,6 +2195,7 @@ model DemoLink {
   revokedAt              DateTime?
   createdBy              String // Clerk user id, or "api:<key id>"
   createdAt              DateTime   @default(now())
+  conversations          Conversation[]
 
   @@index([organizationId, workspaceId, employeeId])
 }

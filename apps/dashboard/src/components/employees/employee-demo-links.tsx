@@ -4,13 +4,12 @@ import type { CreateDemoLink, DemoLinkInfo } from "@workforce/shared";
 import { Check, Copy, Link2, Plus } from "lucide-react";
 import { useState } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
-import { EmptyState } from "@/components/states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApi, useApiQuery } from "@/lib/api";
@@ -27,8 +26,8 @@ export function EmployeeDemoLinks({ workspaceId, employeeId, canEdit }: { worksp
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
-  if (links.error) return <p className="text-sm text-destructive">{links.error.message}</p>;
-  if (!links.data) return <Skeleton className="h-24 w-full" />;
+  if (links.error) return <ErrorState message={links.error.message} onRetry={links.reload} />;
+  if (!links.data) return <LoadingState rows={2} />;
 
   const copy = (l: DemoLinkInfo) =>
     void navigator.clipboard.writeText(l.url).then(() => {
