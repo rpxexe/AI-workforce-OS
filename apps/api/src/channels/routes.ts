@@ -8,6 +8,7 @@ import {
   inboundEmailSchema,
   listChannelMessagesQuery,
   MESSAGING_CHANNELS,
+  normalizeCustomerId,
   setChannelSchema,
   WHATSAPP_PROVIDERS,
   type ChannelConfigs,
@@ -268,8 +269,18 @@ export function channelRoutes(
     if (wanted?.enabled) {
       // Meta's INVITE names the WhatsApp business number, so that is how the call finds this channel (see voice admit).
       if (!config.displayNumber) throw httpError(400, "Enter the WhatsApp phone number: incoming calls are matched to the employee by it");
+      // The number is typed by the admin: it must be the one Meta has for this phone number id, or anyone could claim another's.
+      let theirs: string | null;
+      try {
+        theirs = (await meta.displayNumber?.(config.phoneNumberId)) ?? null;
+      } catch (err) {
+        if (err instanceof ChannelError) throw httpError(502, err.message);
+        throw err;
+      }
+      if (!theirs || normalizeCustomerId(theirs) !== normalizeCustomerId(config.displayNumber))
+        throw httpError(400, "This number does not match the WhatsApp number Meta has for this channel");
       const taken = (await prisma.employeeChannel.findMany({ where: { kind: "whatsapp", id: { not: ownId ?? "" }, config: { path: ["displayNumber"], equals: config.displayNumber } } })).some((c) => (c.config as { calling?: { enabled?: boolean } }).calling?.enabled);
-      if (taken) throw httpError(400, "Another employee already takes WhatsApp calls on this phone number");
+      if (taken) throw httpError(400, "This WhatsApp number cannot be used for calling. Contact support.");
       if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set, so the SIP password cannot be stored");
       const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, provider: wanted.sipProvider, ...within(scope) } });
       if (!number) throw httpError(400, "Choose one of this workspace's phone numbers to answer calls");

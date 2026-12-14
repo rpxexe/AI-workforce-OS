@@ -244,6 +244,11 @@ export function metaWhatsApp(options: {
       return TIERS[data?.messaging_limit_tier ?? ""] ?? null;
     },
 
+    async displayNumber(phoneNumberId) {
+      const data = (await graph(`${encodeURIComponent(phoneNumberId)}?fields=display_phone_number`)) as { display_phone_number?: string } | null;
+      return data?.display_phone_number ?? null;
+    },
+
     /** Also shows the customer that the employee is typing. */
     async markRead(address, providerMessageId) {
       await graph(`${address}/messages`, { messaging_product: "whatsapp", status: "read", message_id: providerMessageId, typing_indicator: { type: "text" } });

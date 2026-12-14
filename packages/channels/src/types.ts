@@ -119,6 +119,8 @@ export interface WhatsAppProvider extends ChannelSender {
   listTemplates?(address: string, options?: { wabaId?: string }): Promise<ProviderTemplate[] | null>;
   /** Business-started conversations the number may open per rolling 24 hours (its messaging tier), or null when unknown. */
   messagingLimit?(address: string): Promise<number | null>;
+  /** The number Meta has for this phone number id (as Meta writes it, e.g. "+1 555-123-4567"), or null. Only Meta. */
+  displayNumber?(phoneNumberId: string): Promise<string | null>;
   /** Turns WhatsApp calling over SIP on or off for the number; `sipUri` names the SIP server. Returns the SIP password Meta made (null when disabling). Only Meta. */
   enableCalling?(o: { phoneNumberId: string; sipUri: string; enabled: boolean }): Promise<{ sipPassword: string | null }>;
   /** Fetches a file the customer sent to `address`. Refuses files over `maxBytes`. */

@@ -25,11 +25,13 @@ let app: Awaited<ReturnType<typeof buildApp>>;
 let ws: string;
 let ava: string;
 let numberId: string;
+let displayNumber = ""; // what the fake Graph API says the phone number id's number is
 let graph: { method: string; path: string; body: unknown }[] = [];
 
 const fetchFake = (async (url: string, init?: RequestInit) => {
   const path = new URL(url).pathname + new URL(url).search;
   graph.push({ method: init?.method ?? "GET", path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (path.includes("display_phone_number")) return Response.json({ display_phone_number: displayNumber });
   if (path.includes("include_sip_credentials")) return Response.json({ calling: { sip: { servers: [{ hostname: SIP_DOMAIN, sip_user_password: "s3cret-pw" }] } } });
   return Response.json({ success: true });
 }) as unknown as typeof fetch;
@@ -63,6 +65,7 @@ before(async () => {
   numberId = (await prisma.phoneNumber.create({ data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: NUMBER, providerNumberId: "PN1", greeting: "Hi", createdBy: "u" } })).id;
 });
 beforeEach(() => {
+  displayNumber = WA_NUMBER.replace(/^\+1(\d{3})(\d+)$/, "+1 $1-$2"); // Meta writes it formatted
   graph = [];
 });
 after(async () => {
@@ -110,6 +113,14 @@ test("an inbound SIP call from WhatsApp starts the voice session and is marked v
 test("calling needs the WhatsApp phone number and an answering number of the chosen provider", async () => {
   assert.equal((await save({ provider: "meta", phoneNumberId: PNID, calling: { enabled: true, sipProvider: "twilio", phoneNumberId: numberId } })).statusCode, 400);
   assert.equal((await save(calling(true, { sipProvider: "telnyx" }))).statusCode, 400);
+});
+
+test("calling is refused when Meta's number for the phone number id differs from the one typed", async () => {
+  displayNumber = "+1 555-000-9999";
+  const res = await save(calling(true));
+  assert.equal(res.statusCode, 400, res.payload);
+  assert.match(res.payload, /does not match/);
+  assert.equal(graph.filter((g) => g.method === "POST").length, 0, "calling settings are not sent");
 });
 
 test("a WhatsApp number cannot take calls for two employees: refused at save and inbound", async () => {
