@@ -21,7 +21,7 @@ export async function whatsappInsights(scope: { organizationId: string; workspac
       SELECT m.template, count(*) FILTER (WHERE ${SENT})::int AS sent,
              count(*) FILTER (WHERE m.status IN ('DELIVERED', 'READ'))::int AS delivered,
              count(*) FILTER (WHERE m.status = 'READ')::int AS read,
-             count(*) FILTER (WHERE ${REPLIED})::int AS replied,
+             count(*) FILTER (WHERE ${SENT} AND ${REPLIED})::int AS replied,
              count(*) FILTER (WHERE m.status = 'FAILED')::int AS failed
       FROM "ChannelMessage" m WHERE ${base} GROUP BY 1`,
     prisma.$queryRaw<{ error: string; count: number }[]>`
