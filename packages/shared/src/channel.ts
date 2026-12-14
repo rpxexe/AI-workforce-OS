@@ -95,6 +95,8 @@ export const channelConfigSchemas = {
         /** Meta's "Phone number ID" for the business number (not the number itself). */
         phoneNumberId: z.string().trim().regex(/^\d{5,30}$/, "Copy the Phone number ID from Meta (digits only)"),
         displayNumber: e164.optional(),
+        /** The WhatsApp Business Account id: Meta lists message templates under it (broadcasts). */
+        wabaId: z.string().trim().regex(/^\d{5,30}$/, "Digits only").optional(),
         connectionId,
       }),
       /** Twilio and Telnyx route by the WhatsApp number itself. */

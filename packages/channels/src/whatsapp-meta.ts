@@ -5,12 +5,15 @@ import { normalizeCustomerId } from "@workforce/shared";
 import {
   ChannelError,
   errorText,
+  countVariables,
   readLimited,
+  templateCategoryOf,
   templateComponents,
   withRetries,
   type DeliveryUpdate,
   type InboundMedia,
   type InboundMessage,
+  type ProviderTemplate,
   type WhatsAppProvider,
 } from "./types.ts";
 
@@ -214,6 +217,24 @@ export function metaWhatsApp(options: {
         return id;
       });
       return { providerMessageId: result, attempts };
+    },
+
+    // Templates live under the business account, which the phone number id does not reveal: without `wabaId` there is nothing to list.
+    async listTemplates(_address, { wabaId } = {}) {
+      if (!wabaId) return null;
+      const out: ProviderTemplate[] = [];
+      let path: string | undefined = `${encodeURIComponent(wabaId)}/message_templates?status=APPROVED&limit=100&fields=name,language,category,status,components`;
+      for (let page = 0; path && page < 10; page++) {
+        const data = (await graph(path)) as { data?: { name?: string; language?: string; category?: string; status?: string; components?: { type?: string; text?: string }[] }[]; paging?: { next?: string } } | null;
+        for (const t of data?.data ?? []) {
+          if (t.status !== "APPROVED" || !t.name || !t.language) continue;
+          const body = t.components?.find((c) => c.type === "BODY")?.text ?? "";
+          out.push({ name: t.name, language: t.language, category: templateCategoryOf(t.category), body, variables: countVariables(body) });
+        }
+        // Meta's next link is absolute; graph() wants the part after the version.
+        path = data?.paging?.next?.split(/\/v[\d.]+\//)[1];
+      }
+      return out;
     },
 
     /** Also shows the customer that the employee is typing. */

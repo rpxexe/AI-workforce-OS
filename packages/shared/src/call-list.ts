@@ -53,7 +53,7 @@ export const dataKeyOf = (header: string) =>
     .replace(/^[^a-z]+|_+$/g, "")
     .slice(0, 40);
 /** The sheet's other columns (call context): name, location and budget have their own fields. */
-const rowData = z
+export const rowData = z
   .record(z.string().regex(DATA_KEY, "Column keys are lowercase letters, digits and _"), clip(200))
   .refine((d) => Object.keys(d).length <= MAX_DATA_KEYS, `At most ${MAX_DATA_KEYS} extra columns`)
   .refine((d) => !["customer_name", "location", "budget"].some((k) => k in d), "customer_name, location and budget have their own columns")

@@ -1,4 +1,4 @@
-import type { ChannelKind, ChannelMedia, ProviderErrorKind, WhatsAppProviderName } from "@workforce/shared";
+import { TEMPLATE_CATEGORIES, type ChannelKind, type ChannelMedia, type ProviderErrorKind, type TemplateCategory, type WhatsAppProviderName } from "@workforce/shared";
 
 /** A file the customer sent, before it is downloaded: by the provider's media id, or at a URL. */
 export type InboundMedia = ChannelMedia & {
@@ -61,6 +61,18 @@ export type WhatsAppTemplateSend = { name: string; language: string; variables: 
 export const templateComponents = (variables: string[]) =>
   variables.length > 0 ? [{ type: "body", parameters: variables.map((text) => ({ type: "text", text })) }] : [];
 
+/** An approved WhatsApp template as a provider lists it. */
+export type ProviderTemplate = { name: string; language: string; category: TemplateCategory | null; body: string; variables: number; contentSid?: string };
+
+/** Meta's category word ("MARKETING") as ours; null for anything else. */
+export const templateCategoryOf = (raw: unknown): TemplateCategory | null => {
+  const c = typeof raw === "string" ? raw.toLowerCase() : "";
+  return (TEMPLATE_CATEGORIES as readonly string[]).includes(c) ? (c as TemplateCategory) : null;
+};
+
+/** How many positional placeholders ({{1}}, {{2}}...) a template body has. */
+export const countVariables = (body: string) => new Set(body.match(/\{\{\s*\d+\s*\}\}/g)).size;
+
 /** A send that failed. `retryable` errors were retried before being thrown. */
 export class ChannelError extends Error {
   retryable: boolean;
@@ -103,6 +115,8 @@ export interface WhatsAppProvider extends ChannelSender {
   readonly ack: { contentType: string; body: string };
   /** Shows the customer their message was read. Best effort; not every provider can. */
   markRead?(address: string, providerMessageId: string): Promise<void>;
+  /** The approved message templates of this number, or null when the provider cannot list them with what it knows. */
+  listTemplates?(address: string, options?: { wabaId?: string }): Promise<ProviderTemplate[] | null>;
   /** Fetches a file the customer sent to `address`. Refuses files over `maxBytes`. */
   downloadMedia(media: InboundMedia, address: string, maxBytes: number): Promise<{ data: Buffer; mimeType: string }>;
 }

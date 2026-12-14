@@ -7,7 +7,7 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { normalizeCustomerId } from "@workforce/shared";
 import { waMessageToInbound, type WaMessage } from "./whatsapp-meta.ts";
-import { ChannelError, errorText, readLimited, templateComponents, withRetries, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider } from "./types.ts";
+import { ChannelError, countVariables, errorText, readLimited, templateCategoryOf, templateComponents, withRetries, type DeliveryUpdate, type InboundMessage, type ProviderTemplate, type WhatsAppProvider } from "./types.ts";
 
 type TelnyxError = { code?: string | number; title?: string; detail?: string };
 type TelnyxEvent = {
@@ -141,6 +141,22 @@ export function telnyxWhatsApp(options: {
         return data.data.id;
       });
       return { providerMessageId: result, attempts };
+    },
+
+    // Untested against the live API: Telnyx lists templates in Meta's shape at /v2/whatsapp/message_templates.
+    async listTemplates() {
+      const res = await http(`${api}/v2/whatsapp/message_templates?page[size]=100`, { headers: bearer, signal: AbortSignal.timeout(15_000) }).catch((err: unknown) => {
+        throw new ChannelError(`Telnyx could not be reached: ${errorText(err)}`);
+      });
+      const data = (await res.json().catch(() => null)) as { data?: { name?: string; language?: string; category?: string; status?: string; components?: { type?: string; text?: string }[] }[]; errors?: TelnyxError[] } | null;
+      if (!res.ok) throw new ChannelError(describe(data?.errors?.[0], `HTTP ${res.status}`));
+      const out: ProviderTemplate[] = [];
+      for (const t of data?.data ?? []) {
+        if (t.status?.toUpperCase() !== "APPROVED" || !t.name || !t.language) continue;
+        const body = t.components?.find((c) => c.type?.toUpperCase() === "BODY")?.text ?? "";
+        out.push({ name: t.name, language: t.language, category: templateCategoryOf(t.category), body, variables: countVariables(body) });
+      }
+      return out;
     },
 
     async downloadMedia(media, address, maxBytes) {

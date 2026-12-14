@@ -3,7 +3,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { normalizeCustomerId } from "@workforce/shared";
 import { twilioSignature } from "@workforce/telephony";
-import { ChannelError, errorText, readLimited, withRetries, type DeliveryUpdate, type InboundMedia, type WhatsAppProvider } from "./types.ts";
+import { ChannelError, countVariables, errorText, readLimited, templateCategoryOf, withRetries, type DeliveryUpdate, type InboundMedia, type ProviderTemplate, type WhatsAppProvider } from "./types.ts";
 
 /** Codes meaning "not sent, try again later": REST concurrency (20429) and the channel's rate limit (63018). */
 const RETRYABLE = new Set([20429, 63018]);
@@ -30,6 +30,8 @@ export function twilioWhatsApp(options: {
   /** Where Twilio reports delivery (this provider's webhook URL); omit and no receipts arrive. */
   webhookUrl?: string;
   api?: string;
+  /** Twilio's Content API, where templates and their WhatsApp approval live. */
+  contentApi?: string;
   fetch?: typeof fetch;
   retry?: { attempts: number; backoffMs: number };
 }): WhatsAppProvider {
@@ -115,6 +117,32 @@ export function twilioWhatsApp(options: {
         return data.sid;
       });
       return { providerMessageId: result, attempts };
+    },
+
+    async listTemplates() {
+      const out: ProviderTemplate[] = [];
+      let url: string | null = `${options.contentApi ?? "https://content.twilio.com"}/v1/ContentAndApprovals?PageSize=100`;
+      for (let page = 0; url && page < 10; page++) {
+        const res: Response = await http(url, { headers: { authorization: auth }, signal: AbortSignal.timeout(15_000) }).catch((err: unknown) => {
+          throw new ChannelError(`Twilio could not be reached: ${errorText(err)}`);
+        });
+        const data = (await res.json().catch(() => null)) as {
+          contents?: { sid?: string; language?: string; friendly_name?: string; types?: Record<string, { body?: string }>; approval_requests?: { status?: string; category?: string; name?: string } }[];
+          meta?: { next_page_url?: string | null };
+          message?: string;
+        } | null;
+        if (!res.ok) throw new ChannelError(meaning(undefined, data?.message ?? `HTTP ${res.status}`));
+        for (const c of data?.contents ?? []) {
+          const a = c.approval_requests;
+          if (!c.sid || a?.status !== "approved") continue;
+          const body = Object.values(c.types ?? {}).find((t) => t.body)?.body ?? "";
+          out.push({ name: a.name ?? c.friendly_name ?? c.sid, language: c.language ?? "en", category: templateCategoryOf(a.category), body, variables: countVariables(body), contentSid: c.sid });
+        }
+        // Only follow links that stay on the Content API: the credentials go with them.
+        const next: string | null | undefined = data?.meta?.next_page_url;
+        url = next && next.startsWith(`${options.contentApi ?? "https://content.twilio.com"}/`) ? next : null;
+      }
+      return out;
     },
 
     async downloadMedia(media, _address, maxBytes) {
