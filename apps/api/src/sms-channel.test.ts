@@ -302,3 +302,19 @@ test("SMS STOP opts the number out of every SMS in the organization", async () =
   await settled(again.sid);
   assert.deepEqual(texts.map((t) => t.get("Body")), ["Yes, we are open."]);
 });
+
+test("STOP on a turned-off SMS channel is still recorded, and nothing is sent", async () => {
+  await prisma.optOut.deleteMany({ where: { organizationId: orgA } });
+  await prisma.employeeChannel.updateMany({ where: { organizationId: orgA, address: NUMBER }, data: { enabled: false } });
+  try {
+    const stop = FAN_INBOUND({ body: "STOP" });
+    assert.equal((await stop.res).statusCode, 200);
+    await settled(stop.sid);
+    assert.ok(await optRow());
+    assert.equal(texts.length, 0);
+    assert.equal((await rows(stop.sid))[0]?.status, "REJECTED");
+  } finally {
+    await prisma.employeeChannel.updateMany({ where: { organizationId: orgA, address: NUMBER }, data: { enabled: true } });
+    await prisma.optOut.deleteMany({ where: { organizationId: orgA } });
+  }
+});

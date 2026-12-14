@@ -598,6 +598,24 @@ test("send_whatsapp: an approved template is sent with its values and logged fil
   }
 });
 
+test("send_whatsapp: a WhatsApp opt-out blocks template sends but not free-form messages", async () => {
+  const c = await waSetup("+14155550609");
+  await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: { templates: [{ name: "reminder", language: "en_US", text: "Hi {{1}}." }] } } });
+  await prisma.optOut.create({ data: { organizationId: org, phone: "+14155550609", channel: "whatsapp" } });
+  try {
+    const before = waSent.length;
+    const blocked = await waRun("wa-oo1", c.id, "conv-wa-oo", { template: "reminder", variables: ["Asha"] });
+    assert.equal(blocked.status, "FAILED");
+    assert.match(blocked.result.content, /opted out of WhatsApp messages from this business/);
+    assert.equal(waSent.length, before);
+    const free = await waRun("wa-oo2", c.id, "conv-wa-oo");
+    assert.equal(free.status, "SUCCEEDED", free.result.content);
+  } finally {
+    await prisma.optOut.deleteMany({ where: { organizationId: org } });
+    await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: {} } });
+  }
+});
+
 // run_workflow with a fake engine that records what it was asked to start.
 const started: { scope: unknown; workflowId: string; input: Record<string, unknown>; startedBy: string }[] = [];
 const wfRun = (key: string, workflowId: string, ctx: { conversationId: string; customerId?: string; channel?: string; callId?: string }, input: Record<string, unknown> = { reason: "refund" }) =>
