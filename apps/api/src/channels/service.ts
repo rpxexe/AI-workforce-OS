@@ -27,6 +27,7 @@ import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
 import { configOf } from "../employees.ts";
 import { suspended } from "../suspension.ts";
+import { channelById, demoLinkIdOf } from "./virtual.ts";
 
 export type Ai = {
   /** A provider bound to a route (tenant and task): the model router. */
@@ -159,6 +160,8 @@ export function channelService(deps: {
         workspaceId: channel.workspaceId,
         employeeId: channel.employeeId,
         channel: channel.kind,
+        // A demo link's chats stay apart from the employee's real web chat, and the other way round.
+        demoLinkId: demoLinkIdOf(channel),
         customer: { customerId },
         updatedAt: { gte: new Date(Date.now() - SESSION_MS) },
       },
@@ -370,6 +373,7 @@ export function channelService(deps: {
      */
     async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string }, text: string) {
       // Test chat and the public API read it from the conversation (the API also through the message.sent webhook).
+      // Demo-link chats are not delivered here either (they have no EmployeeChannel): the visitor's widget polls the conversation for the agent's messages.
       if (conversation.channel === "test" || conversation.channel === "api") return null;
       const channel = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: conversation.employeeId, kind: conversation.channel } } });
       if (!channel) return `The employee no longer has a ${conversation.channel} channel`;
@@ -440,7 +444,7 @@ export function channelService(deps: {
     async answerRecorded(messageId: string) {
       const row = await prisma.channelMessage.findUnique({ where: { id: messageId } });
       if (!row || row.status !== "RECEIVED" || !row.channelId || !row.payload) return;
-      const channel = await prisma.employeeChannel.findUnique({ where: { id: row.channelId } });
+      const channel = await channelById(row.channelId);
       if (!channel) return updateMessage(log, row.id, { status: "REJECTED", error: "The channel was removed" });
       const inbound = row.payload as unknown as InboundMessage;
       await answer(channel, { ...inbound, receivedAt: new Date(inbound.receivedAt) }, row.id);

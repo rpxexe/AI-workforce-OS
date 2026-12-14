@@ -12,13 +12,14 @@ import { Readable } from "node:stream";
 import { runTurn } from "@workforce/agent-runtime";
 import { prisma, type Prisma } from "@workforce/database";
 import { identifyCustomer } from "@workforce/memory";
-import { channelConfigSchemas, chatMessageSchema, chatSessionSchema, normalizeCustomerId, widgetAppearanceSchema, type ChatStreamEvent } from "@workforce/shared";
+import { channelConfigSchemas, chatMessageSchema, DEMO_ENDED, chatSessionSchema, normalizeCustomerId, widgetAppearanceSchema, type ChatStreamEvent } from "@workforce/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { httpError } from "../auth.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import type { CustomerPresence, Presence } from "../live.ts";
 import type { WebCall } from "../voice/routes.ts";
+import { checkDemoCall, demoLinkIdOf, checkDemoSession, DEMO_TOKEN_PREFIX, tagDemoConversation, webChatByKey } from "./virtual.ts";
 import { liveEmployee, overLimit, recordMessage, updateMessage, RATE_LIMIT_PER_MINUTE, type ChannelService } from "./service.ts";
 
 /** A script served to browsers, read again when the file changes: `node --watch` restarts only for imported modules, not this file. */
@@ -72,8 +73,8 @@ export function webChatRoutes(app: FastifyInstance, service: ChannelService, pre
   /** The enabled web chat channel with this key, if the page asking is allowed to show it. */
   const channelFor = async (req: FastifyRequest) => {
     const { key } = keyParams.parse(req.params);
-    const channel = await prisma.employeeChannel.findUnique({ where: { kind_address: { kind: "web_chat", address: key } } });
-    if (!channel?.enabled) throw httpError(404, "This chat is not available");
+    const channel = await webChatByKey(key);
+    if (!channel?.enabled) throw httpError(404, key.startsWith(DEMO_TOKEN_PREFIX) && channel ? DEMO_ENDED : "This chat is not available");
     const config = channelConfigSchemas.web_chat.parse(channel.config);
     // Stops other websites embedding the widget (and spending on it). Requests without an Origin are not from a browser page.
     const origin = req.headers.origin;
@@ -155,6 +156,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
     }
     const customerId = await identifyCustomer({ organizationId: channel.organizationId, workspaceId: channel.workspaceId }, externalId);
     const conversationId = await service.findConversation(channel, customerId);
+    if (!conversationId) await checkDemoSession(channel, req.ip);
     const [history, conversation] = conversationId
       ? await Promise.all([
           prisma.conversationMessage.findMany({
@@ -208,6 +210,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       if (!config.calls || !webCall) throw httpError(403, "Voice calls are not turned on for this chat");
       const session = readSession(channel.secret, channel.id, req.headers.authorization);
       if (!session) throw httpError(401, "Your chat session has expired. Reload the page to continue.");
+      await checkDemoCall(channel);
       // Calls write no channel messages, so `overLimit` cannot see them: count this visitor's recent calls instead.
       const from = `web:${session.x.replace(/^visitor:/, "")}`;
       const scope = { organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: "web" };
@@ -220,7 +223,7 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
       };
       // Visitors the website vouches for are their customer; anonymous ones stay anonymous.
       const known = !session.x.startsWith("visitor:");
-      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null, limit });
+      return webCall(channel, channel.employeeId, { version: "published", from, customerId: known ? session.u : null, limit, metadata: demoLinkIdOf(channel) ? { demoLinkId: demoLinkIdOf(channel) } : undefined });
     });
 
   // One visitor message; the reply streams back as server-sent events, like test chat.
@@ -272,10 +275,12 @@ Each visitor is anonymous unless your website vouches for them.</p></main>
         } else if (event.type === "held") {
           ended = true;
           await mark({ status: "HELD", conversationId: event.conversation.id });
+          await tagDemoConversation(channel, event.conversation.id);
           yield frame(event);
         } else if (event.type === "done") {
           ended = true;
           await mark({ status: "ANSWERED", conversationId: event.conversation.id });
+          await tagDemoConversation(channel, event.conversation.id);
           await recordMessage(req.log, {
             ...base,
             direction: "OUTBOUND",

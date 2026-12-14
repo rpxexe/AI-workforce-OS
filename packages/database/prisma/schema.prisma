@@ -121,6 +121,7 @@ model AiEmployee {
   callDestinations CallDestination[]
   callLists        CallList[]
   channels         EmployeeChannel[]
+  demoLinks        DemoLink[]
   suggestions      ImprovementSuggestion[]
   rollouts         EmployeeRollout[]      @relation("Rollouts")
   // The rollout serving a share of customers a candidate version right now (at most one).
@@ -193,6 +194,8 @@ model Conversation {
   // Consecutive turns that failed; reset by a reply. Reaching the employee's limit hands off.
   failedTurns    Int                @default(0)
   resolvedAt     DateTime?
+  // The public demo link this conversation came through, if any.
+  demoLinkId     String?
 
   messages  ConversationMessage[]
   customer  CustomerConversation?
@@ -207,6 +210,7 @@ model Conversation {
   updatedAt DateTime              @updatedAt
 
   @@index([organizationId, workspaceId, employeeId, updatedAt])
+  @@index([demoLinkId, createdAt])
   @@index([organizationId, workspaceId, status, updatedAt])
   // Conversations started per day (handoff analytics, reports, dashboard).
   @@index([organizationId, workspaceId, createdAt])
@@ -2170,4 +2174,26 @@ model CallAudit {
   finishedAt     DateTime?
 
   @@index([organizationId, workspaceId, createdAt])
+}
+
+// A shareable page (/try/<token> on the dashboard) where anyone can chat with and call the published employee.
+// Outside EmployeeChannel (one web_chat row per employee): channel/virtual.ts turns a link into a virtual channel.
+model DemoLink {
+  id                     String     @id @default(cuid())
+  organizationId         String
+  workspaceId            String
+  employeeId             String
+  employee               AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  token                  String     @unique // "dl_" + 24 random base64url characters
+  secret                 String // signs the visitors' session tokens
+  label                  String
+  voice                  Boolean    @default(true)
+  expiresAt              DateTime?
+  maxConversationsPerDay Int        @default(50)
+  maxCallMinutesPerDay   Int        @default(30)
+  revokedAt              DateTime?
+  createdBy              String // Clerk user id, or "api:<key id>"
+  createdAt              DateTime   @default(now())
+
+  @@index([organizationId, workspaceId, employeeId])
 }

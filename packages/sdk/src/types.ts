@@ -850,6 +850,53 @@ export type GetAnalyticsResult = {
   }[];
 };
 
+export type CreateDemoLinkBody = {
+  label: string;
+  voice?: boolean;
+  expiresAt?: string | null;
+};
+
+export type CreateDemoLinkResult = {
+  id: string;
+  employeeId: string;
+  label: string;
+  url: string;
+  voice: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  maxConversationsPerDay: number;
+  maxCallMinutesPerDay: number;
+  createdAt: string;
+};
+
+export type ListDemoLinksResult = {
+  data: ({
+    id: string;
+    employeeId: string;
+    label: string;
+    url: string;
+    voice: boolean;
+    expiresAt: string | null;
+    revokedAt: string | null;
+    maxConversationsPerDay: number;
+    maxCallMinutesPerDay: number;
+    createdAt: string;
+  })[];
+};
+
+export type RevokeDemoLinkResult = {
+  id: string;
+  employeeId: string;
+  label: string;
+  url: string;
+  voice: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  maxConversationsPerDay: number;
+  maxCallMinutesPerDay: number;
+  createdAt: string;
+};
+
 export type ListCallListsResult = {
   data: ({
     id: string;

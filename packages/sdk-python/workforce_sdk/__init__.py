@@ -68,6 +68,7 @@ class Client:
         self.analytics = _Analytics(self)
         self.calls = _Calls(self)
         self.call_lists = _CallLists(self)
+        self.demo_links = _DemoLinks(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -248,6 +249,20 @@ class _Analytics(_Namespace):
     def get(self, from_date: str, to_date: str) -> dict:
         """Dates as YYYY-MM-DD; `to_date` is exclusive."""
         return self._c._request("GET", "/v1/analytics", query={"from": from_date, "to": to_date})
+
+
+class _DemoLinks(_Namespace):
+    def create(self, employee_id: str, label: str, voice: bool = True, expires_at: Optional[str] = None, idempotency_key: Optional[str] = None) -> dict:
+        """A public page where anyone can chat with (and call) the published employee. `expires_at` is an ISO 8601 time."""
+        body = _clean({"label": label, "voice": voice, "expires_at": expires_at})
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/demo-links", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def list(self, employee_id: str) -> dict:
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/demo-links")
+
+    def revoke(self, demo_link_id: str) -> dict:
+        """The page stops working at once."""
+        return self._c._request("DELETE", f"/v1/demo-links/{_id(demo_link_id)}", idempotent=True)
 
 
 class _CallLists(_Namespace):

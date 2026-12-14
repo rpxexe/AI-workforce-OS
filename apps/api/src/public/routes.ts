@@ -33,6 +33,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
 import { httpError } from "../auth.ts";
+import { createDemoLink, listDemoLinks, revokeDemoLink } from "../demo-links.ts";
 import type { EmployeeActions, Scope } from "../employees.ts";
 import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
@@ -438,6 +439,18 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       const workflow = await prisma.workflow.findFirst({ where: { id: params.id, ...tenant, deletedAt: null }, include: workflowInclude });
       if (!workflow) throw notFound("Workflow");
       return toWorkflow(workflow);
+    },
+
+    async createDemoLink({ params, body }, { key, tenant }) {
+      return createDemoLink(tenant, params.id, body, `api:${key.id}`);
+    },
+
+    async listDemoLinks({ params }, { tenant }) {
+      return { data: await listDemoLinks(tenant, params.id) };
+    },
+
+    async revokeDemoLink({ params }, { tenant }) {
+      return revokeDemoLink(tenant, params.id);
     },
 
     async listCallLists(_input, { tenant }) {

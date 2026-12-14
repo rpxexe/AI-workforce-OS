@@ -184,6 +184,14 @@ export function createClient(options: ClientOptions) {
     analytics: {
       get: (query: T.GetAnalyticsQuery, opts?: RequestOptions) => request<T.GetAnalyticsResult>("GET", "/v1/analytics", { query, ...opts }),
     },
+    demoLinks: {
+      /** A public page where anyone can chat with (and call) the published employee, until it expires or is revoked. */
+      create: (employeeId: string, body: T.CreateDemoLinkBody, opts?: RequestOptions) =>
+        request<T.CreateDemoLinkResult>("POST", `/v1/employees/${id(employeeId)}/demo-links`, { body, idempotent: true, ...opts }),
+      list: (employeeId: string, opts?: RequestOptions) => request<T.ListDemoLinksResult>("GET", `/v1/employees/${id(employeeId)}/demo-links`, opts),
+      /** The page stops working at once. */
+      revoke: (demoLinkId: string, opts?: RequestOptions) => request<T.RevokeDemoLinkResult>("DELETE", `/v1/demo-links/${id(demoLinkId)}`, { idempotent: true, ...opts }),
+    },
     callLists: {
       /** The workspace's call lists, newest first (at most 100). */
       list: (opts?: RequestOptions) => request<T.ListCallListsResult>("GET", "/v1/call-lists", opts),

@@ -247,7 +247,7 @@ const LEAD_UNANSWERED = "The customer did not answer. Goodbye.";
 const NO_BRIDGE = (name: string) => `${name} cannot bridge calls: use a Twilio, SignalWire, Telnyx, Plivo, Vonage or Exotel number`;
 
 /** Starts a browser call: the call's id, the media stream's address and the token it presents. */
-export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> }) => Promise<{ callId: string; streamUrl: string; token: string }>;
+export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void>; metadata?: Prisma.InputJsonObject }) => Promise<{ callId: string; streamUrl: string; token: string }>;
 
 export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
@@ -383,6 +383,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
             channel: "voice",
             title: (firstWords ?? `Call with ${callerNumber}`).slice(0, 80),
             createdBy: "voice",
+            // Browser calls made through a public demo link (set by webCall).
+            demoLinkId: (call.metadata as { demoLinkId?: string } | null)?.demoLinkId ?? null,
             ...(call.customerId && { customer: { create: { customerId: call.customerId, summary: report.summary } } }),
           },
         });
@@ -1423,7 +1425,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   const webCall = async (
     scope: Tenant,
     employeeId: string,
-    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> },
+    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void>; metadata?: Prisma.InputJsonObject },
   ) => {
     const v = ready();
     await employeeIn(scope, employeeId);
@@ -1452,6 +1454,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         from: o.from,
         to: "web",
         provider: "web",
+        metadata: o.metadata,
         greeting: greetingFor(DEFAULT_INBOUND_GREETING, version),
         participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
       },

@@ -42,3 +42,4 @@ export * from "./paging.ts";
 export * from "./status.ts";
 export * from "./demo.ts";
 export * from "./post-call.ts";
+export * from "./demo-link.ts";

@@ -36,6 +36,7 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { addRowsToList, callListRoutes } from "./call-lists.ts";
+import { demoLinkRoutes } from "./demo-links.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
@@ -280,6 +281,7 @@ export async function buildApp(
   callAnalyticsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
   callListRoutes(app, authenticate, { minutePriceUsd });
+  demoLinkRoutes(app, authenticate);
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.

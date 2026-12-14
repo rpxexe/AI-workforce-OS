@@ -9,6 +9,7 @@ import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from ".
 import { LANGUAGES } from "./employee.ts";
 import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
+import { createDemoLinkSchema } from "./demo-link.ts";
 import { bridgeCallSchema } from "./voice.ts";
 
 const timestamp = z.iso.datetime();
@@ -242,6 +243,20 @@ export const publicError = z.object({
 });
 
 /** A list answer: pass `nextCursor` back as `cursor` for the next page; null on the last one. */
+export const publicDemoLink = z.object({
+  id,
+  employeeId: id,
+  label: z.string(),
+  /** The page to share; anyone with it can chat with (and, when `voice`, call) the published employee. */
+  url: z.string(),
+  voice: z.boolean(),
+  expiresAt: timestamp.nullable(),
+  revokedAt: timestamp.nullable(),
+  maxConversationsPerDay: z.number().int(),
+  maxCallMinutesPerDay: z.number().int(),
+  createdAt: timestamp,
+});
+
 const publicCallList = z.object({
   id: z.string(),
   name: z.string(),
@@ -452,6 +467,19 @@ export const PUBLIC_ROUTES = {
   getAnalytics: {
     method: "GET", path: "/v1/analytics", scope: "analytics:read", tag: "Analytics", summary: "Totals and a daily series for a date range (to is exclusive, at most 366 days)",
     query: z.object({ from: z.iso.date(), to: z.iso.date() }), response: publicAnalytics,
+  },
+  createDemoLink: {
+    method: "POST", path: "/v1/employees/{id}/demo-links", scope: "employees:write", tag: "Employees",
+    summary: "Create a public demo link: a page where anyone can chat with (and call) the published employee, until it expires or is revoked",
+    params: idParams, body: createDemoLinkSchema, response: publicDemoLink, status: 201, idempotent: true,
+  },
+  listDemoLinks: {
+    method: "GET", path: "/v1/employees/{id}/demo-links", scope: "employees:read", tag: "Employees", summary: "List an employee's demo links, newest first (at most 100)",
+    params: idParams, response: z.object({ data: z.array(publicDemoLink) }),
+  },
+  revokeDemoLink: {
+    method: "DELETE", path: "/v1/demo-links/{id}", scope: "employees:write", tag: "Employees", summary: "Revoke a demo link: its page stops working at once",
+    params: idParams, response: publicDemoLink,
   },
   listCallLists: {
     method: "GET", path: "/v1/call-lists", scope: "calls:write", tag: "Call lists", summary: "List the workspace's call lists, newest first (at most 100)",
