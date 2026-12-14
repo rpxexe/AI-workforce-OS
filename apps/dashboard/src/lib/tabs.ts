@@ -26,6 +26,7 @@ export const PAGE_TABS = {
   "/calls": [
     { value: "calls", label: "Calls" },
     { value: "lists", label: "Call lists" },
+    { value: "broadcasts", label: "Broadcasts" },
   ],
   "/billing": [
     { value: "plan", label: "Plan" },

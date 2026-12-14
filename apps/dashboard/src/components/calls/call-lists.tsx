@@ -43,7 +43,7 @@ const REASON_LABEL: Record<string, string> = {
 };
 const SKIP_LABEL = { called_before: "Called before", duplicate: "Duplicate", invalid_number: "Invalid number" } as const;
 
-function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+export function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return (
     <Badge variant="outline" className="gap-1.5">
       <span className={cn("size-1.5 rounded-full", TONE_DOT[tone])} aria-hidden />

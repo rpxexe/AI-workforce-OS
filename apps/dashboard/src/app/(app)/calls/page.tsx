@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense } from "react";
+import { BroadcastList } from "@/components/broadcasts/broadcast-list";
 import { CallLists } from "@/components/calls/call-lists";
 import { CallsTable } from "@/components/calls/calls-table";
 import { LoadingState, PageHeader } from "@/components/states";
@@ -20,6 +21,7 @@ export default withWorkspace(function CallsPage({ workspace }) {
         <TabsList>
           <TabsTrigger value="calls">Calls</TabsTrigger>
           <TabsTrigger value="lists">Call lists</TabsTrigger>
+          <TabsTrigger value="broadcasts">Broadcasts</TabsTrigger>
         </TabsList>
         <TabsContent value="calls">
           {/* The table reads ?employeeId= with useSearchParams, which needs a Suspense boundary to prerender. */}
@@ -29,6 +31,9 @@ export default withWorkspace(function CallsPage({ workspace }) {
         </TabsContent>
         <TabsContent value="lists">
           <CallLists workspaceId={workspace.id} />
+        </TabsContent>
+        <TabsContent value="broadcasts">
+          <BroadcastList workspaceId={workspace.id} />
         </TabsContent>
       </Tabs>
     </div>

@@ -67,6 +67,10 @@ type Draft = {
   phoneNumberId: string;
   number: string;
   displayNumber: string;
+  /** Meta: the WhatsApp Business Account id, so templates can be listed. */
+  wabaId: string;
+  /** Twilio and Telnyx: broadcast messages per day, as typed. */
+  broadcastDailyLimit: string;
   connectionId: string;
   address: string;
   /** SMS (with `phoneNumberId`): India's DLT registration, both or neither. */
@@ -91,6 +95,8 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     phoneNumberId: text("phoneNumberId"),
     number: text("number"),
     displayNumber: text("displayNumber"),
+    wabaId: text("wabaId"),
+    broadcastDailyLimit: typeof config.broadcastDailyLimit === "number" ? String(config.broadcastDailyLimit) : "",
     connectionId: text("connectionId") || PLATFORM_ACCOUNT,
     address: text("address"),
     dltEntity: (config.dlt as { entityId?: string } | undefined)?.entityId ?? "",
@@ -110,8 +116,8 @@ const configOf = (kind: MessagingChannel, d: Draft) =>
     : kind === "whatsapp"
       ? {
           ...(d.provider === "meta"
-            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }) }
-            : { provider: d.provider, number: d.number.trim() }),
+            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }), ...(d.wabaId.trim() && { wabaId: d.wabaId.trim() }) }
+            : { provider: d.provider, number: d.number.trim(), ...(d.broadcastDailyLimit.trim() && { broadcastDailyLimit: Number(d.broadcastDailyLimit) }) }),
           ...(d.connectionId !== PLATFORM_ACCOUNT && { connectionId: d.connectionId }),
         }
       : kind === "sms"
@@ -452,6 +458,16 @@ function ChannelForm({
                   className="font-mono"
                   {...invalid("number")}
                 />
+              </Field>
+            )}
+            {draft.provider === "meta" && (
+              <Field id={id("waba")} label="WhatsApp Business Account ID (optional)" hint="Lets broadcasts list your approved templates. In Meta's WhatsApp Manager, next to the account name." error={errors.wabaId}>
+                <Input id={id("waba")} value={draft.wabaId} onChange={(e) => update({ wabaId: e.target.value })} disabled={disabled} inputMode="numeric" className="font-mono" {...invalid("wabaId")} />
+              </Field>
+            )}
+            {draft.provider !== "meta" && (
+              <Field id={id("daily")} label="Broadcast messages per day (optional)" hint="Default 250. Set it to the number's Meta messaging tier (250, 1,000, 10,000...)." error={errors.broadcastDailyLimit}>
+                <Input id={id("daily")} type="number" min={1} value={draft.broadcastDailyLimit} onChange={(e) => update({ broadcastDailyLimit: e.target.value })} disabled={disabled} placeholder="250" {...invalid("broadcastDailyLimit")} />
               </Field>
             )}
             {draft.provider === "meta" && (
