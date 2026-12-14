@@ -377,16 +377,16 @@ export const PUBLIC_ROUTES = {
   },
   sendMessage: {
     method: "POST", path: "/v1/employees/{id}/messages", scope: "conversations:write", tag: "Conversations",
-    summary: "Send a message to an AI employee and get its reply (its published version answers)",
+    summary: "Chat session: send a message and get the reply. Pass `customer` to start a session (the employee remembers them); send the returned `conversationId` to continue it. The published version answers",
     params: idParams, body: sendMessageBody, response: sendMessageResult, idempotent: true,
   },
   streamMessage: {
     method: "POST", path: "/v1/employees/{id}/messages/stream", scope: "conversations:write", tag: "Conversations",
-    summary: "Send a message and receive the reply as server-sent events: text pieces, then done (or error)",
+    summary: "Chat session, streamed: same body as /messages; the reply arrives as server-sent events (`text` pieces, then `done` or `error`). `done.handoff` is true when people take over",
     params: idParams, body: sendMessageBody, response: streamEvent, stream: true,
   },
   listConversations: {
-    method: "GET", path: "/v1/conversations", scope: "conversations:read", tag: "Conversations", summary: "List conversations, newest first",
+    method: "GET", path: "/v1/conversations", scope: "conversations:read", tag: "Conversations", summary: "List chat sessions (conversations on any channel), newest first; filter by employee, customer, channel or status",
     query: z.object({
       ...paging,
       employeeId: z.string().optional(),
@@ -397,7 +397,7 @@ export const PUBLIC_ROUTES = {
     response: page(publicConversation),
   },
   getConversation: {
-    method: "GET", path: "/v1/conversations/{id}", scope: "conversations:read", tag: "Conversations", summary: "Get a conversation with its messages",
+    method: "GET", path: "/v1/conversations/{id}", scope: "conversations:read", tag: "Conversations", summary: "Read a chat session: the conversation with all its messages, including people's replies after a handoff",
     params: idParams, response: publicConversationDetail,
   },
   resolveConversation: {
