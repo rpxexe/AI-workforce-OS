@@ -23,10 +23,12 @@ import {
   type WhatsAppProviderName,
 } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
+import type { TelephonyProvider } from "@workforce/telephony";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
 import { configOf } from "../employees.ts";
 import { suspended } from "../suspension.ts";
+import { smsChannelSender } from "./sms.ts";
 import { channelById, demoLinkIdOf } from "./virtual.ts";
 
 export type Ai = {
@@ -125,6 +127,8 @@ export function channelService(deps: {
   whatsapp: (channel: ChannelRow) => Promise<WhatsAppProvider | null>;
   /** The sender of an employee's email replies (Phase 14 resolution; test mode when nothing is configured). */
   email: (scope: { organizationId: string; workspaceId: string; employeeId: string }) => Promise<ChannelSender>;
+  /** The telephony provider carrying a phone number (its connection, or the platform's account): sends SMS replies. */
+  telephony: (name: string, connectionId: string | null) => Promise<TelephonyProvider>;
   log: FastifyBaseLogger;
   /** Queues the answering of a recorded message (a background job). Jobs with the same `queueKey` run one at a time, in order. */
   enqueue: (job: { messageId: string; queueKey: string }) => Promise<void>;
@@ -251,7 +255,13 @@ export function channelService(deps: {
   };
 
   const senderFor = async (channel: ChannelRow): Promise<ChannelSender | null> =>
-    channel.kind === "whatsapp" ? await whatsappOf(channel) : channel.kind === "email" ? await deps.email(employeeScope(channel)) : null;
+    channel.kind === "whatsapp"
+      ? await whatsappOf(channel)
+      : channel.kind === "email"
+        ? await deps.email(employeeScope(channel))
+        : channel.kind === "sms"
+          ? smsChannelSender(channel, deps.telephony)
+          : null;
 
   /** Sends a reply (split to the channel's limit) and records each part with its delivery state. Stops at the first failure, which it returns. */
   const send = async (

@@ -1,5 +1,5 @@
 import { CONVERSATION_STATUS_LABELS, type ConversationStatus } from "@workforce/shared";
-import { Bot, ClipboardCheck, Code, FlaskConical, Mail, MessageCircle, MessagesSquare, Phone, Workflow, type LucideIcon } from "lucide-react";
+import { Bot, ClipboardCheck, Code, FlaskConical, Mail, MessageCircle, MessageSquareText, MessagesSquare, Phone, Workflow, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +27,7 @@ export const CHANNEL_LABELS: Record<string, string> = {
   web_chat: "Web chat",
   whatsapp: "WhatsApp",
   email: "Email",
+  sms: "SMS",
   voice: "Phone call",
   workflow: "Workflow",
   evaluation: "Regression test",
@@ -39,6 +40,7 @@ export const CHANNEL_ICONS: Record<string, LucideIcon> = {
   web_chat: MessagesSquare,
   whatsapp: MessageCircle,
   email: Mail,
+  sms: MessageSquareText,
   voice: Phone,
   workflow: Workflow,
   evaluation: ClipboardCheck,

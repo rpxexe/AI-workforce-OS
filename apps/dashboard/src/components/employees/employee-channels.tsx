@@ -8,9 +8,11 @@ import {
   type EmployeeChannels as ChannelsResponse,
   type EmployeeTool,
   type MessagingChannel,
+  type PhoneNumberInfo,
   type ProviderConnectionInfo,
   type ProviderSettings,
   type ToolInfo,
+  SMS_PROVIDERS,
   type ToolName,
   type WhatsAppProviderName,
   WHATSAPP_PROVIDER_LABELS,
@@ -19,6 +21,7 @@ import {
 } from "@workforce/shared";
 import { Check, Copy, ExternalLink, Palette } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +48,7 @@ const ENV_NEEDED: Record<WhatsAppProviderName, string> = {
 /** The WhatsApp account select's value for "no connectionId": the platform's account. */
 const PLATFORM_ACCOUNT = "platform";
 
-const KINDS = ["web_chat", "whatsapp", "email"] as const satisfies readonly MessagingChannel[];
+const KINDS = ["web_chat", "whatsapp", "email", "sms"] as const satisfies readonly MessagingChannel[];
 
 /** The form's fields, all as strings and booleans; turned into the channel's config on save. */
 type Draft = {
@@ -65,6 +68,9 @@ type Draft = {
   displayNumber: string;
   connectionId: string;
   address: string;
+  /** SMS (with `phoneNumberId`): India's DLT registration, both or neither. */
+  dltEntity: string;
+  dltTemplate: string;
 };
 
 const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
@@ -86,6 +92,8 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     displayNumber: text("displayNumber"),
     connectionId: text("connectionId") || PLATFORM_ACCOUNT,
     address: text("address"),
+    dltEntity: (config.dlt as { entityId?: string } | undefined)?.entityId ?? "",
+    dltTemplate: (config.dlt as { templateId?: string } | undefined)?.templateId ?? "",
   };
 };
 
@@ -105,7 +113,9 @@ const configOf = (kind: MessagingChannel, d: Draft) =>
             : { provider: d.provider, number: d.number.trim() }),
           ...(d.connectionId !== PLATFORM_ACCOUNT && { connectionId: d.connectionId }),
         }
-      : { address: d.address.trim() };
+      : kind === "sms"
+        ? { phoneNumberId: d.phoneNumberId, ...((d.dltEntity.trim() || d.dltTemplate.trim()) && { dlt: { entityId: d.dltEntity.trim(), templateId: d.dltTemplate.trim() } }) }
+        : { address: d.address.trim() };
 
 /** Where customers reach this employee in writing: the website widget, WhatsApp and email. */
 export function EmployeeChannels({
@@ -129,6 +139,7 @@ export function EmployeeChannels({
   const catalog = useApiQuery<ToolInfo[]>(`/workspaces/${workspaceId}/tools`);
   // Optional: without it the account select offers only the platform's account.
   const providers = useApiQuery<ProviderSettings>("/providers/settings");
+  const numbers = useApiQuery<PhoneNumberInfo[]>(`/workspaces/${workspaceId}/phone-numbers`);
   const [version, setVersion] = useState(0);
 
   const loadError = channels.error ?? granted.error ?? catalog.error;
@@ -173,6 +184,7 @@ export function EmployeeChannels({
                 whatsappProviders={data.whatsappProviders}
                 messagingConnections={(providers.data?.connections ?? []).filter((c) => c.providerType === "messaging")}
                 email={{ provider: data.emailProvider, webhookUrl: data.emailWebhookUrl }}
+                smsNumbers={(numbers.data ?? []).filter((n) => n.employeeId === employeeId && (SMS_PROVIDERS as readonly string[]).includes(n.provider))}
                 name={name}
                 onSaved={saved}
               />
@@ -232,6 +244,7 @@ function ChannelForm({
   whatsappProviders,
   messagingConnections,
   email,
+  smsNumbers,
   name,
   onSaved,
 }: {
@@ -245,6 +258,8 @@ function ChannelForm({
   whatsappProviders: WhatsAppProviderName[];
   messagingConnections: ProviderConnectionInfo[];
   email: EmailSetup;
+  /** The employee's numbers whose provider can send SMS. */
+  smsNumbers: PhoneNumberInfo[];
   onSaved: () => void;
 }) {
   const api = useApi();
@@ -278,13 +293,15 @@ function ChannelForm({
     const parsed = channelConfigSchemas[kind].safeParse(config);
     setErrors(parsed.success ? {} : Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? ""), i.message])));
     if (!parsed.success) return;
-    void run(() =>
-      api(path, {
+    void run(async () => {
+      const saved = await api<EmployeeChannelInfo>(path, {
         method: "PUT",
         body: { enabled: draft.enabled, allowedTools: draft.restrictTools ? draft.tools : null, config },
         toast: `${CHANNEL_CAPABILITIES[kind].label} ${channel ? "saved" : "added"}`,
-      }),
-    );
+      });
+      // The channel is saved; what could not be done automatically (SMS webhook) is said once.
+      if (saved?.warning) toast.warning(saved.warning, { duration: 15_000 });
+    });
   };
   const remove = () =>
     setConfirm({
@@ -315,6 +332,7 @@ function ChannelForm({
         {kind === "whatsapp" &&
           "Customers message your WhatsApp Business number. A customer who called first is recognised by their number. Voice notes are transcribed and documents read."}
         {kind === "email" && "Emails sent to this address are answered by email. Replies to the employee's emails continue the same conversation."}
+        {kind === "sms" && "Customers text one of this employee's phone numbers and get the answer by text, from the same number. Long answers are sent as several texts."}
       </p>
 
       {kind === "whatsapp" && draft.connectionId === PLATFORM_ACCOUNT && !whatsappProviders.includes(draft.provider) && (
@@ -443,6 +461,30 @@ function ChannelForm({
                 />
               </Field>
             )}
+          </>
+        )}
+        {kind === "sms" && (
+          <>
+            <Field id={id("number")} label="Phone number" hint="One of this employee's numbers whose provider sends SMS." error={errors.phoneNumberId}>
+              <Select value={draft.phoneNumberId} onValueChange={(phoneNumberId) => update({ phoneNumberId })} disabled={disabled}>
+                <SelectTrigger id={id("number")} className="w-full font-mono">
+                  <SelectValue placeholder={smsNumbers.length === 0 ? "No number can send SMS" : "Choose a number"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {smsNumbers.map((n) => (
+                    <SelectItem key={n.id} value={n.id} className="font-mono">
+                      {n.number}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field id={id("dlt-entity")} label="DLT entity ID (India, optional)" hint="Only for Exotel. Set both fields or neither." error={errors.dlt}>
+              <Input id={id("dlt-entity")} value={draft.dltEntity} onChange={(e) => update({ dltEntity: e.target.value })} disabled={disabled} className="font-mono" {...invalid("dlt")} />
+            </Field>
+            <Field id={id("dlt-template")} label="DLT template ID (India, optional)">
+              <Input id={id("dlt-template")} value={draft.dltTemplate} onChange={(e) => update({ dltTemplate: e.target.value })} disabled={disabled} className="font-mono" />
+            </Field>
           </>
         )}
         {kind === "email" && (
@@ -655,6 +697,21 @@ function Connect({ channel, email }: { channel: EmployeeChannelInfo; email: Emai
             "In the Telnyx portal, set the URL below as the webhook of the messaging profile (or WhatsApp Business Account) this number uses. Delivery events come back to it on their own."}
         </p>
         {channel.url && <CopyBlock label={provider === "meta" ? "Callback URL" : "Webhook URL"} value={channel.url} />}
+        <Badge variant="outline" className="w-fit font-mono">
+          {channel.address}
+        </Badge>
+      </div>
+    );
+  }
+  if (channel.kind === "sms") {
+    return (
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <h3 className="text-sm font-medium">Incoming texts</h3>
+        <p className="text-xs text-muted-foreground">
+          Twilio, Telnyx and Plivo are pointed at the address below when you save. If that failed, or your provider is Exotel or SignalWire, paste it into the number&apos;s incoming
+          SMS setting at the provider.
+        </p>
+        {channel.url && <CopyBlock label="Incoming SMS webhook" value={channel.url} />}
         <Badge variant="outline" className="w-fit font-mono">
           {channel.address}
         </Badge>

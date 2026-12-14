@@ -178,6 +178,14 @@ export function plivoProvider({ authId, authToken }: { authId: string; authToken
       return { messageId: sent.message_uuid?.[0] ?? "" };
     },
 
+    // A delivery report has Status and no Text.
+    parseSms: ({ params: p }) => (p.MessageUUID && p.Text !== undefined && !p.Status ? { messageId: p.MessageUUID, from: plus(p.From ?? ""), to: plus(p.To ?? ""), text: p.Text } : null),
+
+    // providerNumberId is the number's application (configureNumber).
+    async configureSmsWebhook({ providerNumberId, url }) {
+      await request("POST", `/Application/${encodeURIComponent(providerNumberId)}/`, { message_url: url, message_method: "POST" });
+    },
+
     async endCall(providerCallId) {
       // Always with an id: DELETE /Call/ without one hangs up every call on the account.
       if (!providerCallId) return;

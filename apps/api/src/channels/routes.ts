@@ -25,6 +25,7 @@ import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeParams, within } from "../employees.ts";
+import { smsWebhookPath } from "./sms.ts";
 import { whatsappProviderOf, type ChannelRow, type ChannelService } from "./service.ts";
 
 const channelParams = employeeParams.extend({ kind: z.enum(MESSAGING_CHANNELS) });
@@ -216,6 +217,33 @@ export function channelRoutes(
     if (!employee) throw httpError(404, "Employee not found");
   };
 
+  const smsNumberOf = async (scope: { organizationId: string; workspaceId: string }, phoneNumberId: string) => {
+    const number = await prisma.phoneNumber.findFirst({ where: { id: phoneNumberId, ...within(scope) } });
+    if (!number) throw httpError(400, "Choose one of this workspace's phone numbers");
+    const telephony = await deps.providers.telephony(number.provider, number.connectionId);
+    if (!telephony.sendSms) throw httpError(400, "This phone provider cannot send SMS");
+    return number;
+  };
+
+  /** The address to give the number's provider for incoming texts, set there when the provider's API allows (`configure`). */
+  const smsWebhook = async (number: { number: string; provider: string; connectionId: string | null; providerNumberId: string }, base: string, configure = false) => {
+    let telephony: Awaited<ReturnType<ProviderService["telephony"]>>;
+    try {
+      telephony = await deps.providers.telephony(number.provider, number.connectionId);
+    } catch (err) {
+      return { url: null, warning: err instanceof Error ? err.message : "The phone provider is not available" };
+    }
+    const plain = `${base}${smsWebhookPath(number)}`;
+    const url = telephony.webhookUrl?.(plain) ?? plain;
+    if (!configure || !telephony.configureSmsWebhook) return { url, warning: undefined };
+    try {
+      await telephony.configureSmsWebhook({ number: number.number, providerNumberId: number.providerNumberId, url });
+      return { url, warning: undefined };
+    } catch (err) {
+      return { url, warning: `Saved, but ${number.number} could not be pointed at us automatically (${err instanceof Error ? err.message : "unknown error"}). Paste this address into the provider's incoming SMS setting: ${url}` };
+    }
+  };
+
   app.get(base, async (req): Promise<EmployeeChannels> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
@@ -223,7 +251,14 @@ export function channelRoutes(
     const rows = await prisma.employeeChannel.findMany({ where: { employeeId: id, ...within(scope) }, orderBy: { createdAt: "asc" } });
     const url = baseUrl(deps.publicUrl, req);
     return {
-      channels: rows.map((c) => toInfo(c, scope.role === ADMIN_ROLE, url)),
+      channels: await Promise.all(
+        rows.map(async (c) => {
+          const info = toInfo(c, scope.role === ADMIN_ROLE, url);
+          if (c.kind !== "sms" || scope.role !== ADMIN_ROLE) return info; // admins only: the URL may carry a token
+          const number = await prisma.phoneNumber.findFirst({ where: { id: (c.config as { phoneNumberId: string }).phoneNumberId, ...within(scope) } });
+          return number ? { ...info, url: (await smsWebhook(number, url)).url } : info;
+        }),
+      ),
       whatsappProviders: whatsapp.map((p) => p.name),
       emailProvider: deps.resend ? "resend" : null,
       emailWebhookUrl: deps.resend ? `${url}/channels/email/resend/webhook` : null,
@@ -238,8 +273,10 @@ export function channelRoutes(
     const body = setChannelSchema.parse(req.body);
     const config = channelConfigSchemas[kind].parse(body.config);
     const existing = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: id, kind } } });
+    // SMS: the workspace's own number, on a provider that sends SMS. The channel's address is the number.
+    const sms = kind === "sms" ? await smsNumberOf(scope, (config as { phoneNumberId: string }).phoneNumberId) : null;
     const address =
-      "phoneNumberId" in config ? config.phoneNumberId : "number" in config ? config.number : "address" in config ? config.address : (existing?.address ?? `wc_${randomBytes(12).toString("base64url")}`);
+      sms ? sms.number : "phoneNumberId" in config ? config.phoneNumberId : "number" in config ? config.number : "address" in config ? config.address : (existing?.address ?? `wc_${randomBytes(12).toString("base64url")}`);
     const data = {
       address,
       enabled: body.enabled,
@@ -252,7 +289,11 @@ export function channelRoutes(
         : await prisma.employeeChannel.create({
             data: { ...data, ...within(scope), employeeId: id, kind, secret: randomBytes(32).toString("hex"), createdBy: scope.userId },
           });
-      return toInfo(saved, true, baseUrl(deps.publicUrl, req));
+      const info = toInfo(saved, true, baseUrl(deps.publicUrl, req));
+      if (!sms) return info;
+      // Pointing the number at us is best effort: a failure is a warning, the channel is saved.
+      const { url, warning } = await smsWebhook(sms, baseUrl(deps.publicUrl, req), true);
+      return { ...info, url, ...(warning && { warning }) };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")
         throw httpError(409, kind === "whatsapp" ? "Another employee already answers this WhatsApp number" : "Another employee already uses this address");

@@ -510,7 +510,7 @@ const fakeWa = {
     return { providerMessageId: `wa-${waSent.length}`, attempts: 1 };
   },
 } as unknown as WhatsAppProvider;
-const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, log: console as never, enqueue: async () => {} });
+const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, telephony: async () => { throw new Error("no telephony"); }, log: console as never, enqueue: async () => {} });
 const waRun = (key: string, customerId: string, conversationId: string, input: Record<string, unknown> = { text: "Your table is booked" }) =>
   createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: whatsappSender(waService.send) } }).execute(
     { id: key, name: "send_whatsapp", input },

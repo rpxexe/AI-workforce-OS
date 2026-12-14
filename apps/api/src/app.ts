@@ -29,6 +29,7 @@ import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
 import { channelRoutes } from "./channels/routes.ts";
+import { smsRoutes } from "./channels/sms.ts";
 import { channelService, whatsappProviderOf } from "./channels/service.ts";
 import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
@@ -536,10 +537,12 @@ export async function buildApp(
       return providers.whatsapp(name, connectionId, base && connectionId ? `${base}/channels/whatsapp/${name}/c/${connectionId}/webhook` : undefined);
     },
     email: async (scope) => (await providers.email(scope, "chat"))?.sender ?? testEmailSender,
+    telephony: (name, connectionId) => providers.telephony(name, connectionId),
     log: app.log,
     enqueue: (job) => send("channel/message.received", job),
   });
   channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers });
+  smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });
   providerRoutes(app, authenticate, {
     service: providers,
     secret: credentialsKey,

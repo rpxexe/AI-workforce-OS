@@ -131,6 +131,7 @@ const REFUSE_UNVERIFIED = "Verify this SIP number before it makes calls";
 const toNumber = (n: Prisma.PhoneNumberGetPayload<object>, sipUrls?: PhoneNumberInfo["sipUrls"]): PhoneNumberInfo => ({
   id: n.id,
   number: n.number,
+  provider: n.provider,
   employeeId: n.employeeId,
   greeting: n.greeting,
   createdAt: n.createdAt.toISOString(),

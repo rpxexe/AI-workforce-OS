@@ -131,6 +131,25 @@ export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectio
       return { messageId: sent.data?.id ?? "" };
     },
 
+    parseSms({ rawBody }) {
+      let m: { data?: { event_type?: string; payload?: { id?: string; text?: string; from?: { phone_number?: string }; to?: { phone_number?: string }[] } } };
+      try {
+        m = JSON.parse(rawBody);
+      } catch {
+        return null;
+      }
+      const p = m.data?.payload;
+      return m.data?.event_type === "message.received" && p?.id ? { messageId: p.id, from: p.from?.phone_number ?? "", to: p.to?.[0]?.phone_number ?? "", text: p.text ?? "" } : null;
+    },
+
+    // The number's messaging profile carries the webhook (it serves every number on the profile, all pointed at this API).
+    async configureSmsWebhook({ number, providerNumberId, url }) {
+      const settings = await request<{ data?: { messaging_profile_id?: string | null } }>("GET", `/v2/phone_numbers/${encodeURIComponent(providerNumberId)}/messaging`);
+      const profile = settings.data?.messaging_profile_id;
+      if (!profile) throw new TelephonyError(`${number} has no messaging profile in Telnyx: assign one in Telnyx's portal first`);
+      await request("PATCH", `/v2/messaging_profiles/${encodeURIComponent(profile)}`, { webhook_url: url });
+    },
+
     async endCall(providerCallId) {
       await request("POST", `${await calls()}/${encodeURIComponent(providerCallId)}`, new URLSearchParams({ Status: "completed" }));
     },

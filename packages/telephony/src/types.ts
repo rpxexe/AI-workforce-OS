@@ -131,6 +131,10 @@ export interface TelephonyProvider {
   endCall(providerCallId: string): Promise<void>;
   /** Sends one text message. `dlt` is India's template registration: only providers that need it use it. */
   sendSms?(o: { from: string; to: string; text: string; dlt?: { entityId: string; templateId: string } }): Promise<{ messageId: string }>;
+  /** Reads an inbound text message webhook; null when it is not one (a delivery status callback). Numbers are +digits. */
+  parseSms?(webhook: Webhook): { messageId: string; from: string; to: string; text: string } | null;
+  /** Points the number's incoming-SMS webhook at `url`; providers without it show the URL to paste (Exotel). Throws TelephonyError. */
+  configureSmsWebhook?(o: { number: string; providerNumberId: string; url: string }): Promise<void>;
   /**
    * Hands a live call to a person: the call's markup is replaced by a <Dial> to `to`, which ends our media
    * stream. When the dial ends (talked, no answer, busy...) the provider posts its result to `actionUrl`

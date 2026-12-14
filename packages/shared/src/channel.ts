@@ -7,11 +7,11 @@ import { e164 } from "./voice.ts";
 
 const connectionId = z.string().min(1).optional();
 
-export const CHANNEL_KINDS = ["web_chat", "whatsapp", "email", "voice"] as const;
+export const CHANNEL_KINDS = ["web_chat", "whatsapp", "email", "sms", "voice"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 /** Channels set up on the employee's Channels card. Voice is set up with phone numbers. */
-export const MESSAGING_CHANNELS = ["web_chat", "whatsapp", "email"] as const;
+export const MESSAGING_CHANNELS = ["web_chat", "whatsapp", "email", "sms"] as const;
 export type MessagingChannel = (typeof MESSAGING_CHANNELS)[number];
 
 /** What each channel can carry. Replies longer than `maxChars` are split into several messages. */
@@ -20,8 +20,12 @@ export const CHANNEL_CAPABILITIES: Record<ChannelKind, { label: string; maxChars
   whatsapp: { label: "WhatsApp", maxChars: 4096, inboundMedia: true },
   // shortcut: email attachments are ignored; read them like WhatsApp documents when an email provider is chosen
   email: { label: "Email", maxChars: null, inboundMedia: false },
+  sms: { label: "SMS", maxChars: 1600, inboundMedia: false },
   voice: { label: "Phone", maxChars: null, inboundMedia: false },
 };
+
+/** Telephony providers whose adapters send and receive SMS, by their name in webhook paths (SignalWire runs through the Twilio adapter). */
+export const SMS_PROVIDERS = ["twilio", "signalwire", "telnyx", "plivo", "exotel"] as const;
 
 /** Who carries an employee's WhatsApp number. Several can be configured at once; each number uses one. */
 export const WHATSAPP_PROVIDERS = ["meta", "twilio", "telnyx"] as const;
@@ -99,6 +103,11 @@ export const channelConfigSchemas = {
     ]),
   ),
   email: z.object({ address: z.string().trim().toLowerCase().pipe(z.email("Enter an email address")) }),
+  /** One of the workspace's phone numbers (its PhoneNumber id); the channel's address is the number itself. `dlt`: India's template registration. */
+  sms: z.object({
+    phoneNumberId: z.string().min(1),
+    dlt: z.object({ entityId: z.string().trim().min(1), templateId: z.string().trim().min(1) }).optional(),
+  }),
 } satisfies Record<MessagingChannel, z.ZodType>;
 export type ChannelConfigs = { [K in MessagingChannel]: z.infer<(typeof channelConfigSchemas)[K]> };
 
@@ -157,11 +166,13 @@ export type EmployeeChannelInfo = {
   address: string;
   /** Admins only. Web chat: signs visitor identities. Email: part of the inbound webhook URL. */
   secret: string | null;
-  /** Web chat: the widget script. WhatsApp: the webhook to give Meta. Email: the inbound webhook (admins only). */
+  /** Web chat: the widget script. WhatsApp: the webhook to give Meta. Email: the inbound webhook. SMS: the incoming-SMS webhook (admins only). */
   url: string | null;
   /** Web chat: a page on the API that shows the widget, for trying it. */
   previewUrl: string | null;
   updatedAt: string;
+  /** Only in the save response: what could not be done automatically (SMS: pointing the number at us). */
+  warning?: string;
 };
 
 /** `GET .../employees/:id/channels`. */
