@@ -3,6 +3,7 @@
 // WhatsApp insights: how many messages left us, got delivered, read and answered, what failed and why, by template.
 // Used on the Analytics tab (whole workspace) and on the employee's WhatsApp card (one employee).
 import { MAX_INSIGHT_DAYS, type WhatsAppInsights as Insights } from "@workforce/shared";
+import { useState } from "react";
 import { CheckCheck, MessageCircleReply, Send, TriangleAlert } from "lucide-react";
 import { EmptyState, ErrorState, LoadingState, StatTile } from "@/components/states";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,7 @@ const pct = (rate: number) => `${Math.round(rate * 100)}%`;
 const date = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 export function WhatsAppInsights({ workspaceId, employeeId, days = 30 }: { workspaceId: string; employeeId?: string; days?: number }) {
-  const now = Date.now();
+  const [now] = useState(() => Date.now()); // read once: the range must not change on every render
   const query = new URLSearchParams({ from: date(now - Math.min(days, MAX_INSIGHT_DAYS - 1) * DAY_MS), to: date(now + DAY_MS) });
   if (employeeId) query.set("employeeId", employeeId);
   const { data, error, reload } = useApiQuery<Insights>(`/workspaces/${workspaceId}/whatsapp/insights?${query}`, { keepPrevious: true });

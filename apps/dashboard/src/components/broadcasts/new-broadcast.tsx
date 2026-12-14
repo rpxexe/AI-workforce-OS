@@ -52,6 +52,9 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
   const [phoneColumn, setPhoneColumn] = useState<number>();
   const [estimate, setEstimate] = useState<BroadcastEstimate | null>(null);
   const [busy, setBusy] = useState(false);
+  const [estimateError, setEstimateError] = useState<string>();
+  const [createError, setCreateError] = useState<string>();
+  const [created, setCreated] = useState<BroadcastCreated>(); // the draft made by a launch that then failed; dropped when the user goes back to edit
 
   const templates = useApiQuery<Template[] | null>(open && employeeId ? `${base}/broadcasts/templates?employeeId=${employeeId}` : null);
   const listed = templates.data ?? null;
@@ -89,6 +92,13 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
     setSources([]);
     setPhoneColumn(undefined);
     setEstimate(null);
+    setEstimateError(undefined);
+    setCreateError(undefined);
+    setCreated(undefined);
+    setCountryCode("+91");
+    setManual({ name: "", language: "en", category: "utility", variables: "0" });
+    setPickedCategory("utility");
+    setEmployeeId(undefined);
   };
   const close = () => {
     reset();
@@ -115,24 +125,26 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
   const toReview = async () => {
     setBusy(true);
     setEstimate(null);
+    setEstimateError(undefined);
     setStep("review");
     try {
       setEstimate(await api<BroadcastEstimate>(`${base}/broadcasts/estimate`, { method: "POST", body: { employeeId, phones, category: effectiveCategory, defaultCountryCode: countryCode }, toast: false }));
-    } catch {
-      // The estimate is a hint: the server prices it again when the broadcast is made.
+    } catch (err) {
+      setEstimateError(err instanceof Error ? err.message : "The cost could not be estimated.");
     } finally {
       setBusy(false);
     }
   };
 
-  const [created, setCreated] = useState<BroadcastCreated>();
   const launch = async () => {
     setBusy(true);
+    setCreateError(undefined);
     try {
       // Made as a draft first so the skipped counts can be shown; launched with the second call.
-      const made =
-        created ??
-        (await api<BroadcastCreated>(`${base}/broadcasts`, {
+      let made = created;
+      if (!made) {
+        try {
+          made = await api<BroadcastCreated>(`${base}/broadcasts`, {
           method: "POST",
           body: {
             employeeId,
@@ -145,10 +157,14 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
             defaultCountryCode: countryCode,
           },
           toast: false,
-        }));
+        });
+        } catch (err) {
+          setCreateError(err instanceof Error ? err.message : "The broadcast could not be created.");
+          return;
+        }
+      }
       setCreated(made);
       await api(`${base}/broadcasts/${made.id}/launch`, { method: "POST", toast: { loading: "Launching…", success: "Broadcast launched" } });
-      setCreated(undefined);
       reset();
       onCreated(made.id);
     } catch {
@@ -366,6 +382,21 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
                   </CardContent>
                 </Card>
               ))}
+              {estimateError && (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    {estimateError}
+                    <Button variant="outline" size="sm" onClick={() => void toReview()} disabled={busy}>
+                      Retry
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {createError && (
+                <Alert variant="destructive">
+                  <AlertDescription>{createError}</AlertDescription>
+                </Alert>
+              )}
               {estimate ? (
                 <div className="flex flex-col gap-1 text-sm">
                   <p>
@@ -395,7 +426,11 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
               Cancel
             </Button>
           ) : (
-            <Button variant="ghost" onClick={() => setStep(step === "review" ? "variables" : "setup")} disabled={busy || !!created}>
+            <Button variant="ghost" onClick={() => {
+                setCreated(undefined);
+                setStep(step === "review" ? "variables" : "setup");
+              }}
+              disabled={busy}>
               Back
             </Button>
           )}
@@ -410,7 +445,7 @@ export function NewBroadcast({ workspaceId, open, onClose, onCreated }: { worksp
             </Button>
           )}
           {step === "review" && (
-            <Button onClick={() => void launch()} disabled={busy}>
+            <Button onClick={() => void launch()} disabled={busy || !estimate}>
               <Rocket aria-hidden /> {created ? "Retry launch" : "Launch broadcast"}
             </Button>
           )}
