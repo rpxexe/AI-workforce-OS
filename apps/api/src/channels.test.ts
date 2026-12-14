@@ -560,6 +560,18 @@ test("channel capability restrictions: tools per channel, identity required, all
   await setChannel("web_chat", { config: {} });
 });
 
+test("widget appearance: logo and size are saved and served", async () => {
+  const web = (await setChannel("web_chat", { config: {} })).json<EmployeeChannelInfo>();
+  for (const logoUrl of ["http://x", "javascript:alert(1)"])
+    assert.equal((await setChannel("web_chat", { config: { appearance: { logoUrl } } })).statusCode, 400);
+  assert.equal((await setChannel("web_chat", { config: { appearance: { size: "huge" } } })).statusCode, 400);
+  const appearance = { logoUrl: "https://cdn.example.com/logo.png", size: "large" };
+  assert.equal((await setChannel("web_chat", { config: { appearance } })).statusCode, 200);
+  const look = await app.inject({ method: "GET", url: `/chat/${web.address}/config` });
+  assert.deepEqual(look.json<{ appearance: object }>().appearance, appearance);
+  await setChannel("web_chat", { config: {} });
+});
+
 test("not answering: a paused employee, a turned-off channel, a customer over the rate limit", async () => {
   const toPaused = await waSend({ type: "text", text: { body: "hello?" } }, WA_ID, PNID_PAUSED);
   const rejected = await settled(toPaused);

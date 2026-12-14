@@ -36,6 +36,8 @@ const ORIGIN = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
 export const WIDGET_ICONS = ["chat", "bubble", "chats", "help", "headset", "bot"] as const;
 /** "right" / "left" are the bottom corners. */
 export const WIDGET_POSITIONS = ["right", "left", "top-right", "top-left"] as const;
+/** Chat panel sizes (width x height): compact 340x480, standard 380x600, large 440x720; see widget.js. */
+export const WIDGET_SIZES = ["compact", "standard", "large"] as const;
 const hex = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "Use a #rrggbb color").optional();
 
 /** How the web chat widget looks. Read publicly by the widget, so nothing secret. Unset = the widget's default. */
@@ -56,6 +58,9 @@ export const widgetAppearanceSchema = z.object({
   icon: z.enum(WIDGET_ICONS).optional(),
   /** Header title; unset = the employee's name. */
   title: z.string().trim().max(60).optional(),
+  /** Shown in the header and on the chat button instead of the icon. */
+  logoUrl: z.string().trim().max(500).regex(/^https:\/\//, "Use an https:// image address").optional(),
+  size: z.enum(WIDGET_SIZES).optional(),
   /** Starter questions under the greeting. */
   suggestions: z.array(z.string().trim().min(1).max(120)).max(4).optional(),
 });

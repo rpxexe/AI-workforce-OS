@@ -1,6 +1,6 @@
 "use client";
 
-import type { WidgetAppearance } from "@workforce/shared";
+import { WIDGET_SIZES, type WidgetAppearance } from "@workforce/shared";
 import {
   ArrowDownLeft,
   ArrowDownRight,
@@ -153,6 +153,33 @@ export function WidgetCustomize({
           </Row>
           <Row label="Icon" hint="On the chat button while the chat is closed">
             <IconChoice options={ICONS} value={a.icon ?? "chat"} disabled={disabled} onChange={(icon) => set({ icon })} label="Button icon" round />
+          </Row>
+          <Row label="Logo" htmlFor="widget-logo" hint="https image address; replaces the icon on the button and shows in the header">
+            <Input
+              id="widget-logo"
+              type="url"
+              maxLength={500}
+              placeholder="https://example.com/logo.png"
+              value={a.logoUrl ?? ""}
+              disabled={disabled}
+              onChange={(e) => set({ logoUrl: e.target.value })}
+            />
+          </Row>
+          <Row label="Size" hint="Chat window: compact 340x480, standard 380x600, large 440x720">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              value={a.size ?? "standard"}
+              onValueChange={(v) => v && set({ size: v === "standard" ? undefined : (v as WidgetAppearance["size"]) })}
+              disabled={disabled}
+              aria-label="Size"
+            >
+              {WIDGET_SIZES.map((s) => (
+                <ToggleGroupItem key={s} value={s} className="capitalize">
+                  {s}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           </Row>
           <Row label="Intro" hint="On a visitor's first page, the button arrives as a pill with this text, then folds into the icon">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
