@@ -187,6 +187,8 @@ export type EmployeeChannelInfo = {
   updatedAt: string;
   /** Only in the save response: what could not be done automatically (SMS: pointing the number at us). */
   warning?: string;
+  /** Only in the save response that turned WhatsApp calling on: the SIP login Meta made, to put in the Twilio/Telnyx credential list. Shown once. */
+  sipCredentials?: { username: string; password: string };
 };
 
 /** `GET .../employees/:id/channels`. */

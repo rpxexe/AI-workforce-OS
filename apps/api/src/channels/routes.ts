@@ -258,15 +258,17 @@ export function channelRoutes(
     scope: { organizationId: string; workspaceId: string },
     config: Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>,
     was: boolean,
-  ): Promise<string | null | undefined> => {
+  ): Promise<{ sealed: string | null; password: string | null } | undefined> => {
     const wanted = config.calling;
     if (!wanted?.enabled && !was) return undefined;
     const meta = await deps.providers.whatsapp("meta", config.connectionId ?? null);
     if (!meta?.enableCalling) throw httpError(503, "WhatsApp through Meta is not configured. Missing in .env: " + MISSING.meta);
     let sipUri = "";
     if (wanted?.enabled) {
+      // Meta's INVITE names the WhatsApp business number, so that is how the call finds this channel (see voice admit).
+      if (!config.displayNumber) throw httpError(400, "Enter the WhatsApp phone number: incoming calls are matched to the employee by it");
       if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set, so the SIP password cannot be stored");
-      const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, ...within(scope) } });
+      const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, provider: wanted.sipProvider, ...within(scope) } });
       if (!number) throw httpError(400, "Choose one of this workspace's phone numbers to answer calls");
       const host = wanted.sipProvider === "twilio" ? process.env.TWILIO_SIP_DOMAIN : process.env.TELNYX_SIP_HOST;
       if (!host) throw httpError(503, `Missing in .env: ${wanted.sipProvider === "twilio" ? "TWILIO_SIP_DOMAIN" : "TELNYX_SIP_HOST"}`);
@@ -274,7 +276,7 @@ export function channelRoutes(
     }
     try {
       const { sipPassword } = await meta.enableCalling({ phoneNumberId: config.phoneNumberId, sipUri, enabled: !!wanted?.enabled });
-      return sipPassword && deps.secret ? sealKey(sipPassword, deps.secret) : null;
+      return { sealed: sipPassword && deps.secret ? sealKey(sipPassword, deps.secret) : null, password: sipPassword };
     } catch (err) {
       if (err instanceof ChannelError) throw httpError(502, err.message);
       throw err;
@@ -312,7 +314,7 @@ export function channelRoutes(
     const existing = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: id, kind } } });
     if (kind === "whatsapp" && (body.config as { calling?: unknown }).calling && (config as { provider: string }).provider !== "meta")
       throw httpError(400, "Calls from WhatsApp need the Meta (Cloud API) provider");
-    const secretsSealed =
+    const applied =
       kind === "whatsapp" && (config as { provider: string }).provider === "meta"
         ? await applyCalling(scope, config as Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>, !!(existing?.config as { calling?: { enabled?: boolean } } | null)?.calling?.enabled)
         : undefined;
@@ -325,7 +327,7 @@ export function channelRoutes(
       enabled: body.enabled,
       config: config as Prisma.InputJsonValue,
       allowedTools: body.allowedTools ?? Prisma.DbNull,
-      ...(secretsSealed !== undefined && { secretsSealed }),
+      ...(applied && { secretsSealed: applied.sealed }),
     };
     try {
       const saved = existing
@@ -334,6 +336,10 @@ export function channelRoutes(
             data: { ...data, ...within(scope), employeeId: id, kind, secret: randomBytes(32).toString("hex"), createdBy: scope.userId },
           });
       const info = toInfo(saved, true, baseUrl(deps.publicUrl, req));
+      if (applied?.password) {
+        // shortcut: the username is the WhatsApp number's digits (Meta's "normalized business number"); not verified against Twilio/Telnyx docs.
+        return { ...info, sipCredentials: { username: (config as { displayNumber?: string }).displayNumber?.replace(/\D/g, "") ?? "", password: applied.password } };
+      }
       if (!sms) return info;
       // Pointing the number at us is best effort: a failure is a warning, the channel is saved.
       const { url, warning } = await smsWebhook(sms, baseUrl(deps.publicUrl, req), true);

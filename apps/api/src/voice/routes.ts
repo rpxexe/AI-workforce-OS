@@ -455,7 +455,14 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     to = numberFromSipUri(to);
     // Calls from WhatsApp arrive over SIP from Meta: the caller is the WhatsApp user in the From header.
     const via = isWhatsAppSip(from) ? "whatsapp" : null;
-    if (via) from = numberFromSipUri(from.match(/<([^>]+)>/)?.[1] ?? from);
+    if (via) {
+      from = numberFromSipUri(from.match(/<([^>]+)>/)?.[1] ?? from);
+      // Meta's To is the WhatsApp business number: the channel that has it as its number names the phone number that answers.
+      const channel = await prisma.employeeChannel.findFirst({ where: { kind: "whatsapp", enabled: true, config: { path: ["displayNumber"], equals: to } } });
+      const answering = (channel?.config as { calling?: { enabled?: boolean; phoneNumberId?: string } } | undefined)?.calling;
+      const mapped = answering?.enabled && channel ? await prisma.phoneNumber.findFirst({ where: { id: answering.phoneNumberId, organizationId: channel.organizationId, workspaceId: channel.workspaceId } }) : null;
+      if (mapped) to = mapped.number;
+    }
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
     // The number must be on the account that called: another organization's connection cannot ring it.
     if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId) return { refused: "This number is not in service." };

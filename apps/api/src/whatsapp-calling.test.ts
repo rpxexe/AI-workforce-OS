@@ -18,6 +18,7 @@ const TOKEN = "test-auth-token";
 const KEY = "credentials-key";
 const SIP_DOMAIN = "acme.sip.twilio.test";
 const NUMBER = `+1555${String(Date.now()).slice(-7)}`;
+const WA_NUMBER = `+1666${String(Date.now()).slice(-7)}`; // the WhatsApp business number: what Meta puts in To
 const PNID = `3${Date.now()}`;
 const orgA = newOrg();
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -40,9 +41,9 @@ const tts: TTSProvider = { name: "t", synthesize: async function* () {} };
 
 const call = (method: "GET" | "PUT", url: string, payload?: object) => app.inject({ method, url, headers: adminOf(orgA), payload });
 const save = (config: object) => call("PUT", `/workspaces/${ws}/employees/${ava}/channels/whatsapp`, { config });
-const calling = (enabled: boolean, extra: object = {}) => ({ provider: "meta", phoneNumberId: PNID, calling: { enabled, sipProvider: "twilio", phoneNumberId: numberId, ...extra } });
-const inbound = (from: string, sid = `CA-in-${Math.random()}`) => {
-  const params = { CallSid: sid, From: from, To: `sip:${NUMBER}@${SIP_DOMAIN}`, CallStatus: "ringing", AccountSid: "ACtest" };
+const calling = (enabled: boolean, extra: object = {}) => ({ provider: "meta", phoneNumberId: PNID, displayNumber: WA_NUMBER, calling: { enabled, sipProvider: "twilio", phoneNumberId: numberId, ...extra } });
+const inbound = (from: string, to = `sip:${WA_NUMBER}@${SIP_DOMAIN}`, sid = `CA-in-${Math.random()}`) => {
+  const params = { CallSid: sid, From: from, To: to, CallStatus: "ringing", AccountSid: "ACtest" };
   const path = "/voice/twilio/inbound";
   return app.inject({
     method: "POST",
@@ -85,7 +86,9 @@ test("saving calling on a Meta channel enables it at Meta with the SIP host and 
   assert.ok(graph.some((g) => g.method === "GET" && g.path.endsWith("/settings?include_sip_credentials=true")));
   const row = await prisma.employeeChannel.findUniqueOrThrow({ where: { employeeId_kind: { employeeId: ava, kind: "whatsapp" } } });
   assert.equal(openKey(row.secretsSealed!, KEY), "s3cret-pw");
-  assert.ok(!res.payload.includes("s3cret-pw") && !res.payload.includes("secretsSealed"));
+  // Shown once, in the save response only, for the provider's credential list.
+  assert.deepEqual(res.json<EmployeeChannelInfo>().sipCredentials, { username: WA_NUMBER.replace(/\D/g, ""), password: "s3cret-pw" });
+  assert.ok(!res.payload.includes("secretsSealed"));
   const list = await call("GET", `/workspaces/${ws}/employees/${ava}/channels`);
   assert.ok(!list.payload.includes("s3cret-pw") && !list.payload.includes("secretsSealed"));
   assert.equal(((list.json<EmployeeChannels>().channels.find((c) => c.kind === "whatsapp") as EmployeeChannelInfo).config.calling as { enabled: boolean }).enabled, true);
@@ -97,10 +100,16 @@ test("an inbound SIP call from WhatsApp starts the voice session and is marked v
   assert.match(res.payload, /Stream/);
   const row = await prisma.call.findFirstOrThrow({ where: { organizationId: orgA, to: NUMBER }, orderBy: { createdAt: "desc" } });
   assert.equal(row.via, "whatsapp");
+  assert.equal(row.to, NUMBER, "routed to the chosen answering number, not the WhatsApp number");
   assert.equal(row.from, "+15551234567");
-  const plain = await inbound("+15557654321");
+  const plain = await inbound("+15557654321", `sip:${NUMBER}@${SIP_DOMAIN}`);
   assert.equal(plain.statusCode, 200);
   assert.equal((await prisma.call.findFirstOrThrow({ where: { organizationId: orgA, from: "+15557654321" } })).via, null);
+});
+
+test("calling needs the WhatsApp phone number and an answering number of the chosen provider", async () => {
+  assert.equal((await save({ provider: "meta", phoneNumberId: PNID, calling: { enabled: true, sipProvider: "twilio", phoneNumberId: numberId } })).statusCode, 400);
+  assert.equal((await save(calling(true, { sipProvider: "telnyx" }))).statusCode, 400);
 });
 
 test("turning calling off sends DISABLED and drops the sealed password", async () => {

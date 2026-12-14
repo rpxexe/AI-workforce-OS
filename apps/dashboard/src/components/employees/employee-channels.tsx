@@ -328,6 +328,8 @@ function ChannelForm({
       });
       // The channel is saved; what could not be done automatically (SMS webhook) is said once.
       if (saved?.warning) toast.warning(saved.warning, { duration: 15_000 });
+      if (saved?.sipCredentials)
+        toast.info(`Add this login to the credential list of your Twilio SIP domain / Telnyx connection. Username: ${saved.sipCredentials.username}  Password: ${saved.sipCredentials.password}. It is shown only now.`, { duration: Infinity, closeButton: true });
     });
   };
   const remove = () =>
@@ -518,10 +520,12 @@ function ChannelForm({
                         </SelectContent>
                       </Select>
                     </Field>
+                    {/* shortcut: provider steps are not verified against Twilio/Telnyx docs, check before enabling */}
                     <Alert role="status">
                       <AlertDescription>
                         <p>Saving turns calling on at Meta and stores the SIP password it makes. These steps are yours:</p>
                         <ul className="mt-1 list-disc pl-5">
+                          <li>Authenticate the SIP domain (Twilio: add a credential list with the login shown after saving, once; Telnyx: the same on the connection). Without it Twilio refuses the calls, and an open domain lets anyone start paid calls.</li>
                           <li>Twilio: create a SIP domain and set its voice URL to this API&apos;s inbound voice webhook; Telnyx: use the number&apos;s SIP connection. Put the host in the server&apos;s TWILIO_SIP_DOMAIN or TELNYX_SIP_HOST.</li>
                           <li>Meta: the number must use the Cloud API, the business must be verified, and the number needs a messaging limit of 2,000 a day or more (test numbers are exempt).</li>
                           <li>Meta: the app must be Live. Allow calling in the number&apos;s WhatsApp Manager settings.</li>
@@ -538,7 +542,7 @@ function ChannelForm({
               </Field>
             )}
             {draft.provider === "meta" && (
-              <Field id={id("display")} label="Phone number (optional, for your reference)" error={errors.displayNumber}>
+              <Field id={id("display")} label="Phone number (needed for calls from WhatsApp)" error={errors.displayNumber}>
                 <Input
                   id={id("display")}
                   value={draft.displayNumber}
