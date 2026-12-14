@@ -80,6 +80,16 @@ const reply = async (to: string) => {
   throw new Error(`no reply to ${to}`);
 };
 
+/** Waits until the inbound message is no longer being answered and returns it. */
+const settled = async (organizationId: string, text: string) => {
+  for (let i = 0; i < 100; i++) {
+    const row = await prisma.channelMessage.findFirst({ where: { organizationId, direction: "INBOUND", text } });
+    if (row && row.status !== "RECEIVED") return row;
+    await sleep(50);
+  }
+  throw new Error(`message "${text}" was not settled`);
+};
+
 before(async () => {
   process.env.TWILIO_WHATSAPP_SANDBOX_NUMBER = SANDBOX;
   process.env.TWILIO_WHATSAPP_SANDBOX_JOIN = "join blue-tiger";
@@ -133,7 +143,8 @@ test("test <code> binds the phone; its next message is answered by that employee
   assert.ok(modelCalls > 0); // the answer, plus memory extraction
   const session = await prisma.whatsAppSandboxSession.findUniqueOrThrow({ where: { phone: p } });
   assert.equal(session.employeeId, ava);
-  const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: orgA, direction: "INBOUND", text: "Hi, who is this?" } });
+  // The inbound row settles (status and conversation) only after the reply is handed to Twilio.
+  const row = await settled(orgA, "Hi, who is this?");
   assert.equal(row.channelId, `sandbox:${session.id}`);
   assert.equal(row.workspaceId, wsA);
   const conversation = await prisma.conversation.findFirstOrThrow({ where: { id: row.conversationId ?? "" } });
