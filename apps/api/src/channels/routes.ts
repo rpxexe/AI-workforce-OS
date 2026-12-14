@@ -263,6 +263,10 @@ export function channelRoutes(
   ): Promise<{ sealed: string | null; password: string | null } | undefined> => {
     const wanted = config.calling;
     if (!wanted?.enabled && !was) return undefined;
+    // Meta's settings change only for a number this channel may own: the save's unique (kind, address) check, done first.
+    // shortcut: two saves racing for one free number can both reach Meta; save-then-call with rollback if that ever matters.
+    if (await prisma.employeeChannel.findFirst({ where: { kind: "whatsapp", address: config.phoneNumberId, id: { not: ownId ?? "" } }, select: { id: true } }))
+      throw httpError(409, "Another employee already answers this WhatsApp number");
     const meta = await deps.providers.whatsapp("meta", config.connectionId ?? null);
     if (!meta?.enableCalling) throw httpError(503, "WhatsApp through Meta is not configured. Missing in .env: " + MISSING.meta);
     let sipUri = "";

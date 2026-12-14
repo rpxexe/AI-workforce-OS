@@ -143,6 +143,29 @@ test("a WhatsApp number cannot take calls for two employees: refused at save and
   assert.match(bare.payload, /Stream/);
 });
 
+test("another organization cannot change calling at Meta for a number it does not own", async () => {
+  const orgB = newOrg();
+  try {
+    const asB = (method: "GET" | "PUT" | "POST", url: string, payload?: object) => app.inject({ method: method as "PUT", url, headers: adminOf(orgB), payload });
+    const wsB = (await asB("GET", "/workspaces")).json<Workspace[]>()[0]!.id;
+    const eve = (await asB("POST", `/workspaces/${wsB}/employees`, { ...defaultEmployeeConfig("UTC"), name: "Eve", role: "Sales" })).json<EmployeeDetail>().id;
+    const numberB = (await prisma.phoneNumber.create({ data: { organizationId: orgB, workspaceId: wsB, employeeId: eve, number: `+1777${String(Date.now()).slice(-7)}`, providerNumberId: "PNB", greeting: "Hi", createdBy: "u" } })).id;
+    const saveB = (config: object) => asB("PUT", `/workspaces/${wsB}/employees/${eve}/channels/whatsapp`, { config });
+    // Enabling on org A's phone number id, with A's public number (Meta's check would pass).
+    const enable = await saveB(calling(true, { phoneNumberId: numberB }));
+    assert.equal(enable.statusCode, 409, enable.payload);
+    // Switching a channel of B's own with calling on to A's id, to turn A's calling off.
+    await prisma.employeeChannel.create({
+      data: { organizationId: orgB, workspaceId: wsB, employeeId: eve, kind: "whatsapp", address: `5${Date.now()}`, secret: "x", createdBy: "u", config: { provider: "meta", phoneNumberId: "x", calling: { enabled: true } }, enabled: true },
+    });
+    const disable = await saveB(calling(false));
+    assert.equal(disable.statusCode, 409, disable.payload);
+    assert.equal(graph.filter((g) => g.method === "POST").length, 0, "Meta's settings are never posted");
+  } finally {
+    await deleteOrgs(orgB);
+  }
+});
+
 test("turning calling off sends DISABLED and drops the sealed password", async () => {
   const res = await save(calling(false));
   assert.equal(res.statusCode, 200, res.payload);
