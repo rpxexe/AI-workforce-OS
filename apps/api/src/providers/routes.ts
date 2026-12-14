@@ -318,13 +318,16 @@ export function providerRoutes(
   app.post("/providers/connections/:id/test", async (req): Promise<TestConnectionResult> => {
     const auth = admin(req);
     const { id } = idParams.parse(req.params);
-    const row = await owned(auth.organizationId, id);
     // A second press while a test runs gets the same answer, not a second call to the provider.
-    const running = testing.get(id);
+    // Checked before any await (the lookup can take longer than the test), keyed by organization so
+    // only a run that already passed this organization's ownership check is shared.
+    const key = `${auth.organizationId}:${id}`;
+    const running = testing.get(key);
     if (running) return running;
-    const { count } = await deps.count(`providertest:${auth.organizationId}`, 60_000);
-    if (count > TESTS_PER_MINUTE) throw httpError(429, `At most ${TESTS_PER_MINUTE} connection tests a minute; try again shortly`);
     const run = (async () => {
+      const row = await owned(auth.organizationId, id);
+      const { count } = await deps.count(`providertest:${auth.organizationId}`, 60_000);
+      if (count > TESTS_PER_MINUTE) throw httpError(429, `At most ${TESTS_PER_MINUTE} connection tests a minute; try again shortly`);
       const result = await testConnection(row.providerType as ProviderType, row.providerId, deps.service.conn(row));
       await prisma.providerConnection.update({
         where: { id },
@@ -333,11 +336,11 @@ export function providerRoutes(
       await audit(auth.organizationId, auth.userId, row, "test", { ok: result.ok, auth: result.auth, config: result.config, latencyMs: result.latencyMs });
       return result;
     })();
-    testing.set(id, run);
+    testing.set(key, run);
     try {
       return await run;
     } finally {
-      testing.delete(id);
+      testing.delete(key);
     }
   });
 
