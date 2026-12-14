@@ -258,6 +258,7 @@ export function channelRoutes(
     scope: { organizationId: string; workspaceId: string },
     config: Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>,
     was: boolean,
+    ownId?: string,
   ): Promise<{ sealed: string | null; password: string | null } | undefined> => {
     const wanted = config.calling;
     if (!wanted?.enabled && !was) return undefined;
@@ -267,6 +268,8 @@ export function channelRoutes(
     if (wanted?.enabled) {
       // Meta's INVITE names the WhatsApp business number, so that is how the call finds this channel (see voice admit).
       if (!config.displayNumber) throw httpError(400, "Enter the WhatsApp phone number: incoming calls are matched to the employee by it");
+      const taken = (await prisma.employeeChannel.findMany({ where: { kind: "whatsapp", id: { not: ownId ?? "" }, config: { path: ["displayNumber"], equals: config.displayNumber } } })).some((c) => (c.config as { calling?: { enabled?: boolean } }).calling?.enabled);
+      if (taken) throw httpError(400, "Another employee already takes WhatsApp calls on this phone number");
       if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set, so the SIP password cannot be stored");
       const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, provider: wanted.sipProvider, ...within(scope) } });
       if (!number) throw httpError(400, "Choose one of this workspace's phone numbers to answer calls");
@@ -316,7 +319,7 @@ export function channelRoutes(
       throw httpError(400, "Calls from WhatsApp need the Meta (Cloud API) provider");
     const applied =
       kind === "whatsapp" && (config as { provider: string }).provider === "meta"
-        ? await applyCalling(scope, config as Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>, !!(existing?.config as { calling?: { enabled?: boolean } } | null)?.calling?.enabled)
+        ? await applyCalling(scope, config as Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>, !!(existing?.config as { calling?: { enabled?: boolean } } | null)?.calling?.enabled, existing?.id)
         : undefined;
     // SMS: the workspace's own number, on a provider that sends SMS. The channel's address is the number.
     const sms = kind === "sms" ? await smsNumberOf(scope, (config as { phoneNumberId: string }).phoneNumberId) : null;

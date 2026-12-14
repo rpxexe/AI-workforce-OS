@@ -112,6 +112,26 @@ test("calling needs the WhatsApp phone number and an answering number of the cho
   assert.equal((await save(calling(true, { sipProvider: "telnyx" }))).statusCode, 400);
 });
 
+test("a WhatsApp number cannot take calls for two employees: refused at save and inbound", async () => {
+  const bob = (await call("POST" as "PUT", `/workspaces/${ws}/employees`, { ...defaultEmployeeConfig("UTC"), name: "Bob", role: "Sales" })).json<EmployeeDetail>().id;
+  const PNID2 = `4${Date.now()}`;
+  const dup = await call("PUT", `/workspaces/${ws}/employees/${bob}/channels/whatsapp`, { config: { ...calling(true), phoneNumberId: PNID2, calling: { enabled: true, sipProvider: "twilio", phoneNumberId: numberId } } });
+  assert.equal(dup.statusCode, 400, dup.payload);
+  assert.equal(graph.filter((g) => g.method === "POST").length, 0, "Meta is not called for a refused save");
+  // Two claims that got in some other way: the call is refused, not given to either.
+  const claim = await prisma.employeeChannel.create({
+    data: { organizationId: orgA, workspaceId: ws, employeeId: bob, kind: "whatsapp", address: PNID2, secret: "x", createdBy: "u", config: calling(true, { phoneNumberId: numberId }) as object, enabled: true },
+  });
+  const sid = `CA-amb-${Math.random()}`;
+  const refused = await inbound("sip:+15551234567@wa.meta.vc", `sip:${WA_NUMBER}@${SIP_DOMAIN}`, sid);
+  assert.doesNotMatch(refused.payload, /Stream/);
+  assert.equal(await prisma.call.findUnique({ where: { providerCallId: sid } }), null);
+  await prisma.employeeChannel.delete({ where: { id: claim.id } });
+  // A To without the "+" still finds the channel.
+  const bare = await inbound("sip:+15551234567@wa.meta.vc", `sip:${WA_NUMBER.slice(1)}@${SIP_DOMAIN}`, `CA-bare-${Math.random()}`);
+  assert.match(bare.payload, /Stream/);
+});
+
 test("turning calling off sends DISABLED and drops the sealed password", async () => {
   const res = await save(calling(false));
   assert.equal(res.statusCode, 200, res.payload);

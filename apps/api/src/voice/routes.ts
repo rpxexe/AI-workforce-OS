@@ -18,6 +18,7 @@ import {
   type CallDetail,
   type CallEventType,
   isWhatsAppSip,
+  normalizeCustomerId,
   latencyOf,
   type CallPage,
   listCallsQuery,
@@ -458,9 +459,16 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     if (via) {
       from = numberFromSipUri(from.match(/<([^>]+)>/)?.[1] ?? from);
       // Meta's To is the WhatsApp business number: the channel that has it as its number names the phone number that answers.
-      const channel = await prisma.employeeChannel.findFirst({ where: { kind: "whatsapp", enabled: true, config: { path: ["displayNumber"], equals: to } } });
-      const answering = (channel?.config as { calling?: { enabled?: boolean; phoneNumberId?: string } } | undefined)?.calling;
-      const mapped = answering?.enabled && channel ? await prisma.phoneNumber.findFirst({ where: { id: answering.phoneNumberId, organizationId: channel.organizationId, workspaceId: channel.workspaceId } }) : null;
+      // displayNumber is typed by the admin and not verified, so an ambiguous match is refused, and a match counts only when
+      // its answering number is on the account the call arrived on.
+      const wa = normalizeCustomerId(to);
+      const channels = (await prisma.employeeChannel.findMany({ where: { kind: "whatsapp", enabled: true, config: { path: ["displayNumber"], equals: wa } } })).filter(
+        (c) => (c.config as { calling?: { enabled?: boolean } }).calling?.enabled,
+      );
+      if (channels.length > 1) return { refused: "This number is not in service." };
+      const channel = channels[0];
+      const answering = (channel?.config as { calling?: { phoneNumberId?: string } } | undefined)?.calling;
+      const mapped = channel && answering ? await prisma.phoneNumber.findFirst({ where: { id: answering.phoneNumberId, organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: telephony.name, connectionId } }) : null;
       if (mapped) to = mapped.number;
     }
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
