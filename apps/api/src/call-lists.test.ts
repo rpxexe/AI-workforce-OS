@@ -542,7 +542,8 @@ test("a list pauses when its calls reach its budget", async () => {
 
 test("contacts added to a list continue its rows, are checked, carry their columns, and reopen a finished list", async () => {
   await stopAll();
-  const id = await runningList(["+919835000001"]);
+  // maxConcurrent 2: with the default 1, the first row's call still holds the only slot on the second sweep.
+  const id = await runningList(["+919835000001"], { maxConcurrent: 2 });
   const add = (rows: object[]) => call("POST", `/workspaces/${ws}/call-lists/${id}/entries`, { rows });
   const res = await add([{ phone: "9835000002", name: "Mira", data: { car_model: "Nexon" } }, { phone: "+919835000001" }, { phone: "nope" }]);
   assert.equal(res.statusCode, 201, res.payload);

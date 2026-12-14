@@ -137,6 +137,9 @@ async function summariesOf(scope: Tenant, lists: ListRow[], minutePriceUsd: numb
 
 type RowIn = AddCallListRows["rows"][number];
 
+// createMany of 5000 rows is chunked by Prisma and took ~2.5 s over the remote dev DB, ~6 s when slow: past the 5 s default.
+const BULK_TX = { timeout: 30_000 };
+
 /**
  * The server decides what is skipped (the dashboard's flags are only a preview): numbers that are invalid, already in
  * the list (`taken`), found invalid in any list, or answered within the list's days.
@@ -176,7 +179,7 @@ export async function addRowsToList(scope: Tenant, id: string, body: AddCallList
     await tx.callListEntry.createMany({ data: rows });
     if (rows.some((r) => r.status === "PENDING")) await tx.callList.updateMany({ where: { id, status: "COMPLETED" }, data: { status: "RUNNING", completedAt: null } });
     return tx.callListEntry.findMany({ where: { callListId: id, row: { gte: start } }, orderBy: { row: "asc" }, select: { id: true, row: true, phone: true, status: true, skipReason: true } });
-  });
+  }, BULK_TX);
   const entries = created.map((e) => ({ ...e, status: e.status as CallEntryStatus, skipReason: e.skipReason as SkipReason | null }));
   return { added: entries.filter((e) => e.status === "PENDING").length, skipped: entries.filter((e) => e.status === "SKIPPED").length, entries };
 }
@@ -292,7 +295,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
       });
       await tx.callListEntry.createMany({ data: entries.map((e) => ({ ...e, callListId: created.id })) });
       return created;
-    });
+    }, BULK_TX);
     reply.code(201);
     return detailOf(scope, list.id);
   });
