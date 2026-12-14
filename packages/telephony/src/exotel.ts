@@ -94,6 +94,7 @@ export function exotelProvider(c: ExotelCredentials, http: typeof fetch = fetch)
     answersByStream: true,
     hangsUpByClosingStream: true,
 
+    webhookUrl: withToken,
     verifyWebhook: ({ url }) => tokenOk(url),
     verifyStream: tokenOk,
 

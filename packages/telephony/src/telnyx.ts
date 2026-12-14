@@ -138,8 +138,8 @@ export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectio
       } catch {
         return null;
       }
-      const p = m.data?.payload;
-      return m.data?.event_type === "message.received" && p?.id ? { messageId: p.id, from: p.from?.phone_number ?? "", to: p.to?.[0]?.phone_number ?? "", text: p.text ?? "" } : null;
+      const p = m?.data?.payload; // `null` is valid JSON
+      return m?.data?.event_type === "message.received" && p?.id ? { messageId: p.id, from: p.from?.phone_number ?? "", to: p.to?.[0]?.phone_number ?? "", text: p.text ?? "" } : null;
     },
 
     // The number's messaging profile carries the webhook (it serves every number on the profile, all pointed at this API).
@@ -147,6 +147,11 @@ export function telnyxProvider({ apiKey, accountSid, applicationId, sipConnectio
       const settings = await request<{ data?: { messaging_profile_id?: string | null } }>("GET", `/v2/phone_numbers/${encodeURIComponent(providerNumberId)}/messaging`);
       const profile = settings.data?.messaging_profile_id;
       if (!profile) throw new TelephonyError(`${number} has no messaging profile in Telnyx: assign one in Telnyx's portal first`);
+      // The profile's webhook serves every number on it, WhatsApp too: never take it over from another address.
+      const current = await request<{ data?: { webhook_url?: string | null } }>("GET", `/v2/messaging_profiles/${encodeURIComponent(profile)}`);
+      const existing = current.data?.webhook_url;
+      if (existing && existing !== url)
+        throw new TelephonyError(`its Telnyx messaging profile already sends events to ${existing}, which may serve WhatsApp. Leaving it as is: set ${url} on a messaging profile of its own for this number`);
       await request("PATCH", `/v2/messaging_profiles/${encodeURIComponent(profile)}`, { webhook_url: url });
     },
 

@@ -8,7 +8,7 @@ import type { AIProvider, CompletionRequest } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { EXTRACTION_PROMPT, memoryService } from "@workforce/memory";
 import { defaultEmployeeConfig, type EmployeeChannelInfo, type EmployeeChannels, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
+import { exotelProvider, twilioProvider, twilioSignature, type TelephonyProvider } from "@workforce/telephony";
 import { buildApp } from "./app.ts";
 import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
 
@@ -58,6 +58,7 @@ const twilio = twilioProvider(
 // Vonage cannot send SMS.
 const vonage = { ...twilio, name: "vonage", sendSms: undefined } as TelephonyProvider;
 
+const exotel = exotelProvider({ apiKey: "k", apiToken: "exotel-token", accountSid: "acct" });
 const call = (method: "GET" | "PUT", url: string, payload?: object, headers = adminOf(orgA)) => app.inject({ method, url, headers, payload });
 const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 4000) => {
   const end = Date.now() + ms;
@@ -99,7 +100,7 @@ before(async () => {
     publicUrl: PUBLIC,
     credentialsKey: SECRET,
     whatsapp: [],
-    voice: { telephony: [twilio, vonage] },
+    voice: { telephony: [twilio, vonage, exotel] },
   });
   await app.ready();
   ws = (await call("GET", "/workspaces")).json<Workspace[]>()[0]!.id;
@@ -140,6 +141,7 @@ test("inbound SMS is answered by the employee on the same number", async () => {
   assert.equal(configured.at(-1)?.get("SmsUrl"), `${PUBLIC}/sms/twilio`, "the number is pointed at us");
   const listed = (await call("GET", `/workspaces/${ws}/employees/${ava}/channels`)).json<EmployeeChannels>().channels.find((c) => c.kind === "sms");
   assert.equal(listed?.url, `${PUBLIC}/sms/twilio`);
+  assert.equal(listed?.secret, null, "the SMS channel's secret and email hook are never returned");
 
   reply = "Yes, from 10 to 4.";
   const { sid, res } = inbound();
@@ -220,4 +222,26 @@ test("another organization's connection cannot reach the number", async () => {
   assert.equal((await rows(sid)).length, 0);
   assert.equal(texts.length, 0);
   assert.equal((await inbound({ path: "/sms/twilio/c/unknown-connection" }).res).statusCode, 404);
+});
+
+test("an Exotel number's webhook URL carries the token Exotel's verification asks for; a removed number gives no URL", async () => {
+  const EXOTEL_NUMBER = `+1557${SUFFIX}`;
+  const row = await prisma.phoneNumber.create({
+    data: { organizationId: orgA, workspaceId: ws, employeeId: ava, number: EXOTEL_NUMBER, provider: "exotel", providerNumberId: EXOTEL_NUMBER, greeting: "Hi", createdBy: "user_admin" },
+  });
+  const saved = (await saveSms(row.id)).json<EmployeeChannelInfo>();
+  assert.equal(saved.warning, undefined);
+  assert.equal(saved.secret, null);
+  assert.ok(saved.url?.startsWith(`${PUBLIC}/sms/exotel?token=`), saved.url ?? "");
+  assert.equal(exotel.verifyWebhook({ url: saved.url!, params: {}, rawBody: "", headers: {} }), true);
+  const params = { SmsSid: `EXin${Date.now()}`, From: "09811000001", To: EXOTEL_NUMBER, Body: "Hello" };
+  const path = saved.url!.slice(PUBLIC.length);
+  const res = await app.inject({ method: "POST", url: path, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(params).toString() });
+  assert.equal(res.statusCode, 200, "not 403");
+  await until(async () => (await prisma.channelMessage.count({ where: { organizationId: orgA, providerMessageId: params.SmsSid } })) > 0, "the Exotel text to be recorded");
+
+  await prisma.phoneNumber.delete({ where: { id: row.id } });
+  const listed = (await call("GET", `/workspaces/${ws}/employees/${ava}/channels`)).json<EmployeeChannels>().channels.find((c) => c.kind === "sms");
+  assert.equal(listed?.url, null);
+  assert.equal(listed?.secret, null);
 });

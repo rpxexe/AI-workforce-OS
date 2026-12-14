@@ -60,15 +60,15 @@ const toInfo = (c: ChannelRow, admin: boolean, base: string): EmployeeChannelInf
     allowedTools: c.allowedTools as ToolName[] | null,
     config: c.config as Record<string, unknown>,
     address: c.address,
-    secret: admin && kind !== "whatsapp" ? c.secret : null,
+    secret: admin && kind !== "whatsapp" && kind !== "sms" ? c.secret : null,
     url:
       kind === "web_chat"
         ? `${base}/widget.js`
         : kind === "whatsapp"
           ? `${base}/channels/whatsapp/${whatsappProviderOf(c)}${connectionOf(c) ? `/c/${connectionOf(c)}` : ""}/webhook`
-          : admin
+          : admin && kind === "email"
             ? `${base}/hooks/email/${c.id}/${c.secret}`
-            : null,
+            : null, // SMS: set from the number's provider by the route
     previewUrl: kind === "web_chat" ? `${base}/chat/${c.address}/demo` : null,
     updatedAt: c.updatedAt.toISOString(),
   };
@@ -256,7 +256,7 @@ export function channelRoutes(
           const info = toInfo(c, scope.role === ADMIN_ROLE, url);
           if (c.kind !== "sms" || scope.role !== ADMIN_ROLE) return info; // admins only: the URL may carry a token
           const number = await prisma.phoneNumber.findFirst({ where: { id: (c.config as { phoneNumberId: string }).phoneNumberId, ...within(scope) } });
-          return number ? { ...info, url: (await smsWebhook(number, url)).url } : info;
+          return { ...info, url: number ? (await smsWebhook(number, url)).url : null };
         }),
       ),
       whatsappProviders: whatsapp.map((p) => p.name),
