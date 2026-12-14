@@ -120,6 +120,7 @@ model AiEmployee {
   calls            Call[]
   callDestinations CallDestination[]
   callLists        CallList[]
+  broadcasts       Broadcast[]
   channels         EmployeeChannel[]
   demoLinks        DemoLink[]
   suggestions      ImprovementSuggestion[]
@@ -2061,6 +2062,48 @@ model CallListEntry {
 }
 
 /// A number found invalid or wrong in one call list; skipped in every list of the organization.
+// A WhatsApp template sent to a list of numbers; the broadcast sweep sends it (see broadcast-sweep.ts).
+model Broadcast {
+  id               String               @id @default(cuid())
+  organizationId   String
+  workspaceId      String
+  employeeId       String // the WhatsApp channel's owner
+  employee         AiEmployee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name             String
+  template         Json // { name, language, category, contentSid? }
+  mapping          Json // per template variable, in order: { column } or { text }
+  status           String               @default("DRAFT") // DRAFT | SENDING | PAUSED | DONE | CANCELED
+  pauseReason      String?
+  estimatedCostUsd Float
+  dailyLimit       Int                  @default(250) // the number's Meta tier: sends per rolling 24 hours (all its broadcasts)
+  createdBy        String?
+  createdAt        DateTime             @default(now())
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  recipients       BroadcastRecipient[]
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([status])
+}
+
+model BroadcastRecipient {
+  id               String    @id @default(cuid())
+  broadcastId      String
+  broadcast        Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  organizationId   String
+  phone            String // E.164, or as typed when invalid
+  data             Json // the sheet's columns: { key: value }
+  status           String    @default("QUEUED") // QUEUED | SENDING | SENT | DELIVERED | READ | REPLIED | FAILED | SKIPPED
+  skipReason       String? // invalid_number | opted_out
+  channelMessageId String?   @unique // the ChannelMessage of the send
+  error            String?
+  sentAt           DateTime? // set when claimed for sending: counts toward the tier limit
+
+  @@unique([broadcastId, phone])
+  @@index([broadcastId, status])
+  @@index([organizationId, phone])
+}
+
 model InvalidNumber {
   organizationId String
   phone          String

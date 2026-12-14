@@ -117,6 +117,8 @@ export interface WhatsAppProvider extends ChannelSender {
   markRead?(address: string, providerMessageId: string): Promise<void>;
   /** The approved message templates of this number, or null when the provider cannot list them with what it knows. */
   listTemplates?(address: string, options?: { wabaId?: string }): Promise<ProviderTemplate[] | null>;
+  /** Business-started conversations the number may open per rolling 24 hours (its messaging tier), or null when unknown. */
+  messagingLimit?(address: string): Promise<number | null>;
   /** Fetches a file the customer sent to `address`. Refuses files over `maxBytes`. */
   downloadMedia(media: InboundMedia, address: string, maxBytes: number): Promise<{ data: Buffer; mimeType: string }>;
 }

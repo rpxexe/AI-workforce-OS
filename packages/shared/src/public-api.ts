@@ -9,6 +9,7 @@ import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from ".
 import { LANGUAGES } from "./employee.ts";
 import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
+import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
 import { bridgeCallSchema } from "./voice.ts";
 import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
@@ -272,6 +273,24 @@ const publicAddedEntries = z.object({
   skipped: z.number(),
   entries: z.array(z.object({ id: z.string(), row: z.number(), phone: z.string(), status: z.enum(CALL_ENTRY_STATUSES), skipReason: z.enum(["called_before", "duplicate", "invalid_number"]).nullable() })),
 });
+export const publicBroadcast = z.object({
+  id,
+  name: z.string(),
+  employeeId: id,
+  template: z.object({ name: z.string(), language: z.string(), category: z.enum(TEMPLATE_CATEGORIES) }),
+  /** DRAFT, SENDING, PAUSED (see pauseReason: Meta reported quality or rate trouble), DONE or CANCELED. */
+  status: z.enum(BROADCAST_STATUSES),
+  pauseReason: z.string().nullable(),
+  estimatedCostUsd: z.number(),
+  /** Sends allowed per rolling 24 hours: the number's Meta tier. */
+  dailyLimit: z.number().int(),
+  /** Recipients per status (QUEUED, SENT, DELIVERED, READ, REPLIED, FAILED, SKIPPED...). */
+  counts: z.record(z.enum(BROADCAST_RECIPIENT_STATUSES), z.number().int()),
+  total: z.number().int(),
+  createdAt: timestamp,
+  startedAt: timestamp.nullable(),
+  finishedAt: timestamp.nullable(),
+});
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
 // ---- Requests ----
@@ -494,6 +513,19 @@ export const PUBLIC_ROUTES = {
     method: "POST", path: "/v1/call-lists/{id}/entries", scope: "calls:write", tag: "Call lists",
     summary: "Add contacts to a call list while it runs; checked like a new list (invalid, duplicate, answered recently). A completed list runs again",
     params: idParams, body: addCallListRowsSchema, response: publicAddedEntries, status: 201, idempotent: true,
+  },
+  createBroadcast: {
+    method: "POST", path: "/v1/broadcasts", scope: "messages:write", tag: "Broadcasts",
+    summary: "Send an approved WhatsApp template to a list of numbers: created and launched at once. Invalid, duplicate and opted-out numbers are skipped; sending stays within the number's Meta tier per 24 hours and pauses on Meta quality or rate errors",
+    body: createBroadcastSchema, response: publicBroadcast, status: 201, idempotent: true, bodyLimit: 4 * 1024 * 1024,
+  },
+  listBroadcasts: {
+    method: "GET", path: "/v1/broadcasts", scope: "messages:read", tag: "Broadcasts", summary: "List the workspace's WhatsApp broadcasts, newest first (at most 100)",
+    response: z.object({ data: z.array(publicBroadcast) }),
+  },
+  getBroadcast: {
+    method: "GET", path: "/v1/broadcasts/{id}", scope: "messages:read", tag: "Broadcasts", summary: "Get a broadcast with its recipients counted per status",
+    params: idParams, response: publicBroadcast,
   },
   bridgeCall: {
     method: "POST", path: "/v1/calls/bridge", scope: "calls:write", tag: "Calls",

@@ -2,6 +2,15 @@
 import { z } from "zod";
 import { DATA_KEY, rowData } from "./call-list.ts";
 
+export const BROADCAST_STATUSES = ["DRAFT", "SENDING", "PAUSED", "DONE", "CANCELED"] as const;
+export type BroadcastStatus = (typeof BROADCAST_STATUSES)[number];
+export const BROADCAST_RECIPIENT_STATUSES = ["QUEUED", "SENDING", "SENT", "DELIVERED", "READ", "REPLIED", "FAILED", "SKIPPED"] as const;
+export type BroadcastRecipientStatus = (typeof BROADCAST_RECIPIENT_STATUSES)[number];
+export const BROADCAST_SKIP_REASONS = ["invalid_number", "opted_out", "duplicate"] as const;
+export type BroadcastSkipReason = (typeof BROADCAST_SKIP_REASONS)[number];
+/** Meta errors that signal quality or rate trouble: the whole broadcast pauses, whatever the user asked. */
+export const BROADCAST_PAUSE_CODES = ["131048", "131056", "130429", "131049"];
+
 export const TEMPLATE_CATEGORIES = ["marketing", "utility", "authentication"] as const;
 export type TemplateCategory = (typeof TEMPLATE_CATEGORIES)[number];
 
@@ -36,7 +45,7 @@ const FALLBACK_CODE = "other";
 
 /**
  * What a broadcast to `phones` (E.164) costs: the longest dial code in the table decides a number's country,
- * the rest use the fallback row. `markup` (0.2 = 20%) is added to the table price; `flatPrice` replaces price and markup.
+ * the rest use the fallback row. `markup` (0.2 = 20%) is added to the price; `flatPrice` (BILLING_PRICE_WHATSAPP_TEMPLATE) replaces the table price.
  */
 export function estimateBroadcast(phones: string[], category: TemplateCategory, markup: number, flatPrice: number | null) {
   const rows = new Map<string, { code: string; count: number; usd: number }>();
@@ -46,7 +55,7 @@ export function estimateBroadcast(phones: string[], category: TemplateCategory, 
     const table = META_TEMPLATE_PRICES.byCountry[code] ?? META_TEMPLATE_PRICES.fallback;
     const row = rows.get(code) ?? { code, count: 0, usd: 0 };
     row.count++;
-    row.usd += flatPrice ?? table[category] * (1 + markup);
+    row.usd += (flatPrice ?? table[category]) * (1 + markup);
     rows.set(code, row);
   }
   const byCountry = [...rows.values()].map((r) => ({ ...r, usd: Number(r.usd.toFixed(6)) }));
@@ -69,3 +78,44 @@ export const createBroadcastSchema = z.object({
   defaultCountryCode: z.string().regex(/^\+[1-9]\d{0,3}$/).default("+91"),
 });
 export type CreateBroadcast = z.infer<typeof createBroadcastSchema>;
+
+export const estimateBroadcastSchema = z.object({
+  employeeId: z.string().min(1),
+  phones: z.array(z.string().trim().max(40)).max(10_000),
+  category: z.enum(TEMPLATE_CATEGORIES),
+  defaultCountryCode: z.string().regex(/^\+[1-9]\d{0,3}$/).default("+91"),
+});
+/** `billed`: false when the number is the organization's own connection (Meta bills it directly; the cost is Meta's price). */
+export type BroadcastEstimate = ReturnType<typeof estimateBroadcast> & { billed: boolean };
+
+export type BroadcastTemplate = CreateBroadcast["template"];
+export type BroadcastMapping = CreateBroadcast["mapping"];
+export type BroadcastSummary = {
+  id: string;
+  name: string;
+  employeeId: string;
+  employeeName: string;
+  template: BroadcastTemplate;
+  mapping: BroadcastMapping;
+  status: BroadcastStatus;
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<BroadcastRecipientStatus, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+export type BroadcastRecipientRow = {
+  id: string;
+  phone: string;
+  data: Record<string, string>;
+  status: BroadcastRecipientStatus;
+  skipReason: BroadcastSkipReason | null;
+  error: string | null;
+  sentAt: string | null;
+};
+export type BroadcastDetail = BroadcastSummary & { recipients: BroadcastRecipientRow[] };
+/** What creating returns: duplicates get no row, so every skipped number is listed here with its reason. */
+export type BroadcastCreated = BroadcastDetail & { skipped: { phone: string; skipReason: BroadcastSkipReason }[] };

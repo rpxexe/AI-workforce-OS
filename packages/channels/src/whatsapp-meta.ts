@@ -52,6 +52,8 @@ type WaWebhook = {
 
 const MEDIA_TYPES = ["image", "audio", "video", "document", "sticker"] as const;
 /** Error codes that mean "not sent, try again later": throughput and rate limits, a busy service. */
+/** Meta's messaging tiers as sends per rolling 24 hours. */
+const TIERS: Record<string, number> = { TIER_250: 250, TIER_1K: 1000, TIER_10K: 10_000, TIER_100K: 100_000, TIER_UNLIMITED: 1_000_000 };
 const RETRYABLE = new Set([4, 80007, 130429, 131016, 131056]);
 /** What the codes an admin is likely to meet mean, in plain words. */
 const MEANING: Record<number, string> = {
@@ -235,6 +237,11 @@ export function metaWhatsApp(options: {
         path = data?.paging?.next?.split(/\/v[\d.]+\//)[1];
       }
       return out;
+    },
+
+    async messagingLimit(address) {
+      const data = (await graph(`${encodeURIComponent(address)}?fields=messaging_limit_tier`)) as { messaging_limit_tier?: string } | null;
+      return TIERS[data?.messaging_limit_tier ?? ""] ?? null;
     },
 
     /** Also shows the customer that the employee is typing. */

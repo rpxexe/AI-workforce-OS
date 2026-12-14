@@ -26,6 +26,8 @@ import {
   type UsageLimiter,
   type BridgeCall,
   type CallListStatus,
+  type BroadcastSummary,
+  type CreateBroadcast,
 } from "@workforce/shared";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
@@ -40,6 +42,7 @@ import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
 import { insightRange, whatsappInsights } from "../whatsapp-insights.ts";
 import { addRowsToList } from "../call-lists.ts";
+import { broadcastSummary, listBroadcasts } from "../broadcasts.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
@@ -81,6 +84,8 @@ type Deps = {
   count: Counter;
   /** Human bridge click-to-call (voice routes' placeBridgeCall). */
   calls?: { bridge: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, body: BridgeCall) => Promise<Prisma.CallGetPayload<object>> };
+  /** WhatsApp broadcasts (broadcastRoutes): create and launch. */
+  broadcasts?: { createAndLaunch: (scope: { organizationId: string; workspaceId: string }, body: CreateBroadcast, createdBy: string) => Promise<BroadcastSummary> };
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
 type Handlers = {
@@ -463,6 +468,19 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
 
     async addCallListEntries({ params, body }, { tenant }) {
       return addRowsToList(tenant, params.id, body);
+    },
+
+    async createBroadcast({ body }, { key, tenant }) {
+      if (!deps.broadcasts) throw httpError(503, "Broadcasts are not available on this server");
+      return deps.broadcasts.createAndLaunch(tenant, body, `api:${key.id}`);
+    },
+
+    async listBroadcasts(_input, { tenant }) {
+      return { data: await listBroadcasts(tenant) };
+    },
+
+    async getBroadcast({ params }, { tenant }) {
+      return broadcastSummary(tenant, params.id);
     },
 
     async bridgeCall({ body }, { key, tenant }) {

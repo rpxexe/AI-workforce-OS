@@ -30,7 +30,7 @@ import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
 import { channelRoutes } from "./channels/routes.ts";
 import { smsRoutes } from "./channels/sms.ts";
-import { channelService, whatsappProviderOf } from "./channels/service.ts";
+import { channelService, whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
 import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
@@ -76,6 +76,8 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
+import { channelSend, runBroadcasts } from "./broadcast-sweep.ts";
+import { broadcastRoutes } from "./broadcasts.ts";
 import { callBus, type CallBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
@@ -529,20 +531,24 @@ export async function buildApp(
   const dialCallLists = () => runCallLists(voice.placeCall, app.log, { minutePriceUsd });
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
+  const whatsappFor = (channel: ChannelRow) => {
+    const connectionId = (channel.config as { connectionId?: string }).connectionId ?? null;
+    const name = whatsappProviderOf(channel);
+    const base = (options.publicUrl ?? process.env.PUBLIC_URL)?.replace(/\/+$/, "");
+    return providers.whatsapp(name, connectionId, base && connectionId ? `${base}/channels/whatsapp/${name}/c/${connectionId}/webhook` : undefined);
+  };
   const channels = channelService({
     ai,
     stt: (scope) => providers.stt(scope, "chat"),
-    whatsapp: (channel) => {
-      const connectionId = (channel.config as { connectionId?: string }).connectionId ?? null;
-      const name = whatsappProviderOf(channel);
-      const base = (options.publicUrl ?? process.env.PUBLIC_URL)?.replace(/\/+$/, "");
-      return providers.whatsapp(name, connectionId, base && connectionId ? `${base}/channels/whatsapp/${name}/c/${connectionId}/webhook` : undefined);
-    },
+    whatsapp: whatsappFor,
     email: async (scope) => (await providers.email(scope, "chat"))?.sender ?? testEmailSender,
     telephony: (name, connectionId) => providers.telephony(name, connectionId),
     log: app.log,
     enqueue: (job) => send("channel/message.received", job),
   });
+  // WhatsApp broadcasts: routes, and the minute sweep that sends them through the channel service.
+  const broadcasts = broadcastRoutes(app, authenticate, { whatsapp: whatsappFor, markup: meterConfig.markup, flatPrice: meterConfig.prices.whatsappTemplatePerSend ?? null });
+  const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log);
   channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers });
   smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });
   providerRoutes(app, authenticate, {
@@ -598,7 +604,7 @@ export async function buildApp(
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall } });
+  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall }, broadcasts });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
   const webhooks = webhookService({
@@ -861,6 +867,8 @@ export async function buildApp(
     { id: "callback-sweep", cron: "* * * * *", handler: (step) => step.run("place", placeCallbacks) },
     // Call lists: settles finished rows and dials the next ones (claimed per row).
     { id: "call-list-sweep", cron: "* * * * *", handler: (step) => step.run("dial", dialCallLists) },
+    // WhatsApp broadcasts: the next recipients within each number's tier (claimed per number).
+    { id: "broadcast-sweep", cron: "* * * * *", handler: (step) => step.run("send", sendBroadcasts) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -896,6 +904,7 @@ export async function buildApp(
         void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
         void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
         void dialCallLists().catch((err: unknown) => app.log.error({ err }, "Call list sweep failed"));
+        void sendBroadcasts().catch((err: unknown) => app.log.error({ err }, "Broadcast sweep failed"));
       }, 60_000)
     : undefined;
 

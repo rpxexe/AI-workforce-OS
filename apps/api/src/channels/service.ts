@@ -27,6 +27,7 @@ import type { STTProvider } from "@workforce/stt";
 import type { TelephonyProvider } from "@workforce/telephony";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
+import { broadcastDelivery, broadcastReplied } from "../broadcast-sweep.ts";
 import { configOf } from "../employees.ts";
 import { optedOut } from "../opt-outs.ts";
 import { suspended } from "../suspension.ts";
@@ -463,6 +464,7 @@ export function channelService(deps: {
         skipDuplicates: true,
       });
       if (count === 0) return log.info({ providerMessageId: inbound.providerMessageId }, "Duplicate channel message ignored");
+      if (channel.kind === "whatsapp") await broadcastReplied(channel, inbound.from).catch((err: unknown) => log.error({ err }, "Marking a broadcast replied failed"));
       const row = await prisma.channelMessage.findUniqueOrThrow({
         where: { channelId_direction_providerMessageId: { channelId: channel.id, direction: "INBOUND", providerMessageId: inbound.providerMessageId } },
         select: { id: true },
@@ -487,14 +489,19 @@ export function channelService(deps: {
     /** A delivery receipt. States only move forward (receipts can arrive out of order); FAILED always wins. */
     async delivery(channel: ChannelKind, update: DeliveryUpdate) {
       const where = { channel, direction: "OUTBOUND" as const, providerMessageId: update.providerMessageId };
+      // Broadcast recipients follow their message (WhatsApp only sends broadcasts).
+      const broadcastSends = async () =>
+        channel === "whatsapp" ? (await prisma.channelMessage.findMany({ where, select: { id: true } })).map((m) => m.id) : [];
       if (update.status === "FAILED") {
         await prisma.channelMessage.updateMany({ where: { ...where, status: { not: "FAILED" } }, data: { status: "FAILED", error: update.error ?? "Delivery failed" } });
+        await broadcastDelivery(await broadcastSends(), "FAILED", update.error ?? null);
         log.warn({ channel, providerMessageId: update.providerMessageId, error: update.error }, "Channel message delivery failed");
         return;
       }
       const rank = RANK[update.status] ?? 0;
       const lower = (Object.keys(RANK) as ChannelMessageStatus[]).filter((s) => (RANK[s] ?? 0) < rank);
       await prisma.channelMessage.updateMany({ where: { ...where, status: { in: lower } }, data: { status: update.status } });
+      await broadcastDelivery(await broadcastSends(), update.status, null);
     },
   };
 }

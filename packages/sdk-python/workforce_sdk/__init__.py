@@ -68,6 +68,7 @@ class Client:
         self.analytics = _Analytics(self)
         self.calls = _Calls(self)
         self.call_lists = _CallLists(self)
+        self.broadcasts = _Broadcasts(self)
         self.demo_links = _DemoLinks(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
@@ -273,6 +274,24 @@ class _CallLists(_Namespace):
     def add_entries(self, call_list_id: str, rows: list, idempotency_key: Optional[str] = None) -> dict:
         """Adds contacts ({"phone", "name"?, "location"?, "budget"?, "data"?}) to a list while it runs; a completed list runs again."""
         return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/entries", body={"rows": rows}, idempotent=True, idempotency_key=idempotency_key)
+
+
+class _Broadcasts(_Namespace):
+    def create(self, employee_id: str, name: str, template: dict, recipients: list, mapping: Optional[list] = None,
+               default_country_code: Optional[str] = None, idempotency_key: Optional[str] = None) -> dict:
+        """Sends an approved WhatsApp template ({"name", "language", "category"}) to recipients ({"phone", "data"?}): created and
+        launched at once. `mapping` fills the template's variables in order: {"column": key} or {"text": "..."}."""
+        body = _clean({"employeeId": employee_id, "name": name, "template": template, "mapping": mapping or [],
+                       "recipients": [{"data": {}, **r} for r in recipients], "defaultCountryCode": default_country_code})
+        return self._c._request("POST", "/v1/broadcasts", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def list(self) -> dict:
+        """The workspace's broadcasts, newest first (at most 100)."""
+        return self._c._request("GET", "/v1/broadcasts")
+
+    def get(self, broadcast_id: str) -> dict:
+        """A broadcast with its recipients counted per status."""
+        return self._c._request("GET", f"/v1/broadcasts/{_id(broadcast_id)}")
 
 
 class _Calls(_Namespace):

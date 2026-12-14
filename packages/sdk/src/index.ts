@@ -199,6 +199,14 @@ export function createClient(options: ClientOptions) {
       addEntries: (callListId: string, body: T.AddCallListEntriesBody, opts?: RequestOptions) =>
         request<T.AddCallListEntriesResult>("POST", `/v1/call-lists/${id(callListId)}/entries`, { body, idempotent: true, ...opts }),
     },
+    broadcasts: {
+      /** Sends an approved WhatsApp template to a list of numbers: created and launched at once, within the number's Meta tier per 24 hours. */
+      create: (body: T.CreateBroadcastBody, opts?: RequestOptions) => request<T.CreateBroadcastResult>("POST", "/v1/broadcasts", { body, idempotent: true, ...opts }),
+      /** The workspace's broadcasts, newest first (at most 100). */
+      list: (opts?: RequestOptions) => request<T.ListBroadcastsResult>("GET", "/v1/broadcasts", opts),
+      /** A broadcast with its recipients counted per status. */
+      get: (broadcastId: string, opts?: RequestOptions) => request<T.GetBroadcastResult>("GET", `/v1/broadcasts/${id(broadcastId)}`, opts),
+    },
     calls: {
       /** Rings the salesperson from one of your numbers, then connects them to the lead; both hear that the call is recorded. */
       bridge: (body: T.BridgeCallBody, opts?: RequestOptions) => request<T.BridgeCallResult>("POST", "/v1/calls/bridge", { body, idempotent: true, ...opts }),

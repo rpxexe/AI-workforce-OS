@@ -23,7 +23,9 @@ test("estimate: markup multiplies, flat price overrides the table, category pick
   const base = estimateBroadcast(["+919812345678"], "utility", 0, null);
   near(base.costUsd, P.byCountry["91"]!.utility);
   near(estimateBroadcast(["+919812345678"], "utility", 0.2, null).costUsd, P.byCountry["91"]!.utility * 1.2);
-  near(estimateBroadcast(["+919812345678", "+14155550100"], "marketing", 0.2, 0.05).costUsd, 0.1);
+  // A flat price is a cost like every BILLING_PRICE_*: the markup applies on top (0.05 x 1.2 = 0.06 each).
+  near(estimateBroadcast(["+919812345678", "+14155550100"], "marketing", 0.2, 0.05).costUsd, 0.12);
+  near(estimateBroadcast(["+919812345678"], "marketing", 0.2, 0.05).costUsd, 0.06);
 });
 
 test("a longer dial code wins over a shorter one", () => {
