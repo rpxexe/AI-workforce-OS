@@ -27,7 +27,7 @@ import { invalidNumbersIn } from "./call-lists.ts";
 import { whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
 import { within } from "./employees.ts";
 import { employeeNames } from "./quality.ts";
-import { listTemplates } from "./whatsapp-templates-list.ts";
+import { billedChannel, listedCategory, listTemplates } from "./whatsapp-templates-list.ts";
 
 type Tenant = { organizationId: string; workspaceId: string };
 type Row = Awaited<ReturnType<typeof prisma.broadcast.findFirstOrThrow>>;
@@ -56,7 +56,7 @@ const whatsappChannel = async (scope: Tenant, employeeId: string) => {
 
 /** What `phones` cost: billed with the markup on the platform's numbers; on the organization's own connection, Meta's price. */
 const estimateFor = (channel: ChannelRow, phones: string[], category: TemplateCategory, deps: BroadcastDeps): BroadcastEstimate => {
-  const billed = !(channel.config as { connectionId?: string }).connectionId;
+  const billed = billedChannel(channel);
   return { ...estimateBroadcast(phones, category, billed ? deps.markup : 0, billed ? deps.flatPrice : null), billed };
 };
 
@@ -145,15 +145,19 @@ export async function createBroadcast(scope: Tenant, body: CreateBroadcast, crea
     rows.push({ phone, data: r.data ?? {}, status: skipReason ? "SKIPPED" : "QUEUED", skipReason });
   });
   const queued = rows.filter((r) => r.status === "QUEUED").map((r) => r.phone);
+  // The provider's category, never the client's: the meter bills by it. Unknown on a platform number: marketing, the highest.
+  // shortcut: an own-connection broadcast the provider cannot list keeps the typed category; re-check at launch if channels can move to the platform account.
+  const listed = await listedCategory(channel, await deps.whatsapp(channel).catch(() => null), body.template);
+  const template = { ...body.template, category: listed ?? (billedChannel(channel) ? "marketing" : body.template.category) };
   const broadcast = await prisma.$transaction(async (tx) => {
     const created = await tx.broadcast.create({
       data: {
         ...within(scope),
         employeeId: body.employeeId,
         name: body.name,
-        template: body.template,
+        template,
         mapping: body.mapping,
-        estimatedCostUsd: estimateFor(channel, queued, body.template.category, deps).costUsd,
+        estimatedCostUsd: estimateFor(channel, queued, template.category, deps).costUsd,
         createdBy,
       },
     });

@@ -20,6 +20,7 @@ import {
   type ChannelMedia,
   type ChannelMessageStatus,
   type KnowledgeKind,
+  type TemplateCategory,
   type UsageLimiter,
   type WhatsAppProviderName,
 } from "@workforce/shared";
@@ -31,6 +32,7 @@ import { broadcastDelivery, broadcastReplied } from "../broadcast-sweep.ts";
 import { configOf } from "../employees.ts";
 import { optedOut } from "../opt-outs.ts";
 import { suspended } from "../suspension.ts";
+import { billedChannel, listedCategory } from "../whatsapp-templates-list.ts";
 import { smsChannelSender } from "./sms.ts";
 import { channelById, demoLinkIdOf } from "./virtual.ts";
 
@@ -273,12 +275,17 @@ export function channelService(deps: {
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The template's category as the provider lists it (broadcasts checked it at create); else looked up here. */ templateCategory?: TemplateCategory; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
   ) => {
     if (channel.kind === "sms" && !context.confirmation && (await optedOut(channel.organizationId, to, "sms"))) return "The customer has opted out of SMS";
     if (channel.kind === "whatsapp" && context.template && !context.confirmation && (await optedOut(channel.organizationId, to, "whatsapp")))
       return "The customer has opted out of WhatsApp messages from this business";
     const sender = await senderFor(channel);
+    // What the meter bills a platform-number template at: the provider's category, marketing (the highest) when unknown.
+    const templateCategory =
+      channel.kind === "whatsapp" && context.template && billedChannel(channel)
+        ? (context.templateCategory ?? (await listedCategory(channel, sender as WhatsAppProvider | null, context.template)) ?? "marketing")
+        : undefined;
     // A template is one message whatever its length: WhatsApp fills it in from the approved text.
     const parts = context.template ? [text] : splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
     for (const part of parts) {
@@ -296,6 +303,7 @@ export function channelService(deps: {
         to,
         text: part,
         template: context.template?.name,
+        templateCategory,
       });
       if (row) context.onRecorded?.(row.id);
       try {

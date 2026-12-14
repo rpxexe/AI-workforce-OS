@@ -111,23 +111,24 @@ export async function meter(organizationId: string | null, since: Date, { markup
 
 /**
  * WhatsApp template sends from the platform's numbers (the channel has no `connectionId`): Meta's price for the
- * recipient's country and the broadcast's category (other template sends: utility), or the flat price, plus the
+ * recipient's country and the category the provider listed when it was sent (unknown: marketing), or the flat price, plus the
  * markup, the same rule as the broadcast estimate. Priced here rather than in SQL because the table is in TS.
  */
 async function whatsappTemplates(organizationId: string | null, since: Date, multiplier: number, flatPrice: number | null) {
   const rows = await prisma.$queryRaw<{ id: string; organizationId: string; workspaceId: string; employeeId: string; to: string | null; template: string; createdAt: Date; category: string | null; broadcastId: string | null }[]>`
-    SELECT m.id, m."organizationId", m."workspaceId", m."employeeId", m."to", m.template, m."createdAt", b.template->>'category' AS category, b.id AS "broadcastId"
+    SELECT m.id, m."organizationId", m."workspaceId", m."employeeId", m."to", m.template, m."createdAt", coalesce(m."templateCategory", b.template->>'category') AS category, b.id AS "broadcastId"
     FROM "ChannelMessage" m
-    JOIN "EmployeeChannel" c ON c.id = m."channelId"
+    LEFT JOIN "EmployeeChannel" c ON c.id = m."channelId"
     LEFT JOIN "BroadcastRecipient" r ON r."channelMessageId" = m.id
     LEFT JOIN "Broadcast" b ON b.id = r."broadcastId"
     WHERE m.channel = 'whatsapp' AND m.direction = 'OUTBOUND' AND m.template IS NOT NULL AND m.status NOT IN ('FAILED', 'PENDING')
-      AND c.config->>'connectionId' IS NULL AND m."createdAt" >= ${since} ${organizationId ? Prisma.sql`AND m."organizationId" = ${organizationId}` : Prisma.empty}
+      -- templateCategory is set only on platform-number sends, so a channel deleted or moved since still bills (older rows: the channel's config).
+      AND (m."templateCategory" IS NOT NULL OR (c.id IS NOT NULL AND c.config->>'connectionId' IS NULL)) AND m."createdAt" >= ${since} ${organizationId ? Prisma.sql`AND m."organizationId" = ${organizationId}` : Prisma.empty}
       AND NOT EXISTS (SELECT 1 FROM "UsageEvent" u WHERE u.id = 'channel_message:' || m.id)`;
   if (rows.length === 0) return 0;
   const { count } = await prisma.usageEvent.createMany({
     data: rows.map((m) => {
-      const category: TemplateCategory = TEMPLATE_CATEGORIES.includes(m.category as TemplateCategory) ? (m.category as TemplateCategory) : "utility";
+      const category: TemplateCategory = TEMPLATE_CATEGORIES.includes(m.category as TemplateCategory) ? (m.category as TemplateCategory) : "marketing";
       const cost = estimateBroadcast([m.to ?? ""], category, 0, flatPrice).costUsd;
       return {
         id: `channel_message:${m.id}`,

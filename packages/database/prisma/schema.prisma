@@ -949,7 +949,7 @@ model ChannelMessage {
   organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspaceId       String
   employeeId        String
-  channelId         String? // the EmployeeChannel; null for voice
+  channelId         String? // the EmployeeChannel; a virtual id (`demo:<id>`, `sandbox:<id>`) for demo links and the sandbox, no foreign key; null for voice
   channel           String // web_chat | whatsapp | email | voice
   direction         MessageDirection
   status            ChannelMessageStatus
@@ -967,6 +967,8 @@ model ChannelMessage {
   attempts          Int                  @default(0)
   latencyMs         Int?
   template          String? // WhatsApp template sends: the template name, for insights and broadcast billing
+  // Template sends from a platform number: the category the provider lists for it (marketing when unknown), what the meter bills.
+  templateCategory  String?
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
