@@ -754,6 +754,15 @@ test("variables sent through /v1 reach the prompt and persist", async () => {
   const many = await call("POST", `/v1/employees/${vera}/messages`, { message: "x", variables: tooMany }, bearer(secret));
   assert.equal(many.statusCode, 400, many.payload);
 
+  // A conversation already holding 20 keys refuses a 21st, keeps updates to existing keys, and is left unchanged.
+  const twenty = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
+  const full = await wf.employees.sendMessage(vera, { message: "Fill", variables: twenty });
+  const over = await call("POST", `/v1/employees/${vera}/messages`, { message: "x", conversationId: full.conversationId, variables: { extra: 1 } }, bearer(secret));
+  assert.equal(over.statusCode, 400, over.payload);
+  assert.match(over.payload, /At most 20 variables per conversation/);
+  assert.deepEqual((await prisma.conversation.findUniqueOrThrow({ where: { id: full.conversationId }, select: { variables: true } })).variables, twenty);
+  await wf.employees.sendMessage(vera, { message: "Update", conversationId: full.conversationId, variables: { k0: "changed", k1: null } });
+
   const doc = (await call("GET", "/v1/openapi.json", undefined, {})).json<{ paths: Record<string, { post?: { requestBody: { content: Record<string, { schema: { properties: Record<string, unknown> } }> } } }> }>();
   for (const spec of [PUBLIC_ROUTES.sendMessage, PUBLIC_ROUTES.streamMessage])
     assert.ok(doc.paths[spec.path]?.post?.requestBody.content["application/json"]?.schema.properties.variables, spec.path);

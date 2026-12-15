@@ -45,6 +45,13 @@ export function mergeVariables(stored: Variables | null | undefined, update: Rec
   return merged;
 }
 
+/** True when an update would leave more than MAX_VARIABLES keys on the conversation (the schema only caps one message). */
+export const tooManyVariables = (stored: Variables | null | undefined, update: Record<string, ConversationValue | null> | undefined) =>
+  Object.keys(mergeVariables(stored, update)).length > MAX_VARIABLES;
+
+/** A customer's own words (memory) made safe to fill into instructions: no braces, angle brackets, quotes, backticks or newlines. */
+export const customerValue = (value: string) => value.replace(/[{}<>"`\r\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+
 /** Primitive values under valid keys only: call details come from uploaded sheets and dial requests. */
 export function variablesFrom(...sources: unknown[]): Variables {
   const out: Variables = {};

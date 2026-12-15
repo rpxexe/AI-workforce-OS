@@ -14,6 +14,9 @@ import {
   type MessagePage,
   type NewMessages,
   type UsageLimiter,
+  tooManyVariables,
+  MAX_VARIABLES,
+  type Variables,
 } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -123,9 +126,10 @@ export function conversationRoutes(
     if (conversationId) {
       const conversation = await prisma.conversation.findFirst({
         where: { id: conversationId, employeeId: id, ...within(scope) },
-        select: { customer: { select: { customerId: true } } },
+        select: { variables: true, customer: { select: { customerId: true } } },
       });
       if (!conversation) throw httpError(404, "Conversation not found");
+      if (tooManyVariables(conversation.variables as Variables | null, variables)) throw httpError(400, `At most ${MAX_VARIABLES} variables per conversation`);
       customerId = conversation.customer?.customerId;
     }
 
