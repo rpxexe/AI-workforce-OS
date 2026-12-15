@@ -169,7 +169,7 @@ test("Instantly: adds the lead to the campaign; needs an email", async () => {
   assert.deepEqual(await crm.upsertContact(crmRecordOf("a@b.co", { name: "Pat Lee", company: "Acme", phone: "+1", need: "x" }, "voice")), { id: "l1", created: true });
   assert.equal(api.calls[0]?.url, "https://api.instantly.ai/api/v2/leads");
   assert.equal(api.calls[0]?.auth, "Bearer k");
-  assert.deepEqual(api.calls[0]?.body, { campaign: "camp", email: "a@b.co", first_name: "Pat", last_name: "Lee", phone: "+1", company_name: "Acme", custom_variables: { need: "x" } });
+  assert.deepEqual(api.calls[0]?.body, { campaign: "camp", skip_if_in_campaign: true, email: "a@b.co", first_name: "Pat", last_name: "Lee", phone: "+1", company_name: "Acme", custom_variables: { need: "x" } });
   await assert.rejects(crm.upsertContact(crmRecordOf("+14155550100", {}, "voice")), (e: Error & { kind?: string }) => e.kind === "invalid" && /needs the lead's email/.test(e.message));
   await crm.check();
   assert.equal(api.calls.at(-1)?.url, "https://api.instantly.ai/api/v2/campaigns/camp");

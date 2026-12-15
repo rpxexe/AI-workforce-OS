@@ -1,4 +1,4 @@
-// Instantly API v2: a captured person becomes a lead in one campaign (Bearer key). Instantly dedupes by email itself.
+// Instantly API v2: a captured person becomes a lead in one campaign (Bearer key). A lead already in the campaign is skipped, not duplicated.
 import { ProviderError } from "@workforce/shared";
 import type { CrmClient } from "../types.ts";
 import { crmJson, splitName } from "./common.ts";
@@ -23,6 +23,7 @@ export function instantlyCrm(options: { apiKey: string; campaignId: string; fetc
       const { first, last } = splitName(record.name);
       const lead = await call<{ id?: string }>("POST", "/leads", {
         campaign: options.campaignId,
+        skip_if_in_campaign: true,
         email: record.email,
         first_name: first || undefined,
         last_name: last || undefined,
