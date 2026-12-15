@@ -176,7 +176,7 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       req.log.error(err, "AI provider is misconfigured");
       throw httpError(503, "The AI provider is not configured correctly on the server.");
     }
-    const specs = toolRegistry.specs(live.tools);
+    const specs = toolRegistry.specs(live.tools, live.toolConfigs);
     const turn = runTurn({
       provider,
       ...tenant,

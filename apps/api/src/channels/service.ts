@@ -88,13 +88,14 @@ const DOCUMENT_KINDS: Record<string, KnowledgeKind> = {
 export async function liveEmployee(employeeId: string, customer?: string) {
   const employee = await prisma.aiEmployee.findUnique({
     where: { id: employeeId },
-    include: { publishedVersion: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true } }, ...ROLLOUT_INCLUDE },
+    include: { publishedVersion: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true, config: true } }, ...ROLLOUT_INCLUDE },
   });
   if (employee?.status !== "ACTIVE" || !employee.publishedVersion) return null;
   return {
     version: servedVersion(employee.publishedVersion, employee.activeRollout, customer),
     sourceIds: employee.knowledgeSources.map((k) => k.sourceId),
     tools: employee.tools.map((t) => t.tool),
+    toolConfigs: Object.fromEntries(employee.tools.map((t) => [t.tool, t.config])),
   };
 }
 export type LiveEmployee = NonNullable<Awaited<ReturnType<typeof liveEmployee>>>;
@@ -188,7 +189,7 @@ export function channelService(deps: {
     const provider = ai.provider({ ...tenant, employeeId: channel.employeeId, task: "chat" });
     // The channel may allow fewer tools than are granted; the executor refuses any other.
     const allowed = channel.allowedTools as string[] | null;
-    const specs = toolRegistry.specs(live.tools.filter((t) => !allowed || allowed.includes(t)));
+    const specs = toolRegistry.specs(live.tools.filter((t) => !allowed || allowed.includes(t)), live.toolConfigs);
     return {
       provider,
       organizationId: channel.organizationId,

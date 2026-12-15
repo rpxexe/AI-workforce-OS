@@ -402,6 +402,21 @@ test("grants: admins only, settings validated, other organizations see nothing",
   assert.equal((await get(`/workspaces/${wsA}/tools`, memberOf(orgA))).json<unknown[]>().length, 19);
 });
 
+test("sheets_lookup: the model is told the column; a server without a credentials key refuses a link with 503", async () => {
+  const cfg = { column: "Phone", sheet: { sealed: "x", hint: "…x" } };
+  assert.match(toolRegistry.specs(["sheets_lookup"], { sheets_lookup: cfg })[0]?.description ?? "", /"Phone"/);
+  assert.doesNotMatch(toolRegistry.specs(["sheets_lookup"])[0]?.description ?? "", /"Phone"/);
+  const keyless = await buildApp({ authenticate: headerAuth, provider: fake, toolFetch: fakeFetch, credentialsKey: null, logger: false });
+  const res = await keyless.inject({
+    method: "PUT",
+    url: `/workspaces/${wsA}/employees/${bob}/tools`,
+    headers: adminOf(orgA),
+    payload: { tools: [{ name: "sheets_lookup", config: { sheetUrl: "https://docs.google.com/spreadsheets/d/abc123/edit", column: "Phone" } }] },
+  });
+  await keyless.close();
+  assert.equal(res.statusCode, 503, res.payload);
+});
+
 test("sheets_lookup: the link is sealed on save, never returned, kept on re-save, and the tool reads the row", async () => {
   const sheetUrl = "https://docs.google.com/spreadsheets/d/abc123/edit#gid=0";
   const put = await grant(bob, [{ name: "sheets_lookup", config: { sheetUrl, column: "Phone" } }]);

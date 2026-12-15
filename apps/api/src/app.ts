@@ -450,9 +450,14 @@ export async function buildApp(
       calendar: googleSync,
       sheetLookup: async (_scope, q) => {
         if (!credentialsKey) throw new ToolError("Sheet lookups are not set up on this server");
+        let url: string | undefined;
         try {
-          const { url } = openCredentials(q.sheet, { current: credentialsKey, previous: previousSecretFromEnv() }).credentials;
-          return { row: lookupRow(await readSheet(url!, options.toolFetch), q.column, q.value) };
+          url = openCredentials(q.sheet, { current: credentialsKey, previous: previousSecretFromEnv() }).credentials.url;
+        } catch {
+          throw new ToolError("The sheet link could not be opened: save the tool again with the link");
+        }
+        try {
+          return { row: lookupRow(await readSheet(url ?? "", options.toolFetch), q.column, q.value) };
         } catch (err) {
           if (err instanceof SheetError) throw new ToolError(err.message);
           throw err;

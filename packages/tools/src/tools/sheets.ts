@@ -14,6 +14,9 @@ export const sheetsLookupTool = defineTool({
   timeoutMs: 15_000,
   retry: { attempts: 2, backoffMs: 500 },
 
+  describe: (config) =>
+    `Look up a row in the company's Google Sheet by its "${config.column}" column: pass the value to find (for example the caller's phone or email). Returns the row's columns, or found: false.`,
+
   async execute({ value }, ctx) {
     const { sheetLookup } = ctx.services ?? {};
     if (!sheetLookup) throw new ToolError("Sheet lookups are not available here");

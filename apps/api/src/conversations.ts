@@ -112,7 +112,7 @@ export function conversationRoutes(
       orderBy: { number: "desc" },
       include: {
         employee: {
-          select: { status: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true } } },
+          select: { status: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true, config: true } } },
         },
       },
     });
@@ -131,7 +131,7 @@ export function conversationRoutes(
 
     const sourceIds = latest.employee.knowledgeSources.map((k) => k.sourceId);
     // The model is only told about granted tools; the executor checks the grant again on every call.
-    const toolSpecs = toolRegistry.specs(latest.employee.tools.map((t) => t.tool));
+    const toolSpecs = toolRegistry.specs(latest.employee.tools.map((t) => t.tool), Object.fromEntries(latest.employee.tools.map((t) => [t.tool, t.config])));
     let provider: AIProvider;
     let knowledge: { embedder: EmbeddingProvider; sourceIds: string[] } | undefined;
     try {

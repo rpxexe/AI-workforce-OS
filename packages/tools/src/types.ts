@@ -97,6 +97,8 @@ export type ToolDefinition<Input = unknown, Output = unknown, Config = unknown> 
   permissions: readonly string[];
   timeoutMs: number;
   retry: RetryPolicy;
+  /** The model-facing description for one employee's grant, when it depends on the config (e.g. which column is searched). */
+  describe?(config: Config): string;
   execute(input: Input, context: ToolContext<Config>): Promise<Output>;
 };
 
