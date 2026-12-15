@@ -29,6 +29,8 @@ export type ToolDraft = {
   sheetColumn: string;
   /** The stored (sealed) sheet link; kept unless a new link is typed. */
   sheet: { sealed: string; hint: string } | null;
+  /** The link as loaded, so "Keep saved link" can undo a replacement. */
+  savedSheet: { sealed: string; hint: string } | null;
 };
 
 export const emptyToolDraft = (): ToolDraft => ({
@@ -47,6 +49,7 @@ export const emptyToolDraft = (): ToolDraft => ({
   sheetUrl: "",
   sheetColumn: "",
   sheet: null,
+  savedSheet: null,
 });
 
 type Config = Record<string, unknown>;
@@ -84,7 +87,7 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
     case "capture_lead":
       return { ...d, fields: (c.fields ?? []).join("\n"), webhookUrl: c.webhookUrl ?? "" };
     case "sheets_lookup":
-      return { ...d, sheetColumn: c.column ?? "", sheet: c.sheet ?? null };
+      return { ...d, sheetColumn: c.column ?? "", sheet: c.sheet ?? null, savedSheet: c.sheet ?? null };
     default:
       return d;
   }

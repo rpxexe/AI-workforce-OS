@@ -53,3 +53,11 @@ test("workflow ids missing from the available list are reported, not dropped", (
   assert.deepEqual(unavailableWorkflowIds(d.workflowIds, ["a", "b"]), ["gone"]);
   assert.deepEqual(toConfig("run_workflow", d), { workflowIds: ["a", "gone"] });
 });
+
+test("sheets_lookup: the loaded link is remembered so a replacement can be undone", () => {
+  const sheet = { sealed: "abc", hint: "Sheet …KEY789" };
+  const d = fromConfig("sheets_lookup", { column: "Phone", sheet });
+  assert.deepEqual(d.savedSheet, sheet);
+  assert.deepEqual(toConfig("sheets_lookup", { ...d, sheet: null, sheetUrl: "" }), { column: "Phone" });
+  assert.deepEqual(toConfig("sheets_lookup", { ...d, sheet: d.savedSheet, sheetUrl: "" }), { column: "Phone", sheet });
+});

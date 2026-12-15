@@ -207,7 +207,14 @@ export function ToolSettings({ name, ...p }: Props & { name: string }) {
               </Button>
             </div>
           ) : (
-            <Input id="tool-sheet-url" value={d.sheetUrl} onChange={(e) => update({ sheetUrl: e.target.value })} disabled={disabled} placeholder="https://docs.google.com/spreadsheets/d/..." aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+            <div className="flex items-center gap-2">
+              <Input id="tool-sheet-url" value={d.sheetUrl} onChange={(e) => update({ sheetUrl: e.target.value })} disabled={disabled} placeholder="https://docs.google.com/spreadsheets/d/..." aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+              {d.savedSheet && (
+                <Button variant="ghost" size="sm" disabled={disabled} onClick={() => update({ sheet: d.savedSheet, sheetUrl: "" })}>
+                  Keep saved link
+                </Button>
+              )}
+            </div>
           )}
           <p className="text-xs text-muted-foreground">Share the sheet as &quot;Anyone with the link can view&quot;. The first row holds the column names.</p>
           <Label htmlFor="tool-sheet-column" className="text-xs">

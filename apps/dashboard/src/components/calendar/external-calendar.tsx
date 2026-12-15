@@ -1,6 +1,6 @@
 "use client";
 
-import type { ExternalCalendarStatus, GoogleCalendarStatus } from "@workforce/shared";
+import type { ExternalCalendarStatus } from "@workforce/shared";
 import { CalendarCheck, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
