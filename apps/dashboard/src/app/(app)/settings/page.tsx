@@ -32,6 +32,7 @@ import {
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { ConnectApps } from "@/components/developer/connect-apps";
 import { ApiKeys, Webhooks } from "@/components/developer/developer-api";
 import { formatDate } from "@/components/employees/meta";
 import { AuditLog, ProviderMetrics } from "@/components/providers/provider-activity";
@@ -370,6 +371,7 @@ function Developer() {
   return (
     <div className="flex flex-col gap-6">
       <ProviderMetrics />
+      <ConnectApps />
       <Card>
         <CardHeader>
           <CardTitle>Adding a provider</CardTitle>
