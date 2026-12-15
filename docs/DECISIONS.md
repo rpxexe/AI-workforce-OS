@@ -926,3 +926,25 @@ the workflow generator is not offered that step, because it cannot know list ids
   so a user-typed value cannot send credentials elsewhere.
 - **Trap: never run `prisma migrate dev` against the shared dev database.** In Task 3 it applied a drop and add for the
   column rename and lost data. Write the SQL by hand and use `migrate deploy`.
+
+## Agent builder G1: warn-only simulations, run kinds, variables per conversation (2026-12-15)
+
+- **Sidekick is a UI rename only** (owner, 2026-12-15). Code identifiers, routes and the `copilot` AI task keep their
+  names; `sidekick-copy.test.ts` keeps "Copilot" out of visible text.
+- **Simulations warn, never block** (owner). The Publish dialog shows the newest simulation run of that version; the
+  button stays enabled whatever it says.
+- **Simulations and replays are separate run kinds** (`EvalRun.kind`). Both live in the employee's regression suite,
+  told apart by `EvalCase.source`; `caseIdsFor` picks the cases of the run's kind, so an improvement's replay never
+  plays a simulation and a simulation run never replays a conversation.
+- **Simulated tools never run.** A simulated executor checks the input against the tool's spec and answers a made-up
+  success (`simulated: true`); bad input is `INVALID`, like the real executor, so no tool-failure handoff starts.
+- **Templates are code** (`packages/shared/src/employee-templates.ts`), not database rows: shipped with the app, tested,
+  no admin screen. Tools that need a connection are listed as "set up later" and not granted.
+- **Tags are not versioned.** They organize the list; they do not change how an employee answers.
+- **Variables are stored per conversation** (`Conversation.variables`), merged with each message's values (null
+  removes one), so an API caller sends them once. Unknown tags are removed before the model sees the text. The
+  marketplace's install-time `renderTemplate` is separate: it must keep unknown tags.
+- **Avo cannot edit the greeting.** It lives on phone numbers and channels, not in the employee's config, so Avo's
+  editable fields are description, personality, instructions and goals. Avo proposes; only the person's Apply changes
+  the form, and saving is still theirs.
+- **Memory pools not built** (owner): memory is already shared by every employee in a workspace.
