@@ -71,7 +71,7 @@ export async function readSheet(shareUrl: string, http: typeof fetch = safeFetch
     }
     const next = res.headers.get("location");
     if (res.status < 300 || res.status >= 400 || !next) break;
-    await res.body?.cancel();
+    await res.body?.cancel().catch(() => {});
     try {
       target = new URL(next, target).toString();
     } catch {
