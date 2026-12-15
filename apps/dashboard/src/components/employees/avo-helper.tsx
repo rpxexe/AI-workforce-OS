@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/lib/api";
-import { openAvo, registerAvoEditor } from "@/lib/avo-editor";
+import { openAvo, registerAvoEditor, touchAvoDraft } from "@/lib/avo-editor";
 
 /** A failed simulation to fix, passed to the editor through its URL (`?fix=caseId:conversationId&case=name`). */
 export type AvoFocus = { caseId: string; conversationId: string; name: string };
@@ -31,6 +31,7 @@ export function AvoHelper({
   const failures = useApiQuery<EvaluationRecord[]>(`/workspaces/${workspaceId}/evaluations?failed=true&employeeId=${employeeId}&days=30`);
   const latest = useRef(form);
   latest.current = form;
+  useEffect(touchAvoDraft, [form]);
   const applyRef = useRef(apply);
   applyRef.current = apply;
   const failed = failures.data ?? [];

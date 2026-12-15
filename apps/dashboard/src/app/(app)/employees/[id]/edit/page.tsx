@@ -1,8 +1,8 @@
 "use client";
 
 import { defaultEmployeeConfig, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { Suspense } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { EmployeeForm } from "@/components/employees/employee-form";
 import { ErrorState, PageHeader } from "@/components/states";
 import { Skeleton as Skullet } from "skullet/react";
@@ -50,7 +50,14 @@ function EditEmployee({ workspace }: { workspace: Workspace }) {
   const params = useSearchParams();
   // "Ask Avo to fix" on a failed simulation lands here with ?fix=caseId:conversationId&case=name.
   const [caseId, conversationId] = (params.get("fix") ?? "").split(":");
-  const focus = caseId && conversationId ? { caseId, conversationId, name: params.get("case") ?? "simulation" } : undefined;
+  // Kept in state: the params are dropped below so a reload does not ask Avo again.
+  const [focus] = useState(() =>
+    caseId && conversationId ? { caseId, conversationId, name: params.get("case") ?? "simulation" } : undefined,
+  );
+  const pathname = usePathname();
+  useEffect(() => {
+    if (params.has("fix") || params.has("case")) router.replace(pathname, { scroll: false });
+  }, [params, pathname, router]);
   const path = `/workspaces/${workspace.id}/employees/${id}`;
   const { data, error, reload } = useApiQuery<EmployeeDetail>(path);
 

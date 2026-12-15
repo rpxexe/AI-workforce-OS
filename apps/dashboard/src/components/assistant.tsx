@@ -4,7 +4,7 @@ import type { AssistantReply, AssistantRequest, AvoProposal } from "@workforce/s
 import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Sparkles, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ConfigDiff } from "@/components/improvements/config-diff";
 import { Markdown } from "@/components/markdown";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -27,8 +27,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useApi } from "@/lib/api";
 import { avoChips } from "@/lib/avo-chips";
-import { proposalToShow, type StoredProposal } from "@/lib/avo-proposal";
-import { currentAvoEditor, useAvoEditor, useAvoOpen, type AvoEditor, type AvoOpen } from "@/lib/avo-editor";
+import { proposalDiff, proposalToShow, type StoredProposal } from "@/lib/avo-proposal";
+import { createPendingOpen, currentAvoEditor, currentAvoEmployee, useAvoDraftVersion, useAvoEditor, useAvoOpen, type AvoEditor, type AvoOpen } from "@/lib/avo-editor";
 import { useWorkspaces } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
@@ -74,18 +74,19 @@ export function useAvoChat({ onNavigate }: { onNavigate?: () => void } = {}) {
   /** Changes Avo proposed for the open editor's draft, by the index of the answer that proposed them. */
   const [proposals, setProposals] = useState<Record<number, StoredProposal>>({});
 
-  /** Sends a question; resolves false when it failed (the error toast says why). `focus`: a failed simulation to fix. */
-  const ask = async (text: string, focus?: AvoOpen["focus"]) => {
+  /** Sends a question; resolves false when it failed (the error toast says why). */
+  const ask = async (text: string) => {
     const question = text.trim();
     if (!question || pending !== null || !workspace) return true;
     const next: Turn[] = [...turns, { role: "user", content: question }];
     setPending(question);
     try {
       const editor = currentAvoEditor();
+      const employee = currentAvoEmployee();
       const body: AssistantRequest = {
         messages: next.slice(-30),
         page: pathname,
-        ...(editor && { employee: { id: editor.id, draft: editor.draft(), ...(focus && { focus }) } }),
+        ...(employee && { employee }),
       };
       const { reply, navigate, proposal } = await api<AssistantReply>(`/workspaces/${workspace.id}/assistant`, { method: "POST", body });
       setTurns([...next, { role: "assistant", content: reply }]);
@@ -232,11 +233,12 @@ export function AvoWindow() {
   const request = useAvoOpen();
   const [handled, setHandled] = useState(0);
 
-  const send = (text: string, focus?: AvoOpen["focus"]) => {
+  const held = useRef(createPendingOpen());
+  const send = (text: string) => {
     const question = text.trim();
     if (!question || avo.pending !== null) return;
     setDraft("");
-    void avo.ask(question, focus).then((ok) => {
+    void avo.ask(question).then((ok) => {
       if (!ok) setDraft(question);
     });
   };
@@ -245,9 +247,16 @@ export function AvoWindow() {
     if (!request || request.seq === handled) return;
     setHandled(request.seq);
     setOpen(true);
-    if (request.question) send(request.question, request.focus);
+    if (!request.question) return;
+    if (avo.pending !== null) held.current.hold(request); // sent when the current answer finishes
+    else send(request.question);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per request
   }, [request]);
+  useEffect(() => {
+    const next = avo.pending === null ? held.current.take() : null;
+    if (next?.question) send(next.question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when an answer finishes
+  }, [avo.pending]);
   if (!workspace) return null;
   const empty = avo.turns.length === 0 && avo.pending === null;
   const suggestions = editor ? avoChips({ hasFailures: editor.hasFailures, language: editor.draft().language }) : SUGGESTIONS;
@@ -391,8 +400,8 @@ export function AvoWindow() {
 
 /** Avo's proposed changes as a diff of the draft; Apply writes them into the form (not saved), Dismiss drops them. */
 function Proposal({ proposal, editor, onDone }: { proposal: AvoProposal; editor: AvoEditor; onDone: () => void }) {
-  const before = editor.draft();
-  const after = { ...before, ...Object.fromEntries(proposal.changes.map((c) => [c.field, c.value])) };
+  useAvoDraftVersion(); // re-render when the admin edits the form
+  const { before, after } = proposalDiff(proposal, editor.draft());
   return (
     <div className="mt-3 flex flex-col gap-3 rounded-lg border p-3">
       <p className="text-sm">{proposal.reason}</p>
