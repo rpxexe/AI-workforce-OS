@@ -320,9 +320,12 @@ test("a busy-only Calendly account: our own copies are dropped by id, and the pl
     const busy = await sync.busy(scope, new Date(Date.now() + day / 2), new Date(Date.now() + 2 * day));
     assert.equal(busy.length, 1, "own-1 dropped, foreign-1 kept");
 
+    await prisma.externalCalendarConnection.update({ where: { workspaceId: ws }, data: { lastError: "Old failure", lastErrorAt: new Date() } });
     const pushed = await sync.push(scope, { id: "e1", title: "T", attendeeEmail: "a@b.co", timezone: IST, startsAt: new Date(start), endsAt: new Date(end) });
     assert.equal(pushed, null);
-    assert.equal((await prisma.externalCalendarConnection.findUniqueOrThrow({ where: { workspaceId: ws } })).lastError, null);
+    const row = await prisma.externalCalendarConnection.findUniqueOrThrow({ where: { workspaceId: ws } });
+    assert.equal(row.lastError, null, "an expected skip clears the old error");
+    assert.equal(row.lastErrorAt, null);
   } finally {
     await prisma.externalCalendarConnection.deleteMany({ where: { workspaceId: ws } });
   }

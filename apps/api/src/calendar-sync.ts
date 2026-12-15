@@ -144,6 +144,8 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
       const name = found ? PROVIDER_NAMES[found.client.provider] : "The calendar";
       if (err instanceof CalendarError && err.kind === "expected") {
         log.info({ workspaceId: scope.workspaceId }, `${name}: ${what} skipped: ${err.message}`);
+        // The calendar works, it just cannot do this: an old error no longer holds.
+        if (found?.row.lastError) await mark({ lastError: null, lastErrorAt: null }).catch(() => {});
         return fallback;
       }
       log.warn({ err, workspaceId: scope.workspaceId }, `${name}: ${what} failed`);
@@ -232,8 +234,6 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
     const s = readState(state, secret);
     if (!s || s.u !== auth.userId || s.o !== auth.organizationId) throw httpError(400, "This Google sign-in has expired or was started by someone else: connect again");
     const scope = await inWorkspace(auth, s.w);
-    if (await prisma.externalCalendarConnection.count({ where: { workspaceId: scope.workspaceId, organizationId: scope.organizationId } }))
-      throw httpError(409, "Disconnect Cal.com or Calendly first");
     let granted: Awaited<ReturnType<typeof exchangeCode>>;
     try {
       granted = await exchangeCode(oauth, code, config.fetch);
@@ -242,12 +242,19 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
     }
     const data = { email: granted.email, encryptedToken: sealCredentials({ refreshToken: granted.refreshToken }, secret), lastError: null, lastErrorAt: null, createdBy: auth.userId };
     // A replaced token is not revoked: revoking ends the whole grant, also the new token when it is the same account.
-    await prisma.googleCalendarConnection.upsert({
-      where: { workspaceId: scope.workspaceId },
-      create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data },
-      // Only this organization's row: workspace ids are unique across organizations, so another's never matches here.
-      update: data,
-    });
+    // Check and write in one serializable transaction, so a Cal.com/Calendly connect racing this one cannot leave both rows.
+    await prisma.$transaction(
+      async (tx) => {
+        if (await tx.externalCalendarConnection.count({ where: { workspaceId: scope.workspaceId, organizationId: scope.organizationId } })) throw httpError(409, "Disconnect Cal.com or Calendly first");
+        await tx.googleCalendarConnection.upsert({
+          where: { workspaceId: scope.workspaceId },
+          create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data },
+          // Only this organization's row: workspace ids are unique across organizations, so another's never matches here.
+          update: data,
+        });
+      },
+      { isolationLevel: "Serializable" },
+    );
     sync.forget(scope.workspaceId);
     return status(scope);
   });
@@ -303,7 +310,6 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
     const scope = await inWorkspace(admin(req), params.parse(req.params).workspaceId);
     const key = needSecret();
     const { provider, token } = externalCalendarConnectSchema.parse(req.body);
-    if (await prisma.googleCalendarConnection.count({ where: externalWhere(scope) })) throw httpError(409, "Disconnect Google Calendar first");
     let account: { label: string; userUri?: string };
     try {
       account = provider === "calendly" ? await calendlyCalendar({ token, userUri: null, eventTypeUri: null, fetch: config.fetch }).me() : await calComCalendar({ apiKey: token, eventTypeId: null, fetch: config.fetch }).me();
@@ -319,7 +325,13 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
       lastErrorAt: null,
       createdBy: scope.userId,
     };
-    await prisma.externalCalendarConnection.upsert({ where: { workspaceId: scope.workspaceId }, create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data }, update: data });
+    await prisma.$transaction(
+      async (tx) => {
+        if (await tx.googleCalendarConnection.count({ where: externalWhere(scope) })) throw httpError(409, "Disconnect Google Calendar first");
+        await tx.externalCalendarConnection.upsert({ where: { workspaceId: scope.workspaceId }, create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data }, update: data });
+      },
+      { isolationLevel: "Serializable" },
+    );
     sync.forget(scope.workspaceId);
     return externalStatus(scope);
   });
