@@ -453,7 +453,7 @@ export const PUBLIC_ROUTES = {
   },
   uploadDocument: {
     method: "POST", path: "/v1/knowledge/sources/{id}/documents", scope: "knowledge:write", tag: "Knowledge",
-    summary: "Upload a PDF, DOCX, TXT or CSV file (base64, up to 10 MB); it is processed in the background (status pending -> ready)",
+    summary: "Upload a PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file (base64, up to 10 MB); it is processed in the background (status pending -> ready)",
     params: idParams, body: z.object({ name: z.string().trim().min(1).max(200), contentBase64: z.string().min(1) }),
     response: publicKnowledgeDocument, status: 201, idempotent: true, bodyLimit: 15 * 1024 * 1024,
   },

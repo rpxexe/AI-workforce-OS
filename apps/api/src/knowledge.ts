@@ -108,7 +108,7 @@ export function knowledgeRoutes(
   /** Stores a file in a source (the organization's object storage, else Postgres) and queues its processing. */
   const uploadDocument = async (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyBaseLogger) => {
     const kind = knowledgeKindOf(name);
-    if (!kind || bytes.length === 0) throw httpError(400, "Send a non-empty PDF, DOCX, TXT or CSV file");
+    if (!kind || bytes.length === 0) throw httpError(400, "Send a non-empty PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file");
     if (bytes.length > MAX_UPLOAD_BYTES) throw httpError(413, "Files can be at most 10 MB");
     const source = await prisma.knowledgeSource.findFirst({ where: { id: sourceId, ...within(scope) }, select: { id: true } });
     if (!source) throw httpError(404, "Knowledge source not found");
@@ -283,7 +283,7 @@ export function knowledgeRoutes(
       const { workspaceId, sourceId } = sourceParams.parse(req.params);
       const scope = await inWorkspace(admin(req), workspaceId);
       const { name } = uploadQuerySchema.parse(req.query);
-      if (!Buffer.isBuffer(req.body)) throw httpError(400, "Send a non-empty PDF, DOCX, TXT or CSV file as the request body");
+      if (!Buffer.isBuffer(req.body)) throw httpError(400, "Send a non-empty PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file as the request body");
       return reply.code(201).send(toDocument(await uploadDocument(scope, sourceId, name, req.body, req.log)));
     });
   });

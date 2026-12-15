@@ -62,7 +62,7 @@ type PickedFile = { id: string; name: string; size: number; state: "selected" | 
 /** Why a file cannot be uploaded, or null when it can. */
 const problemOf = (f: File) =>
   !knowledgeKindOf(f.name)
-    ? "Not a PDF, DOCX, TXT or CSV file"
+    ? "Not a PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file"
     : f.size === 0
       ? "The file is empty"
       : f.size > MAX_UPLOAD_BYTES
@@ -259,7 +259,7 @@ function SourceView({
               ref={picker}
               type="file"
               multiple
-              accept=".pdf,.docx,.txt,.csv"
+              accept=".pdf,.docx,.xlsx,.pptx,.txt,.csv,.md,.markdown,.html,.htm"
               onChange={upload}
               className="hidden"
               tabIndex={-1}
@@ -313,7 +313,7 @@ function SourceView({
             </AttachmentMedia>
             <AttachmentContent className="flex-none">
               <AttachmentTitle>{dragging ? "Drop to add" : "Drop files here, or click to choose"}</AttachmentTitle>
-              <AttachmentDescription>PDF, DOCX, TXT or CSV, up to {formatSize(MAX_UPLOAD_BYTES)} each</AttachmentDescription>
+              <AttachmentDescription>PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML, up to {formatSize(MAX_UPLOAD_BYTES)} each</AttachmentDescription>
             </AttachmentContent>
           </Attachment>
 
@@ -396,7 +396,7 @@ function SourceView({
           title="No documents yet"
           description={
             isAdmin
-              ? `Upload PDF, DOCX, TXT or CSV files, up to ${formatSize(MAX_UPLOAD_BYTES)} each.`
+              ? `Upload PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML files, up to ${formatSize(MAX_UPLOAD_BYTES)} each.`
               : "An organization admin can upload documents here."
           }
         />

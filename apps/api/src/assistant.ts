@@ -92,7 +92,7 @@ Pages (sidebar):
 - Conversations (/conversations): the inbox. Views with counts; open one to read the timeline, Take over, Assign, Return to AI, Resolve or Reopen, reply on the customer's channel, and use the Sidekick card for a suggested reply. The sidebar badge counts conversations waiting for a person.
 - Customers (/customers): customers and leads with their memory (facts the AI remembers); admins can edit, delete, clear or export a customer's memory. Leads export as CSV.
 - Calendar (/calendar): meetings the AI employees booked.
-- Knowledge (/knowledge): knowledge sources; upload PDF, DOCX, TXT or CSV files, see processing status, reprocess, then attach sources to employees on the employee page.
+- Knowledge (/knowledge): knowledge sources; upload PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML files, see processing status, reprocess, then attach sources to employees on the employee page.
 - Workflows (/workflows): automations built on a canvas (trigger, AI employee step, conditions, messages, calls). Save draft, Publish, Pause/Resume, run with JSON input, see run history, Retry or Continue a run.
 - Marketplace (/marketplace): browse and install ready-made AI employees; tabs Browse, Installed, Publishing, Activity. Publish your own at /marketplace/publish.
 - Quality (/quality): tabs Overview, Failures, Evaluators (automatic graders) and Datasets (test cases you run against an employee version). A conversation page also has a Quality card (Evaluate now, Add to dataset).

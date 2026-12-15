@@ -156,7 +156,7 @@ export function createClient(options: ClientOptions) {
       getSource: (sourceId: string, opts?: RequestOptions) => request<T.GetKnowledgeSourceResult>("GET", `/v1/knowledge/sources/${id(sourceId)}`, opts),
       createSource: (body: T.CreateKnowledgeSourceBody, opts?: RequestOptions) =>
         request<T.CreateKnowledgeSourceResult>("POST", "/v1/knowledge/sources", { body, idempotent: true, ...opts }),
-      /** Uploads a PDF, DOCX, TXT or CSV file (up to 10 MB); processing continues in the background. */
+      /** Uploads a PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file (up to 10 MB); processing continues in the background. */
       uploadDocument: (sourceId: string, file: { name: string; content: Uint8Array | ArrayBuffer }, opts?: RequestOptions) =>
         request<T.UploadDocumentResult>("POST", `/v1/knowledge/sources/${id(sourceId)}/documents`, {
           body: { name: file.name, contentBase64: toBase64(file.content instanceof Uint8Array ? file.content : new Uint8Array(file.content)) },

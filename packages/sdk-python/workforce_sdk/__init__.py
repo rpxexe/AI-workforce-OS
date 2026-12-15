@@ -207,7 +207,7 @@ class _Knowledge(_Namespace):
         return self._c._request("POST", "/v1/knowledge/sources", body={"name": name, "description": description}, idempotent=True)
 
     def upload_document(self, source_id: str, name: str, content: bytes) -> dict:
-        """A PDF, DOCX, TXT or CSV file, up to 10 MB; processed in the background."""
+        """A PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file, up to 10 MB; processed in the background."""
         body = {"name": name, "contentBase64": base64.b64encode(content).decode()}
         return self._c._request("POST", f"/v1/knowledge/sources/{_id(source_id)}/documents", body=body, idempotent=True)
 

@@ -1,5 +1,7 @@
 import type { KnowledgeKind } from "@workforce/shared";
+import { unzipSync } from "fflate";
 import mammoth from "mammoth";
+import readXlsxFile from "read-excel-file/node";
 import { extractText, getDocumentProxy } from "unpdf";
 
 /** A stretch of a document's text. `header` (CSV column names) is repeated on every chunk cut from it. */
@@ -10,6 +12,45 @@ const decode = (bytes: Uint8Array) => {
   const text = new TextDecoder("utf-8").decode(bytes);
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 };
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: " " };
+const decodeEntities = (text: string) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#39);/gi, (whole, name: string) => {
+    if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(parseInt(name.slice(2), 16));
+    if (name.startsWith("#") && name !== "#39") return String.fromCodePoint(Number(name.slice(1)));
+    return ENTITIES[name.toLowerCase()] ?? whole;
+  });
+
+/** Visible text of an HTML page: scripts, styles and comments dropped, block elements on their own lines. */
+export function htmlText(html: string): string {
+  const text = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(p|div|section|article|header|footer|li|ul|ol|tr|table|h[1-6]|blockquote|pre)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, "");
+  return decodeEntities(text)
+    .split("\n")
+    .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** A CSV-style line: cells joined by commas, quoted when they hold a comma, quote or line break. */
+const csvLine = (cells: unknown[]) =>
+  cells
+    .map((c) => (c === null || c === undefined ? "" : c instanceof Date ? c.toISOString().slice(0, 10) : String(c)))
+    .map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c))
+    .join(",");
+
+/** Text of a PowerPoint slide part: runs joined within a paragraph, paragraphs on their own lines. */
+const slideText = (xml: string) =>
+  [...xml.matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g)]
+    .map(([, paragraph]) => decodeEntities([...paragraph!.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map(([, t]) => t).join("")).trim())
+    .filter(Boolean)
+    .join("\n");
+
+const unreadable = (what: string) => new Error(`This file could not be read as ${what}`);
 
 /** Extracts the text of an uploaded file. Throws if the file cannot be read as its kind. */
 export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Promise<Section[]> {
@@ -24,6 +65,35 @@ export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Pro
     case "docx": {
       const { value } = await mammoth.extractRawText({ buffer: Buffer.from(bytes) });
       return [{ text: value }];
+    }
+    case "md":
+      return [{ text: decode(bytes) }];
+    case "html":
+      return [{ text: htmlText(decode(bytes)) }];
+    case "xlsx": {
+      let sheets: { sheet: string; data: unknown[][] }[];
+      try {
+        sheets = await readXlsxFile(Buffer.from(bytes));
+      } catch {
+        throw unreadable("an Excel file");
+      }
+      // Like CSV, each sheet's first row (its column names) travels with every chunk cut from it.
+      return sheets
+        .filter((s) => s.data.length > 0)
+        .map(({ sheet, data: [header = [], ...rows] }) => ({ text: [`Sheet: ${sheet}`, ...rows.map(csvLine)].join("\n"), header: csvLine(header) }));
+    }
+    case "pptx": {
+      let files: Record<string, Uint8Array>;
+      try {
+        files = unzipSync(bytes, { filter: (f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name) });
+      } catch {
+        throw unreadable("a PowerPoint file");
+      }
+      const slides = Object.entries(files)
+        .map(([name, data]) => ({ page: Number(/(\d+)\.xml$/.exec(name)![1]), text: slideText(decode(data)) }))
+        .sort((a, b) => a.page - b.page);
+      if (slides.length === 0) throw unreadable("a PowerPoint file");
+      return slides.filter((s) => s.text);
     }
     case "pdf": {
       // unpdf takes ownership of the array it is given, so it gets a copy.
