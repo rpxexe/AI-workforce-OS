@@ -27,8 +27,8 @@ type Fetch = typeof fetch;
 const TIMEOUT_MS = 4000;
 const API = "https://www.googleapis.com/calendar/v3";
 
-/** Google's own refusal, with its message (never a token). `revoked`: the refresh token no longer works. */
-export class GoogleCalendarError extends Error {
+/** A calendar provider's own refusal (any adapter), with its message (never a token). `revoked`: the refresh token no longer works. */
+export class CalendarError extends Error {
   revoked: boolean;
   constructor(message: string, revoked = false) {
     super(message);
@@ -59,8 +59,8 @@ export function googleCalendar(config: Config, fetcher: Fetch = fetch): GoogleCa
     const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
     if (!res.ok || !body.access_token)
       throw body.error === "invalid_grant"
-        ? new GoogleCalendarError("Google access was removed or has expired: connect Google Calendar again", true)
-        : new GoogleCalendarError(`Google sign-in failed: ${body.error ?? res.status}`);
+        ? new CalendarError("Google access was removed or has expired: connect Google Calendar again", true)
+        : new CalendarError(`Google sign-in failed: ${body.error ?? res.status}`);
     token = { value: body.access_token, expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000 };
     return token.value;
   };
@@ -75,7 +75,7 @@ export function googleCalendar(config: Config, fetcher: Fetch = fetch): GoogleCa
     const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
     // A deleted event answers 410 Gone (already deleted) or 404: the outcome we wanted.
     if (method === "DELETE" && (res.status === 404 || res.status === 410)) return body;
-    if (!res.ok) throw new GoogleCalendarError(`Google Calendar refused: ${body.error?.message ?? res.status}`);
+    if (!res.ok) throw new CalendarError(`Google Calendar refused: ${body.error?.message ?? res.status}`);
     return body;
   };
 
@@ -94,7 +94,7 @@ export function googleCalendar(config: Config, fetcher: Fetch = fetch): GoogleCa
           ...(workforceEventId ? { extendedProperties: { private: { workforceEventId } } } : {}),
         },
       );
-      if (!body.id) throw new GoogleCalendarError("Google Calendar returned no event");
+      if (!body.id) throw new CalendarError("Google Calendar returned no event");
       const video = body.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri;
       return { eventId: body.id, meetingUrl: body.hangoutLink ?? video ?? null, calendarUrl: body.htmlLink ?? null };
     },
@@ -160,10 +160,10 @@ export async function exchangeCode(o: GoogleOAuth, code: string, fetcher: Fetch 
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const body = (await res.json().catch(() => ({}))) as { refresh_token?: string; id_token?: string; scope?: string; error?: string; error_description?: string };
-  if (!res.ok) throw new GoogleCalendarError(`Google refused the sign-in: ${body.error_description ?? body.error ?? res.status}`);
+  if (!res.ok) throw new CalendarError(`Google refused the sign-in: ${body.error_description ?? body.error ?? res.status}`);
   // Google lets people untick the calendar permission on the consent page.
-  if (!body.scope?.split(" ").includes(CALENDAR_SCOPE)) throw new GoogleCalendarError("Calendar access was not allowed: connect again and tick the calendar permission");
-  if (!body.refresh_token) throw new GoogleCalendarError("Google returned no refresh token: connect again");
+  if (!body.scope?.split(" ").includes(CALENDAR_SCOPE)) throw new CalendarError("Calendar access was not allowed: connect again and tick the calendar permission");
+  if (!body.refresh_token) throw new CalendarError("Google returned no refresh token: connect again");
   // The ID token came straight from Google over TLS, so its payload is read without checking the signature (Google's guidance).
   const payload = JSON.parse(Buffer.from(body.id_token?.split(".")[1] ?? "", "base64url").toString() || "{}") as { email?: string };
   return { refreshToken: body.refresh_token, email: payload.email ?? "Google account" };

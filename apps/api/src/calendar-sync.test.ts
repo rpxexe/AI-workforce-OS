@@ -139,7 +139,8 @@ test("calendar tools read Google busy times and copy, move and cancel bookings t
   assert.equal(sent.attendees, undefined);
   assert.equal(sent.extendedProperties.private.workforceEventId, booked.eventId);
   const ev = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: String(booked.eventId) } });
-  assert.ok(ev.googleEventId);
+  assert.ok(ev.externalEventId);
+  assert.equal(ev.externalProvider, "google");
   assert.equal(ev.meetingUrl, "https://meet.google.com/aaa-bbbb-ccc");
 
   // Our own copy on Google does not count against moving the booking 30 minutes later.
@@ -147,11 +148,17 @@ test("calendar tools read Google busy times and copy, move and cancel bookings t
   assert.equal((await run("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "14:15" }, "gc-rs")).status, "rescheduled");
   const patch = calls.find((c) => c.method === "PATCH");
   assert.ok(patch);
-  assert.ok(patch.url.includes(encodeURIComponent(ev.googleEventId!)));
+  assert.ok(patch.url.includes(encodeURIComponent(ev.externalEventId!)));
   assert.equal(JSON.parse(patch.body).start.dateTime, zonedTime(date, "14:15", IST)!.toISOString());
 
   assert.equal((await run("calendar_cancel", { eventId: ev.id }, "gc-cn")).status, "canceled");
-  assert.ok(calls.some((c) => c.method === "DELETE" && c.url.includes(encodeURIComponent(ev.googleEventId!))));
+  assert.ok(calls.some((c) => c.method === "DELETE" && c.url.includes(encodeURIComponent(ev.externalEventId!))));
+
+  // A ref of another provider is never sent to Google.
+  calls.length = 0;
+  await sync.move({ organizationId: org, workspaceId: ws }, { provider: "calcom", id: "x1" }, new Date(), new Date());
+  await sync.cancel({ organizationId: org, workspaceId: ws }, { provider: "calcom", id: "x1" });
+  assert.equal(calls.length, 0, "move of a calcom ref while only google is connected sends nothing");
 
   // Google access removed: the booking still stands, without a Meet link, and the dashboard is told.
   google.revoked = true;

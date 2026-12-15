@@ -58,17 +58,25 @@ export interface ToolServices {
   sheetLookup?(scope: ServiceScope, q: { sheet: string; column: string; value: string }): Promise<{ row: Record<string, string> | null }>;
 }
 
+/** A booking's copy on an external calendar. */
+export type ExternalEventRef = { provider: "google" | "calcom" | "calendly"; id: string };
+
 /**
- * The workspace's external calendar (Google). Never throws: with none connected, or when Google fails (logged and shown
- * in the dashboard), it reads no busy times and copies nothing, and the built-in calendar carries on alone.
+ * The workspace's external calendar (Google, Cal.com or Calendly). Never throws: with none connected, or when the
+ * provider fails (logged and shown in the dashboard), it reads no busy times and copies nothing, and the built-in
+ * calendar carries on alone.
  */
 export interface CalendarSync {
   /** Busy times on the external calendar overlapping [from, to), leaving out the copies of our own bookings. */
   busy(scope: ServiceScope, from: Date, to: Date): Promise<{ startsAt: Date; endsAt: Date }[]>;
-  /** Copies a booking there with a Meet link; null when not copied. */
-  push(scope: ServiceScope, event: { id: string; title: string; notes?: string | null; attendee?: string | null; startsAt: Date; endsAt: Date }): Promise<{ googleEventId: string; meetingUrl: string | null } | null>;
-  move(scope: ServiceScope, googleEventId: string, startsAt: Date, endsAt: Date): Promise<void>;
-  cancel(scope: ServiceScope, googleEventId: string): Promise<void>;
+  /** Copies a booking there; null when not copied. */
+  push(
+    scope: ServiceScope,
+    event: { id: string; title: string; notes?: string | null; attendee?: string | null; attendeeEmail?: string | null; timezone: string; startsAt: Date; endsAt: Date },
+  ): Promise<{ ref: ExternalEventRef; meetingUrl: string | null } | null>;
+  /** The ref now holding the booking (a provider that cannot move cancels and books again); null when not moved. */
+  move(scope: ServiceScope, ref: ExternalEventRef, startsAt: Date, endsAt: Date): Promise<ExternalEventRef | null>;
+  cancel(scope: ServiceScope, ref: ExternalEventRef): Promise<void>;
 }
 
 /**

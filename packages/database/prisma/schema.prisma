@@ -546,9 +546,11 @@ model CalendarEvent {
   /** null | placed | failed */
   callbackStatus String?
   callbackCallId String?
-  /** The copy on the workspace's Google Calendar, when one is connected; null when not copied. */
-  googleEventId  String?
-  /** The Google Meet link of that copy. */
+  /** The copy on the workspace's external calendar (see externalProvider), when one is connected; null when not copied. */
+  externalEventId String?
+  /** google | calcom | calendly: which calendar holds externalEventId. */
+  externalProvider String?
+  /** The meeting link of that copy. */
   meetingUrl     String?
   createdAt      DateTime     @default(now())
 

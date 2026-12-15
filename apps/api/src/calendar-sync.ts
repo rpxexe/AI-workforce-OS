@@ -10,13 +10,40 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { prisma } from "@workforce/database";
 import { openCredentials, sealCredentials } from "@workforce/providers";
 import { googleCalendarFinishSchema, type GoogleCalendarStatus } from "@workforce/shared";
-import type { CalendarSync } from "@workforce/tools";
+import type { CalendarSync, ExternalEventRef } from "@workforce/tools";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
-import { consentUrl, exchangeCode, googleCalendar, GoogleCalendarError, revokeToken, type GoogleCalendar, type GoogleOAuth } from "./google-calendar.ts";
+import { consentUrl, exchangeCode, googleCalendar, CalendarError, revokeToken, type GoogleOAuth } from "./google-calendar.ts";
 
 type Scope = { organizationId: string; workspaceId: string };
+
+/** One external calendar a workspace can have connected: Google today, Cal.com and Calendly next. */
+export type CalendarAdapter = {
+  provider: ExternalEventRef["provider"];
+  /** `id`: the provider's event id, when it tells (used to drop the copies of our own bookings). */
+  busy(from: Date, to: Date): Promise<{ startsAt: Date; endsAt: Date; id?: string }[]>;
+  create(e: { id: string; title: string; notes?: string | null; attendee?: string | null; attendeeEmail?: string | null; timezone: string; startsAt: Date; endsAt: Date }): Promise<{ id: string; meetingUrl: string | null } | null>;
+  /** The id now holding the booking. */
+  move(id: string, startsAt: Date, endsAt: Date): Promise<string>;
+  cancel(id: string): Promise<void>;
+};
+
+const googleAdapter = (c: ReturnType<typeof googleCalendar>): CalendarAdapter => ({
+  provider: "google",
+  busy: (from, to) => c.busy(from, to),
+  async create(e) {
+    const description = ["Booked by your AI employee.", e.attendee ? `With: ${e.attendee}` : "", e.notes ?? ""].filter(Boolean).join("\n\n");
+    const made = await c.createEvent({ requestId: e.id, title: e.title, description, startsAt: e.startsAt, endsAt: e.endsAt, workforceEventId: e.id });
+    return { id: made.eventId, meetingUrl: made.meetingUrl };
+  },
+  // Google patches in place: the id stays.
+  async move(id, startsAt, endsAt) {
+    await c.moveEvent(id, startsAt, endsAt);
+    return id;
+  },
+  cancel: (id) => c.deleteEvent(id),
+});
 export type CalendarSyncConfig = {
   /** null: Google Calendar is not offered (no GOOGLE_CALENDAR_CLIENT_ID/_SECRET, or no AI_CREDENTIALS_KEY). */
   oauth: GoogleOAuth | null;
@@ -53,7 +80,7 @@ export function readState(state: string, secret: string, now = Date.now()) {
 
 export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forget(workspaceId: string): void } {
   const { oauth, secret, log } = config;
-  const clients = new Map<string, { sealed: string; client: GoogleCalendar }>();
+  const clients = new Map<string, { sealed: string; client: CalendarAdapter }>();
 
   const clientFor = async (scope: Scope) => {
     if (!oauth || !secret) return null;
@@ -64,13 +91,13 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
     const { credentials, stale } = openCredentials(row.encryptedToken, { current: secret, previous: config.previousSecret });
     if (stale)
       await prisma.googleCalendarConnection.updateMany({ where: { id: row.id }, data: { encryptedToken: sealCredentials(credentials, secret) } });
-    const client = googleCalendar({ ...oauth, refreshToken: credentials.refreshToken ?? "", calendarId: row.calendarId }, config.fetch);
+    const client = googleAdapter(googleCalendar({ ...oauth, refreshToken: credentials.refreshToken ?? "", calendarId: row.calendarId }, config.fetch));
     clients.set(row.workspaceId, { sealed: row.encryptedToken, client });
     return { row, client };
   };
 
   /** Runs `work` on the workspace's calendar. Never throws: a failure is logged and kept on the connection for the dashboard. */
-  const withCalendar = async <T>(scope: Scope, what: string, fallback: T, work: (c: GoogleCalendar) => Promise<T>): Promise<T> => {
+  const withCalendar = async <T>(scope: Scope, what: string, fallback: T, work: (c: CalendarAdapter) => Promise<T>): Promise<T> => {
     let found: Awaited<ReturnType<typeof clientFor>> = null;
     try {
       found = await clientFor(scope);
@@ -79,8 +106,8 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
       if (found.row.lastError) await prisma.googleCalendarConnection.updateMany({ where: { id: found.row.id }, data: { lastError: null, lastErrorAt: null } });
       return result;
     } catch (err) {
-      log.warn({ err, workspaceId: scope.workspaceId }, `Google Calendar ${what} failed`);
-      const message = err instanceof GoogleCalendarError ? err.message : "Google Calendar did not answer";
+      log.warn({ err, workspaceId: scope.workspaceId }, `Calendar ${what} failed`);
+      const message = err instanceof CalendarError ? err.message : "Google Calendar did not answer";
       if (found)
         await prisma.googleCalendarConnection
           .updateMany({ where: { id: found.row.id }, data: { lastError: `${what}: ${message}`.slice(0, 500), lastErrorAt: new Date() } })
@@ -89,16 +116,37 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
     }
   };
 
+  const skipped = (scope: Scope, what: string, ref: ExternalEventRef, c: CalendarAdapter) => {
+    log.info({ workspaceId: scope.workspaceId, refProvider: ref.provider, connected: c.provider }, `Skipped ${what}: the booking is on another calendar`);
+    return null;
+  };
+
   return {
-    busy: (scope, from, to) => withCalendar(scope, "Reading busy times", [], (c) => c.busy(from, to)),
+    busy: (scope, from, to) =>
+      withCalendar(scope, "Reading busy times", [], async (c) => {
+        const found = await c.busy(from, to);
+        if (!found.some((b) => b.id)) return found;
+        // Drop the provider's copies of our own bookings: they are already in our own calendar.
+        const own = new Set(
+          (await prisma.calendarEvent.findMany({ where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, externalEventId: { not: null } }, select: { externalEventId: true } })).map((e) => e.externalEventId),
+        );
+        return found.filter((b) => !b.id || !own.has(b.id));
+      }),
     push: (scope, e) =>
       withCalendar(scope, "Copying a booking", null, async (c) => {
-        const description = ["Booked by your AI employee.", e.attendee ? `With: ${e.attendee}` : "", e.notes ?? ""].filter(Boolean).join("\n\n");
-        const made = await c.createEvent({ requestId: e.id, title: e.title, description, startsAt: e.startsAt, endsAt: e.endsAt, workforceEventId: e.id });
-        return { googleEventId: made.eventId, meetingUrl: made.meetingUrl };
+        const made = await c.create(e);
+        return made && { ref: { provider: c.provider, id: made.id }, meetingUrl: made.meetingUrl };
       }),
-    move: (scope, id, startsAt, endsAt) => withCalendar(scope, "Moving a booking", undefined, (c) => c.moveEvent(id, startsAt, endsAt)),
-    cancel: (scope, id) => withCalendar(scope, "Canceling a booking", undefined, (c) => c.deleteEvent(id)),
+    move: (scope, ref, startsAt, endsAt) =>
+      withCalendar(scope, "Moving a booking", null, async (c) => {
+        if (ref.provider !== c.provider) return skipped(scope, "move", ref, c);
+        return { provider: c.provider, id: await c.move(ref.id, startsAt, endsAt) };
+      }),
+    cancel: (scope, ref) =>
+      withCalendar(scope, "Canceling a booking", undefined, async (c) => {
+        if (ref.provider === c.provider) await c.cancel(ref.id);
+        else skipped(scope, "cancel", ref, c);
+      }),
     forget: (workspaceId) => void clients.delete(workspaceId),
   };
 }
@@ -142,7 +190,7 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
     try {
       granted = await exchangeCode(oauth, code, config.fetch);
     } catch (err) {
-      throw httpError(400, err instanceof GoogleCalendarError ? err.message : "Google did not answer: try again");
+      throw httpError(400, err instanceof CalendarError ? err.message : "Google did not answer: try again");
     }
     const data = { email: granted.email, encryptedToken: sealCredentials({ refreshToken: granted.refreshToken }, secret), lastError: null, lastErrorAt: null, createdBy: auth.userId };
     // A replaced token is not revoked: revoking ends the whole grant, also the new token when it is the same account.
