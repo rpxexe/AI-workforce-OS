@@ -17,6 +17,7 @@ import { withWorkspace } from "@/lib/workspace";
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE: EmployeeDetail = {
   id: "sample",
+  tags: [],
   status: "ACTIVE",
   publishedVersion: 3,
   createdAt: "2026-01-01T00:00:00.000Z",

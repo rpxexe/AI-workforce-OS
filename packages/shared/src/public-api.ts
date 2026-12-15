@@ -29,6 +29,8 @@ export const publicEmployee = z.object({
   /** The version customers talk to; null until published. */
   publishedVersion: z.number().int().nullable(),
   latestVersion: z.number().int(),
+  /** Labels set in the dashboard (read-only here). */
+  tags: z.array(z.string()),
   createdAt: timestamp,
   updatedAt: timestamp,
 });

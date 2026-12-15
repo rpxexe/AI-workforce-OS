@@ -1,12 +1,13 @@
 "use client";
 
 import type { EmployeeDetail, EmployeePage, EmployeeStatus, EmployeeSummary } from "@workforce/shared";
-import { Archive, Bot, Copy, Ellipsis, Eye, Pencil, Plus, Search, SearchX, Undo2 } from "lucide-react";
+import { Archive, Bot, Copy, Ellipsis, Eye, Pencil, Plus, Search, SearchX, Tags, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { EmployeeAvatar, StatusBadge, formatDate, versionLabel } from "@/components/employees/meta";
+import { TagsDialog } from "@/components/employees/tags-dialog";
 import { Skeleton as Skullet } from "skullet/react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +23,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { distinctTags } from "@/lib/tags";
 import { LANGUAGES } from "@workforce/shared";
 import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
@@ -39,6 +42,7 @@ const SAMPLE: EmployeeSummary[] = Array.from({ length: 5 }, (_, i) => ({
   latestVersion: 2,
   publishedVersion: 1,
   updatedAt: "2026-01-01T00:00:00.000Z",
+  tags: [],
 }));
 
 export default withWorkspace(function EmployeesPage({ workspace }) {
@@ -56,16 +60,21 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
     return () => clearTimeout(timer);
   }, [query]);
   const searchRef = useRef<HTMLInputElement>(null);
+  // "" = every tag. Current filters in the browser; Archived asks the server.
+  const [tag, setTag] = useState("");
+  const [editingTags, setEditingTags] = useState<EmployeeSummary | null>(null);
 
   // Current: the whole tab (plans cap employees at 50), searched and paged here with no more requests.
   const current = useApiQuery<EmployeeSummary[]>(archived ? null : `${base}?archived=false`, { keepPrevious: true });
   const needle = query.trim().toLowerCase();
-  const matches = current.data && (needle ? current.data.filter((e) => e.name.toLowerCase().includes(needle) || e.role.toLowerCase().includes(needle)) : current.data);
-  const local = usePaged(matches ?? [], 20, needle);
+  const matches = current.data?.filter(
+    (e) => (!needle || e.name.toLowerCase().includes(needle) || e.role.toLowerCase().includes(needle)) && (!tag || e.tags.includes(tag)),
+  );
+  const local = usePaged(matches ?? [], 20, `${needle}#${tag}`);
   // Archived: not plan-limited, so cursor pages and the search come from the server (a new search starts at page 1).
-  const paged = useCursorPaged(search);
+  const paged = useCursorPaged(`${search}#${tag}`);
   const old = useApiQuery<EmployeePage>(
-    archived ? `${base}?archived=true&${paged.query}${search ? `&q=${encodeURIComponent(search)}` : ""}` : null,
+    archived ? `${base}?archived=true&${paged.query}${search ? `&q=${encodeURIComponent(search)}` : ""}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}` : null,
     { keepPrevious: true },
   );
   // While a page loads, `old.data` is still the previous one: its cursor must not open yet another page.
@@ -73,8 +82,10 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
 
   const { error, loading, reload } = archived ? old : current;
   const view = archived
-    ? old.data && { rows: old.data.data, pager: serverPager, searching: search !== "" }
-    : matches && { rows: local.rows, pager: local.pager, searching: needle !== "" };
+    ? old.data && { rows: old.data.data, pager: serverPager, searching: search !== "" || tag !== "" }
+    : matches && { rows: local.rows, pager: local.pager, searching: needle !== "" || tag !== "" };
+  // The tags offered as filters: those of the current tab (the archived tab keeps any tag already chosen).
+  const allTags = distinctTags([...(current.data ?? []), { tags: tag ? [tag] : [] }]);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const nameOf = (id: string) => view?.rows.find((e) => e.id === id)?.name ?? "Employee";
 
@@ -119,6 +130,7 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
       <Tabs value={archived ? "archived" : "current"} onValueChange={(v) => {
           setArchived(v === "archived");
           setQuery("");
+          setTag("");
         }}
       >
         <TabsList>
@@ -146,6 +158,24 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
         </div>
       )}
 
+      {!error && allTags.length > 0 && (
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={tag}
+          onValueChange={setTag}
+          className="flex-wrap justify-start"
+          aria-label="Filter by tag"
+        >
+          {allTags.map((t) => (
+            <ToggleGroupItem key={t} value={t}>
+              {t}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
       ) : (
@@ -154,9 +184,10 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
             <EmployeeList
               {...view}
               archived={archived}
-              query={query}
+              query={tag ? `${query.trim()} #${tag}`.trim() : query}
               clearQuery={() => {
                 setQuery("");
+                setTag("");
                 // The Clear button unmounts with the empty state; keep keyboard focus in the search box.
                 searchRef.current?.focus();
               }}
@@ -166,12 +197,23 @@ export default withWorkspace(function EmployeesPage({ workspace }) {
               duplicate={duplicate}
               setStatus={setStatus}
               setConfirm={setConfirm}
+              editTags={setEditingTags}
             />
           )}
         </Skullet>
       )}
 
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+      {editingTags && (
+        <TagsDialog
+          open
+          onOpenChange={(open) => !open && setEditingTags(null)}
+          path={`${base}/${editingTags.id}`}
+          name={editingTags.name}
+          tags={editingTags.tags}
+          onSaved={reload}
+        />
+      )}
     </div>
   );
 });
@@ -202,6 +244,7 @@ function EmployeeList({
   duplicate,
   setStatus,
   setConfirm,
+  editTags,
 }: {
   rows: EmployeeSummary[];
   pager: Pager;
@@ -215,6 +258,7 @@ function EmployeeList({
   duplicate: (id: string) => void;
   setStatus: (id: string, status: "PAUSED" | "ARCHIVED") => void;
   setConfirm: (confirm: Confirmation) => void;
+  editTags: (employee: EmployeeSummary) => void;
 }) {
   // Page 1 has no rows: the tab is empty, or nothing matches the search.
   return rows.length === 0 && pager.page === 0 && !searching ? (
@@ -234,9 +278,9 @@ function EmployeeList({
           </EmptyState>
         )
       ) : rows.length === 0 ? (
-        <EmptyState icon={SearchX} title={`No employees match "${query.trim()}"`} description="Try another name or role.">
+        <EmptyState icon={SearchX} title={`No employees match "${query.trim()}"`} description="Try another name, role or tag.">
           <Button variant="outline" onClick={clearQuery}>
-            Clear search
+            Clear filters
           </Button>
         </EmptyState>
       ) : (
@@ -265,6 +309,15 @@ function EmployeeList({
                         <span className="truncate text-sm text-muted-foreground">{e.role}</span>
                       </span>
                     </Link>
+                    {e.tags.length > 0 && (
+                      <span className="mt-1.5 flex flex-wrap gap-1 pl-11">
+                        {e.tags.map((t) => (
+                          <Badge key={t} variant="secondary">
+                            {t}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={e.status} />
@@ -302,6 +355,10 @@ function EmployeeList({
                                 <Pencil aria-hidden />
                                 Edit
                               </Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => editTags(e)}>
+                              <Tags aria-hidden />
+                              Edit tags
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => duplicate(e.id)}>
                               <Copy aria-hidden />

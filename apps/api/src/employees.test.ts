@@ -76,6 +76,36 @@ test("create, read and list", async () => {
   assert.equal(row?.publishedVersion, null);
 });
 
+test("tags are normalized, validated and filter the list", async () => {
+  const { id } = await createEmployee({ name: "Tagged" });
+  const other = await createEmployee({ name: "Untagged" });
+  const tags = `${employees(wsA)}/${id}/tags`;
+
+  const saved = await call("PUT", tags, adminOf(orgA), { tags: [" Sales ", "sales", "VIP"] });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json<{ tags: string[] }>().tags, ["sales", "vip"]);
+
+  assert.equal((await call("PUT", tags, adminOf(orgA), { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })).statusCode, 400);
+  assert.equal((await call("PUT", tags, adminOf(orgA), { tags: ["x".repeat(33)] })).statusCode, 400);
+  assert.equal((await call("PUT", tags, adminOf(orgA), { tags: ["  "] })).statusCode, 400);
+  assert.equal((await call("PUT", tags, memberOf(orgA), { tags: ["a"] })).statusCode, 403);
+  assert.equal((await call("PUT", `${employees(wsB)}/${id}/tags`, adminOf(orgB), { tags: ["a"] })).statusCode, 404);
+
+  const filtered = (await call("GET", `${employees(wsA)}?tag=vip`, memberOf(orgA))).json<EmployeeSummary[]>();
+  assert.deepEqual(filtered.map((e) => e.id), [id]);
+  assert.deepEqual(filtered[0]?.tags, ["sales", "vip"]);
+  const paged = (await call("GET", `${employees(wsA)}?tag=vip&limit=10`, memberOf(orgA))).json<EmployeePage>();
+  assert.deepEqual(paged.data.map((e) => e.id), [id]);
+  const all = (await call("GET", employees(wsA), memberOf(orgA))).json<EmployeeSummary[]>();
+  assert.deepEqual(all.find((e) => e.id === other.id)?.tags, []);
+
+  // Tags are not part of a version: saving one keeps them.
+  await call("PUT", `${employees(wsA)}/${id}`, adminOf(orgA), config({ name: "Tagged 2" }));
+  const detail = (await call("GET", `${employees(wsA)}/${id}`, memberOf(orgA))).json<EmployeeDetail>();
+  assert.deepEqual(detail.tags, ["sales", "vip"]);
+  assert.equal(detail.versions.length, 2);
+});
+
 test("editing appends a version and never changes the published one", async () => {
   const { id } = await createEmployee();
   const url = `${employees(wsA)}/${id}`;

@@ -317,6 +317,16 @@ export const listEmployeesQuery = z.object({
   // The page before a page (its prevCursor), or the last page; one of cursor, before and last.
   before: z.string().min(1).max(1000).optional(),
   last: z.literal("1").optional(),
+  /** Only employees with this tag. */
+  tag: z.string().trim().toLowerCase().min(1).max(32).optional(),
+});
+
+/** Labels that group employees in the list. Not versioned: they organize the list, they do not change behavior. */
+export const employeeTagsSchema = z.object({
+  tags: z
+    .array(z.string().trim().toLowerCase().min(1, "A tag cannot be empty").max(32, "A tag is at most 32 characters"))
+    .max(10, "At most 10 tags")
+    .transform((tags) => [...new Set(tags)]),
 });
 
 // ---- API responses (dates are ISO strings) ----
@@ -330,6 +340,7 @@ export type EmployeeSummary = Pick<EmployeeConfig, "name" | "role" | "descriptio
   /** Version number serving production, or null if never published. */
   publishedVersion: number | null;
   updatedAt: string;
+  tags: string[];
 };
 
 /** One page of employees (?limit= given); pass `nextCursor` back as ?cursor= (same ?archived= and ?q=) for the next. */
@@ -338,6 +349,7 @@ export type EmployeePage = { data: EmployeeSummary[]; nextCursor: string | null;
 export type EmployeeDetail = {
   id: string;
   status: EmployeeStatus;
+  tags: string[];
   publishedVersion: number | null;
   createdAt: string;
   updatedAt: string;

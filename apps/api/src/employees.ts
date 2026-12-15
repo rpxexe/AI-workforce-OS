@@ -2,6 +2,7 @@ import { configOf } from "@workforce/agent-runtime";
 import { Prisma, prisma } from "@workforce/database";
 import {
   employeeConfigSchema,
+  employeeTagsSchema,
   listEmployeesQuery,
   publishSchema,
   setStatusSchema,
@@ -37,6 +38,7 @@ const detailInclude = {
 const toDetail = (e: Prisma.AiEmployeeGetPayload<{ include: typeof detailInclude }>): EmployeeDetail => ({
   id: e.id,
   status: e.status,
+  tags: e.tags,
   publishedVersion: e.publishedVersion?.number ?? null,
   createdAt: e.createdAt.toISOString(),
   updatedAt: e.updatedAt.toISOString(),
@@ -71,6 +73,7 @@ const toSummaries = (employees: Prisma.AiEmployeeGetPayload<{ include: typeof su
       latestVersion: latest.number,
       publishedVersion: e.publishedVersion?.number ?? null,
       updatedAt: e.updatedAt.toISOString(),
+      tags: e.tags,
     };
   });
 
@@ -82,9 +85,9 @@ const newestFirst = [{ updatedAt: "desc" as const }, { id: "desc" as const }];
  * The whole list: the Current tab searches and pages it in the browser, the dashboard counts it and
  * pickers offer it. Plan limits bound the current list (50 at most); archived ones are paged (pageEmployees).
  */
-export async function listEmployees(scope: { organizationId: string; workspaceId: string }, archived = false): Promise<EmployeeSummary[]> {
+export async function listEmployees(scope: { organizationId: string; workspaceId: string }, archived = false, tag?: string): Promise<EmployeeSummary[]> {
   const employees = await prisma.aiEmployee.findMany({
-    where: { ...within(scope), status: statusFilter(archived) },
+    where: { ...within(scope), status: statusFilter(archived), ...(tag ? { tags: { has: tag } } : {}) },
     orderBy: newestFirst,
     include: summaryInclude,
   });
@@ -98,9 +101,9 @@ export async function listEmployees(scope: { organizationId: string; workspaceId
  */
 export async function pageEmployees(
   scope: { organizationId: string; workspaceId: string },
-  { archived, q, ...paging }: { archived: boolean; q?: string; limit: number; cursor?: string; before?: string; last?: "1" },
+  { archived, q, tag, ...paging }: { archived: boolean; q?: string; tag?: string; limit: number; cursor?: string; before?: string; last?: "1" },
 ): Promise<EmployeePage> {
-  const context = pagingContext(scope.workspaceId, archived, q);
+  const context = pagingContext(scope.workspaceId, archived, q, tag);
   const k = keysetQuery(paging, context, "date", "updatedAt");
   const after = k.position;
   // Wildcards in the search match themselves, as Prisma's contains does elsewhere.
@@ -112,6 +115,7 @@ export async function pageEmployees(
     WHERE e."organizationId" = ${scope.organizationId} AND e."workspaceId" = ${scope.workspaceId}
       AND ${archived ? Prisma.sql`e.status = 'ARCHIVED'` : Prisma.sql`e.status <> 'ARCHIVED'`}
       AND (${term}::text IS NULL OR latest.name ILIKE ${term} OR latest.role ILIKE ${term})
+      AND (${tag ?? null}::text IS NULL OR ${tag ?? null}::text = ANY(e.tags))
       AND ${after ? (k.order === "desc" ? Prisma.sql`(e."updatedAt", e.id) < (${after.value}, ${after.id})` : Prisma.sql`(e."updatedAt", e.id) > (${after.value}, ${after.id})`) : Prisma.sql`true`}
     ORDER BY e."updatedAt" ${Prisma.raw(k.order)}, e.id ${Prisma.raw(k.order)}
     LIMIT ${k.take}`;
@@ -171,9 +175,18 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
 
   app.get(base, async (req): Promise<EmployeeSummary[] | EmployeePage> => {
     const { scope } = await scoped(req, member);
-    const { archived, q, limit, cursor, before, last } = listEmployeesQuery.parse(req.query);
-    if (limit === undefined) return listEmployees(scope, archived === "true");
-    return pageEmployees(scope, { archived: archived === "true", q, limit, cursor, before, last });
+    const { archived, q, tag, limit, cursor, before, last } = listEmployeesQuery.parse(req.query);
+    if (limit === undefined) return listEmployees(scope, archived === "true", tag);
+    return pageEmployees(scope, { archived: archived === "true", q, tag, limit, cursor, before, last });
+  });
+
+  // Tags organize the list; they are not part of a version, so setting them saves nothing else.
+  app.put(`${base}/:id/tags`, async (req) => {
+    const { scope, id } = await scoped(req, admin);
+    const { tags } = employeeTagsSchema.parse(req.body);
+    const { count } = await prisma.aiEmployee.updateMany({ where: { id, ...within(scope) }, data: { tags } });
+    if (count === 0) throw httpError(404, "Employee not found");
+    return { tags };
   });
 
   app.post(base, async (req, reply) => {

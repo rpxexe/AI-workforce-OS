@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   Rocket,
+  Tags,
   Undo2,
 } from "lucide-react";
 import Link from "next/link";
@@ -22,6 +23,7 @@ import { ChannelLog } from "@/components/employees/channel-log";
 import { EmployeeChannels } from "@/components/employees/employee-channels";
 import { EmployeeDemoLinks } from "@/components/employees/employee-demo-links";
 import { EmployeeDestinations } from "@/components/employees/employee-destinations";
+import { TagsDialog } from "@/components/employees/tags-dialog";
 import { TestCall } from "@/components/employees/test-call";
 import { EmployeeKnowledge } from "@/components/employees/employee-knowledge";
 import { EmployeePhone } from "@/components/employees/employee-phone";
@@ -54,6 +56,7 @@ import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 const SAMPLE: EmployeeDetail = {
   id: "sample",
   status: "ACTIVE",
+  tags: [],
   publishedVersion: 4,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -117,6 +120,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
 
   const { data, error, reload, setData } = useApiQuery<EmployeeDetail>(path);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [editingTags, setEditingTags] = useState(false);
 
   if (error) return <ErrorState message={error.message} onRetry={reload} />;
   const view = (data: EmployeeDetail) => {
@@ -180,6 +184,15 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                   {hasUnpublishedChanges && <Badge variant="secondary">Unpublished v{latest.number}</Badge>}
                 </div>
                 <p className="truncate text-sm text-muted-foreground">{latest.role}</p>
+                {data.tags.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {data.tags.map((t) => (
+                      <Badge key={t} variant="secondary">
+                        {t}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -226,6 +239,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                         Resume
                       </DropdownMenuItem>
                     )}
+                    <DropdownMenuItem onSelect={() => setEditingTags(true)}>
+                      <Tags aria-hidden />
+                      Edit tags
+                    </DropdownMenuItem>
                     <DropdownMenuItem onSelect={duplicate}>
                       <Copy aria-hidden />
                       Duplicate
@@ -414,6 +431,16 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
         </Tabs>
 
         <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+        {real && (
+          <TagsDialog
+            open={editingTags}
+            onOpenChange={setEditingTags}
+            path={path}
+            name={latest.name}
+            tags={data.tags}
+            onSaved={(tags) => setData({ ...data, tags })}
+          />
+        )}
       </div>
     );
   };

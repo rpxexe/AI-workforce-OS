@@ -241,6 +241,7 @@ test("the public API through the SDK: messages, idempotency, paging, shapes, eve
   assert.deepEqual(Object.keys(employees.data[0]!).sort(), Object.keys(PUBLIC_ROUTES.getEmployee.response.shape).sort());
   assert.equal(employees.data[0]!.status, "active");
   assert.equal(employees.data[0]!.publishedVersion, 1);
+  assert.deepEqual(employees.data[0]!.tags, []);
 
   // A message with an idempotency key: the retry replays the first answer, the model is called once.
   modelCalls = 0;

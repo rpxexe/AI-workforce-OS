@@ -107,6 +107,8 @@ model AiEmployee {
   providerOverrides Json        @default("{}")
   // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
   recordCalls    Boolean        @default(false)
+  // Labels for the Employees list (lower case, at most 10). Not versioned, like the phone numbers.
+  tags           String[]       @default([])
   // The uploaded background loop for calls (ambient "custom"). Its own table, so employee queries never load the audio.
   ambientAudio   EmployeeAmbientAudio?
 
@@ -142,6 +144,7 @@ model AiEmployee {
 
   // A tab (current or archived) newest change first; also serves every lookup by status alone.
   @@index([organizationId, workspaceId, status, updatedAt])
+  @@index([tags], type: Gin)
   @@map("AIEmployee")
 }
 

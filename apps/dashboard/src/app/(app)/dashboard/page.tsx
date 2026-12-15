@@ -56,6 +56,7 @@ const ratePoints = (h: Pick<DashboardSummary, "handoffRate" | "previousHandoffRa
 // Stands in for the real list so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_EMPLOYEES: EmployeeSummary[] = Array.from({ length: 5 }, (_, i) => ({
   id: `sample-${i}`,
+  tags: [],
   name: "Sample employee",
   role: "Customer support agent",
   description: "",

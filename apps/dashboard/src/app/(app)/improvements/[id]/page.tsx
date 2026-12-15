@@ -92,6 +92,7 @@ const SAMPLE: ImprovementDetail = {
 // Stands in for the real employee so Skullet can draw a skeleton of the rollout form; never shown as data.
 const SAMPLE_EMPLOYEE: EmployeeDetail = {
   id: "sample-employee",
+  tags: [],
   status: "ACTIVE",
   publishedVersion: 3,
   createdAt: SAMPLE_DATE,
