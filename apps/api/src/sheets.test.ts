@@ -93,3 +93,11 @@ test("lookupRow matches the column case-insensitively, phones by their last 10 d
   assert.equal(lookupRow(rows, "Phone", "9999999999"), null);
   assert.equal(lookupRow(rows, "Nope", "x"), null);
 });
+
+test("lookupRow digit matching only applies to phone-like values, so ids and emails never cross-match", () => {
+  const rows = [["Ref", "Name"], ["INV-1234567", "Ana"], ["b1234567@x.com", "Bo"], ["ORD-1234567", "Cy"]];
+  assert.equal(lookupRow(rows, "Ref", "ORD-1234567")?.Name, "Cy");
+  assert.equal(lookupRow([["Ref", "Name"], ["INV-1234567", "Ana"]], "Ref", "ORD-1234567"), null);
+  assert.equal(lookupRow([["Email", "Name"], ["b1234567@x.com", "Bo"]], "Email", "a1234567@x.com"), null);
+  assert.equal(lookupRow(rows, "Ref", "b1234567@x.com")?.Name, "Bo");
+});
