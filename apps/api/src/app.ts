@@ -585,7 +585,7 @@ export async function buildApp(
   inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
-  simulationRoutes(app, authenticate, ai, send);
+  simulationRoutes(app, authenticate, ai, send, shared.count);
   const evaluation: EvaluationDeps = {
     provider: ai.provider,
     embedder: getEmbedder,

@@ -309,7 +309,7 @@ test("runs: none without cases, one at a time, ten an hour; the publish check fo
   assert.equal((await check(2)).status, "not_run");
   assert.equal((await check(1)).status, "passed");
 
-  // One at a time per employee, ten an hour per workspace.
+  // One at a time per employee, ten an hour per organization.
   const version = await prisma.aiEmployeeVersion.findFirstOrThrow({ where: { employeeId: ava, number: 1 } });
   const suite = await prisma.evalDataset.findUniqueOrThrow({ where: { employeeId: ava } });
   const row = { organizationId: org, workspaceId: ws, datasetId: suite.id, employeeId: ava, employeeVersionId: version.id, total: 1, startedBy: "test", kind: "simulation" };
@@ -320,4 +320,48 @@ test("runs: none without cases, one at a time, ten an hour; the publish check fo
   await prisma.evalRun.createMany({ data: Array.from({ length: 8 }, () => ({ ...row, status: "COMPLETED" as const })) });
   assert.equal((await call("POST", `${sims()}/runs`, {})).statusCode, 429);
   await clearRuns();
+});
+
+test("a silent caller hangs up: one caller request, and the case finishes", async () => {
+  reset([""]);
+  const { evaluation, messages } = await simulate({ maxTurns: 8 });
+  assert.equal(callerCalls, 1);
+  assert.equal(messages.length, 0);
+  assert.ok(["COMPLETED", "FAILED"].includes(evaluation.status));
+});
+
+test("two run requests at the same moment create one run; the other gets 409", async () => {
+  await clearRuns();
+  await call("POST", sims(), { name: "Race", persona: "Rahul", goal: "Book", expectations: "" });
+  reset(["Hi", END_MARK]);
+  const codes = (await Promise.all([call("POST", `${sims()}/runs`, {}), call("POST", `${sims()}/runs`, {})])).map((r) => r.statusCode).sort();
+  assert.deepEqual(codes, [202, 409]);
+  assert.equal(await prisma.evalRun.count({ where: { employeeId: ava, kind: "simulation" } }), 1);
+  await until(() => check(1), (c) => c.status !== "running", "the run");
+  await clearRuns();
+});
+
+test("the hourly run cap counts the whole organization, across workspaces", async () => {
+  await clearRuns();
+  const ws2 = (await call("POST", "/workspaces", { name: "Other" })).json<Workspace>().id;
+  const version = await prisma.aiEmployeeVersion.findFirstOrThrow({ where: { employeeId: ava, number: 1 } });
+  const suite = await prisma.evalDataset.findUniqueOrThrow({ where: { employeeId: ava } });
+  await prisma.evalRun.createMany({
+    data: Array.from({ length: 10 }, () => ({ organizationId: org, workspaceId: ws2, datasetId: suite.id, employeeId: ava, employeeVersionId: version.id, total: 1, startedBy: "test", kind: "simulation", status: "COMPLETED" as const })),
+  });
+  const res = await call("POST", `${sims()}/runs`, {});
+  assert.equal(res.statusCode, 429);
+  assert.match(res.payload, /in this organization/);
+  await clearRuns();
+});
+
+test("scenario suggestions are capped at 20 an hour per organization", async () => {
+  suggestion = JSON.stringify([{ name: "S", persona: "A customer", goal: "Get help", expectations: "Helps" }]);
+  let limited: { statusCode: number; payload: string } | undefined;
+  for (let i = 0; i < 25 && !limited; i++) {
+    const res = await call("POST", `${sims()}/suggest`);
+    if (res.statusCode === 429) limited = res;
+  }
+  assert.ok(limited, "never limited");
+  assert.match(limited.payload, /At most 20 scenario suggestions an hour in this organization/);
 });

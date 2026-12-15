@@ -209,7 +209,7 @@ export const simulationCaseSchema = z.object({
   maxTurns: z.number().int().min(1).max(15).default(8),
 });
 export type SimulationCase = z.infer<typeof simulationCaseSchema>;
-export const SIMULATION_LIMITS = { casesPerEmployee: 20, runsPerHour: 10 } as const;
+export const SIMULATION_LIMITS = { casesPerEmployee: 20, runsPerHour: 10, suggestionsPerHour: 20 } as const;
 export type SimulationList = { cases: EvalCaseInfo[]; latestRun: EvalRunInfo | null };
 /** How the newest simulation run of one version went, shown before publishing it. It never blocks publishing. */
 export type PublishCheck = {

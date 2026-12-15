@@ -13,19 +13,21 @@ import { within } from "./employees.ts";
 import { regressionSuite } from "./improvements.ts";
 import type { JobEvents } from "./jobs.ts";
 import { employeeNames, toCase, toRun } from "./quality.ts";
+import type { Counter } from "./shared.ts";
 
 const params = z.object({ workspaceId: z.string().min(1), id: z.string().min(1) });
 const caseParams = params.extend({ caseId: z.string().min(1) });
 const runBody = z.object({ version: z.number().int().positive().optional() });
 const checkQuery = z.object({ version: z.coerce.number().int().positive().optional() });
 const HOUR_MS = 60 * 60 * 1000;
+// EvalDataset.employeeId is unique, so `dataset: { employeeId }` here and `datasetId` in caseIdsFor pick the same cases.
 const SIMULATION = { source: "simulation" } as const;
 const runInclude = { employeeVersion: { select: { number: true } } } as const;
 
 type Scope = { organizationId: string; workspaceId: string };
 type Queue = (name: "evaluation/dataset.run", data: JobEvents["evaluation/dataset.run"]) => Promise<void>;
 
-export function simulationRoutes(app: FastifyInstance, authenticate: Authenticate, ai: Pick<Ai, "provider" | "timeoutMs">, queue: Queue) {
+export function simulationRoutes(app: FastifyInstance, authenticate: Authenticate, ai: Pick<Ai, "provider" | "timeoutMs">, queue: Queue, count: Counter) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const base = "/workspaces/:workspaceId/employees/:id/simulations";
 
@@ -94,6 +96,8 @@ export function simulationRoutes(app: FastifyInstance, authenticate: Authenticat
     const scope = within(await inWorkspace(admin(req), workspaceId));
     await employeeOf(scope, id);
     const version = await versionOf(id);
+    if ((await count(`simulations-suggest:${scope.organizationId}`, HOUR_MS)).count > SIMULATION_LIMITS.suggestionsPerHour)
+      throw httpError(429, `At most ${SIMULATION_LIMITS.suggestionsPerHour} scenario suggestions an hour in this organization; try again later`);
     let provider;
     try {
       provider = ai.provider({ ...scope, employeeId: id, task: "evaluation" });
@@ -119,15 +123,19 @@ export function simulationRoutes(app: FastifyInstance, authenticate: Authenticat
     const version = await versionOf(id, body.version);
     const total = await prisma.evalCase.count({ where: { ...SIMULATION, dataset: { employeeId: id } } });
     if (total === 0) throw httpError(400, "Add a simulation first.");
-    if (await prisma.evalRun.findFirst({ where: { ...scope, employeeId: id, kind: "simulation", status: { in: ["PENDING", "RUNNING"] } }, select: { id: true } }))
-      throw httpError(409, "Simulations are already running for this employee.");
-    const recent = await prisma.evalRun.count({ where: { ...scope, kind: "simulation", createdAt: { gte: new Date(Date.now() - HOUR_MS) } } });
-    if (recent >= SIMULATION_LIMITS.runsPerHour) throw httpError(429, `At most ${SIMULATION_LIMITS.runsPerHour} simulation runs an hour in this workspace; try again later`);
     const suite = await regressionSuite(auth, id);
     await ensureDefaultEvaluators(scope);
-    const run = await prisma.evalRun.create({
-      data: { ...scope, datasetId: suite.id, employeeId: id, employeeVersionId: version.id, total, startedBy: auth.userId, kind: "simulation" },
-      include: runInclude,
+    // The lock makes the check and the insert one step per employee: two requests at once cannot both pass.
+    const run = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"simulation:" + id}))`;
+      if (await tx.evalRun.findFirst({ where: { ...scope, employeeId: id, kind: "simulation", status: { in: ["PENDING", "RUNNING"] } }, select: { id: true } }))
+        throw httpError(409, "Simulations are already running for this employee.");
+      const recent = await tx.evalRun.count({ where: { organizationId: scope.organizationId, kind: "simulation", createdAt: { gte: new Date(Date.now() - HOUR_MS) } } });
+      if (recent >= SIMULATION_LIMITS.runsPerHour) throw httpError(429, `At most ${SIMULATION_LIMITS.runsPerHour} simulation runs an hour in this organization; try again later`);
+      return tx.evalRun.create({
+        data: { ...scope, datasetId: suite.id, employeeId: id, employeeVersionId: version.id, total, startedBy: auth.userId, kind: "simulation" },
+        include: runInclude,
+      });
     });
     await queue("evaluation/dataset.run", { runId: run.id });
     return reply.code(202).send(toRun(run, await employeeNames(scope, [id])));

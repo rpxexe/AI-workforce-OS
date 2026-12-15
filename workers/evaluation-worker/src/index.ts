@@ -359,6 +359,7 @@ export async function runCase(runId: string, caseId: string, deps: EvaluationDep
         for await (const event of caller.stream(request)) if (event.type === "text") said += event.text;
         const end = said.indexOf(END_MARK);
         const text = (end >= 0 ? said.slice(0, end) : said).trim();
+        if (!text && end < 0) break; // a silent caller has hung up
         if (text) {
           const { reply, handedOff } = await turn(text, tools);
           lines.push({ role: "customer", content: text }, { role: "employee", content: reply || "(no reply)" });
