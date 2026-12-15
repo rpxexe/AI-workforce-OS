@@ -161,6 +161,11 @@ test("Zoho Bigin: the token is shared between separately built clients and concu
   assert.equal(tokens, 1);
   await make("rt-other").check();
   assert.equal(tokens, 2);
+  // 200 more connections push the oldest out of the cache: rt-shared fetches again.
+  for (let i = 0; i < 200; i++) await make(`rt-churn-${i}`).check();
+  const before = tokens;
+  await make("rt-shared").check();
+  assert.equal(tokens, before + 1);
 });
 
 test("Instantly: adds the lead to the campaign; needs an email", async () => {

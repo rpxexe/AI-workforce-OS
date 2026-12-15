@@ -9,7 +9,8 @@ const DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa"] as const;
 export type ZohoDataCenter = (typeof DATA_CENTERS)[number];
 
 // Module level: the API builds a client per push, and Zoho allows 10 access tokens per refresh token per 10 minutes.
-// Holds the in-flight promise too, so concurrent calls make one request. shortcut: entries are never evicted (one per connection), add a sweep if connections churn.
+// Holds the in-flight promise too, so concurrent calls make one request. Swept on insert: expired entries go, and at most MAX_TOKENS stay (oldest dropped).
+const MAX_TOKENS = 200;
 const tokens = new Map<string, { token: Promise<string>; until: number }>();
 
 export function zohoBiginCrm(options: { clientId: string; clientSecret: string; refreshToken: string; dataCenter: ZohoDataCenter; fetch?: typeof fetch }): CrmClient {
@@ -48,6 +49,9 @@ export function zohoBiginCrm(options: { clientId: string; clientSecret: string; 
         throw err;
       },
     );
+    const now = Date.now();
+    for (const [k, v] of tokens) if (v.until <= now) tokens.delete(k);
+    while (tokens.size >= MAX_TOKENS) tokens.delete(tokens.keys().next().value!); // oldest first: Map keeps insertion order
     tokens.set(cacheKey, entry);
     return entry.token;
   }
