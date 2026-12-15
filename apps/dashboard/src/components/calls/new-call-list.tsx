@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApi, useApiQuery } from "@/lib/api";
 import { guessColumns, readSheet, type ColumnMap } from "./sheet-import";
@@ -58,6 +59,8 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
   const [step, setStep] = useState<Step>("file");
   const [rows, setRows] = useState<string[][]>([]);
   const [fileError, setFileError] = useState<string>();
+  const [source, setSource] = useState<"file" | "sheet">("file");
+  const [sheetUrl, setSheetUrl] = useState("");
   const [name, setName] = useState("");
   const [employeeId, setEmployeeId] = useState<string>();
   const [off, setOff] = useState<string[]>([]); // the employee's numbers left unchecked
@@ -140,11 +143,11 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     onClose();
   };
 
-  const pickFile = async (file: File | undefined) => {
-    if (!file) return;
+  // Rows from a file or a Google Sheet feed the same state: columns are guessed, then previewed as usual.
+  const useRows = async (read: () => Promise<string[][]>, listName: string) => {
     setFileError(undefined);
     try {
-      const sheet = await readSheet(file);
+      const sheet = await read();
       if (sheet.length < 2) throw new Error("The sheet needs a header row and at least one lead.");
       if (sheet.length - 1 > MAX_ROWS) throw new Error(`A list takes at most ${MAX_ROWS.toLocaleString()} leads; this sheet has ${(sheet.length - 1).toLocaleString()}.`);
       setRows(sheet);
@@ -153,11 +156,18 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
       // Every other named column goes with the call by default, up to the limit.
       const mapped = new Set(Object.values(guessed));
       setExtra(sheet[0]!.flatMap((h, i) => (!mapped.has(i) && dataKeyOf(h) ? [i] : [])).slice(0, MAX_DATA_KEYS));
-      setName((n) => n || file.name.replace(/\.[^.]+$/, ""));
+      setName((n) => n || listName);
     } catch (err) {
       setRows([]);
       setFileError(err instanceof Error ? err.message : "This file could not be read. Save it as .xlsx or .csv and try again.");
     }
+  };
+
+  const pickFile = (file: File | undefined) => file && useRows(() => readSheet(file), file.name.replace(/\.[^.]+$/, ""));
+  const readLink = async () => {
+    setBusy(true);
+    await useRows(async () => (await api<{ rows: string[][] }>(`${base}/sheets/read`, { method: "POST", body: { url: sheetUrl.trim() }, toast: false })).rows, "Google Sheet");
+    setBusy(false);
   };
 
   const toPreview = async () => {
@@ -235,10 +245,27 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                 <AlertDescription>Cold calling is regulated (India: TRAI DND/NCPR; US: TCPA). Only call people you are allowed to call.</AlertDescription>
               </Alert>
               <Field>
-                <FieldLabel htmlFor="list-file">Lead sheet</FieldLabel>
-                <Input id="list-file" type="file" accept=".xlsx,.csv" onChange={(e) => void pickFile(e.target.files?.[0])} />
+                <FieldLabel htmlFor={source === "file" ? "list-file" : "list-sheet"}>Lead sheet</FieldLabel>
+                <ToggleGroup type="single" variant="outline" value={source} onValueChange={(v) => v && setSource(v as "file" | "sheet")} aria-label="Where the leads are">
+                  <ToggleGroupItem value="file">File</ToggleGroupItem>
+                  <ToggleGroupItem value="sheet">Google Sheet</ToggleGroupItem>
+                </ToggleGroup>
+                {source === "file" ? (
+                  <Input id="list-file" type="file" accept=".xlsx,.csv" onChange={(e) => void pickFile(e.target.files?.[0])} />
+                ) : (
+                  <div className="flex gap-2">
+                    <Input id="list-sheet" value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..." />
+                    <Button variant="outline" onClick={() => void readLink()} disabled={busy || sheetUrl.trim() === ""}>
+                      Read sheet
+                    </Button>
+                  </div>
+                )}
                 <FieldDescription>
-                  {rows.length > 1 ? `${(rows.length - 1).toLocaleString()} leads found.` : "An .xlsx or .csv with a header row: phone, and optionally name, location and budget."}
+                  {rows.length > 1
+                    ? `${(rows.length - 1).toLocaleString()} leads found.`
+                    : source === "file"
+                      ? "An .xlsx or .csv with a header row: phone, and optionally name, location and budget."
+                      : 'Share the sheet as "Anyone with the link can view". It is read once, not kept in sync.'}
                 </FieldDescription>
                 {fileError && <p className="text-sm text-destructive">{fileError}</p>}
               </Field>
