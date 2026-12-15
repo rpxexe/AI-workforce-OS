@@ -31,6 +31,8 @@ import { EmployeeReleases } from "@/components/employees/employee-releases";
 import { EmployeeTools } from "@/components/employees/employee-tools";
 import { EmployeeOverview } from "@/components/employees/employee-overview";
 import { EmployeeSetup } from "@/components/employees/employee-setup";
+import { EmployeeSimulations } from "@/components/employees/employee-simulations";
+import { PublishCheck } from "@/components/employees/publish-check";
 import { EMPLOYEE_TABS, resolveTab } from "@/components/employees/helpers.ts";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
 import { ProviderOverridesForm } from "@/components/providers/provider-overrides";
@@ -155,6 +157,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             ? "This employee goes live with this configuration."
             : `Customers will be served version ${version} instead of version ${live}. You can publish another version at any time.`,
         confirmLabel: "Publish",
+        body: real && <PublishCheck workspaceId={workspace.id} employeeId={id} version={version} />,
         onConfirm: () => run(() => api<EmployeeDetail>(`${path}/publish`, { method: "POST", body: { version }, toast: `Version ${version} published` })),
       });
     const duplicate = () =>
@@ -378,6 +381,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
            
             >
               {real && <EmployeeReleases workspaceId={workspace.id} employee={data} canEdit={isAdmin && !archived} onLiveChange={reload} />}
+            </Section>
+
+            <Section title="Simulations" description="Test scenarios an AI caller plays against the latest version. Failures warn on Publish; they never block it.">
+              {real && <EmployeeSimulations workspaceId={workspace.id} employeeId={id} version={latest.number} canEdit={isAdmin && !archived} />}
             </Section>
 
             <Section

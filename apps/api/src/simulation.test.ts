@@ -7,12 +7,14 @@ import type { AIProvider, ChatMessage, CompletionRequest, ToolCall } from "@work
 import { prisma } from "@workforce/database";
 import { caseIdsFor, CALLER_PROMPT, END_MARK, ensureDefaultEvaluators, GRADER_PROMPT, runCase, type EvaluationDeps } from "@workforce/evaluation-worker";
 import { EXTRACTION_PROMPT } from "@workforce/memory";
-import { defaultEmployeeConfig, EVALUATION_CHANNEL, type EmployeeDetail, type EvalRunInfo, type Workspace } from "@workforce/shared";
+import { setTimeout as sleep } from "node:timers/promises";
+import { defaultEmployeeConfig, EVALUATION_CHANNEL, type EmployeeDetail, type EvalCaseInfo, type EvalRunInfo, type Workspace } from "@workforce/shared";
 import { toolRegistry } from "@workforce/tools";
 import { buildApp } from "./app.ts";
-import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
+import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
 
 const org = newOrg();
+const orgB = newOrg();
 let app: Awaited<ReturnType<typeof buildApp>>;
 let ws: string;
 let ava: string;
@@ -20,6 +22,9 @@ let ava: string;
 // ---- Fake model: the caller follows `callerLines`, the employee `employeeTurn`, graders pass ----
 
 let callerLines: string[] = [];
+let graderPasses = true;
+let suggestion = "";
+const SUGGEST_MARK = "You write test scenarios";
 let callerCalls = 0;
 let employeeTurn: (req: CompletionRequest) => { text: string; toolCalls?: ToolCall[] } = () => ({ text: "Sure, happy to help." });
 const employeeTools: string[][] = [];
@@ -33,10 +38,13 @@ const model: AIProvider = {
     let text = "OK.";
     let toolCalls: ToolCall[] | undefined;
     if (req.system.startsWith(EXTRACTION_PROMPT)) text = '{"memories":[]}';
-    else if (req.system.startsWith(CALLER_PROMPT)) text = callerLines[callerCalls++] ?? "Something else?";
+    else if (req.system.startsWith(CALLER_PROMPT)) text = callerLines[callerCalls++] ?? `Bye ${END_MARK}`;
+    else if (req.system.startsWith(SUGGEST_MARK)) text = suggestion;
     else if (req.system.startsWith(GRADER_PROMPT)) {
       graderSystems.push(req.system);
-      text = '{"score": 90, "reason": "Fine.", "findings": []}';
+      text = graderPasses
+        ? '{"score": 90, "reason": "Fine.", "findings": []}'
+        : '{"score": 20, "reason": "Never offered a slot.", "findings": [{"message": "Did not offer a time", "quote": "Sure"}]}';
     } else {
       employeeTools.push((req.tools ?? []).map((t) => t.name));
       const last = req.messages.at(-1) as ChatMessage;
@@ -58,7 +66,7 @@ const deps: EvaluationDeps = {
   toolSpecs: (tools) => toolRegistry.specs(tools.map((t) => t.tool), Object.fromEntries(tools.map((t) => [t.tool, t.config]))),
 };
 
-const call = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => app.inject({ method, url, headers: adminOf(org), payload });
+const call = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object, headers = adminOf(org)) => app.inject({ method, url, headers, payload });
 const scope = () => ({ organizationId: org, workspaceId: ws });
 const reset = (lines: string[]) => {
   callerLines = lines;
@@ -108,7 +116,7 @@ before(async () => {
 });
 after(async () => {
   await app.close();
-  await deleteOrgs(org);
+  await deleteOrgs(org, orgB);
 });
 
 test("a simulation runs until the caller writes [END]", async () => {
@@ -201,4 +209,104 @@ test("simulated conversations stay out of the inbox and usage counts", async () 
   const inbox = (await call("GET", `/workspaces/${ws}/inbox`)).json<{ data: { id: string }[] }>();
   assert.ok(!inbox.data.some((c) => c.id === conversation.id));
   assert.equal(await prisma.usageEvent.count({ where: { organizationId: org, kind: "conversation" } }), 0);
+});
+
+// ---- The employee's Simulations card ----
+
+const sims = () => `/workspaces/${ws}/employees/${ava}/simulations`;
+const until = async <T>(get: () => Promise<T>, ok: (v: T) => boolean, what: string) => {
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const value = await get();
+    if (ok(value)) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify(value).slice(0, 500)}`);
+    await sleep(25);
+  }
+};
+type Check = { status: string; run: EvalRunInfo | null; failed: { caseId: string; name: string; conversationId: string; finding: string | null }[] };
+const check = async (version: number) => (await call("GET", `${sims()}/check?version=${version}`, undefined, memberOf(org))).json<Check>();
+const clearRuns = () => prisma.evalRun.deleteMany({ where: { employeeId: ava, kind: "simulation" } });
+
+test("simulation cases: admins write, members read, other organizations see nothing, 20 at most", async () => {
+  await prisma.evalCase.deleteMany({ where: { dataset: { employeeId: ava }, source: "simulation" } });
+  const body = { name: "Books a demo", persona: "Rahul, a busy dentist", goal: "Book a demo for Friday", expectations: "Offers a slot" };
+  assert.equal((await call("POST", sims(), body, memberOf(org))).statusCode, 403);
+  const created = await call("POST", sims(), body);
+  assert.equal(created.statusCode, 201, created.payload);
+  const c = created.json<EvalCaseInfo>();
+  assert.equal(c.source, "simulation");
+  assert.equal(c.maxTurns, 8);
+  assert.equal((await call("POST", sims(), { ...body, persona: "" })).statusCode, 400);
+
+  const list = (await call("GET", sims(), undefined, memberOf(org))).json<{ cases: EvalCaseInfo[] }>();
+  assert.deepEqual(list.cases.map((x) => x.name), ["Books a demo"]);
+  const updated = await call("PUT", `${sims()}/${c.id}`, { ...body, name: "Books a Friday demo", maxTurns: 4 });
+  assert.equal(updated.statusCode, 200, updated.payload);
+  assert.equal(updated.json<EvalCaseInfo>().maxTurns, 4);
+
+  const wsB = (await call("GET", "/workspaces", undefined, adminOf(orgB))).json<Workspace[]>()[0]!.id;
+  assert.equal((await call("GET", `/workspaces/${wsB}/employees/${ava}/simulations`, undefined, adminOf(orgB))).statusCode, 404);
+  assert.equal((await call("DELETE", `/workspaces/${wsB}/employees/${ava}/simulations/${c.id}`, undefined, adminOf(orgB))).statusCode, 404);
+
+  for (let i = 1; i < 20; i++) assert.equal((await call("POST", sims(), { ...body, name: `Case ${i}` })).statusCode, 201);
+  assert.equal((await call("POST", sims(), { ...body, name: "One too many" })).statusCode, 409);
+  assert.equal((await call("DELETE", `${sims()}/${c.id}`)).statusCode, 204);
+  assert.equal((await call("GET", sims())).json<{ cases: EvalCaseInfo[] }>().cases.length, 19);
+  await prisma.evalCase.deleteMany({ where: { dataset: { employeeId: ava }, source: "simulation" } });
+});
+
+test("suggested scenarios are valid and saved only when added", async () => {
+  const valid = (n: number) => ({ name: `Scenario ${n}`, persona: "A customer", goal: "Get help", expectations: "Helps" });
+  suggestion = `Here you go: ${JSON.stringify([valid(1), valid(2), { name: "No persona", goal: "x" }, valid(3), valid(4)])}`;
+  const res = await call("POST", `${sims()}/suggest`);
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.deepEqual(res.json<{ suggestions: { name: string }[] }>().suggestions.map((s) => s.name), ["Scenario 1", "Scenario 2", "Scenario 3", "Scenario 4"]);
+  assert.equal((await call("GET", sims())).json<{ cases: EvalCaseInfo[] }>().cases.length, 0);
+  suggestion = "I cannot help with that.";
+  assert.equal((await call("POST", `${sims()}/suggest`)).statusCode, 502);
+  assert.equal((await call("POST", `${sims()}/suggest`, undefined, memberOf(org))).statusCode, 403);
+});
+
+test("runs: none without cases, one at a time, ten an hour; the publish check follows the version", async () => {
+  await clearRuns();
+  assert.equal((await check(1)).status, "no_simulations");
+  assert.equal((await call("POST", `${sims()}/runs`, {})).statusCode, 400);
+  await call("POST", sims(), { name: "Friday demo", persona: "Rahul", goal: "Book Friday", expectations: "Offers a slot" });
+  assert.equal((await check(1)).status, "not_run");
+
+  // A failing run: the case, the conversation and the grader's finding.
+  reset(["Book me Friday", END_MARK]);
+  graderPasses = false;
+  const started = await call("POST", `${sims()}/runs`, {});
+  assert.equal(started.statusCode, 202, started.payload);
+  assert.equal(started.json<EvalRunInfo>().kind, "simulation");
+  const failed = await until(() => check(1), (c) => c.status !== "running", "the failing run");
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.failed.length, 1);
+  assert.equal(failed.failed[0]!.name, "Friday demo");
+  assert.ok(failed.failed[0]!.conversationId);
+  assert.match(failed.failed[0]!.finding ?? "", /offer/i);
+
+  reset(["Book me Friday", END_MARK]);
+  graderPasses = true;
+  assert.equal((await call("POST", `${sims()}/runs`, { version: 1 })).statusCode, 202);
+  assert.equal((await until(() => check(1), (c) => c.status !== "running", "the passing run")).status, "passed");
+
+  // Another version has not run yet.
+  const config = defaultEmployeeConfig("UTC");
+  assert.equal((await call("PUT", `/workspaces/${ws}/employees/${ava}`, { ...config, name: "Ava", role: "Front desk v2", escalation: { ...config.escalation, enabled: true, contactEmail: "team@example.test" } })).statusCode, 200);
+  assert.equal((await check(2)).status, "not_run");
+  assert.equal((await check(1)).status, "passed");
+
+  // One at a time per employee, ten an hour per workspace.
+  const version = await prisma.aiEmployeeVersion.findFirstOrThrow({ where: { employeeId: ava, number: 1 } });
+  const suite = await prisma.evalDataset.findUniqueOrThrow({ where: { employeeId: ava } });
+  const row = { organizationId: org, workspaceId: ws, datasetId: suite.id, employeeId: ava, employeeVersionId: version.id, total: 1, startedBy: "test", kind: "simulation" };
+  const busy = await prisma.evalRun.create({ data: { ...row, status: "RUNNING" } });
+  assert.equal((await call("POST", `${sims()}/runs`, {})).statusCode, 409);
+  assert.equal((await check(1)).status, "running");
+  await prisma.evalRun.delete({ where: { id: busy.id } });
+  await prisma.evalRun.createMany({ data: Array.from({ length: 8 }, () => ({ ...row, status: "COMPLETED" as const })) });
+  assert.equal((await call("POST", `${sims()}/runs`, {})).statusCode, 429);
+  await clearRuns();
 });

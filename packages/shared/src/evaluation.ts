@@ -210,6 +210,13 @@ export const simulationCaseSchema = z.object({
 });
 export type SimulationCase = z.infer<typeof simulationCaseSchema>;
 export const SIMULATION_LIMITS = { casesPerEmployee: 20, runsPerHour: 10 } as const;
+export type SimulationList = { cases: EvalCaseInfo[]; latestRun: EvalRunInfo | null };
+/** How the newest simulation run of one version went, shown before publishing it. It never blocks publishing. */
+export type PublishCheck = {
+  status: "passed" | "failed" | "not_run" | "running" | "no_simulations";
+  run: EvalRunInfo | null;
+  failed: { caseId: string; name: string; conversationId: string; finding: string | null }[];
+};
 
 export const datasetRunSchema = z.object({
   employeeId: z.string().min(1),

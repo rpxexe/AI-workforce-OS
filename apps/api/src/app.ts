@@ -75,6 +75,7 @@ import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
 import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
 import { employeeNames, qualityRoutes } from "./quality.ts";
+import { simulationRoutes } from "./simulations.ts";
 import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
 import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
@@ -584,6 +585,7 @@ export async function buildApp(
   inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
+  simulationRoutes(app, authenticate, ai, send);
   const evaluation: EvaluationDeps = {
     provider: ai.provider,
     embedder: getEmbedder,

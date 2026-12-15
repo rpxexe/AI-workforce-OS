@@ -131,7 +131,7 @@ export const toRun = (r: Prisma.EvalRunGetPayload<{ include: { employeeVersion: 
   completedAt: r.completedAt?.toISOString() ?? null,
 });
 
-const toCase = (c: Prisma.EvalCaseGetPayload<object>): EvalCaseInfo => ({
+export const toCase = (c: Prisma.EvalCaseGetPayload<object>): EvalCaseInfo => ({
   id: c.id,
   name: c.name,
   source: c.source as EvalCaseInfo["source"],

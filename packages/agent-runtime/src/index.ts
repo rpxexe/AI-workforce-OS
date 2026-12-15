@@ -41,6 +41,7 @@ export { buildContext, cutOffAt, systemPrompt } from "./context.ts";
 export { asksForHuman, DEFAULT_HANDOFF_MESSAGE, ruleMatches, startHandoff, toNumber, TRANSFER_TOOL, type HandoffRequest } from "./handoff.ts";
 export { suggest, toSuggestion, type CopilotInput } from "./copilot.ts";
 export { draftProgress, generateEmployee, GeneratorError, validateDraft, type GeneratorCatalog } from "./generator.ts";
+export { parseScenarios, SCENARIO_PROMPT, suggestScenarios } from "./scenarios.ts";
 export { generateWorkflow, validateWorkflowDraft, workflowProgress, type WorkflowCatalog } from "./workflow-generator.ts";
 export { ROLLOUT_INCLUDE, rolloutBucket, servedVersion } from "./rollout.ts";
 export { asciiDigits, extractEntities, parseAmount, regionOf, type ExtractedEntity } from "./entities.ts";
