@@ -181,12 +181,11 @@ export function Features() {
     <section id="product" className="scroll-mt-24">
       <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 py-24">
         <h2 className="max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-5xl">Everything an AI employee needs to do real work</h2>
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {FEATURES.map((f) => (
             <article
               key={f.id}
-             
-              className={cn("flex flex-col rounded-3xl border bg-card p-2", f.wide && "lg:col-span-2")}
+              className={cn("flex min-w-0 flex-col rounded-3xl border bg-card p-2", f.wide && "lg:col-span-2")}
             >
               <div
                 aria-hidden

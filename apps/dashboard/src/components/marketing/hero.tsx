@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AppFrame } from "@/components/marketing/app-frame";
 import { DemoButton } from "@/components/marketing/demo-button";
 import { IconCycle } from "@/components/marketing/icon-cycle";
+import { ParticleMorph } from "@/components/marketing/particle-morph";
 import { Waveform } from "@/components/marketing/waveform";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,9 @@ function Chip({ children, flush = false }: { children: React.ReactNode; flush?: 
 export function Hero() {
   return (
     <section className="relative overflow-hidden">
-      <div className="mx-auto flex max-w-6xl flex-col items-center gap-14 px-4 pt-16 pb-20 sm:pt-24">
+      {/* Behind the headline, faded out towards the edges so the text stays the focus. */}
+      <ParticleMorph className="absolute inset-x-0 top-0 h-[34rem] w-full [mask-image:radial-gradient(ellipse_at_center,black_35%,transparent_75%)] sm:h-[40rem]" />
+      <div className="relative mx-auto flex max-w-6xl flex-col items-center gap-14 px-4 pt-16 pb-20 sm:pt-24">
         <div className="flex flex-col items-center gap-6 text-center">
           <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
             AI employees
