@@ -37,3 +37,20 @@ export type GoogleCalendarStatus = {
 
 /** `POST /calendar/google/finish`: what Google sent back to the dashboard's Calendar page. */
 export const googleCalendarFinishSchema = z.object({ code: z.string().min(1).max(2000), state: z.string().min(1).max(2000) });
+
+/** `POST /workspaces/:id/calendar/external`: connect a Cal.com or Calendly account with its API key or token. */
+export const externalCalendarConnectSchema = z.object({ provider: z.enum(["calcom", "calendly"]), token: z.string().trim().min(10).max(500) });
+/** `PATCH /workspaces/:id/calendar/external`: the event type bookings are made on. */
+export const externalCalendarEventTypeSchema = z.object({ eventTypeId: z.string().min(1) });
+
+/** `GET /workspaces/:id/calendar/external`: the workspace's Cal.com or Calendly connection (never the token). */
+export type ExternalCalendarStatus = {
+  connection: {
+    provider: "calcom" | "calendly";
+    label: string;
+    eventType: { id: string; name: string } | null;
+    connectedAt: string;
+    lastError: string | null;
+    lastErrorAt: string | null;
+  } | null;
+};

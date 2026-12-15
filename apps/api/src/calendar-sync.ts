@@ -9,16 +9,18 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { prisma } from "@workforce/database";
 import { openCredentials, sealCredentials } from "@workforce/providers";
-import { googleCalendarFinishSchema, type GoogleCalendarStatus } from "@workforce/shared";
+import { externalCalendarConnectSchema, externalCalendarEventTypeSchema, googleCalendarFinishSchema, type ExternalCalendarStatus, type GoogleCalendarStatus } from "@workforce/shared";
 import type { CalendarSync, ExternalEventRef } from "@workforce/tools";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import { calComCalendar } from "./cal-com.ts";
+import { calendlyCalendar } from "./calendly.ts";
 import { consentUrl, exchangeCode, googleCalendar, CalendarError, revokeToken, type GoogleOAuth } from "./google-calendar.ts";
 
 type Scope = { organizationId: string; workspaceId: string };
 
-/** One external calendar a workspace can have connected: Google today, Cal.com and Calendly next. */
+/** One external calendar a workspace can have connected: Google, Cal.com or Calendly. */
 export type CalendarAdapter = {
   provider: ExternalEventRef["provider"];
   /** `id`: the provider's event id, when it tells (used to drop the copies of our own bookings). */
@@ -44,6 +46,23 @@ const googleAdapter = (c: ReturnType<typeof googleCalendar>): CalendarAdapter =>
   },
   cancel: (id) => c.deleteEvent(id),
 });
+const PROVIDER_NAMES: Record<CalendarAdapter["provider"], string> = { google: "Google Calendar", calcom: "Cal.com", calendly: "Calendly" };
+
+type ExternalRow = NonNullable<Awaited<ReturnType<typeof prisma.externalCalendarConnection.findFirst>>>;
+type ExternalConfig = { eventTypeId?: string; eventTypeName?: string; userUri?: string };
+const externalConfig = (row: ExternalRow) => (row.config ?? {}) as ExternalConfig;
+
+/** The vendor client for an external connection row, its token opened (and re-sealed when sealed with the previous secret). */
+async function externalClient(row: ExternalRow, config: CalendarSyncConfig & { secret: string }) {
+  const { credentials, stale } = openCredentials(row.encryptedToken, { current: config.secret, previous: config.previousSecret });
+  if (stale) await prisma.externalCalendarConnection.updateMany({ where: { id: row.id }, data: { encryptedToken: sealCredentials(credentials, config.secret) } });
+  const token = credentials.token ?? "";
+  const c = externalConfig(row);
+  return row.provider === "calendly"
+    ? calendlyCalendar({ token, userUri: c.userUri ?? null, eventTypeUri: c.eventTypeId ?? null, fetch: config.fetch })
+    : calComCalendar({ apiKey: token, eventTypeId: c.eventTypeId ?? null, fetch: config.fetch });
+}
+
 export type CalendarSyncConfig = {
   /** null: Google Calendar is not offered (no GOOGLE_CALENDAR_CLIENT_ID/_SECRET, or no AI_CREDENTIALS_KEY). */
   oauth: GoogleOAuth | null;
@@ -80,38 +99,52 @@ export function readState(state: string, secret: string, now = Date.now()) {
 
 export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forget(workspaceId: string): void } {
   const { oauth, secret, log } = config;
-  const clients = new Map<string, { sealed: string; client: CalendarAdapter }>();
+  const clients = new Map<string, { key: string; client: CalendarAdapter }>();
 
-  const clientFor = async (scope: Scope) => {
-    if (!oauth || !secret) return null;
-    const row = await prisma.googleCalendarConnection.findFirst({ where: { workspaceId: scope.workspaceId, organizationId: scope.organizationId } });
+  type Found = { client: CalendarAdapter; row: { id: string; lastError: string | null }; external: boolean };
+  const clientFor = async (scope: Scope): Promise<Found | null> => {
+    if (!secret) return null;
+    const where = { workspaceId: scope.workspaceId, organizationId: scope.organizationId };
+    const google = oauth ? await prisma.googleCalendarConnection.findFirst({ where }) : null;
+    if (google) {
+      const key = `google:${google.encryptedToken}:${google.calendarId}`;
+      const cached = clients.get(google.workspaceId);
+      if (cached?.key === key) return { row: google, client: cached.client, external: false };
+      const { credentials, stale } = openCredentials(google.encryptedToken, { current: secret, previous: config.previousSecret });
+      if (stale)
+        await prisma.googleCalendarConnection.updateMany({ where: { id: google.id }, data: { encryptedToken: sealCredentials(credentials, secret) } });
+      const client = googleAdapter(googleCalendar({ ...oauth!, refreshToken: credentials.refreshToken ?? "", calendarId: google.calendarId }, config.fetch));
+      clients.set(google.workspaceId, { key, client });
+      return { row: google, client, external: false };
+    }
+    const row = await prisma.externalCalendarConnection.findFirst({ where });
     if (!row) return null;
+    const key = `${row.provider}:${row.encryptedToken}:${JSON.stringify(row.config)}`;
     const cached = clients.get(row.workspaceId);
-    if (cached?.sealed === row.encryptedToken) return { row, client: cached.client };
-    const { credentials, stale } = openCredentials(row.encryptedToken, { current: secret, previous: config.previousSecret });
-    if (stale)
-      await prisma.googleCalendarConnection.updateMany({ where: { id: row.id }, data: { encryptedToken: sealCredentials(credentials, secret) } });
-    const client = googleAdapter(googleCalendar({ ...oauth, refreshToken: credentials.refreshToken ?? "", calendarId: row.calendarId }, config.fetch));
-    clients.set(row.workspaceId, { sealed: row.encryptedToken, client });
-    return { row, client };
+    if (cached?.key === key) return { row, client: cached.client, external: true };
+    const client = await externalClient(row, { ...config, secret });
+    clients.set(row.workspaceId, { key, client });
+    return { row, client, external: true };
   };
 
   /** Runs `work` on the workspace's calendar. Never throws: a failure is logged and kept on the connection for the dashboard. */
   const withCalendar = async <T>(scope: Scope, what: string, fallback: T, work: (c: CalendarAdapter) => Promise<T>): Promise<T> => {
-    let found: Awaited<ReturnType<typeof clientFor>> = null;
+    let found: Found | null = null;
+    const mark = (data: { lastError: string | null; lastErrorAt: Date | null }) =>
+      found!.external
+        ? prisma.externalCalendarConnection.updateMany({ where: { id: found!.row.id }, data })
+        : prisma.googleCalendarConnection.updateMany({ where: { id: found!.row.id }, data });
     try {
       found = await clientFor(scope);
       if (!found) return fallback;
       const result = await work(found.client);
-      if (found.row.lastError) await prisma.googleCalendarConnection.updateMany({ where: { id: found.row.id }, data: { lastError: null, lastErrorAt: null } });
+      if (found.row.lastError) await mark({ lastError: null, lastErrorAt: null });
       return result;
     } catch (err) {
-      log.warn({ err, workspaceId: scope.workspaceId }, `Calendar ${what} failed`);
-      const message = err instanceof CalendarError ? err.message : "Google Calendar did not answer";
-      if (found)
-        await prisma.googleCalendarConnection
-          .updateMany({ where: { id: found.row.id }, data: { lastError: `${what}: ${message}`.slice(0, 500), lastErrorAt: new Date() } })
-          .catch(() => {});
+      const name = found ? PROVIDER_NAMES[found.client.provider] : "The calendar";
+      log.warn({ err, workspaceId: scope.workspaceId }, `${name}: ${what} failed`);
+      const message = err instanceof CalendarError ? err.message : `${name} did not answer`;
+      if (found) await mark({ lastError: `${what}: ${message}`.slice(0, 500), lastErrorAt: new Date() }).catch(() => {});
       return fallback;
     }
   };
@@ -186,6 +219,8 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
     const s = readState(state, secret);
     if (!s || s.u !== auth.userId || s.o !== auth.organizationId) throw httpError(400, "This Google sign-in has expired or was started by someone else: connect again");
     const scope = await inWorkspace(auth, s.w);
+    if (await prisma.externalCalendarConnection.count({ where: { workspaceId: scope.workspaceId, organizationId: scope.organizationId } }))
+      throw httpError(409, "Disconnect Cal.com or Calendly first");
     let granted: Awaited<ReturnType<typeof exchangeCode>>;
     try {
       granted = await exchangeCode(oauth, code, config.fetch);
@@ -222,5 +257,87 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
       }
     }
     return status(scope);
+  });
+
+  // Cal.com and Calendly: one API key or token per workspace, instead of Google.
+  const externalWhere = (scope: Scope) => ({ workspaceId: scope.workspaceId, organizationId: scope.organizationId });
+  const externalStatus = async (scope: Scope): Promise<ExternalCalendarStatus> => {
+    const row = await prisma.externalCalendarConnection.findFirst({ where: externalWhere(scope) });
+    if (!row) return { connection: null };
+    const c = externalConfig(row);
+    return {
+      connection: {
+        provider: row.provider === "calendly" ? "calendly" : "calcom",
+        label: row.label,
+        eventType: c.eventTypeId ? { id: c.eventTypeId, name: c.eventTypeName ?? c.eventTypeId } : null,
+        connectedAt: row.createdAt.toISOString(),
+        lastError: row.lastError,
+        lastErrorAt: row.lastErrorAt?.toISOString() ?? null,
+      },
+    };
+  };
+  const refused = (err: unknown): never => {
+    throw httpError(400, err instanceof CalendarError ? err.message : "The calendar service did not answer: try again");
+  };
+  const needSecret = () => {
+    if (!secret) throw httpError(503, "Calendars are not set up on this server");
+    return secret;
+  };
+
+  app.get("/workspaces/:workspaceId/calendar/external", async (req) => externalStatus(await inWorkspace(member(req), params.parse(req.params).workspaceId)));
+
+  app.post("/workspaces/:workspaceId/calendar/external", async (req): Promise<ExternalCalendarStatus> => {
+    const scope = await inWorkspace(admin(req), params.parse(req.params).workspaceId);
+    const key = needSecret();
+    const { provider, token } = externalCalendarConnectSchema.parse(req.body);
+    if (await prisma.googleCalendarConnection.count({ where: externalWhere(scope) })) throw httpError(409, "Disconnect Google Calendar first");
+    let account: { label: string; userUri?: string };
+    try {
+      account = provider === "calendly" ? await calendlyCalendar({ token, userUri: null, eventTypeUri: null, fetch: config.fetch }).me() : await calComCalendar({ apiKey: token, eventTypeId: null, fetch: config.fetch }).me();
+    } catch (err) {
+      return refused(err);
+    }
+    const data = {
+      provider,
+      label: account.label,
+      encryptedToken: sealCredentials({ token }, key),
+      config: account.userUri ? { userUri: account.userUri } : {},
+      lastError: null,
+      lastErrorAt: null,
+      createdBy: scope.userId,
+    };
+    await prisma.externalCalendarConnection.upsert({ where: { workspaceId: scope.workspaceId }, create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data }, update: data });
+    sync.forget(scope.workspaceId);
+    return externalStatus(scope);
+  });
+
+  const connectedClient = async (scope: Scope) => {
+    const key = needSecret();
+    const row = await prisma.externalCalendarConnection.findFirst({ where: externalWhere(scope) });
+    if (!row) throw httpError(404, "No Cal.com or Calendly account is connected");
+    return { row, client: await externalClient(row, { ...config, secret: key }) };
+  };
+
+  app.get("/workspaces/:workspaceId/calendar/external/event-types", async (req) => {
+    const { client } = await connectedClient(await inWorkspace(member(req), params.parse(req.params).workspaceId));
+    return client.eventTypes().catch(refused);
+  });
+
+  app.patch("/workspaces/:workspaceId/calendar/external", async (req): Promise<ExternalCalendarStatus> => {
+    const scope = await inWorkspace(admin(req), params.parse(req.params).workspaceId);
+    const { eventTypeId } = externalCalendarEventTypeSchema.parse(req.body);
+    const { row, client } = await connectedClient(scope);
+    const chosen = (await client.eventTypes().catch(refused)).find((t) => t.id === eventTypeId);
+    if (!chosen) throw httpError(400, "That event type is not on this account");
+    await prisma.externalCalendarConnection.updateMany({ where: { id: row.id, organizationId: scope.organizationId }, data: { config: { ...externalConfig(row), eventTypeId: chosen.id, eventTypeName: chosen.name } } });
+    sync.forget(scope.workspaceId);
+    return externalStatus(scope);
+  });
+
+  app.delete("/workspaces/:workspaceId/calendar/external", async (req): Promise<ExternalCalendarStatus> => {
+    const scope = await inWorkspace(admin(req), params.parse(req.params).workspaceId);
+    await prisma.externalCalendarConnection.deleteMany({ where: externalWhere(scope) });
+    sync.forget(scope.workspaceId);
+    return externalStatus(scope);
   });
 }

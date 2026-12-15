@@ -10,6 +10,7 @@ import { ErrorState, PageHeader, StatTile } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BookedDayButton } from "@/components/calendar/booked-day";
+import { ExternalCalendarCard } from "@/components/calendar/external-calendar";
 import { GoogleCalendarCard } from "@/components/calendar/google-calendar";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,6 +71,7 @@ export default withWorkspace(function CalendarPage({ workspace }) {
       </PageHeader>
 
       <GoogleCalendarCard workspaceId={workspace.id} onChange={reload} />
+      <ExternalCalendarCard workspaceId={workspace.id} onChange={reload} />
 
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />

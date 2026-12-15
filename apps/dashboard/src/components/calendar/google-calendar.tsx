@@ -1,6 +1,6 @@
 "use client";
 
-import type { GoogleCalendarStatus } from "@workforce/shared";
+import type { ExternalCalendarStatus, GoogleCalendarStatus } from "@workforce/shared";
 import { CalendarSync, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
   const api = useApi();
   const isAdmin = useIsAdmin();
   const { data, loading, reload } = useApiQuery<GoogleCalendarStatus>(`/workspaces/${workspaceId}/calendar/google`);
+  const external = useApiQuery<ExternalCalendarStatus>(`/workspaces/${workspaceId}/calendar/external`);
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
   };
 
   const connection = data?.connection;
+  const otherOn = Boolean(external.data?.connection);
   return (
     <Card>
       <CardHeader>
@@ -84,13 +86,15 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
               Connected as <span className="font-medium text-foreground">{connection.email}</span>. Bookings are copied there with a Google Meet link, and its busy
               times are never offered to customers.
             </>
+          ) : otherOn ? (
+            "One calendar per workspace: disconnect Cal.com or Calendly to use Google Calendar."
           ) : data?.available === false ? (
             "Google Calendar is not set up on this server yet."
           ) : (
             "Connect this workspace's Google Calendar: employees then skip its busy times and copy each booking there with a Google Meet link."
           )}
         </CardDescription>
-        {isAdmin && data?.available && (
+        {isAdmin && data?.available && (connection || !otherOn) && (
           <CardAction>
             {connection ? (
               <Button variant="outline" onClick={disconnect} disabled={working}>

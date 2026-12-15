@@ -29,6 +29,7 @@ model Organization {
   toolExecutions ToolExecution[]
   calendarEvents CalendarEvent[]
   googleCalendarConnections GoogleCalendarConnection[]
+  externalCalendarConnections ExternalCalendarConnection[]
   phoneNumbers   PhoneNumber[]
   calls          Call[]
   workflows      Workflow[]
@@ -1368,6 +1369,27 @@ model GoogleCalendarConnection {
   /** Sealed { refreshToken } (sealCredentials with AI_CREDENTIALS_KEY). */
   encryptedToken String
   /** The last Google failure (sign-in, read or write), cleared on the next success. */
+  lastError      String?
+  lastErrorAt    DateTime?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
+
+/// A workspace's Cal.com or Calendly account (one calendar per workspace: not together with Google).
+model ExternalCalendarConnection {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String       @unique
+  /// calcom | calendly
+  provider       String
+  /// The account shown in the dashboard.
+  label          String
+  /// Sealed { token } (sealCredentials with AI_CREDENTIALS_KEY).
+  encryptedToken String
+  /// { eventTypeId?, userUri? }: the event type bookings are made on (Calendly: its URI) and Calendly's user.
+  config         Json         @default("{}")
   lastError      String?
   lastErrorAt    DateTime?
   createdBy      String

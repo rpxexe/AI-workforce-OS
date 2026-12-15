@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, type EmployeeDetail, type GoogleCalendarStatus, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, type EmployeeDetail, type ExternalCalendarStatus, type GoogleCalendarStatus, type Workspace } from "@workforce/shared";
 import { createToolExecutor, toolRegistry, zonedTime } from "@workforce/tools";
 import { buildApp } from "./app.ts";
 import { calendarSync, readState, signState } from "./calendar-sync.ts";
@@ -193,5 +193,99 @@ test("a test app without an OAuth client offers no Google Calendar", async () =>
     assert.equal((await plain.inject({ method: "POST", url: `/workspaces/${ws}/calendar/google/connect`, headers: adminOf(org) })).statusCode, 503);
   } finally {
     await plain.close();
+  }
+});
+
+const CAL_TOKEN = "cal_live_secret_token_123";
+const cal = { revoked: false, calls: [] as Call[] };
+const fakeCal = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = String(input);
+  const method = init?.method ?? "GET";
+  cal.calls.push({ method, url, body: String(init?.body ?? "") });
+  if (cal.revoked) return json(401, { error: { message: "Invalid API key" } });
+  if (url.endsWith("/me")) return json(200, { data: { username: "ana-cal" } });
+  if (url.endsWith("/event-types")) return json(200, { data: [{ id: 5, title: "30 min" }] });
+  if (url.includes("/bookings?")) return json(200, { data: [] });
+  if (method === "POST" && url.endsWith("/bookings")) return json(200, { data: { uid: "cal-uid-1", meetingUrl: "https://cal.com/video/x" } });
+  return json(200, { data: {} });
+}) as typeof fetch;
+
+test("Cal.com: connect, pick an event type, book, and survive a revoked key", async () => {
+  const other = newOrg();
+  const ext = await buildApp({ authenticate: headerAuth, logger: false, credentialsKey: KEY, googleCalendar: { fetch: fakeCal } });
+  const seen: string[] = [];
+  const url = `/workspaces/${ws}/calendar/external`;
+  const call = async (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, headers: Record<string, string>, payload?: unknown) => {
+    const res = await ext.inject({ method, url: `${url}${path}`, headers, payload: payload as object | undefined });
+    seen.push(res.body);
+    return res;
+  };
+  try {
+    assert.equal((await call("GET", "", adminOf(other))).statusCode, 404);
+    assert.deepEqual((await call("GET", "", memberOf(org))).json<ExternalCalendarStatus>(), { connection: null });
+    assert.equal((await call("POST", "", memberOf(org), { provider: "calcom", token: CAL_TOKEN })).statusCode, 403);
+
+    await prisma.googleCalendarConnection.create({ data: { organizationId: org, workspaceId: ws, email: "g@x.com", encryptedToken: "x", createdBy: "t" } });
+    const blocked = await call("POST", "", adminOf(org), { provider: "calcom", token: CAL_TOKEN });
+    assert.equal(blocked.statusCode, 409);
+    assert.match(blocked.json<{ error: string }>().error, /Disconnect Google Calendar first/);
+    await prisma.googleCalendarConnection.deleteMany({ where: { workspaceId: ws } });
+
+    cal.revoked = true;
+    const refused = await call("POST", "", adminOf(org), { provider: "calcom", token: CAL_TOKEN });
+    assert.equal(refused.statusCode, 400);
+    assert.match(refused.json<{ error: string }>().error, /Invalid API key/);
+    cal.revoked = false;
+
+    const done = await call("POST", "", adminOf(org), { provider: "calcom", token: CAL_TOKEN });
+    assert.equal(done.statusCode, 200);
+    const c = done.json<ExternalCalendarStatus>().connection;
+    assert.equal(c?.label, "ana-cal");
+    assert.equal(c?.eventType, null);
+    assert.ok(!(await prisma.externalCalendarConnection.findUniqueOrThrow({ where: { workspaceId: ws } })).encryptedToken.includes(CAL_TOKEN));
+
+    assert.deepEqual((await call("GET", "/event-types", memberOf(org))).json(), [{ id: "5", name: "30 min" }]);
+    assert.equal((await call("PATCH", "", memberOf(org), { eventTypeId: "5" })).statusCode, 403);
+    const picked = await call("PATCH", "", adminOf(org), { eventTypeId: "5" });
+    assert.deepEqual(picked.json<ExternalCalendarStatus>().connection?.eventType, { id: "5", name: "30 min" });
+    assert.equal((await call("PATCH", "", adminOf(org), { eventTypeId: "999" })).statusCode, 400);
+
+    const sync = calendarSync({ oauth: null, secret: KEY, fetch: fakeCal, log: app.log });
+    const customer = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "ext-1" } });
+    const run = async (name: string, input: unknown, key: string) => {
+      const out = await createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: async () => {}, calendar: sync } }).execute(
+        { id: key, name, input },
+        { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId: customer.id, channel: "web_chat", timezone: IST, workingHours: defaultEmployeeConfig(IST).workingHours },
+        AbortSignal.timeout(10_000),
+      );
+      return JSON.parse(out.result.content) as Record<string, unknown>;
+    };
+    const d = new Date(Date.now() + 28 * 86_400_000);
+    while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
+    const date = d.toISOString().slice(0, 10);
+
+    cal.calls.length = 0;
+    const booked = await run("calendar_book_meeting", { title: "Demo", date, time: "11:00", attendeeName: "Rahul", attendeeEmail: "rahul@example.com" }, "ex-b1");
+    assert.equal(booked.status, "booked");
+    assert.ok(cal.calls.some((x) => x.method === "POST" && x.url.endsWith("/bookings")));
+    const ev = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: String(booked.eventId) } });
+    assert.equal(ev.externalProvider, "calcom");
+    assert.equal(ev.externalEventId, "cal-uid-1");
+
+    cal.revoked = true;
+    const av = await run("calendar_check_availability", { date, durationMinutes: 30 }, "ex-av");
+    assert.ok(Array.isArray(av.slots) || av.busy !== undefined);
+    const later = await run("calendar_book_meeting", { title: "Later", date, time: "15:00", attendeeEmail: "r@example.com" }, "ex-b2");
+    assert.equal(later.status, "booked");
+    const failing = await call("GET", "", memberOf(org));
+    assert.match(failing.json<ExternalCalendarStatus>().connection?.lastError ?? "", /Invalid API key/);
+    cal.revoked = false;
+
+    assert.equal((await call("DELETE", "", memberOf(org))).statusCode, 403);
+    assert.equal((await call("DELETE", "", adminOf(org))).json<ExternalCalendarStatus>().connection, null);
+    assert.ok(seen.every((b) => !b.includes(CAL_TOKEN)), "the token never appears in a response");
+  } finally {
+    await prisma.externalCalendarConnection.deleteMany({ where: { workspaceId: ws } });
+    await ext.close();
   }
 });
