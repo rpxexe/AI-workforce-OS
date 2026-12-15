@@ -27,10 +27,11 @@ export function calComCalendar(o: { apiKey: string; eventTypeId: string | null; 
   const adapter: CalendarAdapter = {
     provider: "calcom",
     async busy(from, to) {
-      const q = new URLSearchParams({ status: "upcoming", afterStart: from.toISOString(), beforeEnd: to.toISOString() });
+      // afterStart/beforeEnd are the only range filters, and they drop bookings that straddle an edge: widen by a day, keep the overlaps.
+      const q = new URLSearchParams({ status: "upcoming", afterStart: new Date(from.getTime() - 86_400_000).toISOString(), beforeEnd: new Date(to.getTime() + 86_400_000).toISOString() });
       // shortcut: first page only (default page size), follow pagination.nextCursor if a range ever holds more bookings
       const body = await call<{ data?: { uid: string; start: string; end: string }[] }>("GET", `/bookings?${q}`, V.bookingsList);
-      return (body.data ?? []).map((b) => ({ startsAt: new Date(b.start), endsAt: new Date(b.end), id: b.uid }));
+      return (body.data ?? []).map((b) => ({ startsAt: new Date(b.start), endsAt: new Date(b.end), id: b.uid })).filter((b) => b.endsAt > from && b.startsAt < to);
     },
     async create(e) {
       if (!o.eventTypeId || !e.attendeeEmail) return null;

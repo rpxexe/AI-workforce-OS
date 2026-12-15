@@ -26,6 +26,25 @@ test("cal.com: busy maps bookings", async () => {
   assert.ok(f.calls[0]!.headers["cal-api-version"]);
 });
 
+test("cal.com: busy asks for a wider range and keeps only bookings overlapping the window", async () => {
+  const f = fake(() => ({
+    json: {
+      data: [
+        { uid: "before", start: "2029-12-31T20:00:00Z", end: "2029-12-31T23:00:00Z" },
+        { uid: "straddle-start", start: "2029-12-31T23:30:00Z", end: "2030-01-01T00:30:00Z" },
+        { uid: "inside", start: "2030-01-01T10:00:00Z", end: "2030-01-01T11:00:00Z" },
+        { uid: "straddle-end", start: "2030-01-01T23:30:00Z", end: "2030-01-02T01:00:00Z" },
+        { uid: "after", start: "2030-01-02T02:00:00Z", end: "2030-01-02T03:00:00Z" },
+      ],
+    },
+  }));
+  const r = await calComCalendar({ apiKey: "k", eventTypeId: "5", fetch: f.fetch }).busy(new Date("2030-01-01T00:00:00Z"), new Date("2030-01-02T00:00:00Z"));
+  assert.deepEqual(r.map((b) => b.id), ["straddle-start", "inside", "straddle-end"]);
+  const q = new URL(f.calls[0]!.url).searchParams;
+  assert.equal(q.get("afterStart"), "2029-12-31T00:00:00.000Z");
+  assert.equal(q.get("beforeEnd"), "2030-01-03T00:00:00.000Z");
+});
+
 test("cal.com: create sends body, no email makes no call", async () => {
   const f = fake(() => ({ json: { data: { uid: "u2", meetingUrl: "https://meet/x" } } }));
   const c = calComCalendar({ apiKey: "k", eventTypeId: "5", fetch: f.fetch });
