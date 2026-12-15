@@ -197,12 +197,15 @@ test("a test app without an OAuth client offers no Google Calendar", async () =>
 });
 
 const CAL_TOKEN = "cal_live_secret_token_123";
-const cal = { revoked: false, calls: [] as Call[] };
+const cal = { revoked: false, calls: [] as Call[], rejected: [] as string[] };
 const fakeCal = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const method = init?.method ?? "GET";
   cal.calls.push({ method, url, body: String(init?.body ?? "") });
-  if (cal.revoked) return json(401, { error: { message: "Invalid API key" } });
+  if (cal.revoked) {
+    cal.rejected.push(url);
+    return json(401, { error: { message: "Invalid API key" } });
+  }
   if (url.endsWith("/me")) return json(200, { data: { username: "ana-cal" } });
   if (url.endsWith("/event-types")) return json(200, { data: [{ id: 5, title: "30 min" }] });
   if (url.includes("/bookings?")) return json(200, { data: [] });
@@ -274,9 +277,13 @@ test("Cal.com: connect, pick an event type, book, and survive a revoked key", as
 
     cal.revoked = true;
     const av = await run("calendar_check_availability", { date, durationMinutes: 30 }, "ex-av");
-    assert.ok(Array.isArray(av.slots) || av.busy !== undefined);
+    assert.ok(Array.isArray(av.slots) && av.slots.length > 0);
+    assert.ok(cal.rejected.some((u) => u.includes("/bookings")), "the revoked key was really refused on /bookings");
     const later = await run("calendar_book_meeting", { title: "Later", date, time: "15:00", attendeeEmail: "r@example.com" }, "ex-b2");
     assert.equal(later.status, "booked");
+    const laterRow = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: String(later.eventId) } });
+    assert.equal(laterRow.externalProvider, null);
+    assert.equal(laterRow.externalEventId, null);
     const failing = await call("GET", "", memberOf(org));
     assert.match(failing.json<ExternalCalendarStatus>().connection?.lastError ?? "", /Invalid API key/);
     cal.revoked = false;
