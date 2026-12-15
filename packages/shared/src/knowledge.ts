@@ -1,12 +1,17 @@
 import { z } from "zod";
 
-export const KNOWLEDGE_KINDS = ["pdf", "docx", "txt", "csv"] as const;
+export const KNOWLEDGE_KINDS = ["pdf", "docx", "txt", "csv", "md", "html", "xlsx", "pptx"] as const;
 export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
+/** Other extensions of the same kinds. */
+const ALIASES: Record<string, KnowledgeKind> = { markdown: "md", htm: "html" };
+
 /** The kind of a file, from its extension; undefined when it is not one we can read. */
-export const knowledgeKindOf = (fileName: string) =>
-  KNOWLEDGE_KINDS.find((kind) => fileName.toLowerCase().endsWith(`.${kind}`));
+export const knowledgeKindOf = (fileName: string): KnowledgeKind | undefined => {
+  const extension = fileName.toLowerCase().split(".").pop() ?? "";
+  return fileName.includes(".") ? (KNOWLEDGE_KINDS.find((kind) => kind === extension) ?? ALIASES[extension]) : undefined;
+};
 
 export const knowledgeSourceSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(80),
@@ -19,7 +24,7 @@ export const uploadQuerySchema = z.object({
     .trim()
     .min(1)
     .max(200)
-    .refine((name) => knowledgeKindOf(name) !== undefined, "Upload a PDF, DOCX, TXT or CSV file"),
+    .refine((name) => knowledgeKindOf(name) !== undefined, "Upload a PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file"),
 });
 
 export const KNOWLEDGE_SOURCE_FILTERS = ["all", "filled", "empty"] as const;

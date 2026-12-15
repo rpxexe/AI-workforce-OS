@@ -10,6 +10,9 @@ const wf = createClient({ apiKey: process.env.WORKFORCE_API_KEY!, baseUrl: "http
 
 const { reply } = await wf.employees.sendMessage("EMPLOYEE_ID", { message: "What are your hours?", customer: "rahul@example.com" });
 
+// Fill {{plan}} in the employee's instructions; the value stays on the conversation for later messages.
+await wf.employees.sendMessage("EMPLOYEE_ID", { message: "Can I upgrade?", variables: { plan: "Gold" } });
+
 for await (const event of wf.employees.streamMessage("EMPLOYEE_ID", { message: "Hi" }))
   if (event.type === "text") process.stdout.write(event.text);
 

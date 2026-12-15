@@ -11,7 +11,7 @@ import {
 } from "@workforce/ai-provider";
 import { resendFromEnv, testEmailSender, whatsappProvidersFromEnv, type EmailProvider, type WhatsAppProvider } from "@workforce/channels";
 import { prisma } from "@workforce/database";
-import { analyzeWorkspace, finishRun, queueDueEvaluations, runCase, runEvaluation, workspacesWithFailures, type EvaluationDeps } from "@workforce/evaluation-worker";
+import { analyzeWorkspace, caseIdsFor, finishRun, queueDueEvaluations, runCase, runEvaluation, workspacesWithFailures, type EvaluationDeps } from "@workforce/evaluation-worker";
 import { processDocument } from "@workforce/knowledge";
 import { memoryService, type MemoryService } from "@workforce/memory";
 import { sttFromEnv } from "@workforce/stt";
@@ -75,6 +75,7 @@ import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
 import { statusRoutes } from "./status/routes.ts";
 import { reportRoutes } from "./reports.ts";
 import { employeeNames, qualityRoutes } from "./quality.ts";
+import { simulationRoutes } from "./simulations.ts";
 import { customerEmail, handoffEmail, handoffWhy, meetingReminderEmail } from "./email-templates.ts";
 import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
@@ -584,7 +585,17 @@ export async function buildApp(
   inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
-  const evaluation: EvaluationDeps = { provider: ai.provider, embedder: getEmbedder, timeoutMs: ai.timeoutMs };
+  simulationRoutes(app, authenticate, ai, send, shared.count);
+  const evaluation: EvaluationDeps = {
+    provider: ai.provider,
+    embedder: getEmbedder,
+    timeoutMs: ai.timeoutMs,
+    toolSpecs: (granted) => toolRegistry.specs(granted.map((t) => t.tool), Object.fromEntries(granted.map((t) => [t.tool, t.config]))),
+    validateTool: (name, input) => {
+      const parsed = toolRegistry.get(name)?.input.safeParse(input);
+      return !parsed || parsed.success ? null : parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+    },
+  };
 
   const engine = createWorkflowEngine(
     {
@@ -781,11 +792,7 @@ export async function buildApp(
     "evaluation/dataset.run": {
       retries: 0, // replays spend money; cases already graded are skipped if a step runs again
       async handler({ runId }, step) {
-        const cases = await step.run("cases", async () => {
-          const run = await prisma.evalRun.findUnique({ where: { id: runId }, select: { datasetId: true } });
-          if (!run) return [];
-          return (await prisma.evalCase.findMany({ where: { datasetId: run.datasetId }, orderBy: { createdAt: "asc" }, select: { id: true } })).map((c) => c.id);
-        });
+        const cases = await step.run("cases", () => caseIdsFor(runId));
         try {
           for (const caseId of cases) await step.run(`case-${caseId}`, () => runCase(runId, caseId, evaluation));
           await step.run("finish", () => finishRun(runId));

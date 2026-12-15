@@ -21,7 +21,7 @@ export const FEATURES: { id: string; icon: LucideIcon; title: string; text: stri
     id: "handoff",
     icon: Headset,
     title: "Humans in the loop",
-    text: "It hands a conversation to your team when a customer asks, when it is unsure, or when the stakes are high. A Copilot drafts the reply.",
+    text: "It hands a conversation to your team when a customer asks, when it is unsure, or when the stakes are high. Sidekick drafts the reply.",
     wide: true,
   },
   { id: "quality", icon: ShieldCheck, title: "Quality checks", text: "Conversations are graded for accuracy, tone and policy, and failing patterns become suggested improvements." },

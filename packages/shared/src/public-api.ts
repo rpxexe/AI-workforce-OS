@@ -11,6 +11,7 @@ import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
 import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
+import { variablesSchema } from "./variables.ts";
 import { bridgeCallSchema } from "./voice.ts";
 import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
@@ -29,6 +30,8 @@ export const publicEmployee = z.object({
   /** The version customers talk to; null until published. */
   publishedVersion: z.number().int().nullable(),
   latestVersion: z.number().int(),
+  /** Labels set in the dashboard (read-only here). */
+  tags: z.array(z.string()),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
@@ -341,6 +344,8 @@ export const sendMessageBody = z.object({
   conversationId: z.string().min(1).optional(),
   /** Who is writing (email, phone or your own id), for a new conversation: the employee remembers them across channels. */
   customer: z.string().trim().min(1).max(200).optional(),
+  /** Values for {{tags}} in the employee's instructions, kept on the conversation for later messages; null removes one. */
+  variables: variablesSchema.optional(),
 });
 export const sendMessageResult = z.object({
   conversationId: id,
@@ -451,7 +456,7 @@ export const PUBLIC_ROUTES = {
   },
   uploadDocument: {
     method: "POST", path: "/v1/knowledge/sources/{id}/documents", scope: "knowledge:write", tag: "Knowledge",
-    summary: "Upload a PDF, DOCX, TXT or CSV file (base64, up to 10 MB); it is processed in the background (status pending -> ready)",
+    summary: "Upload a PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML file (base64, up to 10 MB); it is processed in the background (status pending -> ready)",
     params: idParams, body: z.object({ name: z.string().trim().min(1).max(200), contentBase64: z.string().min(1) }),
     response: publicKnowledgeDocument, status: 201, idempotent: true, bodyLimit: 15 * 1024 * 1024,
   },

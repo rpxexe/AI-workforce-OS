@@ -749,6 +749,23 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
 - **Tool `describe(config)`**: a tool's description can depend on its config (e.g. `sheets_lookup` names the searched
   column); `specs()` callers pass the config.
 
+## Agent builder, Phase G1 (2026-12-15, spec `docs/superpowers/specs/2026-12-15-agent-builder-design.md`)
+
+- Columns: `AiEmployee.tags String[]` (GIN index), `Conversation.variables Json?`, `EvalCase.persona/goal/maxTurns`,
+  `EvalRun.kind` (`replay` | `simulation`).
+- Variables: `packages/shared/src/variables.ts` (`fillVariables`, `mergeVariables`, `variablesFrom`, `renderEmployee`).
+  `runTurn` merges `TurnInput.variables` into the stored ones, adds built-ins and renders the employee before building
+  context. Sources: `/v1` and test-chat `variables`, a call's context and post-call variables (voice session).
+- Routes: `PUT /workspaces/:ws/employees/:id/tags`; `?tag=` on the employee list;
+  `/workspaces/:ws/employees/:id/simulations` (`GET`, `POST`, `PUT|DELETE /:caseId`, `POST /suggest`, `POST /runs`,
+  `GET /check?version=`) in `apps/api/src/simulations.ts`; the assistant route takes `employee: { id, draft, focus? }`
+  and returns `proposal`.
+- Simulations: `workers/evaluation-worker/src/simulate.ts` (caller prompt, `END_MARK`, `simulatedExecutor`);
+  `runCase` branches on `source === "simulation"`; scenario suggestions in `packages/agent-runtime/src/scenarios.ts`.
+- Knowledge parser: Markdown and HTML as text, XLSX through `read-excel-file`, PPTX by unzipping slides (`fflate`).
+- Dashboard: Simulations and Code cards and the Publish check on the employee page; `lib/avo-editor.ts` connects the
+  editor form to the Avo window (`AvoHelper` registers the form; `openAvo` opens Avo, with a question and focus).
+
 ## Workflows
 
 ```

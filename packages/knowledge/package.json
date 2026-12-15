@@ -4,11 +4,16 @@
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test \"src/**/*.test.ts\""
+  },
   "dependencies": {
     "@workforce/ai-provider": "workspace:*",
     "@workforce/database": "workspace:*",
     "@workforce/shared": "workspace:*",
+    "fflate": "^0.8.4",
     "mammoth": "^1.13.0",
+    "read-excel-file": "^9.3.20",
     "unpdf": "^2.2.1"
   }
 }

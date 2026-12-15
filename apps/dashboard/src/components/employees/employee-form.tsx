@@ -17,6 +17,8 @@ import { WorkingHoursEditor } from "@/components/employees/working-hours-editor"
 import { EmployeeCalls } from "@/components/employees/employee-calls";
 import { EmployeeCallQuality } from "@/components/employees/employee-call-quality";
 import { PostCallVariables } from "@/components/employees/post-call-variables";
+import { VariablesHint } from "@/components/employees/variables-hint";
+import { AvoHelper, type AvoFocus } from "@/components/employees/avo-helper";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -79,6 +81,7 @@ export function EmployeeForm({
   onSubmit,
   onEdit,
   ambientPath,
+  avo,
 }: {
   initial: EmployeeConfig;
   submitLabel: string;
@@ -90,6 +93,8 @@ export function EmployeeForm({
   onEdit?: (form: EmployeeConfig) => void;
   /** The employee's background-sound upload route; only an existing employee has one. */
   ambientPath?: string;
+  /** An existing employee: Avo can read and fill this form (see AvoHelper). */
+  avo?: { workspaceId: string; employeeId: string; focus?: AvoFocus };
 }) {
   const [form, setForm] = useState(initial);
   const [issues, setIssues] = useState<Issues>({});
@@ -139,6 +144,17 @@ export function EmployeeForm({
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-6">
+      {avo && (
+        <AvoHelper
+          {...avo}
+          form={form}
+          apply={(patch) => {
+            const next = { ...form, ...patch };
+            setForm(next);
+            onEdit?.(next);
+          }}
+        />
+      )}
       <Section title="Identity" description="How this employee appears to your team and your customers.">
         <div className="flex flex-col gap-1.5">
           <span id="avatar-label" className="text-sm font-medium">
@@ -255,6 +271,7 @@ export function EmployeeForm({
             {...invalid("systemInstructions", issues.systemInstructions)}
           />
         </Field>
+        <VariablesHint texts={[form.description, form.personality, form.systemInstructions, ...form.goals]} />
       </Section>
 
       <Section title="Goals" description="Outcomes this employee works toward. Up to 20.">

@@ -5,7 +5,7 @@ import { setupSteps } from "./setup-steps.ts";
 
 const employee = (publishedVersion: number | null): EmployeeSummary => ({
   id: "e1", name: "Asha", role: "Receptionist", description: "", avatar: "bot", language: "en",
-  status: "DRAFT", latestVersion: 1, publishedVersion, updatedAt: "2026-01-01T00:00:00.000Z",
+  status: "DRAFT", latestVersion: 1, publishedVersion, updatedAt: "2026-01-01T00:00:00.000Z", tags: [],
 });
 const summary = (list: EmployeeSummary[], setup = { knowledgeSources: 0, testChats: 0, channels: 0 }) => ({
   employees: { counts: { ACTIVE: 0, PAUSED: 0, DRAFT: list.length, ARCHIVED: 0 }, list },

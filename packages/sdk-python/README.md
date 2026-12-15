@@ -11,6 +11,9 @@ wf = Client(api_key=os.environ["WORKFORCE_API_KEY"], base_url="https://api.examp
 answer = wf.employees.send_message("EMPLOYEE_ID", message="What are your hours?", customer="rahul@example.com")
 print(answer["reply"]["text"])
 
+# Fill {{plan}} in the employee's instructions; the value stays on the conversation for later messages.
+wf.employees.send_message("EMPLOYEE_ID", message="Can I upgrade?", variables={"plan": "Gold"})
+
 for event in wf.employees.stream_message("EMPLOYEE_ID", message="Hi"):
     if event["type"] == "text":
         print(event["text"], end="")

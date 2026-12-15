@@ -43,6 +43,7 @@ let wsB: string;
 let ava: string;
 
 let modelCalls = 0;
+let lastSystem = "";
 const model: AIProvider = {
   name: "fake",
   model: "fake-1",
@@ -53,6 +54,7 @@ const model: AIProvider = {
       return;
     }
     modelCalls++;
+    lastSystem = req.system;
     yield { type: "text", text: "Happy to help." };
     yield { type: "done", inputTokens: 1, outputTokens: 1 };
   },
@@ -241,6 +243,7 @@ test("the public API through the SDK: messages, idempotency, paging, shapes, eve
   assert.deepEqual(Object.keys(employees.data[0]!).sort(), Object.keys(PUBLIC_ROUTES.getEmployee.response.shape).sort());
   assert.equal(employees.data[0]!.status, "active");
   assert.equal(employees.data[0]!.publishedVersion, 1);
+  assert.deepEqual(employees.data[0]!.tags, []);
 
   // A message with an idempotency key: the retry replays the first answer, the model is called once.
   modelCalls = 0;
@@ -683,7 +686,8 @@ wf = Client(api_key=sys.argv[1], base_url=sys.argv[2], max_retries=0)
 out = {"employees": len(wf.employees.list(limit=5)["data"])}
 answer = wf.employees.send_message(sys.argv[3], message="Hi from Python", customer="py@example.com")
 out["reply"] = answer["reply"]["text"]
-out["stream"] = [e["type"] for e in wf.employees.stream_message(sys.argv[3], message="Again", conversation_id=answer["conversationId"])]
+out["stream"] = [e["type"] for e in wf.employees.stream_message(sys.argv[3], message="Again", conversation_id=answer["conversationId"], variables={"tier": "vip"})]
+out["conversation"] = wf.employees.send_message(sys.argv[3], message="With a plan", variables={"plan": "Gold"})["conversationId"]
 try:
     wf.customers.list()
 except WorkforceError as err:
@@ -707,7 +711,11 @@ print(json.dumps(out))
     child.on("close", (status: number | null) => resolve({ status, stdout, stderr }));
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
+  const out = JSON.parse(result.stdout) as Record<string, unknown>;
+  const stored = await prisma.conversation.findUniqueOrThrow({ where: { id: out.conversation as string }, select: { variables: true } });
+  assert.deepEqual(stored.variables, { plan: "Gold" });
+  delete out.conversation;
+  assert.deepEqual(out, {
     employees: 2,
     reply: "Happy to help.",
     stream: ["text", "done"],
@@ -715,4 +723,47 @@ print(json.dumps(out))
     verified: "message.sent",
     tampered: "refused",
   });
+});
+
+test("variables sent through /v1 reach the prompt and persist", async () => {
+  const { secret } = await createKey(["employees:read", "conversations:write"]);
+  const wf = createClient({ apiKey: secret, fetch: viaApp, maxRetries: 0 });
+  const config = defaultEmployeeConfig("UTC");
+  const created = await call("POST", `/workspaces/${ws}/employees`, { ...config, name: "Vera", role: "Account manager", systemInstructions: "The customer is on the {{plan}} plan." });
+  assert.equal(created.statusCode, 201, created.payload);
+  const vera = created.json<EmployeeDetail>().id;
+  assert.equal((await call("POST", `/workspaces/${ws}/employees/${vera}/publish`, { version: 1 })).statusCode, 200);
+
+  const first = await wf.employees.sendMessage(vera, { message: "Hi", variables: { plan: "Gold" } });
+  assert.match(lastSystem, /on the Gold plan/);
+  // Kept for the next message, and replaced by a newer value.
+  await wf.employees.sendMessage(vera, { message: "Still there?", conversationId: first.conversationId });
+  assert.match(lastSystem, /on the Gold plan/);
+  await wf.employees.sendMessage(vera, { message: "Upgraded", conversationId: first.conversationId, variables: { plan: "Silver" } });
+  assert.match(lastSystem, /on the Silver plan/);
+  const streamed: string[] = [];
+  for await (const event of wf.employees.streamMessage(vera, { message: "Streamed", variables: { plan: "Bronze" } })) streamed.push(event.type);
+  assert.deepEqual(streamed, ["text", "done"]);
+  assert.match(lastSystem, /on the Bronze plan/);
+
+  const badKey = await call("POST", `/v1/employees/${vera}/messages`, { message: "x", variables: { "Bad-Key": 1 } }, bearer(secret));
+  assert.equal(badKey.statusCode, 400, badKey.payload);
+  assert.equal(badKey.json().error.type, "invalid_request");
+  assert.match(JSON.stringify(badKey.json().error.issues), /variables/);
+  const tooMany = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`k${i}`, i]));
+  const many = await call("POST", `/v1/employees/${vera}/messages`, { message: "x", variables: tooMany }, bearer(secret));
+  assert.equal(many.statusCode, 400, many.payload);
+
+  // A conversation already holding 20 keys refuses a 21st, keeps updates to existing keys, and is left unchanged.
+  const twenty = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
+  const full = await wf.employees.sendMessage(vera, { message: "Fill", variables: twenty });
+  const over = await call("POST", `/v1/employees/${vera}/messages`, { message: "x", conversationId: full.conversationId, variables: { extra: 1 } }, bearer(secret));
+  assert.equal(over.statusCode, 400, over.payload);
+  assert.match(over.payload, /At most 20 variables per conversation/);
+  assert.deepEqual((await prisma.conversation.findUniqueOrThrow({ where: { id: full.conversationId }, select: { variables: true } })).variables, twenty);
+  await wf.employees.sendMessage(vera, { message: "Update", conversationId: full.conversationId, variables: { k0: "changed", k1: null } });
+
+  const doc = (await call("GET", "/v1/openapi.json", undefined, {})).json<{ paths: Record<string, { post?: { requestBody: { content: Record<string, { schema: { properties: Record<string, unknown> } }> } } }> }>();
+  for (const spec of [PUBLIC_ROUTES.sendMessage, PUBLIC_ROUTES.streamMessage])
+    assert.ok(doc.paths[spec.path]?.post?.requestBody.content["application/json"]?.schema.properties.variables, spec.path);
 });

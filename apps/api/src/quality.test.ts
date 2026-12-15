@@ -13,6 +13,7 @@ import {
   defaultEmployeeConfig,
   type ChatStreamEvent,
   type DatasetDetail,
+  type DatasetSummary,
   type EmployeeDetail,
   type EvalCaseInfo,
   type EvalRunDetail,
@@ -385,4 +386,35 @@ test("regression datasets:cases from a real conversation and by hand, replayed a
   assert.equal((await call("DELETE", `${path}/cases/${copied.json<EvalCaseInfo>().id}`)).statusCode, 204);
   assert.equal((await call("DELETE", path)).statusCode, 204);
   assert.equal((await call("GET", `/workspaces/${ws}/eval-runs/${runId}`)).statusCode, 404);
+});
+
+test("the dataset page lists replay cases, not simulations", async () => {
+  const { id } = (await call("POST", `/workspaces/${ws}/datasets`, { name: "Mixed" })).json<{ id: string }>();
+  await prisma.evalCase.createMany({
+    data: [
+      { datasetId: id, name: "Replay", source: "synthetic", messages: [{ role: "customer", content: "Hi" }] },
+      { datasetId: id, name: "Sim", source: "simulation", messages: [] },
+    ],
+  });
+  const detail = (await call("GET", `/workspaces/${ws}/datasets/${id}`)).json<DatasetDetail>();
+  assert.deepEqual(detail.caseList.map((c) => c.name), ["Replay"]);
+  assert.equal(detail.cases, 1);
+});
+
+test("the datasets list ignores simulation cases and runs, like the detail page", async () => {
+  const { id } = (await call("POST", `/workspaces/${ws}/datasets`, { name: "Listed" })).json<{ id: string }>();
+  await prisma.evalCase.createMany({
+    data: [
+      { datasetId: id, name: "Replay", source: "synthetic", messages: [{ role: "customer", content: "Hi" }] },
+      { datasetId: id, name: "Sim", source: "simulation", messages: [] },
+    ],
+  });
+  const version = await prisma.aiEmployeeVersion.findFirstOrThrow({ where: { employeeId: ava }, orderBy: { number: "desc" } });
+  await prisma.evalRun.create({
+    data: { organizationId: orgA, workspaceId: ws, datasetId: id, employeeId: ava, employeeVersionId: version.id, total: 1, startedBy: "test", kind: "simulation" },
+  });
+  const listed = (await call("GET", `/workspaces/${ws}/datasets`)).json<DatasetSummary[]>().find((d) => d.id === id);
+  assert.equal(listed?.cases, 1);
+  assert.equal(listed?.lastRun, null);
+  assert.deepEqual((await call("GET", `/workspaces/${ws}/datasets/${id}`)).json<DatasetDetail>().runs, []);
 });

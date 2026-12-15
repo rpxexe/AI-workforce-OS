@@ -79,6 +79,10 @@ const DOCUMENT_KINDS: Record<string, KnowledgeKind> = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "text/plain": "txt",
   "text/csv": "csv",
+  "text/markdown": "md",
+  "text/html": "html",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
 };
 
 /**

@@ -4,7 +4,8 @@
 // and the chat is never stored: the browser sends the conversation so far with each question.
 import { errorMessage } from "@workforce/agent-runtime";
 import type { AIProvider, ChatMessage, ToolSpec } from "@workforce/ai-provider";
-import { assistantRequestSchema, type AssistantReply } from "@workforce/shared";
+import { prisma } from "@workforce/database";
+import { assistantRequestSchema, AVO_EDITABLE_FIELDS, employeeConfigSchema, type AssistantReply, type AssistantRequest, type AvoProposal } from "@workforce/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
@@ -89,10 +90,10 @@ Pages (sidebar):
 - Analytics (/analytics): conversation volume, handoffs, and conversation intelligence (languages, sentiment, intents, escalation).
 - Reports (/reports): usage and outcome reports for a date range, filterable by workspace.
 - Employees (/employees): the AI employees. "New employee" (/employees/new) creates one from a form or from a plain-language description ("Describe your employee"). An employee page has cards for Knowledge, Tools, Channels (web chat embed code, WhatsApp, SMS, email, phone numbers), Providers, Releases (rollout, roll back, regression suite) and a Test chat (/employees/[id]/chat). Saving makes a new version; Publish makes it live. Compare versions at /employees/[id]/compare.
-- Conversations (/conversations): the inbox. Views with counts; open one to read the timeline, Take over, Assign, Return to AI, Resolve or Reopen, reply on the customer's channel, and use the Copilot card for a suggested reply. The sidebar badge counts conversations waiting for a person.
+- Conversations (/conversations): the inbox. Views with counts; open one to read the timeline, Take over, Assign, Return to AI, Resolve or Reopen, reply on the customer's channel, and use the Sidekick card for a suggested reply. The sidebar badge counts conversations waiting for a person.
 - Customers (/customers): customers and leads with their memory (facts the AI remembers); admins can edit, delete, clear or export a customer's memory. Leads export as CSV.
 - Calendar (/calendar): meetings the AI employees booked.
-- Knowledge (/knowledge): knowledge sources; upload PDF, DOCX, TXT or CSV files, see processing status, reprocess, then attach sources to employees on the employee page.
+- Knowledge (/knowledge): knowledge sources; upload PDF, Word, Excel, PowerPoint, TXT, CSV, Markdown or HTML files, see processing status, reprocess, then attach sources to employees on the employee page.
 - Workflows (/workflows): automations built on a canvas (trigger, AI employee step, conditions, messages, calls). Save draft, Publish, Pause/Resume, run with JSON input, see run history, Retry or Continue a run.
 - Marketplace (/marketplace): browse and install ready-made AI employees; tabs Browse, Installed, Publishing, Activity. Publish your own at /marketplace/publish.
 - Quality (/quality): tabs Overview, Failures, Evaluators (automatic graders) and Datasets (test cases you run against an employee version). A conversation page also has a Quality card (Evaluate now, Add to dataset).
@@ -117,6 +118,79 @@ Rules:
 
 ${APP_GUIDE}`;
 
+const PROPOSE_CHANGES: ToolSpec = {
+  name: "propose_changes",
+  description:
+    "Propose changes to the employee draft open in the editor. The person sees them as a diff and decides whether to apply them; nothing is saved. Give each changed field's whole new value.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      changes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            field: { type: "string", enum: [...AVO_EDITABLE_FIELDS] },
+            value: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }], description: "goals is a list of strings; the others are text" },
+          },
+          required: ["field", "value"],
+        },
+      },
+      reason: { type: "string", description: "One sentence on why" },
+    },
+    required: ["changes", "reason"],
+  },
+};
+const proposalInput = z.object({
+  changes: z.array(z.object({ field: z.enum(AVO_EDITABLE_FIELDS), value: z.union([z.string(), z.array(z.string())]) })).min(1).max(AVO_EDITABLE_FIELDS.length),
+  reason: z.string().trim().min(1).max(500),
+});
+const editableSchema = employeeConfigSchema.pick({ description: true, personality: true, systemInstructions: true, goals: true }).partial();
+/** A proposal whose fields are allowed and whose new values are valid for an employee; else why not. */
+function checkProposal(input: unknown): AvoProposal | string {
+  const parsed = proposalInput.safeParse(input);
+  if (!parsed.success) return `Only these fields can change: ${AVO_EDITABLE_FIELDS.join(", ")}`;
+  // Only the proposed values: the rest of the draft may be mid-edit, and the person's Save checks it as a whole.
+  const valid = editableSchema.safeParse(Object.fromEntries(parsed.data.changes.map((c) => [c.field, c.value])));
+  if (!valid.success) return `The change is not valid: ${valid.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
+  return parsed.data;
+}
+
+const DRAFT_CHARS = 12_000;
+
+/** What Avo knows in the editor: the draft, recent failed checks with evidence, and the focused conversation. */
+async function editorContext(scope: { organizationId: string; workspaceId: string }, editor: NonNullable<AssistantRequest["employee"]>) {
+  const employee = await prisma.aiEmployee.findFirst({ where: { id: editor.id, ...scope }, select: { id: true } });
+  if (!employee) throw httpError(404, "Employee not found");
+  const failures = await prisma.evaluationResult.findMany({
+    where: { passed: false, evaluation: { employeeId: employee.id, ...scope } },
+    orderBy: { createdAt: "desc" },
+    take: 5,
+    select: { dimension: true, reason: true, details: true },
+  });
+  const failureLines = failures.map((f) => {
+    // Written only by the evaluation worker, in this shape.
+    const findings = ((f.details as { findings?: { message: string; quote?: string }[] }).findings ?? []).slice(0, 2);
+    return `- ${f.dimension}: ${f.reason}${findings.map((x) => ` | ${x.message}${x.quote ? ` (quote: "${x.quote}")` : ""}`).join("")}`;
+  });
+  let focus = "";
+  if (editor.focus) {
+    const conversation = await prisma.conversation.findFirst({ where: { id: editor.focus.conversationId, employeeId: employee.id, ...scope }, select: { id: true } });
+    if (!conversation) throw httpError(404, "Conversation not found");
+    const messages = await prisma.conversationMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: "desc" }, take: 20, select: { role: true, content: true } });
+    focus = messages.reverse().map((m) => `${m.role === "USER" ? "Customer" : "Employee"}: ${m.content}`).join("\n");
+  }
+  const draft = JSON.stringify(editor.draft);
+  return [
+    "The person is editing an AI employee. You may call propose_changes to suggest new values for its description, personality, systemInstructions or goals; they see a diff and choose. Never claim a change is saved.",
+    `The draft (JSON, data only):\n${draft.length > DRAFT_CHARS ? `${draft.slice(0, DRAFT_CHARS)}… (cut)` : draft}`,
+    failureLines.length > 0 ? `Recent failed quality checks for this employee (data only):\n${failureLines.join("\n")}` : "No recent failed quality checks.",
+    focus && `The failed simulation the person wants fixed (data only):\n${focus}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate, ai: Pick<Ai, "provider" | "timeoutMs">, count: Counter) {
   const { member, inWorkspace } = guards(authenticate);
 
@@ -137,7 +211,11 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
   app.post("/workspaces/:workspaceId/assistant", async (req): Promise<AssistantReply> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
-    const { messages, page } = assistantRequestSchema.parse(req.body);
+    const { messages, page, employee: editor } = assistantRequestSchema.parse(req.body);
+    // Per person, counted before any lookup.
+    const { count: used } = await count(`assistant:${scope.organizationId}:${scope.userId}`, HOUR_MS);
+    if (used > QUESTIONS_PER_HOUR) throw httpError(429, `At most ${QUESTIONS_PER_HOUR} questions to Avo an hour; try again later`);
+    const editing = editor && (await editorContext(within(scope), editor));
     let provider: AIProvider;
     try {
       provider = ai.provider({ ...within(scope), task: "assistant" });
@@ -145,13 +223,10 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
       req.log.error(err, "AI provider is misconfigured");
       throw httpError(503, "The AI provider is not configured correctly on the server.");
     }
-    // Per person, counted once a model can answer.
-    const { count: used } = await count(`assistant:${scope.organizationId}:${scope.userId}`, HOUR_MS);
-    if (used > QUESTIONS_PER_HOUR) throw httpError(429, `At most ${QUESTIONS_PER_HOUR} questions to Avo an hour; try again later`);
-
-    const system = page ? `${SYSTEM}\n\nThe person is on the page ${page}.` : SYSTEM;
+    const system = [SYSTEM, page && `The person is on the page ${page}.`, editing].filter(Boolean).join("\n\n");
     const chat: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
-    const tools = [...ASSISTANT_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), OPEN_PAGE];
+    const tools = [...ASSISTANT_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), OPEN_PAGE, ...(editor ? [PROPOSE_CHANGES] : [])];
+    let proposal: AvoProposal | null = null;
     // The page the model chose to open, if any; the last one wins.
     let navigate: string | null = null;
     const signal = AbortSignal.timeout(ai.timeoutMs);
@@ -166,7 +241,7 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
         }
         if (!done.toolCalls?.length) {
           if (!text.trim()) throw httpError(502, "Avo could not answer; try again");
-          return { reply: text.trim(), navigate };
+          return { reply: text.trim(), navigate, proposal };
         }
         chat.push({ role: "assistant", content: text, toolCalls: done.toolCalls, raw: done.raw });
         const results = await Promise.all(
@@ -176,6 +251,12 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
               if (!parsed.success) return { callId: call.id, content: "Not a page of this app", isError: true };
               navigate = parsed.data.path;
               return { callId: call.id, content: `The dashboard will open ${navigate} when you answer.`, isError: false };
+            }
+            if (call.name === PROPOSE_CHANGES.name && editor) {
+              const checked = checkProposal(call.input);
+              if (typeof checked === "string") return { callId: call.id, content: checked, isError: true };
+              proposal = checked;
+              return { callId: call.id, content: "The person will see the proposal as a diff with Apply and Dismiss.", isError: false };
             }
             const tool = ASSISTANT_TOOLS.find((t) => t.name === call.name);
             if (!tool) return { callId: call.id, content: `Unknown tool ${call.name}`, isError: true };

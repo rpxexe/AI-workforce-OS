@@ -513,7 +513,7 @@ function RepliesTab({ data }: { data: HandoffAnalytics }) {
       <ReplyTile label="AI reply time" side="ai" data={data} />
       <ReplyTile label="Human reply time" side="human" data={data} />
       <StatTile
-        label="Copilot suggestions used" icon={Sparkles}
+        label="Sidekick suggestions used" icon={Sparkles}
         value={data.suggestions.total === 0 ? "—" : `${data.suggestions.used} of ${data.suggestions.total}`}
         hint={data.suggestions.total === 0 ? "No suggestions in this period" : `${pct(data.suggestions.used, data.suggestions.total)} of suggestions went into a reply`}
       />

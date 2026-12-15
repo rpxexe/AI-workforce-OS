@@ -134,6 +134,7 @@ const SAMPLE_DATASETS: DatasetSummary[] = ["Pricing questions", "Refund requests
   updatedAt: SAMPLE_DATE,
   lastRun: {
     id: `sample-run-${i}`,
+    kind: "replay",
     employee: { id: `sample-${i}`, name: "Priya Support" },
     employeeVersion: 3,
     status: "COMPLETED",

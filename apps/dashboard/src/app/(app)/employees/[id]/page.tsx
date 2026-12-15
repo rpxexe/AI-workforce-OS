@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   Rocket,
+  Tags,
   Undo2,
 } from "lucide-react";
 import Link from "next/link";
@@ -20,8 +21,10 @@ import { Suspense, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { ChannelLog } from "@/components/employees/channel-log";
 import { EmployeeChannels } from "@/components/employees/employee-channels";
+import { EmployeeCode } from "@/components/employees/employee-code";
 import { EmployeeDemoLinks } from "@/components/employees/employee-demo-links";
 import { EmployeeDestinations } from "@/components/employees/employee-destinations";
+import { TagsDialog } from "@/components/employees/tags-dialog";
 import { TestCall } from "@/components/employees/test-call";
 import { EmployeeKnowledge } from "@/components/employees/employee-knowledge";
 import { EmployeePhone } from "@/components/employees/employee-phone";
@@ -29,6 +32,8 @@ import { EmployeeReleases } from "@/components/employees/employee-releases";
 import { EmployeeTools } from "@/components/employees/employee-tools";
 import { EmployeeOverview } from "@/components/employees/employee-overview";
 import { EmployeeSetup } from "@/components/employees/employee-setup";
+import { EmployeeSimulations } from "@/components/employees/employee-simulations";
+import { PublishCheck, type SimulationFailure } from "@/components/employees/publish-check";
 import { EMPLOYEE_TABS, resolveTab } from "@/components/employees/helpers.ts";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
 import { ProviderOverridesForm } from "@/components/providers/provider-overrides";
@@ -54,6 +59,7 @@ import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 const SAMPLE: EmployeeDetail = {
   id: "sample",
   status: "ACTIVE",
+  tags: [],
   publishedVersion: 4,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -117,6 +123,7 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
 
   const { data, error, reload, setData } = useApiQuery<EmployeeDetail>(path);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [editingTags, setEditingTags] = useState(false);
 
   if (error) return <ErrorState message={error.message} onRetry={reload} />;
   const view = (data: EmployeeDetail) => {
@@ -151,8 +158,14 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             ? "This employee goes live with this configuration."
             : `Customers will be served version ${version} instead of version ${live}. You can publish another version at any time.`,
         confirmLabel: "Publish",
+        body: real && <PublishCheck workspaceId={workspace.id} employeeId={id} version={version} onAskAvo={askAvoToFix} />,
         onConfirm: () => run(() => api<EmployeeDetail>(`${path}/publish`, { method: "POST", body: { version }, toast: `Version ${version} published` })),
       });
+    /** Opens the editor with Avo asked to fix the failed simulation (the editor holds the form Avo fills). */
+    const askAvoToFix = (f: SimulationFailure) => {
+      setConfirm(null);
+      router.push(`/employees/${id}/edit?fix=${encodeURIComponent(`${f.caseId}:${f.conversationId}`)}&case=${encodeURIComponent(f.name)}`);
+    };
     const duplicate = () =>
       run(async () => {
         const copy = await api<EmployeeDetail>(`${path}/duplicate`, { method: "POST", toast: `${latest.name} duplicated` });
@@ -180,6 +193,15 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                   {hasUnpublishedChanges && <Badge variant="secondary">Unpublished v{latest.number}</Badge>}
                 </div>
                 <p className="truncate text-sm text-muted-foreground">{latest.role}</p>
+                {data.tags.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {data.tags.map((t) => (
+                      <Badge key={t} variant="secondary">
+                        {t}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -226,6 +248,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                         Resume
                       </DropdownMenuItem>
                     )}
+                    <DropdownMenuItem onSelect={() => setEditingTags(true)}>
+                      <Tags aria-hidden />
+                      Edit tags
+                    </DropdownMenuItem>
                     <DropdownMenuItem onSelect={duplicate}>
                       <Copy aria-hidden />
                       Duplicate
@@ -349,6 +375,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
               {real && <EmployeeDestinations workspaceId={workspace.id} employeeId={id} canEdit={isAdmin && !archived} />}
             </Section>
 
+            <Section title="Code" description="Call this employee from your own app through the developer API.">
+              {real && <EmployeeCode workspaceId={workspace.id} employeeId={id} config={latest} />}
+            </Section>
+
             <Section title="Message log" description="Every message in and out, on every channel, with its delivery state.">
               {real && <ChannelLog workspaceId={workspace.id} employeeId={id} />}
             </Section>
@@ -361,6 +391,18 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
            
             >
               {real && <EmployeeReleases workspaceId={workspace.id} employee={data} canEdit={isAdmin && !archived} onLiveChange={reload} />}
+            </Section>
+
+            <Section title="Simulations" description="Test scenarios an AI caller plays against the latest version. Failures warn on Publish; they never block it.">
+              {real && (
+                <EmployeeSimulations
+                  workspaceId={workspace.id}
+                  employeeId={id}
+                  version={latest.number}
+                  canEdit={isAdmin && !archived}
+                  onAskAvo={isAdmin && !archived ? askAvoToFix : undefined}
+                />
+              )}
             </Section>
 
             <Section
@@ -414,6 +456,16 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
         </Tabs>
 
         <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
+        {real && (
+          <TagsDialog
+            open={editingTags}
+            onOpenChange={setEditingTags}
+            path={path}
+            name={latest.name}
+            tags={data.tags}
+            onSaved={(tags) => setData({ ...data, tags })}
+          />
+        )}
       </div>
     );
   };

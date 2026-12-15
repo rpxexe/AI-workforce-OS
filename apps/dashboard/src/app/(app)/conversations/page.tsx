@@ -12,7 +12,7 @@ export default function ConversationsIndex() {
         <EmptyTitle>Pick a conversation</EmptyTitle>
         <EmptyDescription>
           Conversations your AI employees handed to people, and every other one. Open one to read it, take it over and answer the
-          customer yourself, or ask the Copilot for a reply.
+          customer yourself, or ask Sidekick for a reply.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>

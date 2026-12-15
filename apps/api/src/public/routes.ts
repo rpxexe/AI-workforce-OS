@@ -28,6 +28,9 @@ import {
   type CallListStatus,
   type BroadcastSummary,
   type CreateBroadcast,
+  tooManyVariables,
+  MAX_VARIABLES,
+  type Variables,
 } from "@workforce/shared";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
@@ -155,9 +158,10 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
     if (body.conversationId) {
       const conversation = await prisma.conversation.findFirst({
         where: { id: body.conversationId, employeeId: employee.id, ...tenant, channel: API_CHANNEL },
-        select: { customer: { select: { customer: { select: { id: true, externalId: true } } } } },
+        select: { variables: true, customer: { select: { customer: { select: { id: true, externalId: true } } } } },
       });
       if (!conversation) throw notFound("Conversation");
+      if (tooManyVariables(conversation.variables as Variables | null, body.variables)) throw httpError(400, `At most ${MAX_VARIABLES} variables per conversation`);
       customerId = conversation.customer?.customer.id;
       customerKey = conversation.customer?.customer.externalId;
     } else if (body.customer) {
@@ -190,6 +194,7 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       tools: specs.length > 0 ? { executor: ai.tools, specs } : undefined,
       channel: API_CHANNEL,
       userMessage: body.message,
+      variables: body.variables,
       timeoutMs: ai.timeoutMs,
       signal,
       onHandoff: ai.onHandoff,

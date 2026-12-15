@@ -34,6 +34,7 @@ export const toEmployee = (e: Prisma.AiEmployeeGetPayload<{ include: typeof empl
     language: latest?.language ?? "",
     publishedVersion: e.publishedVersion?.number ?? null,
     latestVersion: latest?.number ?? 0,
+    tags: e.tags,
     createdAt: iso(e.createdAt),
     updatedAt: iso(e.updatedAt),
   };

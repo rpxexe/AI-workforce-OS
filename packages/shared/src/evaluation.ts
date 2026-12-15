@@ -200,6 +200,24 @@ export const caseSchema = z
     path: ["messages"],
   });
 
+/** A simulation: an AI caller plays this customer, chasing the goal, until it ends the chat or maxTurns. */
+export const simulationCaseSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(100),
+  persona: z.string().trim().min(1, "Describe the customer").max(1000),
+  goal: z.string().trim().min(1, "Say what the customer wants").max(500),
+  expectations: z.string().trim().max(2000).default(""),
+  maxTurns: z.number().int().min(1).max(15).default(8),
+});
+export type SimulationCase = z.infer<typeof simulationCaseSchema>;
+export const SIMULATION_LIMITS = { casesPerEmployee: 20, runsPerHour: 10, suggestionsPerHour: 20 } as const;
+export type SimulationList = { cases: EvalCaseInfo[]; latestRun: EvalRunInfo | null };
+/** How the newest simulation run of one version went, shown before publishing it. It never blocks publishing. */
+export type PublishCheck = {
+  status: "passed" | "failed" | "not_run" | "running" | "no_simulations";
+  run: EvalRunInfo | null;
+  failed: { caseId: string; name: string; conversationId: string; finding: string | null }[];
+};
+
 export const datasetRunSchema = z.object({
   employeeId: z.string().min(1),
   /** Defaults to the published version, else the latest. */
@@ -209,15 +227,20 @@ export const datasetRunSchema = z.object({
 export type EvalCaseInfo = {
   id: string;
   name: string;
-  source: "conversation" | "synthetic";
+  source: "conversation" | "synthetic" | "simulation";
   conversationId: string | null;
   messages: CaseMessage[];
   expectations: string;
+  /** Simulations only; empty (and 8) otherwise. */
+  persona: string;
+  goal: string;
+  maxTurns: number;
   createdAt: string;
 };
 
 export type EvalRunInfo = {
   id: string;
+  kind: "replay" | "simulation";
   employee: { id: string; name: string };
   employeeVersion: number;
   status: EvaluationStatus;

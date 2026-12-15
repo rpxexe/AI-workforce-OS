@@ -20,7 +20,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "What happens when the AI cannot help?",
-    a: "It hands the conversation to your team when a customer asks for a person, when it is unsure, or when your rules say the stakes are high. A Copilot drafts the reply for your agent.",
+    a: "It hands the conversation to your team when a customer asks for a person, when it is unsure, or when your rules say the stakes are high. Sidekick drafts the reply for your agent.",
   },
   {
     q: "Which AI models and voices can I use?",

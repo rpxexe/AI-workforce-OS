@@ -44,7 +44,7 @@ export const AI_TASK_LABELS: Record<AiTask, string> = {
   chat: "Conversations (test chat, web chat, WhatsApp, email, workflow steps, regression replays)",
   voice: "Phone calls",
   memory: "Customer memory extraction",
-  copilot: "Agent Copilot",
+  copilot: "Sidekick suggestions in the inbox",
   evaluation: "Quality graders",
   improvement: "Improvement proposals",
   workflow: "Workflow yes/no conditions",
@@ -61,10 +61,40 @@ export const assistantRequestSchema = z.object({
     .refine((m) => m.at(-1)?.role === "user", "The last message must be the question"),
   /** The page the person is on, so Avo can answer "what is this page". */
   page: z.string().max(200).optional(),
+  /** From the employee editor: Avo may propose changes to this draft (never saves them). */
+  employee: z
+    .object({
+      id: z.string().min(1),
+      /**
+       * The form as it is now, possibly mid-edit (a blank goal, no name yet), so only sizes are checked here; other
+       * fields are dropped. A proposal's values are checked against the employee schema instead.
+       */
+      draft: z
+        .object({
+          name: z.string().max(200),
+          role: z.string().max(200),
+          language: z.string().max(20),
+          description: z.string().max(4000),
+          personality: z.string().max(4000),
+          systemInstructions: z.string().max(40_000),
+          goals: z.array(z.string().max(1000)).max(50),
+        })
+        .partial(),
+      /** "Ask Avo to fix" on a failed simulation: its conversation is shown to Avo. */
+      focus: z.object({ caseId: z.string().min(1), conversationId: z.string().min(1) }).optional(),
+    })
+    .optional(),
 });
 export type AssistantRequest = z.infer<typeof assistantRequestSchema>;
-/** `navigate`: a page of the app Avo chose to open (its open_page tool); the dashboard goes there. */
-export type AssistantReply = { reply: string; navigate: string | null };
+/** The employee fields Avo may propose changes to. The greeting lives on phone numbers and channels, not here. */
+export const AVO_EDITABLE_FIELDS = ["description", "personality", "systemInstructions", "goals"] as const;
+export type AvoField = (typeof AVO_EDITABLE_FIELDS)[number];
+export type AvoProposal = { changes: { field: AvoField; value: string | string[] }[]; reason: string };
+/**
+ * `navigate`: a page of the app Avo chose to open (its open_page tool); the dashboard goes there.
+ * `proposal`: changes to the editor's draft (propose_changes), applied only if the person presses Apply.
+ */
+export type AssistantReply = { reply: string; navigate: string | null; proposal: AvoProposal | null };
 
 /** ordered: as listed. fastest: by measured latency. cheapest: by estimated cost. Models that just failed go last either way. */
 export const ROUTING_STRATEGIES = ["ordered", "fastest", "cheapest"] as const;

@@ -25,6 +25,7 @@ const SAMPLE_DATE = "2026-01-01T00:00:00.000Z";
 
 const SAMPLE_RUN: EvalRunInfo = {
   id: "sample-run",
+  kind: "replay",
   employee: { id: "sample-employee", name: "Priya Support" },
   employeeVersion: 3,
   status: "COMPLETED",
@@ -52,6 +53,9 @@ const SAMPLE: DatasetDetail = {
     conversationId: null,
     messages: [{ role: "customer", content: "How much is the enterprise plan, and can I pay for it yearly?" }],
     expectations: "Says $499 per month and offers a demo",
+    persona: "",
+    goal: "",
+    maxTurns: 8,
     createdAt: SAMPLE_DATE,
   })),
   runs: [3, 2, 1].map((n) => ({ ...SAMPLE_RUN, id: `sample-run-${n}`, employeeVersion: n })),

@@ -19,7 +19,6 @@ import { cn } from "@/lib/utils";
 import { allAnswers } from "./describe-answers.ts";
 import { DescribeComposer } from "./describe-composer";
 import { DescribeProgress, emptyProgress, type DraftProgress } from "./describe-progress";
-import { STARTER_TEMPLATES } from "./starter-templates.ts";
 import { useDescribeSettings } from "@/lib/describe-settings";
 
 /**
@@ -126,27 +125,6 @@ export function DescribeEmployee({
         <CardDescription>Say what they should do in plain words. We draft the form below; you review it before anything is created.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2" data-tour="employee-templates">
-          <span className="text-sm text-muted-foreground">Start from a template</span>
-          <div className="flex flex-wrap gap-2">
-            {STARTER_TEMPLATES.map((t) => (
-              <Button
-                key={t.label}
-                type="button"
-                variant={description === t.text ? "secondary" : "outline"}
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setDescription(t.text);
-                  document.getElementById("describe-employee")?.focus();
-                }}
-              >
-                <t.icon aria-hidden />
-                {t.label}
-              </Button>
-            ))}
-          </div>
-        </div>
         <DescribeComposer id="describe-employee" workspaceId={workspaceId} value={description} onChange={setDescription} onSubmit={() => void generate(false)} busy={busy} />
 
         {progress && (

@@ -9,6 +9,7 @@ export type PublicEmployee = {
   language: string;
   publishedVersion: number | null;
   latestVersion: number;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -344,6 +345,7 @@ export type ListEmployeesResult = {
     language: string;
     publishedVersion: number | null;
     latestVersion: number;
+    tags: string[];
     createdAt: string;
     updatedAt: string;
   })[];
@@ -359,6 +361,7 @@ export type GetEmployeeResult = {
   language: string;
   publishedVersion: number | null;
   latestVersion: number;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -383,6 +386,7 @@ export type CreateEmployeeResult = {
   language: string;
   publishedVersion: number | null;
   latestVersion: number;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -407,6 +411,7 @@ export type SaveEmployeeVersionResult = {
   language: string;
   publishedVersion: number | null;
   latestVersion: number;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -424,6 +429,7 @@ export type PublishEmployeeResult = {
   language: string;
   publishedVersion: number | null;
   latestVersion: number;
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -432,6 +438,7 @@ export type SendMessageBody = {
   message: string;
   conversationId?: string;
   customer?: string;
+  variables?: Record<string, string | number | boolean | null>;
 };
 
 export type SendMessageResult = {
@@ -458,6 +465,7 @@ export type StreamMessageBody = {
   message: string;
   conversationId?: string;
   customer?: string;
+  variables?: Record<string, string | number | boolean | null>;
 };
 
 export type StreamMessageResult = {

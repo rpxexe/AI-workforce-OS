@@ -51,7 +51,7 @@ const INCLUDED: { group: string; rows: [name: string, detail: string][] }[] = [
   {
     group: "Teams",
     rows: [
-      ["Human handoff", "Hand a conversation to your team, with Copilot drafts"],
+      ["Human handoff", "Hand a conversation to your team, with Sidekick drafts"],
       ["Quality checks", "Reviews conversations and suggests improvements"],
       ["Journey builder", "Multi-step customer journeys"],
       ["Marketplace templates", "Start from ready-made employees"],

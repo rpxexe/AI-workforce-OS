@@ -2,8 +2,9 @@
 // -> graders -> results -> failures. It runs as background jobs (apps/api/src/jobs.ts), never inside a
 // customer's turn, and it only writes evaluation tables: nothing here changes how employees answer.
 import { configOf, runTurn } from "@workforce/agent-runtime";
-import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
+import type { AIProvider, EmbeddingProvider, Route, ToolSpec } from "@workforce/ai-provider";
 import { Prisma, prisma } from "@workforce/database";
+import type { ToolExecutor } from "@workforce/tools";
 import {
   EVALUATION_CHANNEL,
   evaluatorConfigSchemas,
@@ -15,8 +16,10 @@ import {
   type MessageTool,
 } from "@workforce/shared";
 import { deterministic, llm, rules, type GradedMessage, type GradeInput, type Outcome } from "./graders.ts";
+import { callerSystem, callerView, END_MARK, simulatedExecutor } from "./simulate.ts";
 
 export { DEFAULT_EVALUATORS, ensureDefaultEvaluators } from "./defaults.ts";
+export { CALLER_PROMPT, callerSystem, END_MARK, simulatedExecutor } from "./simulate.ts";
 export { deterministic, GRADER_PROMPT, parseGrade, rules, transcript, type GradeInput } from "./graders.ts";
 export {
   analyzeWorkspace,
@@ -34,6 +37,10 @@ export type EvaluationDeps = {
   provider: (route: Route) => AIProvider;
   embedder: () => EmbeddingProvider;
   timeoutMs: number;
+  /** Specs for an employee's granted tools, offered (simulated) in simulations. Absent: simulations offer no tools. */
+  toolSpecs?: (tools: { tool: string; config: unknown }[]) => ToolSpec[];
+  /** A tool's own input check, as the real executor runs it: the issues, or null when the input is valid. */
+  validateTool?: (name: string, input: unknown) => string | null;
 };
 
 type Scope = { organizationId: string; workspaceId: string };
@@ -279,6 +286,15 @@ export async function runEvaluation(evaluationId: string, deps: EvaluationDeps):
 
 // ---- Regression runs ----
 
+/** The cases a run plays, oldest first: a simulation run plays simulation cases, a replay run every other case. */
+export async function caseIdsFor(runId: string) {
+  const run = await prisma.evalRun.findUnique({ where: { id: runId }, select: { datasetId: true, kind: true } });
+  if (!run) return [];
+  const source = run.kind === "simulation" ? "simulation" : { not: "simulation" };
+  const cases = await prisma.evalCase.findMany({ where: { datasetId: run.datasetId, source }, orderBy: { createdAt: "asc" }, select: { id: true } });
+  return cases.map((c) => c.id);
+}
+
 /**
  * Replays one case against the run's employee version: its customer messages go through `runTurn` one by
  * one in a new conversation on the evaluation channel, then the result is graded. Tools are not offered
@@ -288,7 +304,7 @@ export async function runEvaluation(evaluationId: string, deps: EvaluationDeps):
 export async function runCase(runId: string, caseId: string, deps: EvaluationDeps) {
   const run = await prisma.evalRun.findUniqueOrThrow({
     where: { id: runId },
-    include: { employeeVersion: { include: { employee: { include: { knowledgeSources: true } } } } },
+    include: { employeeVersion: { include: { employee: { include: { knowledgeSources: true, tools: { select: { tool: true, config: true } } } } } } },
   });
   if (await prisma.evaluation.findFirst({ where: { datasetRunId: runId, caseId }, select: { id: true } })) return;
   const testCase = await prisma.evalCase.findUniqueOrThrow({ where: { id: caseId } });
@@ -307,7 +323,10 @@ export async function runCase(runId: string, caseId: string, deps: EvaluationDep
     const provider = deps.provider({ ...scope, task: "chat" });
     const sourceIds = employee.knowledgeSources.map((k) => k.sourceId);
     const knowledge = sourceIds.length > 0 ? { embedder: deps.embedder(), sourceIds } : undefined;
-    for (const message of (testCase.messages as CaseMessage[]).filter((m) => m.role === "customer")) {
+    /** One customer message through the employee; returns its reply and whether people took over. */
+    const turn = async (userMessage: string, tools?: { executor: ToolExecutor; specs: ToolSpec[] }) => {
+      let reply = "";
+      let handedOff = false;
       for await (const event of runTurn({
         provider,
         ...scope,
@@ -317,12 +336,39 @@ export async function runCase(runId: string, caseId: string, deps: EvaluationDep
         employeeVersion: version.number,
         conversationId: conversation.id,
         knowledge,
+        tools,
         channel: EVALUATION_CHANNEL,
-        userMessage: message.content,
+        userMessage,
         timeoutMs: deps.timeoutMs,
-      }))
+      })) {
         if (event.type === "error") throw new Error(event.message);
-    }
+        if (event.type === "done") [reply, handedOff] = [event.messages[1].content, Boolean(event.handoff)];
+        if (event.type === "held") handedOff = true;
+      }
+      return { reply, handedOff };
+    };
+    if (testCase.source === "simulation") {
+      // An AI caller plays the customer; granted tools answer with made-up successes and never run.
+      const specs = deps.toolSpecs?.(employee.tools) ?? [];
+      const tools = specs.length > 0 ? { executor: simulatedExecutor(specs, deps.validateTool), specs } : undefined;
+      const caller = deps.provider({ ...scope, task: "evaluation" });
+      const lines: CaseMessage[] = [];
+      for (let n = 0; n < testCase.maxTurns; n++) {
+        let said = "";
+        const request = { system: callerSystem(testCase), messages: callerView(lines), signal: AbortSignal.timeout(deps.timeoutMs) };
+        for await (const event of caller.stream(request)) if (event.type === "text") said += event.text;
+        const end = said.indexOf(END_MARK);
+        const text = (end >= 0 ? said.slice(0, end) : said).trim();
+        if (!text && end < 0) break; // a silent caller has hung up
+        if (text) {
+          const { reply, handedOff } = await turn(text, tools);
+          lines.push({ role: "customer", content: text }, { role: "employee", content: reply || "(no reply)" });
+          if (handedOff) break;
+        }
+        if (end >= 0) break;
+      }
+    } else
+      for (const message of (testCase.messages as CaseMessage[]).filter((m) => m.role === "customer")) await turn(message.content);
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
   }

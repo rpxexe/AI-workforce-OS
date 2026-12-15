@@ -139,6 +139,8 @@ const TOOL_HINTS: Record<ToolName, string> = {
   schedule_callback: "The AI schedules a call back to the customer.",
   end_call: "The AI ends the phone call.",
   send_dtmf: "The AI presses keys in automated phone menus.",
+  sheets_lookup: "The AI reads a row from a Google Sheet the installer links.",
+  web_search: "The AI searches the web with the installer's own Tavily key.",
 };
 
 function Toggles<T extends string>({ all, labels, hint, value, onChange }: { all: readonly T[]; labels: (t: T) => string; hint?: (t: T) => string; value: T[]; onChange: (v: T[]) => void }) {

@@ -313,11 +313,11 @@ export function improvementRoutes(app: FastifyInstance, authenticate: Authentica
 
     const suite = await regressionSuite(auth, s.employeeId);
     await addSuiteCases(scope, suite.id, s.employeeId, s.evidence as SuggestionEvidence);
-    const total = await prisma.evalCase.count({ where: { datasetId: suite.id } });
+    const total = await prisma.evalCase.count({ where: { datasetId: suite.id, source: { not: "simulation" } } });
     if (total === 0) throw httpError(400, "The regression suite has no cases to replay. Add conversations to it first.");
     await ensureDefaultEvaluators(scope);
     const run = (employeeVersionId: string) =>
-      prisma.evalRun.create({ data: { ...scope, datasetId: suite.id, employeeId: s.employeeId, employeeVersionId, total, startedBy: auth.userId } });
+      prisma.evalRun.create({ data: { ...scope, datasetId: suite.id, employeeId: s.employeeId, employeeVersionId, total, startedBy: auth.userId, kind: "replay" } });
     const [baseline, candidate] = await Promise.all([run(s.baseVersionId), run(proposedVersionId)]);
     await prisma.improvementSuggestion.update({ where: { id }, data: { baselineRunId: baseline.id, candidateRunId: candidate.id } });
     await queue("evaluation/dataset.run", { runId: baseline.id });

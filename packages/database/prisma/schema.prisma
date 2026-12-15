@@ -107,6 +107,8 @@ model AiEmployee {
   providerOverrides Json        @default("{}")
   // Record this employee's phone calls (callers hear that they are recorded). Not versioned, like the phone numbers.
   recordCalls    Boolean        @default(false)
+  // Labels for the Employees list (lower case, at most 10). Not versioned, like the phone numbers.
+  tags           String[]       @default([])
   // The uploaded background loop for calls (ambient "custom"). Its own table, so employee queries never load the audio.
   ambientAudio   EmployeeAmbientAudio?
 
@@ -142,6 +144,7 @@ model AiEmployee {
 
   // A tab (current or archived) newest change first; also serves every lookup by status alone.
   @@index([organizationId, workspaceId, status, updatedAt])
+  @@index([tags], type: Gin)
   @@map("AIEmployee")
 }
 
@@ -191,6 +194,8 @@ model Conversation {
   employee       AiEmployee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   channel        String       @default("test")
   title          String // start of the first user message
+  // {{variables}} for the employee's instructions: sent with API messages or taken from the call's details.
+  variables      Json?
 
   // Who answers the customer. The runtime replies only in AI_ACTIVE and REOPENED.
   status         ConversationStatus @default(AI_ACTIVE)
@@ -1222,12 +1227,16 @@ model EvalCase {
   datasetId      String
   dataset        EvalDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
   name           String
-  source         String // conversation | synthetic
+  source         String // conversation | synthetic | simulation
   // The conversation it was copied from; the copy stays if that conversation goes.
   conversationId String?
   // [{ role: customer | employee, content }]; replays send the customer's messages in order.
   messages       Json
   expectations   String      @default("")
+  // Simulations (Phase G1): an AI caller plays this customer until the goal is met or maxTurns.
+  persona        String      @default("")
+  goal           String      @default("")
+  maxTurns       Int         @default(8)
   createdAt      DateTime    @default(now())
 
   @@index([datasetId])
@@ -1250,6 +1259,8 @@ model EvalRun {
   failed            Int               @default(0)
   error             String?
   startedBy         String
+  // replay: conversation and synthetic cases; simulation: simulation cases only.
+  kind              String            @default("replay")
   createdAt         DateTime          @default(now())
   completedAt       DateTime?
 

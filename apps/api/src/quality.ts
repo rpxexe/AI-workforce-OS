@@ -118,6 +118,7 @@ const toVersion = (v: Prisma.EvaluatorVersionGetPayload<object>): EvaluatorVersi
 
 export const toRun = (r: Prisma.EvalRunGetPayload<{ include: { employeeVersion: { select: { number: true } } } }>, nameOf: (id: string) => string): EvalRunInfo => ({
   id: r.id,
+  kind: r.kind as EvalRunInfo["kind"],
   employee: { id: r.employeeId, name: nameOf(r.employeeId) },
   employeeVersion: r.employeeVersion.number,
   status: r.status,
@@ -130,13 +131,16 @@ export const toRun = (r: Prisma.EvalRunGetPayload<{ include: { employeeVersion: 
   completedAt: r.completedAt?.toISOString() ?? null,
 });
 
-const toCase = (c: Prisma.EvalCaseGetPayload<object>): EvalCaseInfo => ({
+export const toCase = (c: Prisma.EvalCaseGetPayload<object>): EvalCaseInfo => ({
   id: c.id,
   name: c.name,
   source: c.source as EvalCaseInfo["source"],
   conversationId: c.conversationId,
   messages: c.messages as CaseMessage[],
   expectations: c.expectations,
+  persona: c.persona,
+  goal: c.goal,
+  maxTurns: c.maxTurns,
   createdAt: c.createdAt.toISOString(),
 });
 
@@ -420,7 +424,10 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const datasets = await prisma.evalDataset.findMany({
       where: scope,
       orderBy: { updatedAt: "desc" },
-      include: { _count: { select: { cases: true } }, runs: { orderBy: { createdAt: "desc" }, take: 1, include: runInclude } },
+      include: {
+        _count: { select: { cases: { where: { source: { not: "simulation" } } } } },
+        runs: { where: { kind: { not: "simulation" } }, orderBy: { createdAt: "desc" }, take: 1, include: runInclude },
+      },
     });
     const nameOf = await employeeNames(scope, datasets.flatMap((d) => d.runs.map((r) => r.employeeId)));
     return datasets.map((d) => ({
@@ -451,9 +458,9 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const scope = within(await inWorkspace(member(req), workspaceId));
     const dataset = await datasetOf(scope, id);
     const [cases, runs] = await Promise.all([
-      prisma.evalCase.findMany({ where: { datasetId: id }, orderBy: { createdAt: "asc" } }),
+      prisma.evalCase.findMany({ where: { datasetId: id, source: { not: "simulation" } }, orderBy: { createdAt: "asc" } }),
       // shortcut: newest 50 runs
-      prisma.evalRun.findMany({ where: { datasetId: id }, orderBy: { createdAt: "desc" }, take: 50, include: runInclude }),
+      prisma.evalRun.findMany({ where: { datasetId: id, kind: { not: "simulation" } }, orderBy: { createdAt: "desc" }, take: 50, include: runInclude }),
     ]);
     const nameOf = await employeeNames(scope, runs.map((r) => r.employeeId));
     const runList = runs.map((r) => toRun(r, nameOf));
@@ -523,11 +530,12 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     if (!employee) throw httpError(404, "Employee not found");
     const versionId = body.version ? employee.versions[0]?.id : (employee.publishedVersionId ?? employee.versions[0]?.id);
     if (!versionId) throw httpError(404, `Version ${body.version} not found`);
-    const total = await prisma.evalCase.count({ where: { datasetId: id } });
+    // Simulations play on their own runs (the employee's Simulations card), never in a replay.
+    const total = await prisma.evalCase.count({ where: { datasetId: id, source: { not: "simulation" } } });
     if (total === 0) throw httpError(400, "Add at least one case before running the dataset.");
     await ensureDefaultEvaluators(scope);
     const run = await prisma.evalRun.create({
-      data: { ...scope, datasetId: id, employeeId: employee.id, employeeVersionId: versionId, total, startedBy: auth.userId },
+      data: { ...scope, datasetId: id, employeeId: employee.id, employeeVersionId: versionId, total, startedBy: auth.userId, kind: "replay" },
       include: runInclude,
     });
     await queue("evaluation/dataset.run", { runId: run.id });
