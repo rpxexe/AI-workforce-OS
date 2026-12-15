@@ -733,6 +733,22 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
   are shown on the card.
 - **`@workforce/web`** (`packages/web`): browser SDK for chat sessions.
 
+## Integrations, Phase F2 (2026-12-15, spec `docs/superpowers/specs/2026-12-14-channels-integrations-design.md`)
+
+- **Calendar adapters** (`calendar-sync.ts`, `google-calendar.ts`, `cal-com.ts`, `calendly.ts`): one `CalendarAdapter`
+  interface (busy times, create, move, cancel). A workspace has **one** external calendar: Google, Cal.com or Calendly;
+  connecting one while another exists is refused. `CalendarEvent.externalEventId` (renamed from `googleEventId`) holds
+  the vendor's event ref. Busy times from the vendor are filtered by that id so our own bookings are not counted twice.
+  A vendor failure never blocks a local booking. Calendly books through the Scheduling API; without it, busy-only.
+- **Sheet reader** (`sheets.ts`): `readSheet` fetches a Google Sheet share link server-side and returns CSV rows (5000
+  data rows, one timeout, bounded cache). The `sheets_lookup` tool and call lists use it. The link is sealed in the
+  tool config with `AI_CREDENTIALS_KEY`; tool routes answer 503 without it.
+- **Search** (provider type `search`: Tavily; `web-search.ts`): the organization's own key only, no platform account.
+  Results are cached 24 h in Postgres. Bad-key and out-of-credit errors are mapped to readable messages.
+- **CRM list**: HubSpot, Salesforce, Zoho Bigin (data centre from an allowlist) and Instantly (leads).
+- **Tool `describe(config)`**: a tool's description can depend on its config (e.g. `sheets_lookup` names the searched
+  column); `specs()` callers pass the config.
+
 ## Workflows
 
 ```
