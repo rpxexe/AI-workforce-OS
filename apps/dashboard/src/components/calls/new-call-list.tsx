@@ -144,7 +144,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
   };
 
   // Rows from a file or a Google Sheet feed the same state: columns are guessed, then previewed as usual.
-  const useRows = async (read: () => Promise<string[][]>, listName: string) => {
+  const loadRows = async (read: () => Promise<string[][]>, listName: string) => {
     setFileError(undefined);
     try {
       const sheet = await read();
@@ -163,10 +163,10 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     }
   };
 
-  const pickFile = (file: File | undefined) => file && useRows(() => readSheet(file), file.name.replace(/\.[^.]+$/, ""));
+  const pickFile = (file: File | undefined) => file && loadRows(() => readSheet(file), file.name.replace(/\.[^.]+$/, ""));
   const readLink = async () => {
     setBusy(true);
-    await useRows(async () => (await api<{ rows: string[][] }>(`${base}/sheets/read`, { method: "POST", body: { url: sheetUrl.trim() }, toast: false })).rows, "Google Sheet");
+    await loadRows(async () => (await api<{ rows: string[][] }>(`${base}/sheets/read`, { method: "POST", body: { url: sheetUrl.trim() }, toast: false })).rows, "Google Sheet");
     setBusy(false);
   };
 

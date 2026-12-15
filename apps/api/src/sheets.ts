@@ -14,7 +14,8 @@ const MAX_ROWS = 5001; // the call-list wizard's cap: a header plus 5000 leads
 const CACHE_MS = 60_000;
 const NOT_SHARED = 'Share the sheet as "Anyone with the link can view"';
 const cache = new Map<string, { at: number; rows: string[][] }>();
-export const clearSheetCache = () => cache.clear();
+const MAX_CACHED = 50;
+const SLOW = "The sheet did not answer within 15 s";
 
 /** The CSV export address of a Google Sheets link; null for anything else. */
 export function sheetCsvUrl(shareUrl: string): string | null {
@@ -33,12 +34,13 @@ export function sheetCsvUrl(shareUrl: string): string | null {
   return `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${/^\d+$/.test(gid) ? gid : "0"}`;
 }
 
-async function bodyText(res: Response): Promise<string> {
+async function bodyText(res: Response, signal: AbortSignal): Promise<string> {
   const reader = res.body?.getReader();
   if (!reader) return "";
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
+    if (signal.aborted) throw new SheetError(SLOW);
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
@@ -58,18 +60,24 @@ export async function readSheet(shareUrl: string, http: typeof fetch = safeFetch
   const hit = cache.get(csvUrl);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.rows;
 
+  const signal = AbortSignal.timeout(TIMEOUT_MS); // one limit for every hop and the body
   let target = csvUrl;
   let res: Response | undefined;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     try {
-      res = await http(target, { redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      res = await http(target, { redirect: "manual", signal });
     } catch {
-      throw new SheetError("Google Sheets could not be reached; try again");
+      throw new SheetError(signal.aborted ? SLOW : "Google Sheets could not be reached; try again");
     }
     const next = res.headers.get("location");
     if (res.status < 300 || res.status >= 400 || !next) break;
     await res.body?.cancel();
-    target = new URL(next, target).toString();
+    try {
+      target = new URL(next, target).toString();
+    } catch {
+      throw new SheetError("Google answered with a broken redirect");
+    }
+    if (new URL(target).hostname === "accounts.google.com") throw new SheetError(NOT_SHARED); // private sheets 302 to sign-in
     if (hop === MAX_REDIRECTS) throw new SheetError("Google Sheets redirected too many times");
   }
   if (!res) throw new SheetError("Google Sheets could not be reached; try again");
@@ -78,9 +86,18 @@ export async function readSheet(shareUrl: string, http: typeof fetch = safeFetch
   if (!res.ok) throw new SheetError(`Google Sheets answered with an error (${res.status})`);
   // A private sheet answers with a sign-in page instead of CSV.
   if (/text\/html/i.test(res.headers.get("content-type") ?? "")) throw new SheetError(NOT_SHARED);
-  const rows = parseCsv(await bodyText(res));
+  let text: string;
+  try {
+    text = await bodyText(res, signal);
+  } catch (err) {
+    throw err instanceof SheetError ? err : new SheetError(signal.aborted ? SLOW : "Google Sheets could not be reached; try again");
+  }
+  const rows = parseCsv(text);
   if (rows.length > MAX_ROWS) throw new SheetError(`A sheet takes at most ${MAX_ROWS - 1} rows; this one has ${rows.length - 1}`);
-  cache.set(csvUrl, { at: Date.now(), rows });
+  const now = Date.now();
+  for (const [key, v] of cache) if (now - v.at >= CACHE_MS) cache.delete(key);
+  while (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!); // oldest first: Map keeps insertion order
+  cache.set(csvUrl, { at: now, rows });
   return rows;
 }
 

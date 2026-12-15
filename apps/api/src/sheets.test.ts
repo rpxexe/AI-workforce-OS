@@ -53,7 +53,14 @@ test("readSheet explains a private sheet and a wrong link", async () => {
 
 test("readSheet gives up after 3 redirects", async () => {
   const hop = () => new Response(null, { status: 302, headers: { location: "https://doc-0s-xx.googleusercontent.com/x" } });
-  await assert.rejects(readSheet(link("loop1"), fakeFetch(hop(), hop(), hop(), hop()).http), SheetError);
+  await assert.rejects(readSheet(link("loop1"), fakeFetch(hop(), hop(), hop(), hop()).http), (e: Error) => e instanceof SheetError && e.message === "Google Sheets redirected too many times");
+});
+
+test("a redirect to Google's sign-in page means the sheet is private; a broken redirect is a SheetError", async () => {
+  const signIn = new Response(null, { status: 302, headers: { location: "https://accounts.google.com/ServiceLogin?x=1" } });
+  await assert.rejects(readSheet(link("signin1"), fakeFetch(signIn).http), (e: Error) => e instanceof SheetError && e.message === 'Share the sheet as "Anyone with the link can view"');
+  const broken = new Response(null, { status: 302, headers: { location: "http://[bad" } });
+  await assert.rejects(readSheet(link("broken1"), fakeFetch(broken).http), (e: Error) => e instanceof SheetError && e.message === "Google answered with a broken redirect");
 });
 
 test("a second read of the same link within a minute makes no request", async () => {
