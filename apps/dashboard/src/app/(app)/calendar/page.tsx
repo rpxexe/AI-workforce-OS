@@ -1,6 +1,6 @@
 "use client";
 
-import type { CalendarEventInfo } from "@workforce/shared";
+import type { CalendarEventInfo, ExternalCalendarStatus, GoogleCalendarStatus } from "@workforce/shared";
 import { addMonths, format, isSameDay, isSameMonth, startOfDay, startOfMonth } from "date-fns";
 import { Bot, CalendarCheck, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Mail, MessagesSquare, PhoneCall, User, Video } from "lucide-react";
 import Link from "next/link";
@@ -49,9 +49,14 @@ export default withWorkspace(function CalendarPage({ workspace }) {
   const { data, error, reload } = useApiQuery<{ data: CalendarEventInfo[] }>(
     `/workspaces/${workspace.id}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   );
-  // Each card reads the other's status to know whether it may connect: remount the sibling when one changes.
-  const [googleKey, setGoogleKey] = useState(0);
-  const [externalKey, setExternalKey] = useState(0);
+  // Each card needs the other's status to know whether it may connect: fetched once here, both cards update together.
+  const google = useApiQuery<GoogleCalendarStatus>(`/workspaces/${workspace.id}/calendar/google`);
+  const external = useApiQuery<ExternalCalendarStatus>(`/workspaces/${workspace.id}/calendar/external`);
+  const onCalendarChange = () => {
+    reload();
+    google.reload();
+    external.reload();
+  };
   const today = new Date();
   const go = (m: Date) => {
     setMonth(startOfMonth(m));
@@ -73,22 +78,8 @@ export default withWorkspace(function CalendarPage({ workspace }) {
         </Button>
       </PageHeader>
 
-      <GoogleCalendarCard
-        key={`g${googleKey}`}
-        workspaceId={workspace.id}
-        onChange={() => {
-          reload();
-          setExternalKey((k) => k + 1);
-        }}
-      />
-      <ExternalCalendarCard
-        key={`e${externalKey}`}
-        workspaceId={workspace.id}
-        onChange={() => {
-          reload();
-          setGoogleKey((k) => k + 1);
-        }}
-      />
+      <GoogleCalendarCard workspaceId={workspace.id} status={google} otherConnected={Boolean(external.data?.connection)} onChange={onCalendarChange} />
+      <ExternalCalendarCard workspaceId={workspace.id} status={external} otherConnected={Boolean(google.data?.connection)} onChange={onCalendarChange} />
 
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />

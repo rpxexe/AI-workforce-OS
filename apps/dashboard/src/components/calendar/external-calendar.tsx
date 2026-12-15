@@ -18,12 +18,11 @@ const NAMES = { calcom: "Cal.com", calendly: "Calendly" } as const;
 type Provider = keyof typeof NAMES;
 
 /** The workspace's Cal.com or Calendly account: its bookings block slots, and employees book on its event type. */
-export function ExternalCalendarCard({ workspaceId, onChange }: { workspaceId: string; onChange?: () => void }) {
+/** `status` and `otherConnected` (Google) come from the page, which fetches each once; `onChange` reloads them. */
+export function ExternalCalendarCard({ workspaceId, status: { data, loading }, otherConnected: googleOn, onChange }: { workspaceId: string; status: { data?: ExternalCalendarStatus; loading: boolean }; otherConnected: boolean; onChange: () => void }) {
   const api = useApi();
   const isAdmin = useIsAdmin();
   const path = `/workspaces/${workspaceId}/calendar/external`;
-  const { data, loading, reload } = useApiQuery<ExternalCalendarStatus>(path);
-  const google = useApiQuery<GoogleCalendarStatus>(`/workspaces/${workspaceId}/calendar/google`);
   const connection = data?.connection;
   const types = useApiQuery<{ id: string; name: string }[]>(connection ? `${path}/event-types` : null);
   const [provider, setProvider] = useState<Provider>("calcom");
@@ -34,8 +33,7 @@ export function ExternalCalendarCard({ workspaceId, onChange }: { workspaceId: s
     setWorking(true);
     try {
       await fn();
-      reload();
-      onChange?.();
+      onChange();
     } catch {
       // The toast already says why.
     } finally {
@@ -50,7 +48,6 @@ export function ExternalCalendarCard({ workspaceId, onChange }: { workspaceId: s
   const disconnect = () => run(() => api(path, { method: "DELETE", toast: "Calendar disconnected" }));
   const pick = (eventTypeId: string) => run(() => api(path, { method: "PATCH", body: { eventTypeId }, toast: "Event type saved" }));
 
-  const googleOn = Boolean(google.data?.connection);
   return (
     <Card>
       <CardHeader>

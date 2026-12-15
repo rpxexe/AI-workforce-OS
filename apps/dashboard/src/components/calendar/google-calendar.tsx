@@ -1,6 +1,6 @@
 "use client";
 
-import type { ExternalCalendarStatus, GoogleCalendarStatus } from "@workforce/shared";
+import type { GoogleCalendarStatus } from "@workforce/shared";
 import { CalendarSync, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -9,18 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { useApi, useApiQuery } from "@/lib/api";
+import { useApi } from "@/lib/api";
 import { useIsAdmin } from "@/lib/workspace";
 
 /**
  * The workspace's Google Calendar: bookings are copied there with a Meet link, and its busy times block slots.
  * Google sends people back to this page with ?code&state (or ?error) after its consent page; this card finishes it.
  */
-export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: string; onChange?: () => void }) {
+/** `status` and `otherConnected` (Cal.com/Calendly) come from the page, which fetches each once; `onChange` reloads them. */
+export function GoogleCalendarCard({ workspaceId, status: { data, loading }, otherConnected: otherOn, onChange }: { workspaceId: string; status: { data?: GoogleCalendarStatus; loading: boolean }; otherConnected: boolean; onChange: () => void }) {
   const api = useApi();
   const isAdmin = useIsAdmin();
-  const { data, loading, reload } = useApiQuery<GoogleCalendarStatus>(`/workspaces/${workspaceId}/calendar/google`);
-  const external = useApiQuery<ExternalCalendarStatus>(`/workspaces/${workspaceId}/calendar/external`);
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -38,8 +37,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
     // The loading toast shows progress.
     api("/calendar/google/finish", { method: "POST", body: { code, state }, toast: { loading: "Connecting Google Calendar", success: "Google Calendar connected" } })
       .then(() => {
-        reload();
-        onChange?.();
+        onChange();
       })
       .catch(() => {});
     // Runs once, on arrival from Google.
@@ -61,7 +59,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
     setWorking(true);
     try {
       await api(`/workspaces/${workspaceId}/calendar/google`, { method: "DELETE", toast: "Google Calendar disconnected" });
-      reload();
+      onChange();
     } catch {
       // The toast already says why.
     } finally {
@@ -70,7 +68,6 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
   };
 
   const connection = data?.connection;
-  const otherOn = Boolean(external.data?.connection);
   return (
     <Card>
       <CardHeader>
