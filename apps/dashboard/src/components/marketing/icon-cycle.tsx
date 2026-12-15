@@ -4,6 +4,7 @@ import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { Bot, Mail, MessageCircle, MessagesSquare } from "lucide-react";
 import { useRef } from "react";
+import { ICON_EVENT } from "@/components/marketing/particle-morph";
 import { cn } from "@/lib/utils";
 
 gsap.registerPlugin(useGSAP);
@@ -31,6 +32,8 @@ export function IconCycle() {
         icons.forEach((icon, i) => {
           const next = icons[(i + 1) % icons.length]!;
           tl.to({}, { duration: 1.6 }) // hold
+            // Tells the hero particles (ParticleMorph) to re-form into the next icon as this one leaves.
+            .call(() => dispatchEvent(new CustomEvent(ICON_EVENT, { detail: (i + 1) % icons.length })))
             // The current icon winds up and spins away...
             .to(icon, { scale: 0, rotate: 90, duration: 0.3, ease: "back.in(2)" })
             // ...and the next pops in with a springy settle.
