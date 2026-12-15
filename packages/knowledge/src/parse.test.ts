@@ -108,3 +108,8 @@ test("the new extensions are recognized", () => {
   assert.equal(knowledgeKindOf("prices.xlsx"), "xlsx");
   assert.equal(knowledgeKindOf("deck.pptx"), "pptx");
 });
+
+test("an impossible numeric entity stays as text instead of failing the page", async () => {
+  const [section] = await parseDocument("html", utf8("<p>a &#99999999; b &#xFFFFFFFF; c</p>"));
+  assert.equal(section?.text, "a &#99999999; b &#xFFFFFFFF; c");
+});

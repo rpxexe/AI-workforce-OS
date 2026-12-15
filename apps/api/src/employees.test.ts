@@ -106,6 +106,16 @@ test("tags are normalized, validated and filter the list", async () => {
   assert.equal(detail.versions.length, 2);
 });
 
+test("saving tags keeps the employee's place in the list", async () => {
+  const { id } = await createEmployee({ name: "Steady" });
+  const before = await prisma.aiEmployee.findUniqueOrThrow({ where: { id } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await call("PUT", `${employees(wsA)}/${id}/tags`, adminOf(orgA), { tags: ["x"] })).statusCode, 200);
+  const after = await prisma.aiEmployee.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual(after.tags, ["x"]);
+  assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime());
+});
+
 test("editing appends a version and never changes the published one", async () => {
   const { id } = await createEmployee();
   const url = `${employees(wsA)}/${id}`;

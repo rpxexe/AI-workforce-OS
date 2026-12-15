@@ -212,6 +212,9 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
     const { messages, page, employee: editor } = assistantRequestSchema.parse(req.body);
+    // Per person, counted before any lookup.
+    const { count: used } = await count(`assistant:${scope.organizationId}:${scope.userId}`, HOUR_MS);
+    if (used > QUESTIONS_PER_HOUR) throw httpError(429, `At most ${QUESTIONS_PER_HOUR} questions to Avo an hour; try again later`);
     const editing = editor && (await editorContext(within(scope), editor));
     let provider: AIProvider;
     try {
@@ -220,10 +223,6 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
       req.log.error(err, "AI provider is misconfigured");
       throw httpError(503, "The AI provider is not configured correctly on the server.");
     }
-    // Per person, counted once a model can answer.
-    const { count: used } = await count(`assistant:${scope.organizationId}:${scope.userId}`, HOUR_MS);
-    if (used > QUESTIONS_PER_HOUR) throw httpError(429, `At most ${QUESTIONS_PER_HOUR} questions to Avo an hour; try again later`);
-
     const system = [SYSTEM, page && `The person is on the page ${page}.`, editing].filter(Boolean).join("\n\n");
     const chat: ChatMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
     const tools = [...ASSISTANT_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), OPEN_PAGE, ...(editor ? [PROPOSE_CHANGES] : [])];

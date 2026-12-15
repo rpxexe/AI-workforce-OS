@@ -16,8 +16,10 @@ const decode = (bytes: Uint8Array) => {
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: " " };
 const decodeEntities = (text: string) =>
   text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#39);/gi, (whole, name: string) => {
-    if (name.startsWith("#x") || name.startsWith("#X")) return String.fromCodePoint(parseInt(name.slice(2), 16));
-    if (name.startsWith("#") && name !== "#39") return String.fromCodePoint(Number(name.slice(1)));
+    // Past U+10FFFF there is no character: keep the text as written.
+    const char = (code: number) => (code <= 0x10ffff ? String.fromCodePoint(code) : whole);
+    if (name.startsWith("#x") || name.startsWith("#X")) return char(parseInt(name.slice(2), 16));
+    if (name.startsWith("#") && name !== "#39") return char(Number(name.slice(1)));
     return ENTITIES[name.toLowerCase()] ?? whole;
   });
 

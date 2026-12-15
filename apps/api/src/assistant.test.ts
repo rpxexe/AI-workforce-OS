@@ -181,3 +181,10 @@ test("without employee context there is no propose_changes tool", async () => {
   assert.equal(res.json<AssistantReply>().proposal, null);
   assert.ok(!requests.at(-1)!.tools?.some((t) => t.name === "propose_changes"));
 });
+
+test("the question limit answers before any editor lookup", async () => {
+  const headers = { ...adminOf(orgA), "x-test-user": "user_limit" };
+  for (let i = 0; i < 60; i++) assert.equal((await ask(wsA, headers)).statusCode, 200);
+  // An employee of another organization: would be 404 if looked up first.
+  assert.equal((await askAbout({ id: theirEmployee, draft: DRAFT }, "Hi", wsA, headers)).statusCode, 429);
+});

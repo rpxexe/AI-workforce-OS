@@ -455,7 +455,7 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const scope = within(await inWorkspace(member(req), workspaceId));
     const dataset = await datasetOf(scope, id);
     const [cases, runs] = await Promise.all([
-      prisma.evalCase.findMany({ where: { datasetId: id }, orderBy: { createdAt: "asc" } }),
+      prisma.evalCase.findMany({ where: { datasetId: id, source: { not: "simulation" } }, orderBy: { createdAt: "asc" } }),
       // shortcut: newest 50 runs
       prisma.evalRun.findMany({ where: { datasetId: id }, orderBy: { createdAt: "desc" }, take: 50, include: runInclude }),
     ]);

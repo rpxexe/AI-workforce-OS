@@ -184,7 +184,11 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
   app.put(`${base}/:id/tags`, async (req) => {
     const { scope, id } = await scoped(req, admin);
     const { tags } = employeeTagsSchema.parse(req.body);
-    const { count } = await prisma.aiEmployee.updateMany({ where: { id, ...within(scope) }, data: { tags } });
+    const where = { id, ...within(scope) };
+    const current = await prisma.aiEmployee.findFirst({ where, select: { updatedAt: true } });
+    if (!current) throw httpError(404, "Employee not found");
+    // Passing updatedAt back keeps the list order; organizing is not editing.
+    const { count } = await prisma.aiEmployee.updateMany({ where, data: { tags, updatedAt: current.updatedAt } });
     if (count === 0) throw httpError(404, "Employee not found");
     return { tags };
   });

@@ -386,3 +386,16 @@ test("regression datasets:cases from a real conversation and by hand, replayed a
   assert.equal((await call("DELETE", path)).statusCode, 204);
   assert.equal((await call("GET", `/workspaces/${ws}/eval-runs/${runId}`)).statusCode, 404);
 });
+
+test("the dataset page lists replay cases, not simulations", async () => {
+  const { id } = (await call("POST", `/workspaces/${ws}/datasets`, { name: "Mixed" })).json<{ id: string }>();
+  await prisma.evalCase.createMany({
+    data: [
+      { datasetId: id, name: "Replay", source: "synthetic", messages: [{ role: "customer", content: "Hi" }] },
+      { datasetId: id, name: "Sim", source: "simulation", messages: [] },
+    ],
+  });
+  const detail = (await call("GET", `/workspaces/${ws}/datasets/${id}`)).json<DatasetDetail>();
+  assert.deepEqual(detail.caseList.map((c) => c.name), ["Replay"]);
+  assert.equal(detail.cases, 1);
+});
