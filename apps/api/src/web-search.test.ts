@@ -1,5 +1,6 @@
 // web_search: one Tavily request per query a day per organization, the organization's own key, no cache for errors.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { ToolError } from "@workforce/tools";
@@ -56,11 +57,18 @@ test("a Tavily error is a tool error and is not cached", async () => {
   assert.equal(await prisma.webSearchCache.count({ where: { organizationId: orgB } }), 0);
 });
 
+test("a bad key and an empty account get their own messages and are not cached", async () => {
+  const msg = (e: Error) => e instanceof ToolError && !e.retryable;
+  await assert.rejects(webSearch({ apiKeyFor: async () => "bad", fetch: tavily(401).http })(scope(orgB), "bad key"), (e: Error) => msg(e) && e.message === "Tavily refused the key: check it in Settings > Providers");
+  await assert.rejects(webSearch({ apiKeyFor: async () => "k", fetch: tavily(432).http })(scope(orgB), "no credit"), (e: Error) => msg(e) && e.message === "The Tavily account is out of credit");
+  assert.equal(await prisma.webSearchCache.count({ where: { organizationId: orgB } }), 0);
+});
+
 test("two organizations searching the same text get separate rows", async () => {
   const { http, calls } = tavily();
   const search = webSearch({ apiKeyFor: async () => "k", fetch: http });
   await search(scope(orgA), "shared text");
   await search(scope(orgB), "shared text");
   assert.equal(calls.length, 2);
-  assert.equal(await prisma.webSearchCache.count({ where: { queryHash: { not: "" }, organizationId: { in: [orgA, orgB] } } }), 3);
+  for (const org of [orgA, orgB]) assert.equal(await prisma.webSearchCache.count({ where: { organizationId: org, queryHash: createHash("sha256").update("shared text").digest("hex") } }), 1);
 });

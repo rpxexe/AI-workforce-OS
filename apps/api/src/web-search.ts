@@ -28,6 +28,9 @@ export function webSearch(deps: { apiKeyFor(organizationId: string): Promise<str
         body: JSON.stringify({ query: normalizeQuery(query), max_results: 5 }),
         signal: AbortSignal.timeout(8_000),
       });
+      if (res.status === 401 || res.status === 403) throw new ToolError("Tavily refused the key: check it in Settings > Providers");
+      // Tavily's plan-limit and pay-as-you-go-limit codes (from its API docs, not tried live).
+      if (res.status === 432 || res.status === 433) throw new ToolError("The Tavily account is out of credit");
       if (!res.ok) throw failed();
       const body = (await res.json()) as { results?: { title?: string; url?: string; content?: string }[] };
       results = (body.results ?? []).slice(0, 5).map((r) => ({ title: r.title ?? "", url: r.url ?? "", snippet: (r.content ?? "").slice(0, 300) }));
@@ -39,7 +42,7 @@ export function webSearch(deps: { apiKeyFor(organizationId: string): Promise<str
       create: { organizationId, queryHash, results },
       update: { results, createdAt: new Date() },
     });
-    await prisma.webSearchCache.deleteMany({ where: { organizationId, createdAt: { lt: fresh } } });
+    await prisma.webSearchCache.deleteMany({ where: { organizationId, createdAt: { lt: fresh } } }).catch(() => {}); // housekeeping never fails a good search
     return results;
   };
 }
