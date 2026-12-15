@@ -54,6 +54,8 @@ export interface ToolServices {
   syncCrm?: CrmSync;
   /** The workspace's connected Google Calendar. Absent where there is none (tests). */
   calendar?: CalendarSync;
+  /** The row of a Google Sheet (its sealed link) whose `column` matches `value`; throws `ToolError` when the sheet cannot be read. */
+  sheetLookup?(scope: ServiceScope, q: { sheet: string; column: string; value: string }): Promise<{ row: Record<string, string> | null }>;
 }
 
 /**

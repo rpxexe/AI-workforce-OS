@@ -101,6 +101,23 @@ export async function readSheet(shareUrl: string, http: typeof fetch = safeFetch
   return rows;
 }
 
+const digits = (v: string) => v.replace(/\D/g, "");
+
+/** The first row whose `column` matches `value` (header = row 0, first 20 columns). Phones match on their last 10 digits. */
+export function lookupRow(rows: string[][], column: string, value: string): Record<string, string> | null {
+  const header = (rows[0] ?? []).slice(0, 20).map((h) => h.trim().toLowerCase());
+  const col = header.indexOf(column.trim().toLowerCase());
+  if (col < 0) return null;
+  const want = value.trim().toLowerCase();
+  const wantDigits = digits(value);
+  const hit = rows.slice(1).find((r) => {
+    const cell = r[col] ?? "";
+    const cellDigits = digits(cell);
+    return wantDigits.length >= 7 && cellDigits.length >= 7 ? wantDigits.slice(-10) === cellDigits.slice(-10) : cell.trim().toLowerCase() === want;
+  });
+  return hit ? Object.fromEntries((rows[0] ?? []).slice(0, 20).map((h, i) => [h, hit[i] ?? ""])) : null;
+}
+
 export function sheetRoutes(app: FastifyInstance, authenticate: Authenticate, http: typeof fetch = safeFetch) {
   const { member, inWorkspace } = guards(authenticate);
   app.post("/workspaces/:workspaceId/sheets/read", async (req): Promise<{ rows: string[][] }> => {

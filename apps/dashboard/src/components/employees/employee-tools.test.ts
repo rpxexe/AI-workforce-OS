@@ -23,6 +23,7 @@ test("toConfig/fromConfig round-trip each tool's settings", () => {
       ],
     },
     capture_lead: { fields: ["name", "budget"], webhookUrl: "https://hooks.example.com/lead" },
+    sheets_lookup: { column: "Phone", sheet: { sealed: "abc", hint: "…edit#gid" } },
   } as const;
   for (const [name, config] of Object.entries(configs)) {
     const n = name as keyof typeof configs;

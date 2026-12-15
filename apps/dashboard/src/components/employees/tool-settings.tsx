@@ -193,6 +193,29 @@ export function ToolSettings({ name, ...p }: Props & { name: string }) {
           <Input id="tool-lead-webhook" value={d.webhookUrl} onChange={(e) => update({ webhookUrl: e.target.value })} disabled={disabled} placeholder="https://hooks.example.com/leads" aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
         </div>
       );
+    case "sheets_lookup":
+      return (
+        <div className="flex flex-col gap-1.5 pl-0.5">
+          <Label htmlFor="tool-sheet-url" className="text-xs">
+            Google Sheets link
+          </Label>
+          {d.sheet ? (
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-sm text-muted-foreground">Saved link {d.sheet.hint}</span>
+              <Button variant="outline" size="sm" disabled={disabled} onClick={() => update({ sheet: null })}>
+                Replace link
+              </Button>
+            </div>
+          ) : (
+            <Input id="tool-sheet-url" value={d.sheetUrl} onChange={(e) => update({ sheetUrl: e.target.value })} disabled={disabled} placeholder="https://docs.google.com/spreadsheets/d/..." aria-invalid={invalid} className="font-mono text-sm sm:max-w-sm" />
+          )}
+          <p className="text-xs text-muted-foreground">Share the sheet as &quot;Anyone with the link can view&quot;. The first row holds the column names.</p>
+          <Label htmlFor="tool-sheet-column" className="text-xs">
+            Column to search
+          </Label>
+          <Input id="tool-sheet-column" value={d.sheetColumn} onChange={(e) => update({ sheetColumn: e.target.value })} disabled={disabled} placeholder="Phone" aria-invalid={invalid} className="sm:max-w-sm" />
+        </div>
+      );
     default:
       return null;
   }

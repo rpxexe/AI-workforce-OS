@@ -27,6 +27,7 @@ const COPY: Record<ToolName, Copy> = {
   send_dtmf: { label: "Press keys", blurb: "Chooses options in automated phone menus.", group: "Phone calls" },
   run_workflow: { label: "Start a workflow", blurb: "Runs one of the workflows you allow.", group: "Automations & integrations" },
   http_request: { label: "Call approved APIs", blurb: "Looks up or sends data on websites you approve.", group: "Automations & integrations" },
+  sheets_lookup: { label: "Look up a Google Sheet", blurb: "Reads a customer's row from a sheet you share.", group: "Automations & integrations" },
   send_webhook: { label: "Webhook to your systems", blurb: "Tells your own systems when something happens.", group: "Automations & integrations" },
 };
 
@@ -45,6 +46,7 @@ export const HAS_SETTINGS: ReadonlySet<ToolName> = new Set<ToolName>([
   "send_sms",
   "schedule_callback",
   "capture_lead",
+  "sheets_lookup",
 ]);
 
 /** The tool's settings as they stand would not save. */

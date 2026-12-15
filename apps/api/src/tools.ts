@@ -7,10 +7,13 @@ import {
   type ToolInfo,
   type ToolName,
 } from "@workforce/shared";
+import { sealCredentials } from "@workforce/providers";
 import { toolRegistry } from "@workforce/tools";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import { hint } from "./destinations.ts";
+import { sheetCsvUrl } from "./sheets.ts";
 import { employeeParams, within, type Scope } from "./employees.ts";
 
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
@@ -20,7 +23,7 @@ const executionQuery = z.object({
 });
 
 /** The tool catalog, what each employee may use, and the audit log of what they did. */
-export function toolRoutes(app: FastifyInstance, authenticate: Authenticate) {
+export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, secret: string | null) {
   const { member, admin, inWorkspace } = guards(authenticate);
 
   app.get("/workspaces/:workspaceId/tools", async (req): Promise<ToolInfo[]> => {
@@ -75,10 +78,20 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate) {
       if (!parsed.success)
         // Reported like any validation failure, with paths the form can match to its fields.
         throw new z.ZodError(parsed.error.issues.map((issue) => ({ ...issue, path: ["tools", i, "config", ...issue.path] })));
+      let stored: unknown = parsed.data;
+      if (name === "sheets_lookup") {
+        // The link is sealed: stored (and returned) as { sealed, hint }, never as text.
+        const { sheetUrl, ...rest } = parsed.data as { sheetUrl?: string; column: string; sheet?: { sealed: string; hint: string } };
+        if (sheetUrl) {
+          if (!sheetCsvUrl(sheetUrl)) throw new z.ZodError([{ code: "custom", message: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)", path: ["tools", i, "config", "sheetUrl"] }]);
+          if (!secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set on the server (32+ random characters), so sheet links cannot be stored");
+          stored = { ...rest, sheet: { sealed: sealCredentials({ url: sheetUrl }, secret), hint: hint(sheetUrl) } };
+        }
+      }
       return {
         employeeId: id,
         tool: name,
-        config: parsed.data as Prisma.InputJsonValue,
+        config: stored as Prisma.InputJsonValue,
         permissions: [...tool.permissions],
         grantedBy: scope.userId,
       };

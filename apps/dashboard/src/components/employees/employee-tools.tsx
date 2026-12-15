@@ -8,6 +8,7 @@ import {
   CalendarX,
   ChevronRight,
   Globe,
+  Sheet,
   Info,
   ListTodo,
   Mail,
@@ -63,6 +64,7 @@ const ICONS: Partial<Record<ToolName, LucideIcon>> = {
   run_workflow: Workflow,
   http_request: Globe,
   send_webhook: Webhook,
+  sheets_lookup: Sheet,
 };
 
 const draftFrom = (catalog: ToolInfo[], granted: EmployeeTool[]) =>
