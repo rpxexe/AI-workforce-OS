@@ -118,6 +118,7 @@ const toVersion = (v: Prisma.EvaluatorVersionGetPayload<object>): EvaluatorVersi
 
 export const toRun = (r: Prisma.EvalRunGetPayload<{ include: { employeeVersion: { select: { number: true } } } }>, nameOf: (id: string) => string): EvalRunInfo => ({
   id: r.id,
+  kind: r.kind as EvalRunInfo["kind"],
   employee: { id: r.employeeId, name: nameOf(r.employeeId) },
   employeeVersion: r.employeeVersion.number,
   status: r.status,
@@ -137,6 +138,9 @@ const toCase = (c: Prisma.EvalCaseGetPayload<object>): EvalCaseInfo => ({
   conversationId: c.conversationId,
   messages: c.messages as CaseMessage[],
   expectations: c.expectations,
+  persona: c.persona,
+  goal: c.goal,
+  maxTurns: c.maxTurns,
   createdAt: c.createdAt.toISOString(),
 });
 
@@ -523,11 +527,12 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     if (!employee) throw httpError(404, "Employee not found");
     const versionId = body.version ? employee.versions[0]?.id : (employee.publishedVersionId ?? employee.versions[0]?.id);
     if (!versionId) throw httpError(404, `Version ${body.version} not found`);
-    const total = await prisma.evalCase.count({ where: { datasetId: id } });
+    // Simulations play on their own runs (the employee's Simulations card), never in a replay.
+    const total = await prisma.evalCase.count({ where: { datasetId: id, source: { not: "simulation" } } });
     if (total === 0) throw httpError(400, "Add at least one case before running the dataset.");
     await ensureDefaultEvaluators(scope);
     const run = await prisma.evalRun.create({
-      data: { ...scope, datasetId: id, employeeId: employee.id, employeeVersionId: versionId, total, startedBy: auth.userId },
+      data: { ...scope, datasetId: id, employeeId: employee.id, employeeVersionId: versionId, total, startedBy: auth.userId, kind: "replay" },
       include: runInclude,
     });
     await queue("evaluation/dataset.run", { runId: run.id });

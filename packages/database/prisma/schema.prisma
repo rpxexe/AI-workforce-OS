@@ -1227,12 +1227,16 @@ model EvalCase {
   datasetId      String
   dataset        EvalDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
   name           String
-  source         String // conversation | synthetic
+  source         String // conversation | synthetic | simulation
   // The conversation it was copied from; the copy stays if that conversation goes.
   conversationId String?
   // [{ role: customer | employee, content }]; replays send the customer's messages in order.
   messages       Json
   expectations   String      @default("")
+  // Simulations (Phase G1): an AI caller plays this customer until the goal is met or maxTurns.
+  persona        String      @default("")
+  goal           String      @default("")
+  maxTurns       Int         @default(8)
   createdAt      DateTime    @default(now())
 
   @@index([datasetId])
@@ -1255,6 +1259,8 @@ model EvalRun {
   failed            Int               @default(0)
   error             String?
   startedBy         String
+  // replay: conversation and synthetic cases; simulation: simulation cases only.
+  kind              String            @default("replay")
   createdAt         DateTime          @default(now())
   completedAt       DateTime?
 

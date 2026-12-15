@@ -473,6 +473,9 @@ importers:
       '@workforce/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@workforce/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
 
 packages:
 

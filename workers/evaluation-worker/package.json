@@ -8,6 +8,7 @@
     "@workforce/agent-runtime": "workspace:*",
     "@workforce/ai-provider": "workspace:*",
     "@workforce/database": "workspace:*",
-    "@workforce/shared": "workspace:*"
+    "@workforce/shared": "workspace:*",
+    "@workforce/tools": "workspace:*"
   }
 }
