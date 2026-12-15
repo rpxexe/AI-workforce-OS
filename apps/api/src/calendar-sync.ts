@@ -201,6 +201,12 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
 
 const params = z.object({ workspaceId: z.string().min(1) });
 
+/** A serializable connect that lost a race with the other calendar's connect (P2034) is a 409, not a 500. */
+const raced = (err: unknown): never => {
+  if ((err as { code?: string } | null)?.code === "P2034") throw httpError(409, "Another calendar was connected at the same time: refresh the page and try again");
+  throw err;
+};
+
 export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authenticate, config: CalendarSyncConfig, sync: ReturnType<typeof calendarSync>) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const { oauth, secret } = config;
@@ -254,7 +260,7 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
         });
       },
       { isolationLevel: "Serializable" },
-    );
+    ).catch(raced);
     sync.forget(scope.workspaceId);
     return status(scope);
   });
@@ -331,7 +337,7 @@ export function calendarSyncRoutes(app: FastifyInstance, authenticate: Authentic
         await tx.externalCalendarConnection.upsert({ where: { workspaceId: scope.workspaceId }, create: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, ...data }, update: data });
       },
       { isolationLevel: "Serializable" },
-    );
+    ).catch(raced);
     sync.forget(scope.workspaceId);
     return externalStatus(scope);
   });
