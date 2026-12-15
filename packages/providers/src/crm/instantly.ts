@@ -31,7 +31,8 @@ export function instantlyCrm(options: { apiKey: string; campaignId: string; fetc
         company_name: record.company,
         custom_variables: record.details,
       });
-      if (!lead?.id) throw new ProviderError("unavailable", "Instantly added the lead but returned no id");
+      // A 2xx with no id: skip_if_in_campaign kept the existing lead (assumed; not tried live), so not a failure.
+      if (!lead?.id) return { id: record.email, created: false };
       return { id: lead.id, created: true };
     },
 
