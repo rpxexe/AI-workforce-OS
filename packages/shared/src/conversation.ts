@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { MessageSource } from "./knowledge.ts";
 import type { ConversationStatus, HandoffTrigger } from "./inbox.ts";
 import type { MessageTool } from "./tool.ts";
+import { variablesSchema } from "./variables.ts";
 
 export const sendMessageSchema = z.object({
   /** Omit to start a new conversation. */
@@ -12,6 +13,8 @@ export const sendMessageSchema = z.object({
    * conversations. Used when starting a conversation; later turns keep the conversation's customer.
    */
   customer: z.string().trim().min(1).max(200).optional(),
+  /** Values for {{tags}} in the instructions, kept on the conversation; null removes one. */
+  variables: variablesSchema.optional(),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 

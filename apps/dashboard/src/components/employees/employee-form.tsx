@@ -17,6 +17,7 @@ import { WorkingHoursEditor } from "@/components/employees/working-hours-editor"
 import { EmployeeCalls } from "@/components/employees/employee-calls";
 import { EmployeeCallQuality } from "@/components/employees/employee-call-quality";
 import { PostCallVariables } from "@/components/employees/post-call-variables";
+import { VariablesHint } from "@/components/employees/variables-hint";
 import { ReminderPicker } from "@/components/reminder-picker";
 import { ApiRequestError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -255,6 +256,7 @@ export function EmployeeForm({
             {...invalid("systemInstructions", issues.systemInstructions)}
           />
         </Field>
+        <VariablesHint texts={[form.description, form.personality, form.systemInstructions, ...form.goals]} />
       </Section>
 
       <Section title="Goals" description="Outcomes this employee works toward. Up to 20.">

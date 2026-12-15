@@ -157,14 +157,15 @@ class _Employees(_Namespace):
         return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/publish", body=_clean({"version": version}))
 
     def send_message(self, employee_id: str, message: str, conversation_id: Optional[str] = None, customer: Optional[str] = None,
-                     idempotency_key: Optional[str] = None) -> dict:
-        """The published version answers; the reply comes back whole."""
-        body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer})
+                     idempotency_key: Optional[str] = None, variables: Optional[Mapping[str, Any]] = None) -> dict:
+        """The published version answers; the reply comes back whole. `variables` fill {{tags}} in its instructions."""
+        body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer, "variables": variables})
         return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/messages", body=body, idempotent=True, idempotency_key=idempotency_key)
 
-    def stream_message(self, employee_id: str, message: str, conversation_id: Optional[str] = None, customer: Optional[str] = None) -> Iterator[dict]:
+    def stream_message(self, employee_id: str, message: str, conversation_id: Optional[str] = None, customer: Optional[str] = None,
+                       variables: Optional[Mapping[str, Any]] = None) -> Iterator[dict]:
         """The reply as it is written: {"type": "text"} pieces, then "done" (or "error"). Not retried."""
-        body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer})
+        body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer, "variables": variables})
         return self._c._events("POST", f"/v1/employees/{_id(employee_id)}/messages/stream", body)
 
 

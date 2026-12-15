@@ -190,6 +190,7 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       tools: specs.length > 0 ? { executor: ai.tools, specs } : undefined,
       channel: API_CHANNEL,
       userMessage: body.message,
+      variables: body.variables,
       timeoutMs: ai.timeoutMs,
       signal,
       onHandoff: ai.onHandoff,

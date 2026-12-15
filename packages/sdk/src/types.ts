@@ -438,6 +438,7 @@ export type SendMessageBody = {
   message: string;
   conversationId?: string;
   customer?: string;
+  variables?: Record<string, string | number | boolean | null>;
 };
 
 export type SendMessageResult = {
@@ -464,6 +465,7 @@ export type StreamMessageBody = {
   message: string;
   conversationId?: string;
   customer?: string;
+  variables?: Record<string, string | number | boolean | null>;
 };
 
 export type StreamMessageResult = {

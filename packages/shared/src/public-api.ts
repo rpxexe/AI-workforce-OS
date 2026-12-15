@@ -11,6 +11,7 @@ import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
 import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
 import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
+import { variablesSchema } from "./variables.ts";
 import { bridgeCallSchema } from "./voice.ts";
 import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
@@ -343,6 +344,8 @@ export const sendMessageBody = z.object({
   conversationId: z.string().min(1).optional(),
   /** Who is writing (email, phone or your own id), for a new conversation: the employee remembers them across channels. */
   customer: z.string().trim().min(1).max(200).optional(),
+  /** Values for {{tags}} in the employee's instructions, kept on the conversation for later messages; null removes one. */
+  variables: variablesSchema.optional(),
 });
 export const sendMessageResult = z.object({
   conversationId: id,

@@ -104,7 +104,7 @@ export function conversationRoutes(
   app.post(`${base}/messages`, async (req, reply) => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
-    const { conversationId, message, customer: externalId } = sendMessageSchema.parse(req.body);
+    const { conversationId, message, customer: externalId, variables } = sendMessageSchema.parse(req.body);
 
     // Test chat talks to the latest version, published or not: that is what is being tested.
     const latest = await prisma.aiEmployeeVersion.findFirst({
@@ -166,6 +166,7 @@ export function conversationRoutes(
       tools: toolSpecs.length > 0 ? { executor: ai.tools, specs: toolSpecs } : undefined,
       channel: "test",
       userMessage: message,
+      variables,
       timeoutMs: ai.timeoutMs,
       signal: gone.signal,
       onHandoff: ai.onHandoff,
