@@ -147,6 +147,9 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
   `location`, `budget`), `status` (PENDING, SKIPPED, CALLING, REACHED, NOT_REACHED, FAILED), `skipReason` (called_before,
   duplicate, invalid_number), `previousCallId`, `callId` (unique), `attempts`, `claimedAt`, `placedAt`. `Call.context`: the
   lead's details sent with the call (`customer_name`, `location`, `budget`).
+  Campaigns (Phase E, 2026-12-14): `CallList.retryMinutes` (ladder), `retryNoConversation`, `bestTimeRetry`,
+  `rescheduleCallbacks`, `dailyCapPerNumber`, `maxInFlight`, `budgetUsd`; `CallListEntry.data` (other sheet columns, sent
+  as call context) and `rescheduled`. `InvalidNumber` (organizationId + phone): skipped by every list of the organization.
 - `AiModelPolicy`: per organization and task (`AI_TASKS`; `default` covers tasks without a row): `primary` and `fallbacks`
   ({ credentialId | null = platform, model }), `maxCostUsd`, `timeoutMs`, `allowedProviders`, `strategy` (ordered, fastest, cheapest).
 - `AiUsage`: one row per attempt at one provider: `providerType` (Phase 14; llm before), `task`, `operation` (chat,
@@ -257,6 +260,9 @@ GET   .../call-lists/:id                        member; the list, its rows and w
 POST  .../call-lists/:id/start|pause|cancel|retry  admin; start needs a published employee and a number (409); retry re-queues
                                                 NOT_REACHED and FAILED rows (a completed list runs again)
 DELETE .../call-lists/:id                       admin; not while RUNNING; the calls stay
+POST  /workspaces/:workspaceId/call-lists/estimate  admin; { calls, maxAttempts } -> { usdPerMinute, minutesPerCall, usd } (null without a call price)
+POST  .../call-lists/:id/entries                admin; { rows[≤500] } -> added after the last row, checked like a new list; reopens a COMPLETED list, 409 when CANCELED
+PATCH .../call-lists/:id                        admin; { budgetUsd } (400 without a call price)
 GET   .../calls/:callId/recording               member; the call's audio as 8 kHz 16-bit WAV (stored as mu-law), no-store; 404 without one
 DELETE .../calls/:callId/recording              admin; deletes the audio (storage object too), the transcript stays; 204
 GET/PUT .../employees/:id/call-recording         member reads / admin sets { enabled }: AiEmployee.recordCalls, not versioned; next call on
@@ -697,6 +703,35 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
 - Dashboard: the employee page's Channels card (`components/employees/employee-channels.tsx`: a tab per channel,
   settings, tool limits, embed code and identity secret, Meta callback URL, email hook) and Message log
   (`channel-log.tsx`, filter by channel). The widget is `apps/api/src/channels/widget.js`, plain JS in a shadow root.
+
+## Channels, Phase F1 (2026-12-14, spec `docs/superpowers/specs/2026-12-14-channels-integrations-design.md`)
+
+- **Virtual channels** (`channels/virtual.ts`): web chats that are not an `EmployeeChannel` row get a `ChannelRow` built
+  on the fly. A demo link is `demo:<DemoLink id>` (address = its `dl_` token), a WhatsApp sandbox phone is
+  `sandbox:<id>`. `channelById` resolves all three, so the widget routes, message log and answering have one path.
+- **Demo links** (`demo-links.ts`, `/try/[token]` in the dashboard, no sign-in): `DemoLink` caps conversations and call
+  minutes per UTC day, and each IP gets 5 conversations an hour (needs `TRUST_PROXY` behind a proxy). Messages are
+  `ChannelMessage` rows with channel `web_chat` and `channelId` set to the virtual id `demo:<id>` (no foreign
+  key); `Conversation.demoLinkId` tags them.
+- **SMS channel** (`channels/sms.ts`, `POST /sms/:provider`): a `PhoneNumber` of a provider that sends SMS carries it.
+  Each telephony adapter has `parseSms` and `verifyWebhook`; replies go through the adapter's `sendSms`, split at 1600.
+- **Opt-outs** (`opt-outs.ts`, table `OptOut`: organization, E.164 phone, channel `sms | whatsapp`): STOP words add a
+  row and get one confirmation, START removes it. SMS opt-outs block every SMS from the organization; WhatsApp
+  opt-outs block broadcasts and business-started templates. Calls are not affected. A STOP is recorded even when the
+  channel is disabled or rate-limited.
+- **WhatsApp insights** (`whatsapp-insights.ts`): delivery, read and reply rates from `ChannelMessage` receipts.
+- **Broadcasts** (`broadcasts.ts`, `broadcast-sweep.ts`; models `Broadcast`, `BroadcastRecipient`): the sweep claims
+  QUEUED rows, sends at most the tier per rolling 24 h (Meta: read from the phone number API; others: channel config
+  `broadcastDailyLimit`, default 250), skips invalid and opted-out numbers, and pauses on Meta quality errors. Unsent
+  claimed rows return to QUEUED after an error. Templates are listed by `whatsapp-templates-list.ts`. Prices are in
+  `packages/shared`; platform-number sends are metered as `whatsapp_template`. `/v1/broadcasts`.
+- **WhatsApp QR test** (`whatsapp-sandbox.ts`, `WhatsAppSandboxSession`): `test <code>` from a phone on Twilio's sandbox
+  binds it to an employee for 24 h; hidden unless `TWILIO_WHATSAPP_SANDBOX_NUMBER` is set.
+- **WhatsApp calling** (WhatsApp channel `config.calling`, Meta provider only): saving sets calling `ENABLED` and the SIP
+  server on the Meta number, stores the sealed SIP password, and the call arrives at the voice webhook like a SIP call,
+  routed by the number Meta calls (`To`), marked `via: whatsapp`. Twilio and Telnyx steps Meta cannot be given by API
+  are shown on the card.
+- **`@workforce/web`** (`packages/web`): browser SDK for chat sessions.
 
 ## Workflows
 

@@ -411,6 +411,31 @@ export function ApiKeys({ isAdmin }: { isAdmin: boolean }) {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Chat sessions</CardTitle>
+          <CardDescription>Talk to an employee from your own backend or website. A chat session is a conversation.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            Start by sending a message with a <code className="font-mono text-xs">customer</code> (email, phone or your own id): the employee remembers them across
+            channels. The answer carries a <code className="font-mono text-xs">conversationId</code>; send it back with the next message to keep the context.
+            Use <code className="font-mono text-xs">/messages/stream</code> for server-sent events (<code className="font-mono text-xs">text</code> pieces, then{" "}
+            <code className="font-mono text-xs">done</code>). List sessions with <code className="font-mono text-xs">GET /v1/conversations</code> and read one with{" "}
+            <code className="font-mono text-xs">GET /v1/conversations/ID</code>. When <code className="font-mono text-xs">handoff</code> is true, people have the
+            conversation: their replies appear in it, and <code className="font-mono text-xs">POST /v1/conversations/ID/resolve</code> ends the handoff.
+          </p>
+          <CopyBlock
+            label="Continue a session"
+            value={`curl ${API_URL}/v1/employees/EMPLOYEE_ID/messages \\\n  -H "Authorization: Bearer wfk_..." \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "And on Sunday?", "conversationId": "CONVERSATION_ID"}'`}
+          />
+          <CopyBlock
+            label="In the browser (@workforce/web)"
+            value={`import { WebSession } from "@workforce/web";\n\nconst session = new WebSession({ widgetKey: "WIDGET_KEY", apiUrl: "${API_URL}" });\nconst reply = await session.chat("Hi", { onToken: (t) => console.log(t) });\nconst call = await session.call({ onLine: (l) => console.log(l.speaker, l.text) });`}
+          />
+        </CardContent>
+      </Card>
+
       <Sheet open={sheet !== null} onOpenChange={(o) => !o && setSheet(null)}>
         <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>

@@ -18,6 +18,8 @@ export const API_SCOPES = [
   "tools:read",
   "analytics:read",
   "calls:write",
+  "messages:read",
+  "messages:write",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 
@@ -35,7 +37,9 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "executions:read": "Read workflow runs",
   "tools:read": "Read the tool catalog and tool executions",
   "analytics:read": "Read analytics",
-  "calls:write": "Place bridge calls (ring a salesperson, then a lead)",
+  "calls:write": "Place bridge calls (ring a salesperson, then a lead) and add contacts to call lists",
+  "messages:read": "Read WhatsApp broadcasts",
+  "messages:write": "Create and launch WhatsApp broadcasts",
 };
 
 /** Events an endpoint can subscribe to. */

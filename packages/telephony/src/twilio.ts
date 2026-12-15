@@ -166,6 +166,14 @@ export function twilioProvider(
       return { messageId: sent.sid ?? "" };
     },
 
+    // A status callback has MessageStatus; an inbound message has a Body (empty for a picture message).
+    parseSms: ({ params: p }) =>
+      p.MessageSid && p.Body !== undefined && !p.MessageStatus ? { messageId: p.MessageSid, from: p.From ?? "", to: p.To ?? "", text: p.Body } : null,
+
+    async configureSmsWebhook({ providerNumberId, url }) {
+      await request(`/IncomingPhoneNumbers/${encodeURIComponent(providerNumberId)}.json`, new URLSearchParams({ SmsUrl: url, SmsMethod: "POST" }));
+    },
+
     async endCall(providerCallId) {
       await request(`/Calls/${encodeURIComponent(providerCallId)}.json`, new URLSearchParams({ Status: "completed" }));
     },

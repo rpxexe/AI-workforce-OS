@@ -850,6 +850,201 @@ export type GetAnalyticsResult = {
   }[];
 };
 
+export type GetWhatsAppInsightsQuery = {
+  from: string;
+  to: string;
+  employeeId?: string;
+};
+
+export type GetWhatsAppInsightsResult = {
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+  rates: {
+    delivered: number;
+    read: number;
+    replied: number;
+  };
+  topErrors: {
+    error: string;
+    count: number;
+  }[];
+  byTemplate: {
+    template: string;
+    sent: number;
+    delivered: number;
+    read: number;
+    replied: number;
+    failed: number;
+  }[];
+};
+
+export type CreateDemoLinkBody = {
+  label: string;
+  voice?: boolean;
+  expiresAt?: string | null;
+};
+
+export type CreateDemoLinkResult = {
+  id: string;
+  employeeId: string;
+  label: string;
+  url: string;
+  voice: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  maxConversationsPerDay: number;
+  maxCallMinutesPerDay: number;
+  createdAt: string;
+};
+
+export type ListDemoLinksResult = {
+  data: ({
+    id: string;
+    employeeId: string;
+    label: string;
+    url: string;
+    voice: boolean;
+    expiresAt: string | null;
+    revokedAt: string | null;
+    maxConversationsPerDay: number;
+    maxCallMinutesPerDay: number;
+    createdAt: string;
+  })[];
+};
+
+export type RevokeDemoLinkResult = {
+  id: string;
+  employeeId: string;
+  label: string;
+  url: string;
+  voice: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  maxConversationsPerDay: number;
+  maxCallMinutesPerDay: number;
+  createdAt: string;
+};
+
+export type ListCallListsResult = {
+  data: ({
+    id: string;
+    name: string;
+    employeeId: string;
+    status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+    total: number;
+    pending: number;
+    createdAt: string;
+  })[];
+};
+
+export type AddCallListEntriesBody = {
+  rows: {
+    phone: string;
+    name?: string;
+    location?: string;
+    budget?: string;
+    data?: Record<string, string>;
+  }[];
+};
+
+export type AddCallListEntriesResult = {
+  added: number;
+  skipped: number;
+  entries: ({
+    id: string;
+    row: number;
+    phone: string;
+    status: "PENDING" | "SKIPPED" | "CALLING" | "REACHED" | "MESSAGE_LEFT" | "NOT_REACHED" | "FAILED";
+    skipReason: "called_before" | "duplicate" | "invalid_number" | null;
+  })[];
+};
+
+export type CreateBroadcastBody = {
+  employeeId: string;
+  name: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+    contentSid?: string;
+  };
+  mapping: ({
+    column: string;
+  } | {
+    text: string;
+  })[];
+  recipients: {
+    phone: string;
+    data?: Record<string, string>;
+  }[];
+  defaultCountryCode?: string;
+};
+
+export type CreateBroadcastResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+  };
+  status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<string, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type ListBroadcastsResult = {
+  data: ({
+    id: string;
+    name: string;
+    employeeId: string;
+    template: {
+      name: string;
+      language: string;
+      category: "marketing" | "utility" | "authentication";
+    };
+    status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+    pauseReason: string | null;
+    estimatedCostUsd: number;
+    dailyLimit: number;
+    counts: Record<string, number>;
+    total: number;
+    createdAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+  })[];
+};
+
+export type GetBroadcastResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+  };
+  status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<string, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
 export type BridgeCallBody = {
   phoneNumberId: string;
   salesperson: string;

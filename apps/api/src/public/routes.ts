@@ -25,6 +25,9 @@ import {
   type StreamEvent,
   type UsageLimiter,
   type BridgeCall,
+  type CallListStatus,
+  type BroadcastSummary,
+  type CreateBroadcast,
 } from "@workforce/shared";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
@@ -32,10 +35,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-runtime";
 import { httpError } from "../auth.ts";
+import { createDemoLink, listDemoLinks, revokeDemoLink } from "../demo-links.ts";
 import type { EmployeeActions, Scope } from "../employees.ts";
 import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
+import { insightRange, whatsappInsights } from "../whatsapp-insights.ts";
+import { addRowsToList } from "../call-lists.ts";
+import { broadcastSummary, listBroadcasts } from "../broadcasts.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
@@ -77,6 +84,8 @@ type Deps = {
   count: Counter;
   /** Human bridge click-to-call (voice routes' placeBridgeCall). */
   calls?: { bridge: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, body: BridgeCall) => Promise<Prisma.CallGetPayload<object>> };
+  /** WhatsApp broadcasts (broadcastRoutes): create and launch. */
+  broadcasts?: { createAndLaunch: (scope: { organizationId: string; workspaceId: string }, body: CreateBroadcast, createdBy: string) => Promise<BroadcastSummary> };
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
 type Handlers = {
@@ -438,6 +447,42 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       return toWorkflow(workflow);
     },
 
+    async createDemoLink({ params, body }, { key, tenant }) {
+      return createDemoLink(tenant, params.id, body, `api:${key.id}`);
+    },
+
+    async listDemoLinks({ params }, { tenant }) {
+      return { data: await listDemoLinks(tenant, params.id) };
+    },
+
+    async revokeDemoLink({ params }, { tenant }) {
+      return revokeDemoLink(tenant, params.id);
+    },
+
+    async listCallLists(_input, { tenant }) {
+      const lists = await prisma.callList.findMany({ where: tenant, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, name: true, employeeId: true, status: true, createdAt: true } });
+      const counts = await prisma.callListEntry.groupBy({ by: ["callListId", "status"], where: { callListId: { in: lists.map((l) => l.id) } }, _count: { _all: true } });
+      const count = (id: string, pending?: boolean) => counts.filter((c) => c.callListId === id && (!pending || c.status === "PENDING")).reduce((sum, c) => sum + c._count._all, 0);
+      return { data: lists.map((l) => ({ ...l, status: l.status as CallListStatus, total: count(l.id), pending: count(l.id, true), createdAt: l.createdAt.toISOString() })) };
+    },
+
+    async addCallListEntries({ params, body }, { tenant }) {
+      return addRowsToList(tenant, params.id, body);
+    },
+
+    async createBroadcast({ body }, { key, tenant }) {
+      if (!deps.broadcasts) throw httpError(503, "Broadcasts are not available on this server");
+      return deps.broadcasts.createAndLaunch(tenant, body, `api:${key.id}`);
+    },
+
+    async listBroadcasts(_input, { tenant }) {
+      return { data: await listBroadcasts(tenant) };
+    },
+
+    async getBroadcast({ params }, { tenant }) {
+      return broadcastSummary(tenant, params.id);
+    },
+
     async bridgeCall({ body }, { key, tenant }) {
       if (!deps.calls) throw httpError(503, "Voice is not configured on this server");
       return toPlacedCall(await deps.calls.bridge({ ...tenant, createdBy: `api:${key.id}` }, body));
@@ -498,6 +543,11 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
         ...paged(query),
       });
       return pageOf(rows, query.limit, toToolExecution);
+    },
+
+    async getWhatsAppInsights({ query }, { tenant }) {
+      const { from, to } = insightRange(query);
+      return whatsappInsights(tenant, from, to, query.employeeId);
     },
 
     async getAnalytics({ query }, { tenant }) {

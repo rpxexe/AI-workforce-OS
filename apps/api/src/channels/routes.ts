@@ -1,14 +1,17 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { ChannelError, resendEmail, toInboundEmail, type EmailProvider, type WhatsAppProvider } from "@workforce/channels";
 import { Prisma, prisma } from "@workforce/database";
+import { sealKey } from "@workforce/providers";
 import {
   ADMIN_ROLE,
   channelConfigSchemas,
   inboundEmailSchema,
   listChannelMessagesQuery,
   MESSAGING_CHANNELS,
+  normalizeCustomerId,
   setChannelSchema,
   WHATSAPP_PROVIDERS,
+  type ChannelConfigs,
   type ChannelKind,
   type ChannelMedia,
   type ChannelMessageRecord,
@@ -25,6 +28,8 @@ import { z } from "zod";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
 import { employeeParams, within } from "../employees.ts";
+import { handleSandbox, isSandboxAddress } from "../whatsapp-sandbox.ts";
+import { smsWebhookPath } from "./sms.ts";
 import { whatsappProviderOf, type ChannelRow, type ChannelService } from "./service.ts";
 
 const channelParams = employeeParams.extend({ kind: z.enum(MESSAGING_CHANNELS) });
@@ -59,15 +64,15 @@ const toInfo = (c: ChannelRow, admin: boolean, base: string): EmployeeChannelInf
     allowedTools: c.allowedTools as ToolName[] | null,
     config: c.config as Record<string, unknown>,
     address: c.address,
-    secret: admin && kind !== "whatsapp" ? c.secret : null,
+    secret: admin && kind !== "whatsapp" && kind !== "sms" ? c.secret : null,
     url:
       kind === "web_chat"
         ? `${base}/widget.js`
         : kind === "whatsapp"
           ? `${base}/channels/whatsapp/${whatsappProviderOf(c)}${connectionOf(c) ? `/c/${connectionOf(c)}` : ""}/webhook`
-          : admin
+          : admin && kind === "email"
             ? `${base}/hooks/email/${c.id}/${c.secret}`
-            : null,
+            : null, // SMS: set from the number's provider by the route
     previewUrl: kind === "web_chat" ? `${base}/chat/${c.address}/demo` : null,
     updatedAt: c.updatedAt.toISOString(),
   };
@@ -96,7 +101,7 @@ export const toRecord = (m: Prisma.ChannelMessageGetPayload<object>): ChannelMes
 export function channelRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { service: ChannelService; whatsapp: WhatsAppProvider[]; resend: EmailProvider | null; publicUrl: string | null; providers: ProviderService },
+  deps: { service: ChannelService; whatsapp: WhatsAppProvider[]; resend: EmailProvider | null; publicUrl: string | null; providers: ProviderService; secret?: string | null },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const { service, whatsapp } = deps;
@@ -145,6 +150,8 @@ export function channelRoutes(
         for (const update of parsed.statuses) await service.delivery("whatsapp", update);
         await Promise.all(
           parsed.messages.map(async (inbound) => {
+            // The platform's own Twilio sandbox number serves the dashboard's QR test, not an employee's channel.
+            if (provider.name === "twilio" && !connection && isSandboxAddress(inbound.address)) return handleSandbox({ service, provider, log: req.log }, inbound);
             const channel = await prisma.employeeChannel.findUnique({ where: { kind_address: { kind: "whatsapp", address: inbound.address } } });
             if (!channel) return req.log.warn({ provider: provider.name, address: inbound.address }, "No employee answers this WhatsApp number");
             // The number must be on the account that sent the webhook: another organization's connection cannot reach it.
@@ -216,6 +223,84 @@ export function channelRoutes(
     if (!employee) throw httpError(404, "Employee not found");
   };
 
+  const smsNumberOf = async (scope: { organizationId: string; workspaceId: string }, phoneNumberId: string) => {
+    const number = await prisma.phoneNumber.findFirst({ where: { id: phoneNumberId, ...within(scope) } });
+    if (!number) throw httpError(400, "Choose one of this workspace's phone numbers");
+    const telephony = await deps.providers.telephony(number.provider, number.connectionId);
+    if (!telephony.sendSms) throw httpError(400, "This phone provider cannot send SMS");
+    return number;
+  };
+
+  /** The address to give the number's provider for incoming texts, set there when the provider's API allows (`configure`). */
+  const smsWebhook = async (number: { number: string; provider: string; connectionId: string | null; providerNumberId: string }, base: string, configure = false) => {
+    let telephony: Awaited<ReturnType<ProviderService["telephony"]>>;
+    try {
+      telephony = await deps.providers.telephony(number.provider, number.connectionId);
+    } catch (err) {
+      return { url: null, warning: err instanceof Error ? err.message : "The phone provider is not available" };
+    }
+    const plain = `${base}${smsWebhookPath(number)}`;
+    const url = telephony.webhookUrl?.(plain) ?? plain;
+    if (!configure || !telephony.configureSmsWebhook) return { url, warning: undefined };
+    try {
+      await telephony.configureSmsWebhook({ number: number.number, providerNumberId: number.providerNumberId, url });
+      return { url, warning: undefined };
+    } catch (err) {
+      return { url, warning: `Saved, but ${number.number} could not be pointed at us automatically (${err instanceof Error ? err.message : "unknown error"}). Paste this address into the provider's incoming SMS setting: ${url}` };
+    }
+  };
+
+  /**
+   * Turns WhatsApp calling on or off at Meta for a saved-to-be Meta channel. Returns the sealed SIP password to store
+   * (null: clear it), or undefined when nothing changed. Meta's own settings are the only part the provider API can do:
+   * the SIP domain/trunk on Twilio or Telnyx is set up by hand (see the dashboard notice).
+   */
+  const applyCalling = async (
+    scope: { organizationId: string; workspaceId: string },
+    config: Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>,
+    was: boolean,
+    ownId?: string,
+  ): Promise<{ sealed: string | null; password: string | null } | undefined> => {
+    const wanted = config.calling;
+    if (!wanted?.enabled && !was) return undefined;
+    // Meta's settings change only for a number this channel may own: the save's unique (kind, address) check, done first.
+    // shortcut: two saves racing for one free number can both reach Meta; save-then-call with rollback if that ever matters.
+    if (await prisma.employeeChannel.findFirst({ where: { kind: "whatsapp", address: config.phoneNumberId, id: { not: ownId ?? "" } }, select: { id: true } }))
+      throw httpError(409, "Another employee already answers this WhatsApp number");
+    const meta = await deps.providers.whatsapp("meta", config.connectionId ?? null);
+    if (!meta?.enableCalling) throw httpError(503, "WhatsApp through Meta is not configured. Missing in .env: " + MISSING.meta);
+    let sipUri = "";
+    if (wanted?.enabled) {
+      // Meta's INVITE names the WhatsApp business number, so that is how the call finds this channel (see voice admit).
+      if (!config.displayNumber) throw httpError(400, "Enter the WhatsApp phone number: incoming calls are matched to the employee by it");
+      // The number is typed by the admin: it must be the one Meta has for this phone number id, or anyone could claim another's.
+      let theirs: string | null;
+      try {
+        theirs = (await meta.displayNumber?.(config.phoneNumberId)) ?? null;
+      } catch (err) {
+        if (err instanceof ChannelError) throw httpError(502, err.message);
+        throw err;
+      }
+      if (!theirs || normalizeCustomerId(theirs) !== normalizeCustomerId(config.displayNumber))
+        throw httpError(400, "This number does not match the WhatsApp number Meta has for this channel");
+      const taken = (await prisma.employeeChannel.findMany({ where: { kind: "whatsapp", id: { not: ownId ?? "" }, config: { path: ["displayNumber"], equals: config.displayNumber } } })).some((c) => (c.config as { calling?: { enabled?: boolean } }).calling?.enabled);
+      if (taken) throw httpError(400, "This WhatsApp number cannot be used for calling. Contact support.");
+      if (!deps.secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set, so the SIP password cannot be stored");
+      const number = await prisma.phoneNumber.findFirst({ where: { id: wanted.phoneNumberId, provider: wanted.sipProvider, ...within(scope) } });
+      if (!number) throw httpError(400, "Choose one of this workspace's phone numbers to answer calls");
+      const host = wanted.sipProvider === "twilio" ? process.env.TWILIO_SIP_DOMAIN : process.env.TELNYX_SIP_HOST;
+      if (!host) throw httpError(503, `Missing in .env: ${wanted.sipProvider === "twilio" ? "TWILIO_SIP_DOMAIN" : "TELNYX_SIP_HOST"}`);
+      sipUri = `sip:${number.number}@${host}`;
+    }
+    try {
+      const { sipPassword } = await meta.enableCalling({ phoneNumberId: config.phoneNumberId, sipUri, enabled: !!wanted?.enabled });
+      return { sealed: sipPassword && deps.secret ? sealKey(sipPassword, deps.secret) : null, password: sipPassword };
+    } catch (err) {
+      if (err instanceof ChannelError) throw httpError(502, err.message);
+      throw err;
+    }
+  };
+
   app.get(base, async (req): Promise<EmployeeChannels> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
@@ -223,7 +308,14 @@ export function channelRoutes(
     const rows = await prisma.employeeChannel.findMany({ where: { employeeId: id, ...within(scope) }, orderBy: { createdAt: "asc" } });
     const url = baseUrl(deps.publicUrl, req);
     return {
-      channels: rows.map((c) => toInfo(c, scope.role === ADMIN_ROLE, url)),
+      channels: await Promise.all(
+        rows.map(async (c) => {
+          const info = toInfo(c, scope.role === ADMIN_ROLE, url);
+          if (c.kind !== "sms" || scope.role !== ADMIN_ROLE) return info; // admins only: the URL may carry a token
+          const number = await prisma.phoneNumber.findFirst({ where: { id: (c.config as { phoneNumberId: string }).phoneNumberId, ...within(scope) } });
+          return { ...info, url: number ? (await smsWebhook(number, url)).url : null };
+        }),
+      ),
       whatsappProviders: whatsapp.map((p) => p.name),
       emailProvider: deps.resend ? "resend" : null,
       emailWebhookUrl: deps.resend ? `${url}/channels/email/resend/webhook` : null,
@@ -238,13 +330,22 @@ export function channelRoutes(
     const body = setChannelSchema.parse(req.body);
     const config = channelConfigSchemas[kind].parse(body.config);
     const existing = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: id, kind } } });
+    if (kind === "whatsapp" && (body.config as { calling?: unknown }).calling && (config as { provider: string }).provider !== "meta")
+      throw httpError(400, "Calls from WhatsApp need the Meta (Cloud API) provider");
+    const applied =
+      kind === "whatsapp" && (config as { provider: string }).provider === "meta"
+        ? await applyCalling(scope, config as Extract<ChannelConfigs["whatsapp"], { provider: "meta" }>, !!(existing?.config as { calling?: { enabled?: boolean } } | null)?.calling?.enabled, existing?.id)
+        : undefined;
+    // SMS: the workspace's own number, on a provider that sends SMS. The channel's address is the number.
+    const sms = kind === "sms" ? await smsNumberOf(scope, (config as { phoneNumberId: string }).phoneNumberId) : null;
     const address =
-      "phoneNumberId" in config ? config.phoneNumberId : "number" in config ? config.number : "address" in config ? config.address : (existing?.address ?? `wc_${randomBytes(12).toString("base64url")}`);
+      sms ? sms.number : "phoneNumberId" in config ? config.phoneNumberId : "number" in config ? config.number : "address" in config ? config.address : (existing?.address ?? `wc_${randomBytes(12).toString("base64url")}`);
     const data = {
       address,
       enabled: body.enabled,
       config: config as Prisma.InputJsonValue,
       allowedTools: body.allowedTools ?? Prisma.DbNull,
+      ...(applied && { secretsSealed: applied.sealed }),
     };
     try {
       const saved = existing
@@ -252,7 +353,15 @@ export function channelRoutes(
         : await prisma.employeeChannel.create({
             data: { ...data, ...within(scope), employeeId: id, kind, secret: randomBytes(32).toString("hex"), createdBy: scope.userId },
           });
-      return toInfo(saved, true, baseUrl(deps.publicUrl, req));
+      const info = toInfo(saved, true, baseUrl(deps.publicUrl, req));
+      if (applied?.password) {
+        // shortcut: the username is the WhatsApp number's digits (Meta's "normalized business number"); not verified against Twilio/Telnyx docs.
+        return { ...info, sipCredentials: { username: (config as { displayNumber?: string }).displayNumber?.replace(/\D/g, "") ?? "", password: applied.password } };
+      }
+      if (!sms) return info;
+      // Pointing the number at us is best effort: a failure is a warning, the channel is saved.
+      const { url, warning } = await smsWebhook(sms, baseUrl(deps.publicUrl, req), true);
+      return { ...info, url, ...(warning && { warning }) };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")
         throw httpError(409, kind === "whatsapp" ? "Another employee already answers this WhatsApp number" : "Another employee already uses this address");

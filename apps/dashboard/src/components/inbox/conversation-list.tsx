@@ -346,6 +346,7 @@ const Row = memo(function Row({
     !c.customer && c.title,
     CONVERSATION_STATUS_LABELS[c.status],
     `${CHANNEL_LABELS[c.channel] ?? c.channel} · ${c.employee.name}`,
+    c.demoLink && `Demo link: ${c.demoLink.label}`,
     assignee && `Assigned: ${assignee}`,
     c.handoff && `${HANDOFF_TRIGGER_LABELS[c.handoff.trigger]}, handed off ${timeAgo(c.handoff.requestedAt, now)}`,
     online ? "Online now" : recent ? "Recent activity" : null,

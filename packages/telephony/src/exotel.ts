@@ -94,6 +94,7 @@ export function exotelProvider(c: ExotelCredentials, http: typeof fetch = fetch)
     answersByStream: true,
     hangsUpByClosingStream: true,
 
+    webhookUrl: withToken,
     verifyWebhook: ({ url }) => tokenOk(url),
     verifyStream: tokenOk,
 
@@ -169,6 +170,8 @@ export function exotelProvider(c: ExotelCredentials, http: typeof fetch = fetch)
       const sent = await request<{ SMSMessage?: { Sid?: string } }>("/Sms/send.json", form);
       return { messageId: sent.SMSMessage?.Sid ?? "" };
     },
+
+    parseSms: ({ params: p }) => (p.SmsSid && p.Body !== undefined ? { messageId: p.SmsSid, from: exotelNumber(p.From ?? ""), to: exotelNumber(p.To ?? ""), text: p.Body } : null),
 
     // Closing the stream ends the Voicebot applet (hangsUpByClosingStream); there is no hang-up call to make.
     async endCall() {},

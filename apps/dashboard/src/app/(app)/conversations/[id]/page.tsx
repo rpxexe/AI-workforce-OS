@@ -580,6 +580,7 @@ export default withWorkspace(function ConversationPage({ workspace }) {
                     <ChannelIcon aria-hidden />
                     {CHANNEL_LABELS[data.channel] ?? data.channel}
                   </Badge>
+                  {data.demoLink && <Badge variant="secondary" className="font-normal">Demo link: {data.demoLink.label}</Badge>}
                   <ConversationStatusBadge status={data.status} />
                   {/* With no customer the employee is the name above, so the subline shows the title instead. */}
                   <span className="max-w-full truncate">{data.customer ? data.employee.name : data.title}</span>

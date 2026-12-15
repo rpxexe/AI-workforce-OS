@@ -5,12 +5,15 @@ import { normalizeCustomerId } from "@workforce/shared";
 import {
   ChannelError,
   errorText,
+  countVariables,
   readLimited,
+  templateCategoryOf,
   templateComponents,
   withRetries,
   type DeliveryUpdate,
   type InboundMedia,
   type InboundMessage,
+  type ProviderTemplate,
   type WhatsAppProvider,
 } from "./types.ts";
 
@@ -48,6 +51,8 @@ type WaWebhook = {
 };
 
 const MEDIA_TYPES = ["image", "audio", "video", "document", "sticker"] as const;
+/** Meta's messaging tiers as sends per rolling 24 hours. */
+const TIERS: Record<string, number> = { TIER_250: 250, TIER_1K: 1000, TIER_10K: 10_000, TIER_100K: 100_000, TIER_UNLIMITED: 1_000_000 };
 /** Error codes that mean "not sent, try again later": throughput and rate limits, a busy service. */
 const RETRYABLE = new Set([4, 80007, 130429, 131016, 131056]);
 /** What the codes an admin is likely to meet mean, in plain words. */
@@ -216,9 +221,53 @@ export function metaWhatsApp(options: {
       return { providerMessageId: result, attempts };
     },
 
+    // Templates live under the business account, which the phone number id does not reveal: without `wabaId` there is nothing to list.
+    async listTemplates(_address, { wabaId } = {}) {
+      if (!wabaId) return null;
+      const out: ProviderTemplate[] = [];
+      let path: string | undefined = `${encodeURIComponent(wabaId)}/message_templates?status=APPROVED&limit=100&fields=name,language,category,status,components`;
+      for (let page = 0; path && page < 10; page++) {
+        const data = (await graph(path)) as { data?: { name?: string; language?: string; category?: string; status?: string; components?: { type?: string; text?: string }[] }[]; paging?: { next?: string } } | null;
+        for (const t of data?.data ?? []) {
+          if (t.status !== "APPROVED" || !t.name || !t.language) continue;
+          const body = t.components?.find((c) => c.type === "BODY")?.text ?? "";
+          out.push({ name: t.name, language: t.language, category: templateCategoryOf(t.category), body, variables: countVariables(body) });
+        }
+        // Meta's next link is absolute; graph() wants the part after the version.
+        path = data?.paging?.next?.split(/\/v[\d.]+\//)[1];
+      }
+      return out;
+    },
+
+    async messagingLimit(address) {
+      const data = (await graph(`${encodeURIComponent(address)}?fields=messaging_limit_tier`)) as { messaging_limit_tier?: string } | null;
+      return TIERS[data?.messaging_limit_tier ?? ""] ?? null;
+    },
+
+    async displayNumber(phoneNumberId) {
+      const data = (await graph(`${encodeURIComponent(phoneNumberId)}?fields=display_phone_number`)) as { display_phone_number?: string } | null;
+      return data?.display_phone_number ?? null;
+    },
+
     /** Also shows the customer that the employee is typing. */
     async markRead(address, providerMessageId) {
       await graph(`${address}/messages`, { messaging_product: "whatsapp", status: "read", message_id: providerMessageId, typing_indicator: { type: "text" } });
+    },
+
+    // Body and password endpoint read from Meta's call-settings and SIP docs on 2026-12-14 (one SIP server per number, TLS, default port 5061).
+    async enableCalling({ phoneNumberId, sipUri, enabled }) {
+      const id = encodeURIComponent(phoneNumberId);
+      if (!enabled) {
+        await graph(`${id}/settings`, { calling: { status: "DISABLED", sip: { status: "DISABLED" } } });
+        return { sipPassword: null };
+      }
+      const host = sipUri.replace(/^sips?:/i, "").split("@").pop()!.split(/[;?]/)[0]!;
+      const [hostname = "", port] = host.split(":");
+      await graph(`${id}/settings`, { calling: { status: "ENABLED", sip: { status: "ENABLED", servers: [{ hostname, port: Number(port) || 5061 }] } } });
+      const data = (await graph(`${id}/settings?include_sip_credentials=true`)) as { calling?: { sip?: { servers?: { sip_user_password?: string }[] } } } | null;
+      const sipPassword = data?.calling?.sip?.servers?.[0]?.sip_user_password;
+      if (!sipPassword || sipPassword === "[REDACTED]") throw new ChannelError("Meta enabled calling but did not return the SIP password (the app needs whatsapp_business_management Advanced access)");
+      return { sipPassword };
     },
 
     async downloadMedia(media, _address, maxBytes) {

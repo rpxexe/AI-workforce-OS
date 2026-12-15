@@ -67,6 +67,8 @@ export type TurnInput = {
   tools?: { executor: ToolExecutor; specs: ToolSpec[]; workflows?: { id: string; name: string; description: string }[] };
   /** test | voice | web_chat | whatsapp | email | workflow: sets the reply style, and is stored on new conversations. */
   channel: string;
+  /** Stored on a new conversation: the public demo link it came through. */
+  demoLinkId?: string;
   /** The voice call this turn belongs to; tools such as end_call need it. */
   callId?: string;
   /** What the employee says when it hands over, unless the admin wrote their own (calls: a spoken line in the call's language). */
@@ -327,6 +329,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnEvent> {
               id,
               ...tenant,
               channel: input.channel,
+              ...(input.demoLinkId && { demoLinkId: input.demoLinkId }),
               title: userMessage.slice(0, 80),
               createdBy: input.userId,
               ...(status && { status }),

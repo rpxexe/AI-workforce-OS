@@ -8,7 +8,11 @@ import { MEMORY_CATEGORIES } from "./customer.ts";
 import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
 import { LANGUAGES } from "./employee.ts";
 import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
+import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
+import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
+import { createDemoLinkSchema } from "./demo-link.ts";
 import { bridgeCallSchema } from "./voice.ts";
+import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
 const timestamp = z.iso.datetime();
 const id = z.string();
@@ -241,6 +245,52 @@ export const publicError = z.object({
 });
 
 /** A list answer: pass `nextCursor` back as `cursor` for the next page; null on the last one. */
+export const publicDemoLink = z.object({
+  id,
+  employeeId: id,
+  label: z.string(),
+  /** The page to share; anyone with it can chat with (and, when `voice`, call) the published employee. */
+  url: z.string(),
+  voice: z.boolean(),
+  expiresAt: timestamp.nullable(),
+  revokedAt: timestamp.nullable(),
+  maxConversationsPerDay: z.number().int(),
+  maxCallMinutesPerDay: z.number().int(),
+  createdAt: timestamp,
+});
+
+const publicCallList = z.object({
+  id: z.string(),
+  name: z.string(),
+  employeeId: z.string(),
+  status: z.enum(CALL_LIST_STATUSES),
+  total: z.number(),
+  pending: z.number(),
+  createdAt: z.string(),
+});
+const publicAddedEntries = z.object({
+  added: z.number(),
+  skipped: z.number(),
+  entries: z.array(z.object({ id: z.string(), row: z.number(), phone: z.string(), status: z.enum(CALL_ENTRY_STATUSES), skipReason: z.enum(["called_before", "duplicate", "invalid_number"]).nullable() })),
+});
+export const publicBroadcast = z.object({
+  id,
+  name: z.string(),
+  employeeId: id,
+  template: z.object({ name: z.string(), language: z.string(), category: z.enum(TEMPLATE_CATEGORIES) }),
+  /** DRAFT, SENDING, PAUSED (see pauseReason: Meta reported quality or rate trouble), DONE or CANCELED. */
+  status: z.enum(BROADCAST_STATUSES),
+  pauseReason: z.string().nullable(),
+  estimatedCostUsd: z.number(),
+  /** Sends allowed per rolling 24 hours: the number's Meta tier. */
+  dailyLimit: z.number().int(),
+  /** Recipients per status (QUEUED, SENT, DELIVERED, READ, REPLIED, FAILED, SKIPPED...). */
+  counts: z.record(z.enum(BROADCAST_RECIPIENT_STATUSES), z.number().int()),
+  total: z.number().int(),
+  createdAt: timestamp,
+  startedAt: timestamp.nullable(),
+  finishedAt: timestamp.nullable(),
+});
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
 // ---- Requests ----
@@ -347,16 +397,16 @@ export const PUBLIC_ROUTES = {
   },
   sendMessage: {
     method: "POST", path: "/v1/employees/{id}/messages", scope: "conversations:write", tag: "Conversations",
-    summary: "Send a message to an AI employee and get its reply (its published version answers)",
+    summary: "Chat session: send a message and get the reply. Pass `customer` to start a session (the employee remembers them); send the returned `conversationId` to continue it. The published version answers",
     params: idParams, body: sendMessageBody, response: sendMessageResult, idempotent: true,
   },
   streamMessage: {
     method: "POST", path: "/v1/employees/{id}/messages/stream", scope: "conversations:write", tag: "Conversations",
-    summary: "Send a message and receive the reply as server-sent events: text pieces, then done (or error)",
+    summary: "Chat session, streamed: same body as /messages; the reply arrives as server-sent events (`text` pieces, then `done` or `error`). `done.handoff` is true when people take over",
     params: idParams, body: sendMessageBody, response: streamEvent, stream: true,
   },
   listConversations: {
-    method: "GET", path: "/v1/conversations", scope: "conversations:read", tag: "Conversations", summary: "List conversations, newest first",
+    method: "GET", path: "/v1/conversations", scope: "conversations:read", tag: "Conversations", summary: "List chat sessions (conversations on any channel), newest first; filter by employee, customer, channel or status",
     query: z.object({
       ...paging,
       employeeId: z.string().optional(),
@@ -367,7 +417,7 @@ export const PUBLIC_ROUTES = {
     response: page(publicConversation),
   },
   getConversation: {
-    method: "GET", path: "/v1/conversations/{id}", scope: "conversations:read", tag: "Conversations", summary: "Get a conversation with its messages",
+    method: "GET", path: "/v1/conversations/{id}", scope: "conversations:read", tag: "Conversations", summary: "Read a chat session: the conversation with all its messages, including people's replies after a handoff",
     params: idParams, response: publicConversationDetail,
   },
   resolveConversation: {
@@ -437,6 +487,45 @@ export const PUBLIC_ROUTES = {
   getAnalytics: {
     method: "GET", path: "/v1/analytics", scope: "analytics:read", tag: "Analytics", summary: "Totals and a daily series for a date range (to is exclusive, at most 366 days)",
     query: z.object({ from: z.iso.date(), to: z.iso.date() }), response: publicAnalytics,
+  },
+  getWhatsAppInsights: {
+    method: "GET", path: "/v1/whatsapp/insights", scope: "analytics:read", tag: "Analytics", summary: "WhatsApp delivery, read and reply rates, top errors and a split by template (to is exclusive, at most 92 days)",
+    query: whatsappInsightsQuery, response: whatsappInsights,
+  },
+  createDemoLink: {
+    method: "POST", path: "/v1/employees/{id}/demo-links", scope: "employees:write", tag: "Employees",
+    summary: "Create a public demo link: a page where anyone can chat with (and call) the published employee, until it expires or is revoked",
+    params: idParams, body: createDemoLinkSchema, response: publicDemoLink, status: 201, idempotent: true,
+  },
+  listDemoLinks: {
+    method: "GET", path: "/v1/employees/{id}/demo-links", scope: "employees:read", tag: "Employees", summary: "List an employee's demo links, newest first (at most 100)",
+    params: idParams, response: z.object({ data: z.array(publicDemoLink) }),
+  },
+  revokeDemoLink: {
+    method: "DELETE", path: "/v1/demo-links/{id}", scope: "employees:write", tag: "Employees", summary: "Revoke a demo link: its page stops working at once",
+    params: idParams, response: publicDemoLink,
+  },
+  listCallLists: {
+    method: "GET", path: "/v1/call-lists", scope: "calls:write", tag: "Call lists", summary: "List the workspace's call lists, newest first (at most 100)",
+    response: z.object({ data: z.array(publicCallList) }),
+  },
+  addCallListEntries: {
+    method: "POST", path: "/v1/call-lists/{id}/entries", scope: "calls:write", tag: "Call lists",
+    summary: "Add contacts to a call list while it runs; checked like a new list (invalid, duplicate, answered recently). A completed list runs again",
+    params: idParams, body: addCallListRowsSchema, response: publicAddedEntries, status: 201, idempotent: true,
+  },
+  createBroadcast: {
+    method: "POST", path: "/v1/broadcasts", scope: "messages:write", tag: "Broadcasts",
+    summary: "Send an approved WhatsApp template to a list of numbers: created and launched at once. Invalid, duplicate and opted-out numbers are skipped; sending stays within the number's Meta tier per 24 hours and pauses on Meta quality or rate errors",
+    body: createBroadcastSchema, response: publicBroadcast, status: 201, idempotent: true, bodyLimit: 4 * 1024 * 1024,
+  },
+  listBroadcasts: {
+    method: "GET", path: "/v1/broadcasts", scope: "messages:read", tag: "Broadcasts", summary: "List the workspace's WhatsApp broadcasts, newest first (at most 100)",
+    response: z.object({ data: z.array(publicBroadcast) }),
+  },
+  getBroadcast: {
+    method: "GET", path: "/v1/broadcasts/{id}", scope: "messages:read", tag: "Broadcasts", summary: "Get a broadcast with its recipients counted per status",
+    params: idParams, response: publicBroadcast,
   },
   bridgeCall: {
     method: "POST", path: "/v1/calls/bridge", scope: "calls:write", tag: "Calls",

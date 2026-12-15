@@ -2,7 +2,7 @@ import multipart from "@fastify/multipart";
 import { ROLLOUT_INCLUDE, servedVersion, type SavedNotice } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
-import { factWrites, type MemoryService } from "@workforce/memory";
+import { factWrites, validFact, type MemoryService } from "@workforce/memory";
 import {
   addPhoneNumberSchema,
   BRIDGE_AFTER_CALL,
@@ -17,6 +17,8 @@ import {
   placeCallSchema,
   type CallDetail,
   type CallEventType,
+  isWhatsAppSip,
+  normalizeCustomerId,
   latencyOf,
   type CallPage,
   listCallsQuery,
@@ -56,6 +58,7 @@ import { askRouting, monoWav, recordingLinkValid, speechSegments, splitWav } fro
 import { assertPublicBaseUrl } from "../ai.ts";
 import { newWebhookSecret } from "../public/webhooks.ts";
 import { toCsv } from "../csv.ts";
+import { demoLinkOfCall } from "../channels/virtual.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
 export type VoiceConfig = {
@@ -130,6 +133,7 @@ const REFUSE_UNVERIFIED = "Verify this SIP number before it makes calls";
 const toNumber = (n: Prisma.PhoneNumberGetPayload<object>, sipUrls?: PhoneNumberInfo["sipUrls"]): PhoneNumberInfo => ({
   id: n.id,
   number: n.number,
+  provider: n.provider,
   employeeId: n.employeeId,
   greeting: n.greeting,
   createdAt: n.createdAt.toISOString(),
@@ -247,7 +251,7 @@ const LEAD_UNANSWERED = "The customer did not answer. Goodbye.";
 const NO_BRIDGE = (name: string) => `${name} cannot bridge calls: use a Twilio, SignalWire, Telnyx, Plivo, Vonage or Exotel number`;
 
 /** Starts a browser call: the call's id, the media stream's address and the token it presents. */
-export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> }) => Promise<{ callId: string; streamUrl: string; token: string }>;
+export type WebCall = (scope: { organizationId: string; workspaceId: string }, employeeId: string, o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void>; metadata?: Prisma.InputJsonObject }) => Promise<{ callId: string; streamUrl: string; token: string }>;
 
 export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, voice: VoiceConfig, ai: Ai, bus: CallBus) {
   const { member, admin, inWorkspace } = guards(authenticate);
@@ -383,6 +387,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
             channel: "voice",
             title: (firstWords ?? `Call with ${callerNumber}`).slice(0, 80),
             createdBy: "voice",
+            demoLinkId: await demoLinkOfCall(call),
             ...(call.customerId && { customer: { create: { customerId: call.customerId, summary: report.summary } } }),
           },
         });
@@ -449,6 +454,23 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
    */
   const admit = async (telephony: TelephonyProvider, connectionId: string | null, sid: string, from: string, to: string): Promise<{ refused: string } | { call: Prisma.CallGetPayload<object>; number: Prisma.PhoneNumberGetPayload<object>; aiReady: boolean }> => {
     to = numberFromSipUri(to);
+    // Calls from WhatsApp arrive over SIP from Meta: the caller is the WhatsApp user in the From header.
+    const via = isWhatsAppSip(from) ? "whatsapp" : null;
+    if (via) {
+      from = numberFromSipUri(from.match(/<([^>]+)>/)?.[1] ?? from);
+      // Meta's To is the WhatsApp business number: the channel that has it as its number names the phone number that answers.
+      // displayNumber is typed by the admin and not verified, so an ambiguous match is refused, and a match counts only when
+      // its answering number is on the account the call arrived on.
+      const wa = normalizeCustomerId(to);
+      const channels = (await prisma.employeeChannel.findMany({ where: { kind: "whatsapp", enabled: true, config: { path: ["displayNumber"], equals: wa } } })).filter(
+        (c) => (c.config as { calling?: { enabled?: boolean } }).calling?.enabled,
+      );
+      if (channels.length > 1) return { refused: "This number is not in service." };
+      const channel = channels[0];
+      const answering = (channel?.config as { calling?: { phoneNumberId?: string } } | undefined)?.calling;
+      const mapped = channel && answering ? await prisma.phoneNumber.findFirst({ where: { id: answering.phoneNumberId, organizationId: channel.organizationId, workspaceId: channel.workspaceId, provider: telephony.name, connectionId } }) : null;
+      if (mapped) to = mapped.number;
+    }
     const number = await prisma.phoneNumber.findUnique({ where: { number: to } });
     // The number must be on the account that called: another organization's connection cannot ring it.
     if (!number || number.provider !== telephony.name || (number.connectionId ?? null) !== connectionId) return { refused: "This number is not in service." };
@@ -493,6 +515,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           providerCallId: sid,
           greeting: version ? greetingFor(number.greeting, version) : "",
           mode: bridge ? "bridge" : "ai",
+          via,
           participants: {
             create: [
               { role: "CUSTOMER", phoneNumber: from, customerId },
@@ -1264,7 +1287,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
 
     const customerId = await ai.memory(scope).identify(scope, body.to);
     // A lead's details are remembered on the customer, so our own runtime recalls them on this call (and the inbox shows the name).
-    const lead = Object.entries(LEAD_FACTS).flatMap(([key, [category, fact]]) => (body.context?.[key] ? [{ category, key: fact, value: body.context[key] }] : []));
+    // Other keys (a call list's extra sheet columns) are kept as lead facts under their own name.
+    const lead = Object.entries(body.context ?? {}).flatMap(([key, value]) => {
+      const [category, fact] = LEAD_FACTS[key] ?? ["lead", key];
+      // A sheet cell is not trusted: no secrets, card numbers or government ids are remembered.
+      return validFact({ category, key: fact, value }) ?? [];
+    });
     if (customerId && lead.length > 0) await prisma.$transaction(factWrites(customerId, lead, null));
     const greeting = greetingFor(body.greeting ?? DEFAULT_OUTBOUND_GREETING, version);
     // Voicemail detection only when the employee does something about a machine and the provider can detect one. Stored
@@ -1418,7 +1446,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   const webCall = async (
     scope: Tenant,
     employeeId: string,
-    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void> },
+    o: { version: "draft" | "published"; from: string; customerId: string | null; limit?: (tx: Prisma.TransactionClient) => Promise<void>; metadata?: Prisma.InputJsonObject },
   ) => {
     const v = ready();
     await employeeIn(scope, employeeId);
@@ -1447,6 +1475,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
         from: o.from,
         to: "web",
         provider: "web",
+        metadata: o.metadata,
         greeting: greetingFor(DEFAULT_INBOUND_GREETING, version),
         participants: { create: [{ role: "CUSTOMER", phoneNumber: o.from, customerId: o.customerId }, { role: "EMPLOYEE", phoneNumber: "web", employeeId }] },
       },

@@ -2,12 +2,15 @@
 import { prisma } from "@workforce/database";
 import { TelephonyError, type TelephonyProvider } from "@workforce/telephony";
 import { ToolError, type ToolServices } from "@workforce/tools";
+import { normalizeCustomerId } from "@workforce/shared";
+import { optedOut } from "./opt-outs.ts";
 
 export const smsSender =
   (telephony: (name: string, connectionId: string | null) => Promise<TelephonyProvider>, log: { error: (obj: unknown, msg: string) => void } = console): ToolServices["sendSms"] =>
   async (scope, { phoneNumberId, to, text, dlt }) => {
     const number = await prisma.phoneNumber.findFirst({ where: { id: phoneNumberId, organizationId: scope.organizationId, workspaceId: scope.workspaceId } });
     if (!number) throw new ToolError("The configured phone number was not found");
+    if (await optedOut(scope.organizationId, normalizeCustomerId(to), "sms")) throw new ToolError("This customer has opted out of SMS (they replied STOP)");
     let provider: TelephonyProvider;
     try {
       provider = await telephony(number.provider, number.connectionId);

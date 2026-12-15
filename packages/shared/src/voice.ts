@@ -134,6 +134,8 @@ export type RoutingOutcome = { outcome: "bridge" | "no_number" | "error" | "time
 export type PhoneNumberInfo = {
   id: string;
   number: string;
+  /** The telephony provider carrying it (twilio, telnyx, plivo, exotel, vonage, ...). */
+  provider: string;
   employeeId: string;
   greeting: string;
   createdAt: string;

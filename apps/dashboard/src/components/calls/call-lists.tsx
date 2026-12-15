@@ -10,7 +10,8 @@ import { EmptyState, ErrorState, LoadingState, StatTile } from "@/components/sta
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -32,10 +33,17 @@ const ENTRY: Record<CallEntryStatus, { label: string; tone: Tone }> = {
   FAILED: { label: "Failed", tone: "destructive" },
   SKIPPED: { label: "Skipped", tone: "muted" },
 };
-const REASON_LABEL: Record<string, string> = { voicemail: "Voicemail", busy: "Busy", no_answer: "No answer", no_result: "No result" };
+const REASON_LABEL: Record<string, string> = {
+  voicemail: "Voicemail",
+  busy: "Busy",
+  no_answer: "No answer",
+  no_result: "No result",
+  no_conversation: "No conversation",
+  callback: "Asked to call back",
+};
 const SKIP_LABEL = { called_before: "Called before", duplicate: "Duplicate", invalid_number: "Invalid number" } as const;
 
-function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+export function Dot({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return (
     <Badge variant="outline" className="gap-1.5">
       <span className={cn("size-1.5 rounded-full", TONE_DOT[tone])} aria-hidden />
@@ -210,7 +218,8 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
               {list.name} <Dot tone={LIST_TONE[list.status]}>{LIST_LABEL[list.status]}</Dot>
             </h2>
             <p className="text-sm text-muted-foreground">
-              {list.employeeName} · {windowText(list)} · up to {list.maxConcurrent} at a time{list.skipCalledWithinDays ? ` · skips numbers answered in the last ${list.skipCalledWithinDays} days` : ""}
+              {list.employeeName} · {windowText(list)} · up to {list.maxConcurrent} at a time per number{list.maxInFlight ? ` (${list.maxInFlight} for the list)` : ""}
+              {list.dailyCapPerNumber ? ` · ${list.dailyCapPerNumber} calls per number a day` : ""}{list.skipCalledWithinDays ? ` · skips numbers answered in the last ${list.skipCalledWithinDays} days` : ""}
             </p>
           </div>
         </div>
@@ -259,6 +268,8 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
           <AlertDescription>{list.window ? "Calls go out only during this list's calling window." : <>Calls go out only during {list.employeeName}&apos;s working hours, set on its Settings tab.</>}</AlertDescription>
         </Alert>
       )}
+
+      {(list.budgetUsd !== null || list.spentUsd !== null) && <Budget list={list} path={path} editable={isAdmin} onSaved={detail.setData} />}
 
       <section aria-label="Call list progress" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatTile label="Waiting" icon={Clock} value={list.counts.PENDING} />
@@ -334,5 +345,46 @@ function CallListView({ workspaceId, id, onBack }: { workspaceId: string; id: st
       <CallSheet workspaceId={workspaceId} callId={openCall} onClose={() => setOpenCall(null)} />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
+  );
+}
+
+/** What the list's calls cost so far, against its budget; admins change the budget here (then resume a paused list). */
+function Budget({ list, path, editable, onSaved }: { list: CallListDetail; path: string; editable: boolean; onSaved: (d: CallListDetail) => void }) {
+  const api = useApi();
+  const [value, setValue] = useState(list.budgetUsd?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const parsed = value.trim() === "" ? null : Number(value);
+  const valid = parsed === null || (Number.isFinite(parsed) && parsed >= 0.01);
+  const save = async () => {
+    setBusy(true);
+    try {
+      onSaved(await api<CallListDetail>(path, { method: "PATCH", body: { budgetUsd: parsed }, toast: "Budget saved" }));
+    } catch {
+      // The toast in useApi says why.
+    } finally {
+      setBusy(false);
+    }
+  };
+  const spent = list.spentUsd;
+  return (
+    <Card className="py-4">
+      <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <p className="text-sm">
+            {spent === null ? "Spend is not known: no call price is set." : `Spent $${spent.toFixed(2)}`}
+            {list.budgetUsd !== null && <span className="text-muted-foreground">{` of $${list.budgetUsd.toFixed(2)} budget`}</span>}
+          </p>
+          {spent !== null && list.budgetUsd !== null && <Progress value={Math.min(100, (spent / list.budgetUsd) * 100)} aria-label="Budget used" />}
+        </div>
+        {editable && spent !== null && (
+          <div className="flex items-center gap-2">
+            <Input type="number" min={0.01} step="0.01" value={value} onChange={(e) => setValue(e.target.value)} placeholder="No limit" aria-label="Budget in USD" className="w-32" aria-invalid={!valid} />
+            <Button variant="outline" onClick={() => void save()} disabled={busy || !valid || parsed === list.budgetUsd}>
+              Save budget
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

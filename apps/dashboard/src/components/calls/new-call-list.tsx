@@ -1,7 +1,19 @@
 "use client";
 
-import { DAYS, normalizePhone, type CallListDetail, type CallListPreview, type CallListRow, type EmployeeSummary, type PhoneNumberInfo, type WorkingHours } from "@workforce/shared";
-import { FileSpreadsheet, Scale } from "lucide-react";
+import {
+  DAYS,
+  dataKeyOf,
+  MAX_DATA_KEYS,
+  normalizePhone,
+  type CallListDetail,
+  type CallListEstimate,
+  type CallListPreview,
+  type CallListRow,
+  type EmployeeSummary,
+  type PhoneNumberInfo,
+  type WorkingHours,
+} from "@workforce/shared";
+import { ChevronDown, FileSpreadsheet, Scale } from "lucide-react";
 import { useState } from "react";
 import { SwitchRow } from "@/components/employees/employee-channels";
 import { WorkingHoursEditor } from "@/components/employees/working-hours-editor";
@@ -9,6 +21,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,6 +36,10 @@ const PREVIEW_ROWS = 200;
 const NONE = "none";
 const CUSTOM = "custom";
 const WAITS = [["15", "15 minutes"], ["60", "1 hour"], ["240", "4 hours"], ["1440", "24 hours"]] as const;
+const LADDER = "ladder";
+const LADDER_MINUTES = [60, 240, 1440];
+/** An optional whole number from a text box: "" is null, anything else must be in range. */
+const optionalInt = (v: string, min: number, max: number) => (v.trim() === "" ? null : Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : undefined);
 const FIELDS: { key: keyof ColumnMap; label: string; required?: boolean }[] = [
   { key: "phone", label: "Phone", required: true },
   { key: "name", label: "Name" },
@@ -52,15 +69,38 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
   const [ownWindow, setOwnWindow] = useState<WorkingHours | null>(null); // null: the employee's working hours
   const [countryCode, setCountryCode] = useState("+91");
   const [columns, setColumns] = useState<ColumnMap>({});
+  const [extra, setExtra] = useState<number[]>([]); // other columns sent as call context
+  const [retryNoConversation, setRetryNoConversation] = useState(false);
+  const [bestTimeRetry, setBestTimeRetry] = useState(false);
+  const [rescheduleCallbacks, setRescheduleCallbacks] = useState(true);
+  const [dailyCap, setDailyCap] = useState("");
+  const [maxInFlight, setMaxInFlight] = useState("");
+  const [budget, setBudget] = useState("");
+  const [estimate, setEstimate] = useState<CallListEstimate | null>(null);
   const [called, setCalled] = useState<CallListPreview>([]);
   const [busy, setBusy] = useState(false);
 
   const live = (employees.data ?? []).filter((e) => e.status === "ACTIVE" && e.publishedVersion !== null);
   const theirNumbers = (numbers.data ?? []).filter((n) => n.employeeId === employeeId);
-  const waitMinutes = wait === CUSTOM ? Number(customWait) : Number(wait);
+  const waitMinutes = wait === CUSTOM ? Number(customWait) : wait === LADDER ? LADDER_MINUTES[0]! : Number(wait);
   const waitValid = Number.isInteger(waitMinutes) && waitMinutes >= 5 && waitMinutes <= 1440;
+  const dailyCapValue = optionalInt(dailyCap, 1, 10_000);
+  const maxInFlightValue = optionalInt(maxInFlight, 1, 100);
+  const budgetValue = budget.trim() === "" ? null : Number(budget) >= 0.01 ? Number(budget) : undefined;
   const header = rows[0] ?? [];
   const body = rows.slice(1, MAX_ROWS + 1);
+  // Columns not matched to a field, as call context keys: each needs a header, and a key not already taken.
+  const extraColumns = (() => {
+    const mapped = new Set(Object.values(columns));
+    const taken = new Set(["customer_name", "location", "budget"]);
+    return header.flatMap((h, i) => {
+      const key = dataKeyOf(h);
+      if (mapped.has(i) || !key || taken.has(key)) return [];
+      taken.add(key);
+      return [{ index: i, header: h, key }];
+    });
+  })();
+  const chosenExtra = extraColumns.filter((c) => extra.includes(c.index));
 
   // Each row as the API takes it (row = the sheet's row number), with the preview's flag.
   const prepared = (() => {
@@ -68,7 +108,15 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     const calledBefore = new Map(called.filter((c) => c.lastCall).map((c) => [c.phone, c.lastCall!]));
     const cell = (r: string[], i: number | undefined) => (i === undefined ? "" : (r[i] ?? "").trim());
     return body.map((r, i) => {
-      const row: CallListRow = { row: i + 2, phone: cell(r, columns.phone), name: cell(r, columns.name) || undefined, location: cell(r, columns.location) || undefined, budget: cell(r, columns.budget) || undefined };
+      const data = Object.fromEntries(chosenExtra.map((c) => [c.key, cell(r, c.index)] as const).filter(([, v]) => v !== ""));
+      const row: CallListRow = {
+        row: i + 2,
+        phone: cell(r, columns.phone),
+        name: cell(r, columns.name) || undefined,
+        location: cell(r, columns.location) || undefined,
+        budget: cell(r, columns.budget) || undefined,
+        ...(Object.keys(data).length > 0 && { data }),
+      };
       const phone = normalizePhone(row.phone, countryCode);
       const flag: Flag = !phone ? "invalid_number" : seen.has(phone) ? "duplicate" : skip && calledBefore.has(phone) ? "called_before" : null;
       if (phone) seen.add(phone);
@@ -83,7 +131,9 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     setFileError(undefined);
     setName("");
     setColumns({});
+    setExtra([]);
     setCalled([]);
+    setEstimate(null);
   };
   const close = () => {
     reset();
@@ -98,7 +148,11 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
       if (sheet.length < 2) throw new Error("The sheet needs a header row and at least one lead.");
       if (sheet.length - 1 > MAX_ROWS) throw new Error(`A list takes at most ${MAX_ROWS.toLocaleString()} leads; this sheet has ${(sheet.length - 1).toLocaleString()}.`);
       setRows(sheet);
-      setColumns(guessColumns(sheet[0]!));
+      const guessed = guessColumns(sheet[0]!);
+      setColumns(guessed);
+      // Every other named column goes with the call by default, up to the limit.
+      const mapped = new Set(Object.values(guessed));
+      setExtra(sheet[0]!.flatMap((h, i) => (!mapped.has(i) && dataKeyOf(h) ? [i] : [])).slice(0, MAX_DATA_KEYS));
       setName((n) => n || file.name.replace(/\.[^.]+$/, ""));
     } catch (err) {
       setRows([]);
@@ -110,7 +164,10 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     setBusy(true);
     try {
       const phones = [...new Set(body.map((r) => normalizePhone((columns.phone === undefined ? "" : r[columns.phone]) ?? "", countryCode)).filter((p): p is string => !!p))];
-      setCalled(phones.length > 0 ? await api<CallListPreview>(`${base}/call-lists/preview`, { method: "POST", body: { phones }, toast: false }) : []);
+      const preview = phones.length > 0 ? await api<CallListPreview>(`${base}/call-lists/preview`, { method: "POST", body: { phones }, toast: false }) : [];
+      setCalled(preview);
+      const calls = preview.filter((c) => !skip || !c.lastCall).length;
+      setEstimate(await api<CallListEstimate>(`${base}/call-lists/estimate`, { method: "POST", body: { calls, maxAttempts: Number(attempts) }, toast: false }).catch(() => null));
       setStep("preview");
     } catch {
       // The preview is only a hint: the server checks again when the list is saved.
@@ -133,6 +190,13 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
           ...(off.length > 0 && { phoneNumberIds: theirNumbers.filter((n) => !off.includes(n.id)).map((n) => n.id) }),
           maxAttempts: Number(attempts),
           retryAfterMinutes: waitMinutes,
+          retryMinutes: wait === LADDER ? LADDER_MINUTES : [],
+          retryNoConversation,
+          bestTimeRetry,
+          rescheduleCallbacks,
+          dailyCapPerNumber: dailyCapValue ?? null,
+          maxInFlight: maxInFlightValue ?? null,
+          budgetUsd: budgetValue ?? null,
           defaultCountryCode: countryCode,
           maxConcurrent: Number(maxConcurrent),
           skipCalledWithinDays: skip ? 30 : null,
@@ -151,7 +215,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
     }
   };
 
-  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && waitValid && (off.length === 0 || off.length < theirNumbers.length) && /^\+[1-9]\d{0,3}$/.test(countryCode) && (ownWindow?.days.every((d) => !d.enabled || d.start < d.end) ?? true);
+  const ready = rows.length > 1 && name.trim() !== "" && !!employeeId && waitValid && dailyCapValue !== undefined && maxInFlightValue !== undefined && budgetValue !== undefined && (off.length === 0 || off.length < theirNumbers.length) && /^\+[1-9]\d{0,3}$/.test(countryCode) && (ownWindow?.days.every((d) => !d.enabled || d.start < d.end) ?? true);
 
   return (
     <Sheet open={open} onOpenChange={(o) => !o && close()}>
@@ -275,6 +339,7 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                             {label}
                           </SelectItem>
                         ))}
+                        <SelectItem value={LADDER}>Longer each try (1 h, 4 h, 24 h)</SelectItem>
                         <SelectItem value={CUSTOM}>Custom minutes</SelectItem>
                       </SelectContent>
                     </Select>
@@ -304,6 +369,59 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                 onChange={(on) => setOwnWindow(on ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, days: DAYS.map((day) => ({ day, enabled: day !== "sat" && day !== "sun", start: "09:00", end: "17:00" })) } : null)}
               />
               {ownWindow && <WorkingHoursEditor value={ownWindow} onChange={setOwnWindow} idPrefix="list-window-" />}
+              <Collapsible>
+                <CollapsibleTrigger asChild>
+                  <Button variant="ghost" size="sm" className="group w-full justify-between">
+                    Retries, limits and budget
+                    <ChevronDown aria-hidden className="transition-transform group-data-[state=open]:rotate-180" />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <FieldGroup className="pt-4">
+                    <SwitchRow
+                      id="list-no-conversation"
+                      label="Try again when nobody really talked"
+                      hint="A call that connected but had no conversation (a hello, then silence) counts as not reached, while tries are left."
+                      checked={retryNoConversation}
+                      disabled={attempts === "1"}
+                      onChange={setRetryNoConversation}
+                    />
+                    <SwitchRow
+                      id="list-best-time"
+                      label="Retry at the best time"
+                      hint="Moves each retry to the hour of the next day when your calls are answered most (from the last 30 days)."
+                      checked={bestTimeRetry}
+                      disabled={false}
+                      onChange={setBestTimeRetry}
+                    />
+                    <SwitchRow
+                      id="list-callbacks"
+                      label="Call back leads who ask for it"
+                      hint="When a lead says to call later, they are called again the next day (twice at most), unless the employee booked a callback."
+                      checked={rescheduleCallbacks}
+                      disabled={false}
+                      onChange={setRescheduleCallbacks}
+                    />
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <Field>
+                        <FieldLabel htmlFor="list-daily-cap">Calls per number a day</FieldLabel>
+                        <Input id="list-daily-cap" type="number" min={1} value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} placeholder="No limit" />
+                        <FieldDescription className={dailyCapValue === undefined ? "text-destructive" : undefined}>Keeps numbers from being flagged as spam.</FieldDescription>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="list-in-flight">Calls at a time, whole list</FieldLabel>
+                        <Input id="list-in-flight" type="number" min={1} value={maxInFlight} onChange={(e) => setMaxInFlight(e.target.value)} placeholder="No limit" />
+                        <FieldDescription className={maxInFlightValue === undefined ? "text-destructive" : undefined}>On top of the limit per number.</FieldDescription>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="list-budget">Budget (USD)</FieldLabel>
+                        <Input id="list-budget" type="number" min={0.01} step="0.01" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="No limit" />
+                        <FieldDescription className={budgetValue === undefined ? "text-destructive" : undefined}>The list pauses when its call minutes reach it.</FieldDescription>
+                      </Field>
+                    </div>
+                  </FieldGroup>
+                </CollapsibleContent>
+              </Collapsible>
             </FieldGroup>
           )}
 
@@ -334,6 +452,25 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                   </Select>
                 </Field>
               ))}
+              {extraColumns.length > 0 && (
+                <Field>
+                  <FieldLabel>Other columns sent with the call</FieldLabel>
+                  {extraColumns.map((c) => (
+                    <Field key={c.index} orientation="horizontal">
+                      <Checkbox
+                        id={`col-extra-${c.index}`}
+                        checked={extra.includes(c.index)}
+                        disabled={!extra.includes(c.index) && chosenExtra.length >= MAX_DATA_KEYS}
+                        onCheckedChange={(on) => setExtra((x) => (on ? [...x, c.index] : x.filter((i) => i !== c.index)))}
+                      />
+                      <FieldLabel htmlFor={`col-extra-${c.index}`} className="font-normal">
+                        {c.header} <span className="font-mono text-xs text-muted-foreground">{`{{${c.key}}}`}</span>
+                      </FieldLabel>
+                    </Field>
+                  ))}
+                  <FieldDescription>The employee remembers these about each lead; greetings can use them as shown. At most {MAX_DATA_KEYS}.</FieldDescription>
+                </Field>
+              )}
             </FieldGroup>
           )}
 
@@ -345,6 +482,11 @@ export function NewCallList({ workspaceId, open, onClose, onCreated }: { workspa
                 <Badge variant="outline">{prepared.filter((p) => p.flag === "duplicate").length} duplicates</Badge>
                 <Badge variant="outline">{prepared.filter((p) => p.flag === "invalid_number").length} invalid numbers</Badge>
               </div>
+              {estimate?.usd != null && (
+                <p className="text-sm text-muted-foreground">
+                  Estimated cost: about ${estimate.usd.toFixed(2)} ({estimate.minutesPerCall} min per answered call at ${estimate.usdPerMinute?.toFixed(3)}/min; numbers skipped by the server cost nothing).
+                </p>
+              )}
               <Table>
                 <TableHeader>
                   <TableRow>

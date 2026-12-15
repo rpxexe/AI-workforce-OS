@@ -521,14 +521,15 @@ test("same key: only the vendor's other connections in this organization holding
     connect(headers, { providerType: "tts", providerId: "deepgram", displayName: name, credentials: { apiKey: key }, configuration: {} }).then((r) => r.json<ProviderConnectionInfo>());
   const same = await tts("dg-rotated-key-WXYZ9876", "Deepgram voice");
   const other = await tts("dg-rotated-key-OTHER9876", "Deepgram voice 2");
-  await tts("dg-rotated-key-WXYZ9876", "Deepgram voice B", adminOf(orgB));
+  const inB = await tts("dg-rotated-key-WXYZ9876", "Deepgram voice B", adminOf(orgB));
   const sameKey = async (of: string, headers = adminOf(orgA)) => call("GET", `/providers/connections/${of}/same-key`, headers);
   assert.deepEqual((await sameKey(id)).json(), { connectionIds: [same.id] }, "a different key and another organization are left out");
   assert.deepEqual((await sameKey(same.id)).json(), { connectionIds: [id] });
   assert.equal((await sameKey(id, memberOf(orgA))).statusCode, 403);
   assert.equal((await sameKey(id, adminOf(orgB))).statusCode, 404);
-  // Leave orgA as it was for the resolution tests below.
+  // Leave both organizations as they were for the resolution and isolation tests below.
   for (const c of [same, other]) assert.equal((await call("DELETE", `/providers/connections/${c.id}`, adminOf(orgA))).statusCode, 204);
+  assert.equal((await call("DELETE", `/providers/connections/${inB.id}`, adminOf(orgB))).statusCode, 204);
 });
 
 test("resolution for language models: workflow > employee > policy > organization default > platform; disabled connections skipped", async () => {

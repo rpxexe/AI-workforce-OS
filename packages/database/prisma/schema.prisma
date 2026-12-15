@@ -120,7 +120,11 @@ model AiEmployee {
   calls            Call[]
   callDestinations CallDestination[]
   callLists        CallList[]
+  broadcasts       Broadcast[]
   channels         EmployeeChannel[]
+  demoLinks        DemoLink[]
+  whatsappSandboxCodes    WhatsAppSandboxCode[]
+  whatsappSandboxSessions WhatsAppSandboxSession[]
   suggestions      ImprovementSuggestion[]
   rollouts         EmployeeRollout[]      @relation("Rollouts")
   // The rollout serving a share of customers a candidate version right now (at most one).
@@ -193,6 +197,9 @@ model Conversation {
   // Consecutive turns that failed; reset by a reply. Reaching the employee's limit hands off.
   failedTurns    Int                @default(0)
   resolvedAt     DateTime?
+  // The public demo link this conversation came through, if any.
+  demoLinkId     String?
+  demoLink       DemoLink?    @relation(fields: [demoLinkId], references: [id], onDelete: SetNull)
 
   messages  ConversationMessage[]
   customer  CustomerConversation?
@@ -207,6 +214,7 @@ model Conversation {
   updatedAt DateTime              @updatedAt
 
   @@index([organizationId, workspaceId, employeeId, updatedAt])
+  @@index([demoLinkId, createdAt])
   @@index([organizationId, workspaceId, status, updatedAt])
   // Conversations started per day (handoff analytics, reports, dashboard).
   @@index([organizationId, workspaceId, createdAt])
@@ -637,6 +645,8 @@ model Call {
   context         Json?
   /// "bridge": connected to a person (human bridge); "ai": the employee talks.
   mode            String           @default("ai")
+  /// "whatsapp": the customer called from WhatsApp (SIP from Meta); null otherwise.
+  via             String?
   /// The owner's metadata for a bridge call, returned unchanged in webhooks.
   metadata        Json?
   /// The routing webhook's outcome: { outcome, latencyMs, status?, fallback? }.
@@ -903,6 +913,8 @@ model EmployeeChannel {
   allowedTools   Json?
   // Web chat: signs visitor identities and session tokens. Email: part of the inbound webhook URL.
   secret         String
+  // WhatsApp calling: the SIP password Meta generated for the number, sealed (AI_CREDENTIALS_KEY); never returned.
+  secretsSealed  String?
   createdBy      String // Clerk user id
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -937,7 +949,7 @@ model ChannelMessage {
   organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspaceId       String
   employeeId        String
-  channelId         String? // the EmployeeChannel; null for voice
+  channelId         String? // the EmployeeChannel; a virtual id (`demo:<id>`, `sandbox:<id>`) for demo links and the sandbox, no foreign key; null for voice
   channel           String // web_chat | whatsapp | email | voice
   direction         MessageDirection
   status            ChannelMessageStatus
@@ -954,6 +966,9 @@ model ChannelMessage {
   error             String?
   attempts          Int                  @default(0)
   latencyMs         Int?
+  template          String? // WhatsApp template sends: the template name, for insights and broadcast billing
+  // Template sends from a platform number: the category the provider lists for it (marketing when unknown), what the meter bills.
+  templateCategory  String?
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
@@ -2012,6 +2027,13 @@ model CallList {
   createdAt            DateTime        @default(now())
   startedAt            DateTime?
   completedAt          DateTime?
+  retryMinutes         Int[]           @default([]) // waits before try 2, 3, ...; the last repeats; empty: retryAfterMinutes
+  retryNoConversation  Boolean         @default(false) // a reached call with lead status no_conversation is retried
+  bestTimeRetry        Boolean         @default(false) // retries move to the best connect-rate hour of the next 24 hours
+  rescheduleCallbacks  Boolean         @default(true) // lead status "callback" puts the row back (up to 2 times)
+  dailyCapPerNumber    Int? // calls a number may place in any 24 hours (every call from it); null: no cap
+  maxInFlight          Int? // calls in flight for the whole list; null: only maxConcurrent per number
+  budgetUsd            Float? // the list pauses when its calls' minutes reach this spend
   entries              CallListEntry[]
 
   @@index([organizationId, workspaceId, createdAt])
@@ -2029,6 +2051,8 @@ model CallListEntry {
   name           String?
   location       String?
   budget         String?
+  data           Json? // the sheet's other columns, sent as call context: { key: value }
+  rescheduled    Int       @default(0) // times the lead asked to be called back and the row was put back
   status         String    @default("PENDING") // PENDING | SKIPPED | CALLING | REACHED | MESSAGE_LEFT | NOT_REACHED | FAILED
   skipReason     String? // called_before | duplicate | invalid_number
   previousCallId String?
@@ -2043,6 +2067,70 @@ model CallListEntry {
 
   @@unique([callListId, row])
   @@index([callListId, status])
+}
+
+// A WhatsApp template sent to a list of numbers; the broadcast sweep sends it (see broadcast-sweep.ts).
+model Broadcast {
+  id               String               @id @default(cuid())
+  organizationId   String
+  workspaceId      String
+  employeeId       String // the WhatsApp channel's owner
+  employee         AiEmployee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name             String
+  template         Json // { name, language, category, contentSid? }
+  mapping          Json // per template variable, in order: { column } or { text }
+  status           String               @default("DRAFT") // DRAFT | SENDING | PAUSED | DONE | CANCELED
+  pauseReason      String?
+  estimatedCostUsd Float
+  dailyLimit       Int                  @default(250) // the number's Meta tier: sends per rolling 24 hours (all its broadcasts)
+  createdBy        String?
+  createdAt        DateTime             @default(now())
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  recipients       BroadcastRecipient[]
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([status])
+}
+
+model BroadcastRecipient {
+  id               String    @id @default(cuid())
+  broadcastId      String
+  broadcast        Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  organizationId   String
+  phone            String // E.164, or as typed when invalid
+  data             Json // the sheet's columns: { key: value }
+  status           String    @default("QUEUED") // QUEUED | SENDING | SENT | DELIVERED | READ | REPLIED | FAILED | SKIPPED
+  skipReason       String? // invalid_number | opted_out
+  channelMessageId String?   @unique // the ChannelMessage of the send
+  error            String?
+  sentAt           DateTime? // set when claimed for sending: counts toward the tier limit
+
+  @@unique([broadcastId, phone])
+  @@index([broadcastId, status])
+  @@index([organizationId, phone])
+}
+
+/// A number found invalid or wrong in one call list; skipped in every list of the organization.
+model InvalidNumber {
+  organizationId String
+  phone          String
+  reason         String // wrong_number | invalid
+  callId         String?
+  createdAt      DateTime @default(now())
+
+  @@id([organizationId, phone])
+}
+
+/// A customer who replied STOP: no SMS (or WhatsApp broadcast) from any of the organization's numbers until START.
+model OptOut {
+  organizationId  String
+  phone           String
+  channel         String // sms | whatsapp
+  sourceMessageId String?
+  createdAt       DateTime @default(now())
+
+  @@id([organizationId, phone, channel])
 }
 
 /// A demo booked from the public /demo page (no account). One booking per slot.
@@ -2150,4 +2238,49 @@ model CallAudit {
   finishedAt     DateTime?
 
   @@index([organizationId, workspaceId, createdAt])
+}
+
+// A shareable page (/try/<token> on the dashboard) where anyone can chat with and call the published employee.
+// Outside EmployeeChannel (one web_chat row per employee): channel/virtual.ts turns a link into a virtual channel.
+model DemoLink {
+  id                     String     @id @default(cuid())
+  organizationId         String
+  workspaceId            String
+  employeeId             String
+  employee               AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  token                  String     @unique // "dl_" + 24 random base64url characters
+  secret                 String // signs the visitors' session tokens
+  label                  String
+  voice                  Boolean    @default(true)
+  expiresAt              DateTime?
+  maxConversationsPerDay Int        @default(50)
+  maxCallMinutesPerDay   Int        @default(30)
+  revokedAt              DateTime?
+  createdBy              String // Clerk user id, or "api:<key id>"
+  createdAt              DateTime   @default(now())
+  conversations          Conversation[]
+
+  @@index([organizationId, workspaceId, employeeId])
+}
+
+/// A 15-minute code the dashboard's QR carries ("test <code>"): sent from a phone to the Twilio sandbox, it binds that phone to the employee.
+model WhatsAppSandboxCode {
+  code           String     @id // 6 characters, A-Z and 2-9
+  organizationId String
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  userId         String
+  expiresAt      DateTime
+}
+
+/// A phone bound to an employee for 24 hours on the platform's Twilio WhatsApp sandbox. A new binding replaces the phone's old one.
+model WhatsAppSandboxSession {
+  id             String     @id @default(cuid())
+  phone          String     @unique
+  organizationId String
+  workspaceId    String
+  employeeId     String
+  employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
 }

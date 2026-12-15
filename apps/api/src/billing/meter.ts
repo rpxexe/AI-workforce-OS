@@ -3,6 +3,7 @@
 //   AiUsage (LLM, STT, TTS, email, telephony attempts) -> provider        cost, and the amount billed
 //   Conversation (not regression replays)              -> conversation
 //   ChannelMessage, SMS, SENT                           -> provider        priced per send on the platform's numbers
+//   ChannelMessage, WhatsApp template, sent             -> provider        whatsapp_template, per country, platform numbers only
 //   ConversationMessage, ASSISTANT                      -> message
 //   Call with its duration, settled 10 minutes          -> voice_minutes   priced per minute on the platform's lines
 //   ToolExecution that ran (succeeded or failed)        -> tool_call
@@ -12,10 +13,10 @@
 // rows again (a retry, the sweep after a limit check, two API processes) never counts anything twice. Rows are
 // never updated: what was billed stays explained by the row it came from.
 import { Prisma, prisma } from "@workforce/database";
-import { EVALUATION_CHANNEL } from "@workforce/shared";
+import { estimateBroadcast, EVALUATION_CHANNEL, TEMPLATE_CATEGORIES, type TemplateCategory } from "@workforce/shared";
 
 /** USD unit prices for the platform's own providers when they report no cost; null: unknown (not billed). */
-export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null };
+export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null; /** Flat USD per WhatsApp template send; unset or null: Meta's table price by country. */ whatsappTemplatePerSend?: number | null };
 export type MeterConfig = { markup: number; prices: UnitPrices };
 
 // A call's duration can still change right after it ends (the provider's billed length replaces our estimate).
@@ -103,8 +104,49 @@ export async function meter(organizationId: string | null, since: Date, { markup
       FROM "WorkflowExecution" w
       WHERE w."createdAt" >= ${since} ${org(Prisma.sql`w."organizationId"`)}
       ON CONFLICT ("id") DO NOTHING`,
+    whatsappTemplates(organizationId, since, multiplier, prices.whatsappTemplatePerSend ?? null),
   ]);
   return counts.reduce((a, b) => a + b, 0);
+}
+
+/**
+ * WhatsApp template sends from the platform's numbers (the channel has no `connectionId`): Meta's price for the
+ * recipient's country and the category the provider listed when it was sent (unknown: marketing), or the flat price, plus the
+ * markup, the same rule as the broadcast estimate. Priced here rather than in SQL because the table is in TS.
+ */
+async function whatsappTemplates(organizationId: string | null, since: Date, multiplier: number, flatPrice: number | null) {
+  const rows = await prisma.$queryRaw<{ id: string; organizationId: string; workspaceId: string; employeeId: string; to: string | null; template: string; createdAt: Date; category: string | null; broadcastId: string | null }[]>`
+    SELECT m.id, m."organizationId", m."workspaceId", m."employeeId", m."to", m.template, m."createdAt", coalesce(m."templateCategory", b.template->>'category') AS category, b.id AS "broadcastId"
+    FROM "ChannelMessage" m
+    LEFT JOIN "EmployeeChannel" c ON c.id = m."channelId"
+    LEFT JOIN "BroadcastRecipient" r ON r."channelMessageId" = m.id
+    LEFT JOIN "Broadcast" b ON b.id = r."broadcastId"
+    WHERE m.channel = 'whatsapp' AND m.direction = 'OUTBOUND' AND m.template IS NOT NULL AND m.status NOT IN ('FAILED', 'PENDING')
+      -- templateCategory is set only on platform-number sends, so a channel deleted or moved since still bills (older rows: the channel's config).
+      AND (m."templateCategory" IS NOT NULL OR (c.id IS NOT NULL AND c.config->>'connectionId' IS NULL)) AND m."createdAt" >= ${since} ${organizationId ? Prisma.sql`AND m."organizationId" = ${organizationId}` : Prisma.empty}
+      AND NOT EXISTS (SELECT 1 FROM "UsageEvent" u WHERE u.id = 'channel_message:' || m.id)`;
+  if (rows.length === 0) return 0;
+  const { count } = await prisma.usageEvent.createMany({
+    data: rows.map((m) => {
+      const category: TemplateCategory = TEMPLATE_CATEGORIES.includes(m.category as TemplateCategory) ? (m.category as TemplateCategory) : "marketing";
+      const cost = estimateBroadcast([m.to ?? ""], category, 0, flatPrice).costUsd;
+      return {
+        id: `channel_message:${m.id}`,
+        organizationId: m.organizationId,
+        workspaceId: m.workspaceId,
+        kind: "provider",
+        quantity: 1,
+        sourceType: "channel_message",
+        sourceId: m.id,
+        costUsd: cost,
+        amountUsd: cost * multiplier,
+        detail: { providerType: "whatsapp_template", template: m.template, category, employeeId: m.employeeId, broadcastId: m.broadcastId },
+        occurredAt: m.createdAt,
+      };
+    }),
+    skipDuplicates: true,
+  });
+  return count;
 }
 
 /** Prices and markup from the server's environment: BILLING_MARKUP (a fraction; unset = 0) and BILLING_PRICE_* for the platform's providers. */
@@ -124,6 +166,7 @@ export function meterConfigFromEnv(env: Record<string, string | undefined> = pro
       emailPerSend: num("BILLING_PRICE_EMAIL"),
       // about 0.25 rupees; the platform currency is USD
       smsPerSend: num("BILLING_PRICE_SMS") ?? 0.003,
+      whatsappTemplatePerSend: num("BILLING_PRICE_WHATSAPP_TEMPLATE"),
     },
   };
 }

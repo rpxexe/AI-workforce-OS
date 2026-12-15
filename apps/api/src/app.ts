@@ -18,7 +18,7 @@ import { sttFromEnv } from "@workforce/stt";
 import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce/telephony";
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
-import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
+import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, addCallListRowsSchema, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
 import { createWorkflowEngine, StepError, WorkflowStartError } from "@workforce/workflows";
 import Fastify from "fastify";
 import { ZodError } from "zod";
@@ -29,16 +29,20 @@ import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
 import { clerkAuthenticate, type Authenticate } from "./auth.ts";
 import { channelRoutes } from "./channels/routes.ts";
-import { channelService, whatsappProviderOf } from "./channels/service.ts";
+import { smsRoutes } from "./channels/sms.ts";
+import { channelService, whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
 import { whatsappSender } from "./whatsapp.ts";
 import { webChatRoutes } from "./channels/webchat.ts";
 import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
-import { callListRoutes } from "./call-lists.ts";
+import { addRowsToList, callListRoutes } from "./call-lists.ts";
+import { demoLinkRoutes } from "./demo-links.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
 import { callAnalyticsRoutes } from "./call-analytics.ts";
+import { whatsappInsightsRoutes } from "./whatsapp-insights.ts";
+import { whatsappSandboxRoutes } from "./whatsapp-sandbox.ts";
 import { callViewRoutes } from "./call-views.ts";
 import { customerRoutes } from "./customers.ts";
 import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
@@ -73,6 +77,8 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
+import { channelSend, runBroadcasts } from "./broadcast-sweep.ts";
+import { broadcastRoutes } from "./broadcasts.ts";
 import { callBus, type CallBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
@@ -254,7 +260,10 @@ export async function buildApp(
   // Phase 16: the usage ledger, plan limits and Stripe. Limits apply when billing is on, else nothing is limited.
   const stripeConfig = options.billing ? (options.billing.stripe ?? null) : options.authenticate ? null : stripeFromEnv();
   const stripe = stripeConfig ? stripeClient(stripeConfig) : null;
-  const billing = billingService({ ...(options.billing?.meter ?? meterConfigFromEnv()), enforced: options.billing?.enforced ?? stripe !== null }, app.log);
+  const meterConfig = options.billing?.meter ?? meterConfigFromEnv();
+  // A call minute as billed (with the markup): call-list estimates and budgets; null when no price is set.
+  const minutePriceUsd = meterConfig.prices.callPerMinute === null ? null : meterConfig.prices.callPerMinute * (1 + meterConfig.markup);
+  const billing = billingService({ ...meterConfig, enforced: options.billing?.enforced ?? stripe !== null }, app.log);
   const planLimits = billing.check;
   // Phase 19: platform administration. First, so its suspension hook covers every route registered after it.
   const platformConfig =
@@ -275,8 +284,10 @@ export async function buildApp(
   customerRoutes(app, authenticate);
   callViewRoutes(app, authenticate);
   callAnalyticsRoutes(app, authenticate);
+  whatsappInsightsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
-  callListRoutes(app, authenticate);
+  callListRoutes(app, authenticate, { minutePriceUsd });
+  demoLinkRoutes(app, authenticate);
   toolRoutes(app, authenticate);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
@@ -518,23 +529,30 @@ export async function buildApp(
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai, options.callBus ?? callBus(shared.broadcast));
   const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
-  const dialCallLists = () => runCallLists(voice.placeCall, app.log);
+  const dialCallLists = () => runCallLists(voice.placeCall, app.log, { minutePriceUsd });
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
+  const whatsappFor = (channel: ChannelRow) => {
+    const connectionId = (channel.config as { connectionId?: string }).connectionId ?? null;
+    const name = whatsappProviderOf(channel);
+    const base = (options.publicUrl ?? process.env.PUBLIC_URL)?.replace(/\/+$/, "");
+    return providers.whatsapp(name, connectionId, base && connectionId ? `${base}/channels/whatsapp/${name}/c/${connectionId}/webhook` : undefined);
+  };
   const channels = channelService({
     ai,
     stt: (scope) => providers.stt(scope, "chat"),
-    whatsapp: (channel) => {
-      const connectionId = (channel.config as { connectionId?: string }).connectionId ?? null;
-      const name = whatsappProviderOf(channel);
-      const base = (options.publicUrl ?? process.env.PUBLIC_URL)?.replace(/\/+$/, "");
-      return providers.whatsapp(name, connectionId, base && connectionId ? `${base}/channels/whatsapp/${name}/c/${connectionId}/webhook` : undefined);
-    },
+    whatsapp: whatsappFor,
     email: async (scope) => (await providers.email(scope, "chat"))?.sender ?? testEmailSender,
+    telephony: (name, connectionId) => providers.telephony(name, connectionId),
     log: app.log,
     enqueue: (job) => send("channel/message.received", job),
   });
-  channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers });
+  // WhatsApp broadcasts: routes, and the minute sweep that sends them through the channel service.
+  const broadcasts = broadcastRoutes(app, authenticate, { whatsapp: whatsappFor, markup: meterConfig.markup, flatPrice: meterConfig.prices.whatsappTemplatePerSend ?? null });
+  const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log, { planLimits });
+  channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers, secret: credentialsKey });
+  whatsappSandboxRoutes(app, authenticate);
+  smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });
   providerRoutes(app, authenticate, {
     service: providers,
     secret: credentialsKey,
@@ -564,6 +582,16 @@ export async function buildApp(
         throw new StepError(shown ? err.message : "The call could not be placed");
       }
     },
+    async addToCallList(scope, callListId, row) {
+      const body = addCallListRowsSchema.safeParse({ rows: [row] });
+      if (!body.success) throw new StepError(`Cannot add "${row.phone}": ${body.error.issues[0]?.message}`);
+      try {
+        return await addRowsToList(scope, callListId, body.data);
+      } catch (err) {
+        const shown = (err as { expose?: boolean }).expose && err instanceof Error;
+        throw new StepError(shown ? err.message : "The contact could not be added");
+      }
+    },
     mailer,
     crm: providers.crm,
     callPollMs: options.workflows?.callPollMs ?? 15_000,
@@ -578,7 +606,7 @@ export async function buildApp(
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall } });
+  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall }, broadcasts });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
   const webhooks = webhookService({
@@ -841,6 +869,8 @@ export async function buildApp(
     { id: "callback-sweep", cron: "* * * * *", handler: (step) => step.run("place", placeCallbacks) },
     // Call lists: settles finished rows and dials the next ones (claimed per row).
     { id: "call-list-sweep", cron: "* * * * *", handler: (step) => step.run("dial", dialCallLists) },
+    // WhatsApp broadcasts: the next recipients within each number's tier (claimed per number).
+    { id: "broadcast-sweep", cron: "* * * * *", handler: (step) => step.run("send", sendBroadcasts) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -876,6 +906,7 @@ export async function buildApp(
         void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
         void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
         void dialCallLists().catch((err: unknown) => app.log.error({ err }, "Call list sweep failed"));
+        void sendBroadcasts().catch((err: unknown) => app.log.error({ err }, "Broadcast sweep failed"));
       }, 60_000)
     : undefined;
 

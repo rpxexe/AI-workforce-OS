@@ -69,13 +69,18 @@
     .i-close { opacity: 0; transform: rotate(-90deg) scale(.4); }
     .is-open .i-chat { opacity: 0; transform: rotate(90deg) scale(.4); }
     .is-open .i-close { opacity: 1; transform: none; }
+    .icon[hidden], .logo[hidden] { display: none; }
+    .logo { display: block; object-fit: cover; border-radius: 50%; }
+    .launcher .logo { width: 100%; height: 100%; }
+    header .logo { width: 28px; height: 28px; flex-shrink: 0; }
+    header .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center;
       background: var(--badge, #e5484d); color: var(--badge-fg, #fff); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 600; line-height: 1; }
     .badge[hidden] { display: none; }
 
     /* Closed, the panel stays in the page (keeping its chat) but invisible and unfocusable. It grows out of the button's
        corner and shrinks back into it; only opacity and transform animate. */
-    .panel { position: fixed; right: 20px; bottom: 84px; z-index: 2147483000; width: 380px; max-width: calc(100vw - 32px); height: 600px; max-height: calc(100vh - 108px);
+    .panel { position: fixed; right: 20px; bottom: 84px; z-index: 2147483000; width: var(--w, 380px); max-width: calc(100vw - 32px); height: var(--h, 600px); max-height: calc(100vh - 108px);
       background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
       box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 12px 32px rgb(0 0 0 / .12);
       transform-origin: bottom right; opacity: 0; transform: translateY(10px) scale(.9); visibility: hidden; pointer-events: none;
@@ -220,6 +225,8 @@
     headset: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
     bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   };
+  // Panel size (width, height) in px; the CSS caps it to the viewport. Same names as WIDGET_SIZES in @workforce/shared.
+  const SIZES = { compact: [340, 480], standard: [380, 600], large: [440, 720] };
   const CLOSE = '<path d="M18 6 6 18M6 6l12 12"/>';
   const PHONE = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>';
   const PHONE_OFF = '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="m22 2-20 20"/>';
@@ -231,7 +238,7 @@
   root.innerHTML = `<style>${css}</style>
     <div class="wrap">
       <section class="panel" id="workforce-chat-panel" role="dialog" aria-label="Chat" aria-hidden="true">
-        <header><strong class="title">Chat</strong><span class="actions"><button type="button" class="close call" aria-label="Start a voice call" hidden>${icon(PHONE, 18)}</button><button type="button" class="close x" aria-label="Close chat">${icon(CLOSE, 18)}</button></span></header>
+        <header><span class="brand"><img class="logo" alt="" hidden><strong class="title">Chat</strong></span><span class="actions"><button type="button" class="close call" aria-label="Start a voice call" hidden>${icon(PHONE, 18)}</button><button type="button" class="close x" aria-label="Close chat">${icon(CLOSE, 18)}</button></span></header>
         <div class="callbar" hidden><span class="status" role="status"></span><button type="button" class="mute" aria-label="Mute microphone" aria-pressed="false">${icon(MIC, 16)}</button><button type="button" class="hangup" aria-label="End call">${icon(PHONE_OFF, 16)}</button></div>
         <div class="scroller">
           <div class="log" role="log" aria-live="polite"></div>
@@ -240,7 +247,7 @@
         <form><div class="composer"><textarea aria-label="Your message" maxlength="4000" rows="1"></textarea><span class="hint" aria-hidden="true"></span><button class="send" type="submit" aria-label="Send" disabled>${icon('<path d="m5 12 7-7 7 7M12 19V5"/>', 16, 1.75)}</button></div></form>
       </section>
       <button type="button" class="launcher" aria-label="Open chat" aria-expanded="false" aria-controls="workforce-chat-panel">
-        <span class="label" aria-hidden="true"></span><span class="icon i-chat">${icon(ICONS.chat, 22, 1.5)}</span><span class="icon i-close">${icon(CLOSE, 18, 1.5)}</span><span class="badge" hidden></span>
+        <span class="label" aria-hidden="true"></span><span class="icon i-chat">${icon(ICONS.chat, 22, 1.5)}</span><span class="icon i-chat i-logo" hidden><img class="logo" alt=""></span><span class="icon i-close">${icon(CLOSE, 18, 1.5)}</span><span class="badge" hidden></span>
       </button>
     </div>`;
   const $ = (selector) => root.querySelector(selector);
@@ -874,6 +881,20 @@
     if (HEX.test(a.badge || "")) {
       set("--badge", a.badge);
       set("--badge-fg", onColor(a.badge));
+    }
+    const dims = SIZES[a.size];
+    if (dims) {
+      set("--w", `${dims[0]}px`);
+      set("--h", `${dims[1]}px`);
+    }
+    // https only, as the API enforces; the preview's data-look skips that check.
+    const logo = /^https:\/\//.test(a.logoUrl || "") ? a.logoUrl : null;
+    if (logo) {
+      $("header .logo").src = logo;
+      $("header .logo").hidden = false;
+      $(".i-logo img").src = logo;
+      $(".i-logo").hidden = false;
+      $(".i-chat").hidden = true;
     }
     if (ICONS[a.icon]) $(".i-chat").innerHTML = icon(ICONS[a.icon], 22, 1.5);
     if (a.title || employeeName) $(".title").textContent = a.title || employeeName;

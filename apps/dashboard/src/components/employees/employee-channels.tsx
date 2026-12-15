@@ -8,9 +8,11 @@ import {
   type EmployeeChannels as ChannelsResponse,
   type EmployeeTool,
   type MessagingChannel,
+  type PhoneNumberInfo,
   type ProviderConnectionInfo,
   type ProviderSettings,
   type ToolInfo,
+  SMS_PROVIDERS,
   type ToolName,
   type WhatsAppProviderName,
   WHATSAPP_PROVIDER_LABELS,
@@ -19,6 +21,7 @@ import {
 } from "@workforce/shared";
 import { Check, Copy, ExternalLink, Palette } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +36,8 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiRequestError, useApi, useApiQuery } from "@/lib/api";
+import { WhatsAppInsights } from "@/components/analytics/whatsapp-insights";
+import { WhatsAppSandbox } from "./whatsapp-sandbox";
 import { cleanAppearance, WidgetCustomize } from "./widget-customize";
 
 /** What each WhatsApp provider needs in the server's .env. */
@@ -45,7 +50,7 @@ const ENV_NEEDED: Record<WhatsAppProviderName, string> = {
 /** The WhatsApp account select's value for "no connectionId": the platform's account. */
 const PLATFORM_ACCOUNT = "platform";
 
-const KINDS = ["web_chat", "whatsapp", "email"] as const satisfies readonly MessagingChannel[];
+const KINDS = ["web_chat", "whatsapp", "email", "sms"] as const satisfies readonly MessagingChannel[];
 
 /** The form's fields, all as strings and booleans; turned into the channel's config on save. */
 type Draft = {
@@ -63,13 +68,25 @@ type Draft = {
   phoneNumberId: string;
   number: string;
   displayNumber: string;
+  /** Meta: the WhatsApp Business Account id, so templates can be listed. */
+  wabaId: string;
+  /** Twilio and Telnyx: broadcast messages per day, as typed. */
+  broadcastDailyLimit: string;
   connectionId: string;
   address: string;
+  /** SMS (with `phoneNumberId`): India's DLT registration, both or neither. */
+  dltEntity: string;
+  dltTemplate: string;
+  /** Meta: calls from WhatsApp over SIP, answered on one of the employee's Twilio or Telnyx numbers. */
+  callEnabled: boolean;
+  callProvider: "twilio" | "telnyx";
+  callNumberId: string;
 };
 
 const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
   const config = (c?.config ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof config[key] === "string" ? (config[key] as string) : "");
+  const calling = config.calling as { enabled?: boolean; sipProvider?: "twilio" | "telnyx"; phoneNumberId?: string } | undefined;
   return {
     enabled: c?.enabled ?? true,
     restrictTools: c?.allowedTools != null,
@@ -84,8 +101,15 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     phoneNumberId: text("phoneNumberId"),
     number: text("number"),
     displayNumber: text("displayNumber"),
+    wabaId: text("wabaId"),
+    broadcastDailyLimit: typeof config.broadcastDailyLimit === "number" ? String(config.broadcastDailyLimit) : "",
     connectionId: text("connectionId") || PLATFORM_ACCOUNT,
     address: text("address"),
+    dltEntity: (config.dlt as { entityId?: string } | undefined)?.entityId ?? "",
+    dltTemplate: (config.dlt as { templateId?: string } | undefined)?.templateId ?? "",
+    callEnabled: calling?.enabled === true,
+    callProvider: calling?.sipProvider ?? "twilio",
+    callNumberId: calling?.phoneNumberId ?? "",
   };
 };
 
@@ -101,11 +125,13 @@ const configOf = (kind: MessagingChannel, d: Draft) =>
     : kind === "whatsapp"
       ? {
           ...(d.provider === "meta"
-            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }) }
-            : { provider: d.provider, number: d.number.trim() }),
+            ? { provider: d.provider, phoneNumberId: d.phoneNumberId.trim(), ...(d.displayNumber.trim() && { displayNumber: d.displayNumber.trim() }), ...(d.wabaId.trim() && { wabaId: d.wabaId.trim() }), ...((d.callEnabled || d.callNumberId) && { calling: { enabled: d.callEnabled, sipProvider: d.callProvider, phoneNumberId: d.callNumberId } }) }
+            : { provider: d.provider, number: d.number.trim(), ...(d.broadcastDailyLimit.trim() && { broadcastDailyLimit: Number(d.broadcastDailyLimit) }) }),
           ...(d.connectionId !== PLATFORM_ACCOUNT && { connectionId: d.connectionId }),
         }
-      : { address: d.address.trim() };
+      : kind === "sms"
+        ? { phoneNumberId: d.phoneNumberId, ...((d.dltEntity.trim() || d.dltTemplate.trim()) && { dlt: { entityId: d.dltEntity.trim(), templateId: d.dltTemplate.trim() } }) }
+        : { address: d.address.trim() };
 
 /** Where customers reach this employee in writing: the website widget, WhatsApp and email. */
 export function EmployeeChannels({
@@ -129,6 +155,7 @@ export function EmployeeChannels({
   const catalog = useApiQuery<ToolInfo[]>(`/workspaces/${workspaceId}/tools`);
   // Optional: without it the account select offers only the platform's account.
   const providers = useApiQuery<ProviderSettings>("/providers/settings");
+  const numbers = useApiQuery<PhoneNumberInfo[]>(`/workspaces/${workspaceId}/phone-numbers`);
   const [version, setVersion] = useState(0);
 
   const loadError = channels.error ?? granted.error ?? catalog.error;
@@ -173,9 +200,21 @@ export function EmployeeChannels({
                 whatsappProviders={data.whatsappProviders}
                 messagingConnections={(providers.data?.connections ?? []).filter((c) => c.providerType === "messaging")}
                 email={{ provider: data.emailProvider, webhookUrl: data.emailWebhookUrl }}
+                smsNumbers={(numbers.data ?? []).filter((n) => n.employeeId === employeeId && (SMS_PROVIDERS as readonly string[]).includes(n.provider))}
                 name={name}
                 onSaved={saved}
               />
+              {kind === "whatsapp" && channel && (
+                <div className="flex flex-col gap-3 pt-6">
+                  <h3 className="text-sm font-medium">Insights, last 30 days</h3>
+                  <WhatsAppInsights workspaceId={workspaceId} employeeId={employeeId} />
+                </div>
+              )}
+              {kind === "whatsapp" && (
+                <div className="pt-6">
+                  <WhatsAppSandbox workspaceId={workspaceId} employeeId={employeeId} />
+                </div>
+              )}
             </TabsContent>
           );
         })}
@@ -232,6 +271,7 @@ function ChannelForm({
   whatsappProviders,
   messagingConnections,
   email,
+  smsNumbers,
   name,
   onSaved,
 }: {
@@ -245,6 +285,8 @@ function ChannelForm({
   whatsappProviders: WhatsAppProviderName[];
   messagingConnections: ProviderConnectionInfo[];
   email: EmailSetup;
+  /** The employee's numbers whose provider can send SMS. */
+  smsNumbers: PhoneNumberInfo[];
   onSaved: () => void;
 }) {
   const api = useApi();
@@ -278,13 +320,17 @@ function ChannelForm({
     const parsed = channelConfigSchemas[kind].safeParse(config);
     setErrors(parsed.success ? {} : Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? ""), i.message])));
     if (!parsed.success) return;
-    void run(() =>
-      api(path, {
+    void run(async () => {
+      const saved = await api<EmployeeChannelInfo>(path, {
         method: "PUT",
         body: { enabled: draft.enabled, allowedTools: draft.restrictTools ? draft.tools : null, config },
         toast: `${CHANNEL_CAPABILITIES[kind].label} ${channel ? "saved" : "added"}`,
-      }),
-    );
+      });
+      // The channel is saved; what could not be done automatically (SMS webhook) is said once.
+      if (saved?.warning) toast.warning(saved.warning, { duration: 15_000 });
+      if (saved?.sipCredentials)
+        toast.info(`Add this login to the credential list of your Twilio SIP domain / Telnyx connection. Username: ${saved.sipCredentials.username}  Password: ${saved.sipCredentials.password}. It is shown only now.`, { duration: Infinity, closeButton: true });
+    });
   };
   const remove = () =>
     setConfirm({
@@ -315,6 +361,7 @@ function ChannelForm({
         {kind === "whatsapp" &&
           "Customers message your WhatsApp Business number. A customer who called first is recognised by their number. Voice notes are transcribed and documents read."}
         {kind === "email" && "Emails sent to this address are answered by email. Replies to the employee's emails continue the same conversation."}
+        {kind === "sms" && "Customers text one of this employee's phone numbers and get the answer by text, from the same number. Long answers are sent as several texts."}
       </p>
 
       {kind === "whatsapp" && draft.connectionId === PLATFORM_ACCOUNT && !whatsappProviders.includes(draft.provider) && (
@@ -430,7 +477,72 @@ function ChannelForm({
               </Field>
             )}
             {draft.provider === "meta" && (
-              <Field id={id("display")} label="Phone number (optional, for your reference)" error={errors.displayNumber}>
+              <Field id={id("waba")} label="WhatsApp Business Account ID (optional)" hint="Lets broadcasts list your approved templates. In Meta's WhatsApp Manager, next to the account name." error={errors.wabaId}>
+                <Input id={id("waba")} value={draft.wabaId} onChange={(e) => update({ wabaId: e.target.value })} disabled={disabled} inputMode="numeric" className="font-mono" {...invalid("wabaId")} />
+              </Field>
+            )}
+            {draft.provider === "meta" && (
+              <div className="flex flex-col gap-3">
+                <SwitchRow
+                  id={id("calling")}
+                  label="Calls from WhatsApp"
+                  hint="Customers tap Call in WhatsApp and talk to the employee. Meta sends the call over SIP to your Twilio or Telnyx number."
+                  checked={draft.callEnabled}
+                  disabled={disabled}
+                  onChange={(callEnabled) => update({ callEnabled })}
+                />
+                {draft.callEnabled && (
+                  <>
+                    <Field id={id("callprov")} label="SIP provider">
+                      <Select value={draft.callProvider} onValueChange={(callProvider) => update({ callProvider: callProvider as Draft["callProvider"], callNumberId: "" })} disabled={disabled}>
+                        <SelectTrigger id={id("callprov")} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="twilio">Twilio</SelectItem>
+                          <SelectItem value="telnyx">Telnyx</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field id={id("callnum")} label="Number that answers" hint="One of this employee's phone numbers on that provider." error={errors.calling}>
+                      <Select value={draft.callNumberId} onValueChange={(callNumberId) => update({ callNumberId })} disabled={disabled}>
+                        <SelectTrigger id={id("callnum")} className="w-full font-mono">
+                          <SelectValue placeholder="Choose a number" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {smsNumbers
+                            .filter((n) => n.provider === draft.callProvider)
+                            .map((n) => (
+                              <SelectItem key={n.id} value={n.id} className="font-mono">
+                                {n.number}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    {/* shortcut: provider steps are not verified against Twilio/Telnyx docs, check before enabling */}
+                    <Alert role="status">
+                      <AlertDescription>
+                        <p>Saving turns calling on at Meta and stores the SIP password it makes. These steps are yours:</p>
+                        <ul className="mt-1 list-disc pl-5">
+                          <li>Authenticate the SIP domain (Twilio: add a credential list with the login shown after saving, once; Telnyx: the same on the connection). Without it Twilio refuses the calls, and an open domain lets anyone start paid calls.</li>
+                          <li>Twilio: create a SIP domain and set its voice URL to this API&apos;s inbound voice webhook; Telnyx: use the number&apos;s SIP connection. Put the host in the server&apos;s TWILIO_SIP_DOMAIN or TELNYX_SIP_HOST.</li>
+                          <li>Meta: the number must use the Cloud API, the business must be verified, and the number needs a messaging limit of 2,000 a day or more (test numbers are exempt).</li>
+                          <li>Meta: the app must be Live. Allow calling in the number&apos;s WhatsApp Manager settings.</li>
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  </>
+                )}
+              </div>
+            )}
+            {draft.provider !== "meta" && (
+              <Field id={id("daily")} label="Broadcast messages per day (optional)" hint="Default 250. Set it to the number's Meta messaging tier (250, 1,000, 10,000...)." error={errors.broadcastDailyLimit}>
+                <Input id={id("daily")} type="number" min={1} value={draft.broadcastDailyLimit} onChange={(e) => update({ broadcastDailyLimit: e.target.value })} disabled={disabled} placeholder="250" {...invalid("broadcastDailyLimit")} />
+              </Field>
+            )}
+            {draft.provider === "meta" && (
+              <Field id={id("display")} label="Phone number (needed for calls from WhatsApp)" error={errors.displayNumber}>
                 <Input
                   id={id("display")}
                   value={draft.displayNumber}
@@ -443,6 +555,30 @@ function ChannelForm({
                 />
               </Field>
             )}
+          </>
+        )}
+        {kind === "sms" && (
+          <>
+            <Field id={id("number")} label="Phone number" hint="One of this employee's numbers whose provider sends SMS." error={errors.phoneNumberId}>
+              <Select value={draft.phoneNumberId} onValueChange={(phoneNumberId) => update({ phoneNumberId })} disabled={disabled}>
+                <SelectTrigger id={id("number")} className="w-full font-mono">
+                  <SelectValue placeholder={smsNumbers.length === 0 ? "No number can send SMS" : "Choose a number"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {smsNumbers.map((n) => (
+                    <SelectItem key={n.id} value={n.id} className="font-mono">
+                      {n.number}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field id={id("dlt-entity")} label="DLT entity ID (India, optional)" hint="Only for Exotel. Set both fields or neither." error={errors.dlt}>
+              <Input id={id("dlt-entity")} value={draft.dltEntity} onChange={(e) => update({ dltEntity: e.target.value })} disabled={disabled} className="font-mono" {...invalid("dlt")} />
+            </Field>
+            <Field id={id("dlt-template")} label="DLT template ID (India, optional)">
+              <Input id={id("dlt-template")} value={draft.dltTemplate} onChange={(e) => update({ dltTemplate: e.target.value })} disabled={disabled} className="font-mono" />
+            </Field>
           </>
         )}
         {kind === "email" && (
@@ -655,6 +791,21 @@ function Connect({ channel, email }: { channel: EmployeeChannelInfo; email: Emai
             "In the Telnyx portal, set the URL below as the webhook of the messaging profile (or WhatsApp Business Account) this number uses. Delivery events come back to it on their own."}
         </p>
         {channel.url && <CopyBlock label={provider === "meta" ? "Callback URL" : "Webhook URL"} value={channel.url} />}
+        <Badge variant="outline" className="w-fit font-mono">
+          {channel.address}
+        </Badge>
+      </div>
+    );
+  }
+  if (channel.kind === "sms") {
+    return (
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <h3 className="text-sm font-medium">Incoming texts</h3>
+        <p className="text-xs text-muted-foreground">
+          Twilio, Telnyx and Plivo are pointed at the address below when you save. If that failed, or your provider is Exotel or SignalWire, paste it into the number&apos;s incoming
+          SMS setting at the provider.
+        </p>
+        {channel.url && <CopyBlock label="Incoming SMS webhook" value={channel.url} />}
         <Badge variant="outline" className="w-fit font-mono">
           {channel.address}
         </Badge>

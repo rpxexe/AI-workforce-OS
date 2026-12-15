@@ -861,3 +861,45 @@ destinations and shown by the same `hint`. Audits of outside recordings become a
 channel (kept out of the inbox, the meter and the sweep), so the existing evaluators and evaluation page grade and show
 them. Speakers are split by the model from the transcript (one track, no diarization from every STT); the audio is
 cleared once transcribed. Uploads are base64 in JSON, capped at 10 MB, rather than a new multipart path.
+
+## Campaigns: a follow-up pass for the lead status, spend from billed minutes (2026-12-14)
+
+Phase E. Call lists stay the campaign; no new model. The lead status comes from the post-call analysis about 20
+seconds or more after a call ends, so settling does not wait for it: a reached row settles at once, and a follow-up
+pass (every sweep, rows whose call was analyzed in the last hour) acts on wrong number, no conversation and callback.
+Waiting in settle instead would have delayed every "Reached" and the list's completion. "Call me later" re-queues the
+row (at least 18 hours, at most twice) rather than booking a calendar callback, because the analysis has no time to
+book; when the employee booked one with `schedule_callback` in that call, the callback sweep owns it. A wrong number
+or a provider "invalid number" error goes into `InvalidNumber`, which every list of the organization skips; there is
+no dashboard to remove one yet. The daily cap per number counts every outbound call from it in the last 24 hours, not
+only the list's, because carriers flag the number, not the list. List spend is billed minutes (rounded up per call, as
+the meter bills) times `BILLING_PRICE_CALL_MINUTE` with the markup, found through the calls' idempotency keys
+(`calllist:<entryId>:<try>`), because a row's `callId` only keeps its last try; AI and speech usage are not in it. A
+budget without a configured call price is refused. Best-time retry ranks hours by the organization's outbound connect
+rate over 30 days in the list's window zone and only looks 24 hours past the normal retry time, so a retry is never
+pushed days out. Workflows add contacts through their own step type (`call_list`) rather than an option on Voice Call;
+the workflow generator is not offered that step, because it cannot know list ids.
+
+## Channels F1: virtual channel ids, org-wide opt-outs, SIP, billed broadcasts (2026-12-14)
+
+- **Virtual channel ids.** Demo links and sandbox phones are not `EmployeeChannel` rows (that table allows one
+  `web_chat` row per employee). They get ids `demo:<id>` and `sandbox:<id>` and a built `ChannelRow`, so the existing
+  web chat code answers them unchanged. Their `ChannelMessage` rows carry the virtual id (`demo:<id>`,
+  `sandbox:<id>`) as `channelId`, with no foreign key, so replies and insights still match a message to its channel.
+- **Opt-out reach.** An opt-out applies to the whole organization, per channel (SMS or WhatsApp), not to one number or
+  employee: a customer who said STOP to one line must not hear from a sibling line. Calls are untouched.
+- **Broadcast billing.** Template sends from platform-account numbers are metered as `whatsapp_template` at the Meta
+  per-country price plus `BILLING_MARKUP`; a flat `BILLING_PRICE_WHATSAPP_TEMPLATE` also gets the markup, like every
+  other price. Sends on the organization's own connection are not billed. The price uses the category the provider
+  lists for the template (stored on the message as `templateCategory` when sent), never the one the client typed;
+  unknown is billed as marketing, the highest. The meter bills every send whose status is not FAILED or PENDING when
+  it runs: a FAILED receipt that arrives before the meter runs is not billed, and one that arrives after does not
+  reverse the charge.
+- **SIP, not WebRTC, for WhatsApp calling.** Meta sends the call over SIP to the organization's Twilio or Telnyx
+  endpoint, which reaches the voice session we already run; WebRTC would need a second media stack.
+- **The WhatsApp calling number is verified against Meta's `display_phone_number`.** Inbound calls are routed by the
+  number, so without the check any organization could enter another's number and take its calls or lock the owner out.
+  Ambiguous numbers (two accounts) are refused.
+- **Genesys is deferred.** There is no sandbox to test against; it stays a "coming soon" placeholder.
+- **Trap: Telnyx profile webhook.** Saving an SMS number overwrites the messaging profile's webhook, which can redirect
+  WhatsApp on the same profile; the card warns.

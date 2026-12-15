@@ -20,6 +20,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { ChannelLog } from "@/components/employees/channel-log";
 import { EmployeeChannels } from "@/components/employees/employee-channels";
+import { EmployeeDemoLinks } from "@/components/employees/employee-demo-links";
 import { EmployeeDestinations } from "@/components/employees/employee-destinations";
 import { TestCall } from "@/components/employees/test-call";
 import { EmployeeKnowledge } from "@/components/employees/employee-knowledge";
@@ -335,6 +336,10 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
                   live={data.status === "ACTIVE" && data.publishedVersion !== null}
                 />
               )}
+            </Section>
+
+            <Section title="Share demo" description="Public links where anyone can try this employee, without signing up.">
+              {real && <EmployeeDemoLinks workspaceId={workspace.id} employeeId={id} canEdit={isAdmin && !archived} />}
             </Section>
 
             <Section

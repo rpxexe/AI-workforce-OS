@@ -42,3 +42,7 @@ export * from "./paging.ts";
 export * from "./status.ts";
 export * from "./demo.ts";
 export * from "./post-call.ts";
+export * from "./demo-link.ts";
+export * from "./opt-out.ts";
+export * from "./whatsapp-insights.ts";
+export * from "./broadcast.ts";

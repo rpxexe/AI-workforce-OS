@@ -10,7 +10,7 @@ import { configOf, ROLLOUT_INCLUDE, runTurn, servedVersion, startHandoff, type H
 import { AIProviderError, type AIProvider, type EmbeddingProvider, type Route } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
 import { factWrites, identifyCustomer, type MemoryService } from "@workforce/memory";
-import { crmRecordOf, normalizeCustomerId, type Branch, type CrmSync, type CrmSyncResult, type NodeConfig, type NodeType, type UsageLimiter } from "@workforce/shared";
+import { crmRecordOf, dataKeyOf, normalizeCustomerId, type AddCallListRowsResult, type Branch, type CrmSync, type CrmSyncResult, type NodeConfig, type NodeType, type UsageLimiter } from "@workforce/shared";
 import { ENDED_STATUSES } from "@workforce/telephony";
 import { toolRegistry, ToolError, type Mailer, type ToolExecutor } from "@workforce/tools";
 import { z } from "zod";
@@ -44,6 +44,12 @@ export type EngineDeps = {
   mailer: Mailer | null;
   /** CRM Update steps also write the person to the organization's CRM, when it has one connected. */
   crm?: CrmSync;
+  /** Add to Call List steps; throws `StepError` when the contact cannot be added. Unset: the step fails. */
+  addToCallList?: (
+    scope: { organizationId: string; workspaceId: string },
+    callListId: string,
+    row: { phone: string; name?: string; data?: Record<string, string> },
+  ) => Promise<AddCallListRowsResult>;
   /** How often a waiting Voice Call step checks whether the call has ended. */
   callPollMs: number;
   /** Hears about failures that are bugs; the run only shows "the step failed unexpectedly". */
@@ -350,6 +356,15 @@ export const handlers: Handlers = {
         throw err instanceof ToolError ? new StepError(err.message) : err;
       }
     return { output: { status: "sent", testMode, messageId, channel: config.channel, to: config.to, subject: config.subject, body: config.body } };
+  },
+
+  async call_list(config, run) {
+    if (!run.deps.addToCallList) throw new StepError("Call lists are not available on this server");
+    // Detail names become call context keys ("Car model" -> car_model); empty ones are left out.
+    const data = Object.fromEntries(config.data.map((p) => [dataKeyOf(p.key), p.value.trim()] as const).filter(([k, v]) => k && v));
+    const result = await run.deps.addToCallList(run.scope, config.callListId, { phone: config.phone, ...(config.name && { name: config.name }), ...(Object.keys(data).length > 0 && { data }) });
+    const entry = result.entries[0];
+    return { output: { added: result.added === 1, entryId: entry?.id ?? null, status: entry?.status ?? null, skipReason: entry?.skipReason ?? null } };
   },
 
   async crm_update(config, run) {

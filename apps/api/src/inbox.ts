@@ -121,6 +121,7 @@ const listInclude = {
     select: { id: true, publishedVersion: { select: versionSelect }, versions: { orderBy: { number: "desc" }, take: 1, select: versionSelect } },
   },
   customer: { select: { customer: { select: { id: true, externalId: true, profile: { select: { name: true } } } } } },
+  demoLink: { select: { label: true } },
 } satisfies Prisma.ConversationInclude;
 
 type ListRow = Prisma.ConversationGetPayload<{ include: typeof listInclude }>;
@@ -225,6 +226,8 @@ const base = (c: ListRow) => ({
   id: c.id,
   title: c.title,
   channel: c.channel,
+  /** The public demo link the conversation came through. */
+  demoLink: c.demoLink ? { label: c.demoLink.label } : null,
   status: c.status,
   assignedTo: c.assignedTo,
   employee: { id: c.employee.id, name: c.employee.publishedVersion?.name ?? c.employee.versions[0]?.name ?? "Employee" },
@@ -486,6 +489,7 @@ export function inboxRoutes(
         customerId: customer?.id ?? "",
         to: customer?.externalId ?? "",
         fromName: base(conversation).employee.name,
+        demoLinkId: conversation.demoLinkId,
       },
       text,
     );

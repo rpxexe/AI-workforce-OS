@@ -114,6 +114,8 @@ after(async () => {
 
 test("the queue serves one function per job, the workflow sweep, the evaluation and insights sweeps, the improvement analysis and the usage meter", () => {
   assert.deepEqual(Object.keys(definitions).sort(), [
+    "call-audit/run",
+    "call/ended",
     "channel/message.received",
     "evaluation/dataset.run",
     "evaluation/requested",
@@ -133,10 +135,13 @@ test("the queue serves one function per job, the workflow sweep, the evaluation 
     ["improvement-analysis", "0 6 * * *"],
     ["usage-meter", "*/5 * * * *"],
     ["webhook-sweep", "* * * * *"],
+    ["post-call-sweep", "* * * * *"],
+    ["call-alerts", "*/5 * * * *"],
     ["status-check", "* * * * *"],
     ["meeting-reminders", "* * * * *"],
     ["callback-sweep", "* * * * *"],
     ["call-list-sweep", "* * * * *"],
+    ["broadcast-sweep", "* * * * *"],
   ]);
 });
 

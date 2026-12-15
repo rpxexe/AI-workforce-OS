@@ -510,7 +510,7 @@ const fakeWa = {
     return { providerMessageId: `wa-${waSent.length}`, attempts: 1 };
   },
 } as unknown as WhatsAppProvider;
-const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, log: console as never, enqueue: async () => {} });
+const waService = channelService({ ai: {} as never, stt: async () => null, whatsapp: async () => fakeWa, email: async () => fakeWa, telephony: async () => { throw new Error("no telephony"); }, log: console as never, enqueue: async () => {} });
 const waRun = (key: string, customerId: string, conversationId: string, input: Record<string, unknown> = { text: "Your table is booked" }) =>
   createToolExecutor(toolRegistry, { services: { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: whatsappSender(waService.send) } }).execute(
     { id: key, name: "send_whatsapp", input },
@@ -594,6 +594,24 @@ test("send_whatsapp: an approved template is sent with its values and logged fil
     const row = await prisma.channelMessage.findFirstOrThrow({ where: { organizationId: org, channel: "whatsapp", to: "+14155550605" } });
     assert.equal(row.text, "Hi Asha, your table is at 8 pm.");
   } finally {
+    await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: {} } });
+  }
+});
+
+test("send_whatsapp: a WhatsApp opt-out blocks template sends but not free-form messages", async () => {
+  const c = await waSetup("+14155550609");
+  await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: { templates: [{ name: "reminder", language: "en_US", text: "Hi {{1}}." }] } } });
+  await prisma.optOut.create({ data: { organizationId: org, phone: "+14155550609", channel: "whatsapp" } });
+  try {
+    const before = waSent.length;
+    const blocked = await waRun("wa-oo1", c.id, "conv-wa-oo", { template: "reminder", variables: ["Asha"] });
+    assert.equal(blocked.status, "FAILED");
+    assert.match(blocked.result.content, /opted out of WhatsApp messages from this business/);
+    assert.equal(waSent.length, before);
+    const free = await waRun("wa-oo2", c.id, "conv-wa-oo");
+    assert.equal(free.status, "SUCCEEDED", free.result.content);
+  } finally {
+    await prisma.optOut.deleteMany({ where: { organizationId: org } });
     await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: {} } });
   }
 });

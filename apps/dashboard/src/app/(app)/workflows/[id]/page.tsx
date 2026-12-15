@@ -7,6 +7,7 @@ import {
   validateWorkflow,
   type EmployeeSummary,
   type NodeType,
+  type CallListSummary,
   type ToolInfo,
   type WorkflowDefinition,
   type WorkflowDependencies,
@@ -78,6 +79,7 @@ export default withWorkspace(function WorkflowPage({ workspace }) {
   const { data, error, reload, setData } = useApiQuery<WorkflowDetail>(path);
   const employees = useApiQuery<EmployeeSummary[]>(`${base}/employees`);
   const tools = useApiQuery<ToolInfo[]>(`${base}/tools`);
+  const callLists = useApiQuery<CallListSummary[]>(`${base}/call-lists`);
 
   if (error) return <ErrorState message={error.message} onRetry={reload} />;
   return (
@@ -93,6 +95,7 @@ export default withWorkspace(function WorkflowPage({ workspace }) {
           setVersion={setVersion}
           employees={employees.data ?? []}
           tools={tools.data ?? []}
+          callLists={callLists.data ?? []}
         />
       )}
     </Skullet>
@@ -107,6 +110,7 @@ function WorkflowEditor({
   setVersion,
   employees,
   tools,
+  callLists,
 }: {
   workspaceId: string;
   id: string;
@@ -115,6 +119,7 @@ function WorkflowEditor({
   setVersion: (version: number | undefined) => void;
   employees: EmployeeSummary[];
   tools: ToolInfo[];
+  callLists: CallListSummary[];
 }) {
   const isAdmin = useIsAdmin();
   const api = useApi();
@@ -367,6 +372,7 @@ function WorkflowEditor({
                       onDelete={() => deleteNode(selected.id)}
                       employees={employees}
                       tools={tools}
+                      callLists={callLists}
                       hookUrl={data.hookUrl}
                       readOnly={readOnly}
                     />

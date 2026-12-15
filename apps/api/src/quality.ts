@@ -56,7 +56,7 @@ type EvaluationRow = Prisma.EvaluationGetPayload<{ include: typeof evaluationInc
 /** Employee display names: the published version's name, else the latest. */
 export async function employeeNames(scope: Scope, ids: string[]) {
   const rows = await prisma.aiEmployee.findMany({
-    where: { ...scope, id: { in: [...new Set(ids)] } },
+    where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, id: { in: [...new Set(ids)] } },
     select: { id: true, publishedVersion: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1, select: { name: true } } },
   });
   const names = new Map(rows.map((r) => [r.id, r.publishedVersion?.name ?? r.versions[0]?.name ?? "Employee"]));
@@ -326,8 +326,9 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     await ensureDefaultEvaluators(scope);
     const evaluation = await createEvaluation({ scope, conversationId, trigger: "manual", requestedBy: auth.userId });
     if (!evaluation) throw httpError(400, "This conversation has no messages to evaluate yet.");
-    await queue("evaluation/requested", { evaluationId: evaluation.id });
+    // Read before queuing: the worker may start (RUNNING) before a later read, and 202 answers with the queued row.
     const row = await prisma.evaluation.findUniqueOrThrow({ where: { id: evaluation.id }, include: evaluationInclude });
+    await queue("evaluation/requested", { evaluationId: evaluation.id });
     return reply.code(202).send((await records(scope, [row]))[0]);
   });
 

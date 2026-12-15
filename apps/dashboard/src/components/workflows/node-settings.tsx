@@ -3,6 +3,7 @@
 import {
   CONDITION_OPERATORS,
   NODE_LABELS,
+  type CallListSummary,
   type EmployeeSummary,
   type NodeType,
   type ToolInfo,
@@ -26,6 +27,7 @@ export const NEW_NODE_CONFIG: Record<NodeType, Record<string, unknown>> = {
   webhook: { url: "" },
   wait: { amount: 5, unit: "minutes" },
   voice_call: { employeeId: "", to: "", greeting: "" },
+  call_list: { callListId: "", phone: "", name: "", data: [] },
   message: { channel: "email", to: "", subject: "", body: "" },
   crm_update: { customer: "", fields: [] },
   human_handoff: { note: "", conversationId: "" },
@@ -111,6 +113,7 @@ export function NodeSettings({
   onDelete,
   employees,
   tools,
+  callLists = [],
   hookUrl,
   readOnly,
 }: {
@@ -119,6 +122,7 @@ export function NodeSettings({
   onDelete: () => void;
   employees: EmployeeSummary[];
   tools: ToolInfo[];
+  callLists?: CallListSummary[];
   hookUrl: string | null;
   readOnly: boolean;
 }) {
@@ -287,6 +291,21 @@ export function NodeSettings({
         {text("to", "To", { placeholder: "{{trigger.email}}" })}
         {text("subject", "Subject")}
         {text("body", "Message", { rows: 5, hint: TEMPLATE_HINT })}
+      </>
+    ),
+    call_list: (
+      <>
+        {choice(
+          "callListId",
+          "Call list",
+          callLists.filter((l) => l.status !== "CANCELED").map((l) => ({ value: l.id, label: `${l.name} (${l.employeeName})` })),
+          "The list's employee calls the contact when their turn comes. A finished list starts calling again.",
+        )}
+        {text("phone", "Phone number", { placeholder: "{{trigger.phone}}", hint: "Numbers without a country code use the list's." })}
+        {text("name", "Name (optional)", { placeholder: "{{trigger.name}}" })}
+        <Field label="Details (optional)" hint="Sent with the call like a sheet's extra columns, at most 7. The employee remembers them about the contact.">
+          {() => <Pairs pairs={pairs("data")} onChange={(v) => set("data", v)} disabled={readOnly} keyLabel="Detail" />}
+        </Field>
       </>
     ),
     crm_update: (

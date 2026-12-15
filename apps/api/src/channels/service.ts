@@ -15,18 +15,26 @@ import {
   CHANNEL_CAPABILITIES,
   knowledgeKindOf,
   MAX_UPLOAD_BYTES,
+  optOutKeyword,
   type ChannelKind,
   type ChannelMedia,
   type ChannelMessageStatus,
   type KnowledgeKind,
+  type TemplateCategory,
   type UsageLimiter,
   type WhatsAppProviderName,
 } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
+import type { TelephonyProvider } from "@workforce/telephony";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import type { FastifyBaseLogger } from "fastify";
+import { broadcastDelivery, broadcastReplied } from "../broadcast-sweep.ts";
 import { configOf } from "../employees.ts";
+import { optedOut } from "../opt-outs.ts";
 import { suspended } from "../suspension.ts";
+import { billedChannel, listedCategory } from "../whatsapp-templates-list.ts";
+import { smsChannelSender } from "./sms.ts";
+import { channelById, demoLinkIdOf } from "./virtual.ts";
 
 export type Ai = {
   /** A provider bound to a route (tenant and task): the model router. */
@@ -55,6 +63,8 @@ const DOCUMENT_CHARS = 8000;
 
 const LINES = {
   apology: "Sorry, I had trouble answering that. Please try again in a moment.",
+  stopped: "You're unsubscribed and won't get more messages from us. Reply START to subscribe again.",
+  started: "You're subscribed again.",
   unsupported: "Sorry, I can only read text, voice messages and documents here. Could you write your question instead?",
 };
 
@@ -124,6 +134,8 @@ export function channelService(deps: {
   whatsapp: (channel: ChannelRow) => Promise<WhatsAppProvider | null>;
   /** The sender of an employee's email replies (Phase 14 resolution; test mode when nothing is configured). */
   email: (scope: { organizationId: string; workspaceId: string; employeeId: string }) => Promise<ChannelSender>;
+  /** The telephony provider carrying a phone number (its connection, or the platform's account): sends SMS replies. */
+  telephony: (name: string, connectionId: string | null) => Promise<TelephonyProvider>;
   log: FastifyBaseLogger;
   /** Queues the answering of a recorded message (a background job). Jobs with the same `queueKey` run one at a time, in order. */
   enqueue: (job: { messageId: string; queueKey: string }) => Promise<void>;
@@ -159,6 +171,8 @@ export function channelService(deps: {
         workspaceId: channel.workspaceId,
         employeeId: channel.employeeId,
         channel: channel.kind,
+        // A demo link's chats stay apart from the employee's real web chat, and the other way round.
+        demoLinkId: demoLinkIdOf(channel),
         customer: { customerId },
         updatedAt: { gte: new Date(Date.now() - SESSION_MS) },
       },
@@ -192,6 +206,7 @@ export function channelService(deps: {
       },
       tools: specs.length > 0 ? { executor: ai.tools, specs } : undefined,
       channel: channel.kind,
+      demoLinkId: demoLinkIdOf(channel) ?? undefined,
       timeoutMs: ai.timeoutMs,
       onHandoff: ai.onHandoff,
       onHeld: ai.onHeld,
@@ -247,16 +262,30 @@ export function channelService(deps: {
   };
 
   const senderFor = async (channel: ChannelRow): Promise<ChannelSender | null> =>
-    channel.kind === "whatsapp" ? await whatsappOf(channel) : channel.kind === "email" ? await deps.email(employeeScope(channel)) : null;
+    channel.kind === "whatsapp"
+      ? await whatsappOf(channel)
+      : channel.kind === "email"
+        ? await deps.email(employeeScope(channel))
+        : channel.kind === "sms"
+          ? smsChannelSender(channel, deps.telephony)
+          : null;
 
   /** Sends a reply (split to the channel's limit) and records each part with its delivery state. Stops at the first failure, which it returns. */
   const send = async (
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The template's category as the provider lists it (broadcasts checked it at create); else looked up here. */ templateCategory?: TemplateCategory; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
   ) => {
+    if (channel.kind === "sms" && !context.confirmation && (await optedOut(channel.organizationId, to, "sms"))) return "The customer has opted out of SMS";
+    if (channel.kind === "whatsapp" && context.template && !context.confirmation && (await optedOut(channel.organizationId, to, "whatsapp")))
+      return "The customer has opted out of WhatsApp messages from this business";
     const sender = await senderFor(channel);
+    // What the meter bills a platform-number template at: the provider's category, marketing (the highest) when unknown.
+    const templateCategory =
+      channel.kind === "whatsapp" && context.template && billedChannel(channel)
+        ? (context.templateCategory ?? (await listedCategory(channel, sender as WhatsAppProvider | null, context.template)) ?? "marketing")
+        : undefined;
     // A template is one message whatever its length: WhatsApp fills it in from the approved text.
     const parts = context.template ? [text] : splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
     for (const part of parts) {
@@ -273,7 +302,10 @@ export function channelService(deps: {
         from: channel.address,
         to,
         text: part,
+        template: context.template?.name,
+        templateCategory,
       });
+      if (row) context.onRecorded?.(row.id);
       try {
         if (!sender) throw new ChannelError(`The ${channel.kind === "whatsapp" ? `${whatsappProviderOf(channel)} WhatsApp provider` : channel.kind} is not configured on the server`);
         const sent = await sender.send({
@@ -311,8 +343,22 @@ export function channelService(deps: {
 
     // Phase 19: verified and logged, never answered; the provider still gets its 200.
     if (await suspended(channel.organizationId)) return reject("organization suspended");
+    // STOP and START are recorded even when the channel is off or the customer is rate limited, and honoured
+    // for a paused employee. A WhatsApp STOP only blocks broadcasts and template sends; free-form messages are still answered.
+    const keyword = channel.kind === "sms" || channel.kind === "whatsapp" ? optOutKeyword(inbound.text, channel.kind) : null;
+    if (keyword) {
+      const key = { organizationId: channel.organizationId, phone: inbound.from, channel: channel.kind };
+      if (keyword === "stop") await prisma.optOut.upsert({ where: { organizationId_phone_channel: key }, create: { ...key, sourceMessageId: rowId }, update: {} });
+      else await prisma.optOut.deleteMany({ where: key });
+    }
     if (!channel.enabled) return reject("The channel is turned off");
     if (await overLimit(channel.id, inbound.from)) return reject(`Rate limited: more than ${RATE_LIMIT_PER_MINUTE} messages in a minute`);
+    if (keyword) {
+      const customerId = await ai.memory(scope).identify(scope, inbound.from);
+      const failed = await send(channel, inbound.from, keyword === "stop" ? LINES.stopped : LINES.started, { customerId, startedAt, confirmation: true });
+      return updateMessage(log, rowId, failed ? { customerId, status: "FAILED", error: failed } : { customerId, status: "ANSWERED" });
+    }
+    if (channel.kind === "sms" && (await optedOut(channel.organizationId, inbound.from, "sms"))) return reject("opted out");
     const live = await liveEmployee(channel.employeeId, inbound.from);
     if (!live) return reject("The employee is not published, or is paused");
 
@@ -368,8 +414,10 @@ export function channelService(deps: {
      * Delivers a human agent's message to the customer on the conversation's channel. Web chat and test
      * chat read it from the conversation, so there is nothing to send. Returns the error if sending failed.
      */
-    async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string }, text: string) {
+    async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string; demoLinkId?: string | null }, text: string) {
       // Test chat and the public API read it from the conversation (the API also through the message.sent webhook).
+      // Demo links have no EmployeeChannel and are for trying the employee: people do not reply in them.
+      if (conversation.demoLinkId) return "Agents cannot reply in demo chats";
       if (conversation.channel === "test" || conversation.channel === "api") return null;
       const channel = await prisma.employeeChannel.findUnique({ where: { employeeId_kind: { employeeId: conversation.employeeId, kind: conversation.channel } } });
       if (!channel) return `The employee no longer has a ${conversation.channel} channel`;
@@ -425,6 +473,7 @@ export function channelService(deps: {
         skipDuplicates: true,
       });
       if (count === 0) return log.info({ providerMessageId: inbound.providerMessageId }, "Duplicate channel message ignored");
+      if (channel.kind === "whatsapp") await broadcastReplied(channel, inbound.from).catch((err: unknown) => log.error({ err }, "Marking a broadcast replied failed"));
       const row = await prisma.channelMessage.findUniqueOrThrow({
         where: { channelId_direction_providerMessageId: { channelId: channel.id, direction: "INBOUND", providerMessageId: inbound.providerMessageId } },
         select: { id: true },
@@ -440,7 +489,7 @@ export function channelService(deps: {
     async answerRecorded(messageId: string) {
       const row = await prisma.channelMessage.findUnique({ where: { id: messageId } });
       if (!row || row.status !== "RECEIVED" || !row.channelId || !row.payload) return;
-      const channel = await prisma.employeeChannel.findUnique({ where: { id: row.channelId } });
+      const channel = await channelById(row.channelId);
       if (!channel) return updateMessage(log, row.id, { status: "REJECTED", error: "The channel was removed" });
       const inbound = row.payload as unknown as InboundMessage;
       await answer(channel, { ...inbound, receivedAt: new Date(inbound.receivedAt) }, row.id);
@@ -449,14 +498,19 @@ export function channelService(deps: {
     /** A delivery receipt. States only move forward (receipts can arrive out of order); FAILED always wins. */
     async delivery(channel: ChannelKind, update: DeliveryUpdate) {
       const where = { channel, direction: "OUTBOUND" as const, providerMessageId: update.providerMessageId };
+      // Broadcast recipients follow their message (WhatsApp only sends broadcasts).
+      const broadcastSends = async () =>
+        channel === "whatsapp" ? (await prisma.channelMessage.findMany({ where, select: { id: true } })).map((m) => m.id) : [];
       if (update.status === "FAILED") {
         await prisma.channelMessage.updateMany({ where: { ...where, status: { not: "FAILED" } }, data: { status: "FAILED", error: update.error ?? "Delivery failed" } });
+        await broadcastDelivery(await broadcastSends(), "FAILED", update.error ?? null);
         log.warn({ channel, providerMessageId: update.providerMessageId, error: update.error }, "Channel message delivery failed");
         return;
       }
       const rank = RANK[update.status] ?? 0;
       const lower = (Object.keys(RANK) as ChannelMessageStatus[]).filter((s) => (RANK[s] ?? 0) < rank);
       await prisma.channelMessage.updateMany({ where: { ...where, status: { in: lower } }, data: { status: update.status } });
+      await broadcastDelivery(await broadcastSends(), update.status, null);
     },
   };
 }

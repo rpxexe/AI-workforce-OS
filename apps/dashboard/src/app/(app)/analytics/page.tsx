@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { Skeleton as Skullet } from "skullet/react";
 import { ErrorState, LoadingState, PageHeader, StatTile } from "@/components/states";
 import { CallsTab } from "@/components/analytics/calls-tab";
+import { WhatsAppInsights } from "@/components/analytics/whatsapp-insights";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -585,6 +586,7 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
             </TabsTrigger>
           ))}
           <TabsTrigger value="calls">Calls</TabsTrigger>
+          <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="intelligence">Conversation intelligence</TabsTrigger>
         </TabsList>
 
@@ -610,6 +612,10 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
           ) : (
             <LoadingState rows={6} />
           )}
+        </TabsContent>
+
+        <TabsContent value="whatsapp" className="flex flex-col gap-4">
+          <WhatsAppInsights workspaceId={workspace.id} days={days} />
         </TabsContent>
 
         <TabsContent value="intelligence" className={cn("flex flex-col gap-4 transition-opacity duration-200", stale && "opacity-60")} aria-busy={stale}>
