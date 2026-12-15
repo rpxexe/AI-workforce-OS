@@ -146,7 +146,7 @@ export function AppFrame() {
                 Also, I think I was charged twice last month.
               </Bubble>
               <div data-msg data-order={7} className="flex items-center justify-center gap-2 py-1 text-xs text-muted-foreground">
-                <Headset className="size-3.5" /> Handed to Billing · Copilot drafted a reply <Sparkles className="size-3.5" />
+                <Headset className="size-3.5" /> Handed to Billing · Sidekick drafted a reply <Sparkles className="size-3.5" />
               </div>
             </div>
             <div className="m-3 mt-0 flex items-center gap-2 rounded-xl border px-3 py-2 text-sm text-muted-foreground">

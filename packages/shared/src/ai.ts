@@ -44,7 +44,7 @@ export const AI_TASK_LABELS: Record<AiTask, string> = {
   chat: "Conversations (test chat, web chat, WhatsApp, email, workflow steps, regression replays)",
   voice: "Phone calls",
   memory: "Customer memory extraction",
-  copilot: "Agent Copilot",
+  copilot: "Sidekick suggestions in the inbox",
   evaluation: "Quality graders",
   improvement: "Improvement proposals",
   workflow: "Workflow yes/no conditions",

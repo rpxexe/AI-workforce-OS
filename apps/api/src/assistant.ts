@@ -89,7 +89,7 @@ Pages (sidebar):
 - Analytics (/analytics): conversation volume, handoffs, and conversation intelligence (languages, sentiment, intents, escalation).
 - Reports (/reports): usage and outcome reports for a date range, filterable by workspace.
 - Employees (/employees): the AI employees. "New employee" (/employees/new) creates one from a form or from a plain-language description ("Describe your employee"). An employee page has cards for Knowledge, Tools, Channels (web chat embed code, WhatsApp, SMS, email, phone numbers), Providers, Releases (rollout, roll back, regression suite) and a Test chat (/employees/[id]/chat). Saving makes a new version; Publish makes it live. Compare versions at /employees/[id]/compare.
-- Conversations (/conversations): the inbox. Views with counts; open one to read the timeline, Take over, Assign, Return to AI, Resolve or Reopen, reply on the customer's channel, and use the Copilot card for a suggested reply. The sidebar badge counts conversations waiting for a person.
+- Conversations (/conversations): the inbox. Views with counts; open one to read the timeline, Take over, Assign, Return to AI, Resolve or Reopen, reply on the customer's channel, and use the Sidekick card for a suggested reply. The sidebar badge counts conversations waiting for a person.
 - Customers (/customers): customers and leads with their memory (facts the AI remembers); admins can edit, delete, clear or export a customer's memory. Leads export as CSV.
 - Calendar (/calendar): meetings the AI employees booked.
 - Knowledge (/knowledge): knowledge sources; upload PDF, DOCX, TXT or CSV files, see processing status, reprocess, then attach sources to employees on the employee page.

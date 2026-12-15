@@ -192,7 +192,7 @@ function Copilot({ suggestions, busy, onSuggest, onUse }: {
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="flex items-center gap-2">
           <Sparkles className="size-4" aria-hidden />
-          AI Copilot
+          Sidekick
         </CardTitle>
         <Button size="sm" variant="outline" onClick={onSuggest} disabled={busy}>
           {busy ? "Thinking…" : latest ? "Suggest again" : "Suggest"}
@@ -349,7 +349,7 @@ function Composer({
       }}
     >
       {busy === "copilot" ? <Spinner /> : <Sparkles aria-hidden />}
-      Copilot
+      Sidekick
     </InputGroupButton>
   );
   const sendButton = (
@@ -420,7 +420,7 @@ function Composer({
         {status === "HUMAN_ACTIVE"
           ? "The AI is silent until someone returns the conversation to it."
           : "Sending takes the conversation over: the AI stops answering until it is returned to it."}
-        {suggestionId && " Started from the Copilot's suggestion."}
+        {suggestionId && " Started from Sidekick's suggestion."}
       </p>
     </div>
   );
@@ -734,7 +734,7 @@ export default withWorkspace(function ConversationPage({ workspace }) {
               </div>
             </div>
             <TabsList className="w-full">
-              <TabsTrigger value="copilot">Copilot</TabsTrigger>
+              <TabsTrigger value="copilot">Sidekick</TabsTrigger>
               <TabsTrigger value="insights">Insights</TabsTrigger>
               <TabsTrigger value="quality">Quality</TabsTrigger>
             </TabsList>
