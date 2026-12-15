@@ -424,7 +424,10 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const datasets = await prisma.evalDataset.findMany({
       where: scope,
       orderBy: { updatedAt: "desc" },
-      include: { _count: { select: { cases: true } }, runs: { orderBy: { createdAt: "desc" }, take: 1, include: runInclude } },
+      include: {
+        _count: { select: { cases: { where: { source: { not: "simulation" } } } } },
+        runs: { where: { kind: { not: "simulation" } }, orderBy: { createdAt: "desc" }, take: 1, include: runInclude },
+      },
     });
     const nameOf = await employeeNames(scope, datasets.flatMap((d) => d.runs.map((r) => r.employeeId)));
     return datasets.map((d) => ({
@@ -457,7 +460,7 @@ export function qualityRoutes(app: FastifyInstance, authenticate: Authenticate, 
     const [cases, runs] = await Promise.all([
       prisma.evalCase.findMany({ where: { datasetId: id, source: { not: "simulation" } }, orderBy: { createdAt: "asc" } }),
       // shortcut: newest 50 runs
-      prisma.evalRun.findMany({ where: { datasetId: id }, orderBy: { createdAt: "desc" }, take: 50, include: runInclude }),
+      prisma.evalRun.findMany({ where: { datasetId: id, kind: { not: "simulation" } }, orderBy: { createdAt: "desc" }, take: 50, include: runInclude }),
     ]);
     const nameOf = await employeeNames(scope, runs.map((r) => r.employeeId));
     const runList = runs.map((r) => toRun(r, nameOf));
