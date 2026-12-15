@@ -12,7 +12,6 @@ import { toolRegistry } from "@workforce/tools";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
-import { hint } from "./destinations.ts";
 import { sheetCsvUrl } from "./sheets.ts";
 import { employeeParams, within, type Scope } from "./employees.ts";
 
@@ -85,7 +84,7 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, sec
         if (sheetUrl) {
           if (!sheetCsvUrl(sheetUrl)) throw new z.ZodError([{ code: "custom", message: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)", path: ["tools", i, "config", "sheetUrl"] }]);
           if (!secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set on the server (32+ random characters), so sheet links cannot be stored");
-          stored = { ...rest, sheet: { sealed: sealCredentials({ url: sheetUrl }, secret), hint: hint(sheetUrl) } };
+          stored = { ...rest, sheet: { sealed: sealCredentials({ url: sheetUrl }, secret), hint: `Sheet …${(/\/spreadsheets\/d\/([\w-]+)/.exec(sheetUrl)?.[1] ?? sheetUrl).slice(-6)}` } };
         }
       }
       return {

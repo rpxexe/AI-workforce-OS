@@ -418,15 +418,15 @@ test("sheets_lookup: the model is told the column; a server without a credential
 });
 
 test("sheets_lookup: the link is sealed on save, never returned, kept on re-save, and the tool reads the row", async () => {
-  const sheetUrl = "https://docs.google.com/spreadsheets/d/abc123/edit#gid=0";
+  const sheetUrl = "https://docs.google.com/spreadsheets/d/abc123sheetKEY789/edit#gid=0";
   const put = await grant(bob, [{ name: "sheets_lookup", config: { sheetUrl, column: "Phone" } }]);
   assert.equal(put.statusCode, 200, put.payload);
-  assert.ok(!put.payload.includes("abc123"), "the link is not in the answer");
+  assert.ok(!put.payload.includes("abc123sheet"), "the link is not in the answer");
   const [saved] = put.json<{ name: string; config: { column: string; sheet: { sealed: string; hint: string } } }[]>();
-  assert.equal(saved?.config.sheet.hint, `…${sheetUrl.slice(-6)}`);
+  assert.equal(saved?.config.sheet.hint, "Sheet …KEY789");
   assert.equal(saved?.config.column, "Phone");
   const again = await get(`/workspaces/${wsA}/employees/${bob}/tools`, memberOf(orgA));
-  assert.ok(!again.payload.includes("abc123"));
+  assert.ok(!again.payload.includes("abc123sheet"));
   const resaved = await grant(bob, [{ name: "sheets_lookup", config: saved?.config }]);
   assert.equal(resaved.statusCode, 200, resaved.payload);
   assert.equal(resaved.json<{ config: { sheet: { sealed: string } } }[]>()[0]?.config.sheet.sealed, saved?.config.sheet.sealed);
