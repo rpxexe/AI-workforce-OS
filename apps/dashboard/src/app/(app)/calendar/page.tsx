@@ -49,6 +49,9 @@ export default withWorkspace(function CalendarPage({ workspace }) {
   const { data, error, reload } = useApiQuery<{ data: CalendarEventInfo[] }>(
     `/workspaces/${workspace.id}/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   );
+  // Each card reads the other's status to know whether it may connect: remount the sibling when one changes.
+  const [googleKey, setGoogleKey] = useState(0);
+  const [externalKey, setExternalKey] = useState(0);
   const today = new Date();
   const go = (m: Date) => {
     setMonth(startOfMonth(m));
@@ -70,8 +73,22 @@ export default withWorkspace(function CalendarPage({ workspace }) {
         </Button>
       </PageHeader>
 
-      <GoogleCalendarCard workspaceId={workspace.id} onChange={reload} />
-      <ExternalCalendarCard workspaceId={workspace.id} onChange={reload} />
+      <GoogleCalendarCard
+        key={`g${googleKey}`}
+        workspaceId={workspace.id}
+        onChange={() => {
+          reload();
+          setExternalKey((k) => k + 1);
+        }}
+      />
+      <ExternalCalendarCard
+        key={`e${externalKey}`}
+        workspaceId={workspace.id}
+        onChange={() => {
+          reload();
+          setGoogleKey((k) => k + 1);
+        }}
+      />
 
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />

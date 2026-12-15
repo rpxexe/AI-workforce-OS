@@ -120,6 +120,7 @@ export function ExternalCalendarCard({ workspaceId, onChange }: { workspaceId: s
           ) : (
             <p className="text-sm text-muted-foreground">Event type: {connection.eventType?.name ?? "not chosen yet"}</p>
           )}
+          <p className="text-sm text-muted-foreground">Bookings are copied only when the customer gives an email.</p>
           {connection.provider === "calendly" && <p className="text-sm text-muted-foreground">Calendly books only on plans with its Scheduling API; otherwise busy times only.</p>}
           {connection.lastError && (
             <Alert variant="destructive">
