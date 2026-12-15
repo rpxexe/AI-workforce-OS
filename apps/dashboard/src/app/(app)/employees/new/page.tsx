@@ -1,11 +1,15 @@
 "use client";
 
-import { defaultEmployeeConfig, type EmployeeConfig, type EmployeeDetail, type GeneratedEmployee } from "@workforce/shared";
+import { defaultEmployeeConfig, templateByKey, templateDraft, type EmployeeConfig, type EmployeeDetail, type GeneratedEmployee } from "@workforce/shared";
+import { ChevronDown, LayoutTemplate } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DescribeEmployee } from "@/components/employees/describe-employee";
 import { EmployeeForm } from "@/components/employees/employee-form";
+import { TemplateGallery } from "@/components/employees/template-gallery";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ErrorState, PageHeader } from "@/components/states";
 import {
   AlertDialog,
@@ -56,9 +60,18 @@ const NewEmployee = withWorkspace(function NewEmployee({ workspace }) {
     setLastParam(param);
     if (param) setHandoff((h) => ({ text: param, n: (h?.n ?? 0) + 1 }));
   }
+  // A template chosen on a gallery: put in the form once (asking first if the form was edited), then dropped from the URL.
+  const templateKey = useSearchParams().get("template");
+  const [lastTemplate, setLastTemplate] = useState<string | null>(null);
+  const [templateHandoff, setTemplateHandoff] = useState<GeneratedEmployee | null>(null);
+  if (templateKey !== lastTemplate) {
+    setLastTemplate(templateKey);
+    const t = templateKey ? templateByKey(templateKey) : undefined;
+    if (t) setTemplateHandoff(templateDraft(t, Intl.DateTimeFormat().resolvedOptions().timeZone));
+  }
   useEffect(() => {
-    if (param) router.replace("/employees/new", { scroll: false });
-  }, [param, router]);
+    if (param || templateKey) router.replace("/employees/new", { scroll: false });
+  }, [param, templateKey, router]);
 
   const [settings] = useDescribeSettings();
 
@@ -92,6 +105,16 @@ const NewEmployee = withWorkspace(function NewEmployee({ workspace }) {
 
   if (!isAdmin) return <ErrorState message="Only organization admins can create AI employees." />;
 
+  if (templateHandoff) {
+    setTemplateHandoff(null);
+    if (edited) setPending(templateHandoff);
+    else {
+      latest.current = null;
+      setDraft(templateHandoff);
+      setFormKey((k) => k + 1);
+    }
+  }
+
   const apply = (d: GeneratedEmployee) => {
     latest.current = null;
     setDraft(d);
@@ -112,6 +135,18 @@ const NewEmployee = withWorkspace(function NewEmployee({ workspace }) {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="New employee" description="It starts as a draft. Nothing goes live until you publish it." />
+      <Collapsible>
+        <CollapsibleTrigger asChild>
+          <Button variant="outline" className="group w-fit">
+            <LayoutTemplate aria-hidden />
+            Start from a template
+            <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-4">
+          <TemplateGallery workspaceId={workspace.id} />
+        </CollapsibleContent>
+      </Collapsible>
       <DescribeEmployee
         key={`describe-${visit}-${handoff?.n ?? 0}`}
         workspaceId={workspace.id}

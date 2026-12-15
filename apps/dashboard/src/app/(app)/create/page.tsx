@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DescribeComposer } from "@/components/employees/describe-composer";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
-import { STARTER_TEMPLATES } from "@/components/employees/starter-templates";
+import { TemplateGallery } from "@/components/employees/template-gallery";
 import { GetStarted } from "@/components/get-started";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -112,30 +112,7 @@ function HireBox({ workspaceId }: { workspaceId: string }) {
       </div>
       <div className="flex flex-col gap-3">
         <p className="text-center text-xs font-medium text-muted-foreground">Or start from a template</p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {STARTER_TEMPLATES.map((t) => {
-            const picked = text === t.text;
-            return (
-              <Button
-                key={t.label}
-                type="button"
-                variant="outline"
-                aria-pressed={picked}
-                onClick={() => setText(t.text)}
-                className={cn(
-                  "h-auto flex-col items-start gap-2 rounded-lg bg-card p-4 text-left whitespace-normal shadow-xs transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-sm",
-                  picked && "border-primary ring-2 ring-primary/20",
-                )}
-              >
-                <span className="flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary">
-                  <t.icon aria-hidden />
-                </span>
-                <span className="text-sm font-medium">{t.label}</span>
-                <span className="line-clamp-2 text-xs font-normal text-muted-foreground">{t.text}</span>
-              </Button>
-            );
-          })}
-        </div>
+        <TemplateGallery workspaceId={workspaceId} columns="lg:grid-cols-4" />
       </div>
     </div>
   );
