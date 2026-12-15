@@ -49,7 +49,7 @@ export function UseCases() {
 
   return (
     <section ref={section} id="use-cases" className="scroll-mt-24">
-      <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-4 py-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-8">
           <SectionHeading lead="One employee." rest="Every channel, every job." text="Pick a job and listen to how an AI employee handles it." />
           <Tabs
@@ -59,9 +59,9 @@ export function UseCases() {
               pick(GROUPS.find((g) => g.id === v)!.cases[0]!.id);
             }}
           >
-            <TabsList className="rounded-full">
+            <TabsList className="max-w-full justify-start overflow-x-auto rounded-full">
               {GROUPS.map((g) => (
-                <TabsTrigger key={g.id} value={g.id} className="rounded-full px-4 duration-300">
+                <TabsTrigger key={g.id} value={g.id} className="rounded-full px-3 duration-300 sm:px-4">
                   {g.label}
                 </TabsTrigger>
               ))}
