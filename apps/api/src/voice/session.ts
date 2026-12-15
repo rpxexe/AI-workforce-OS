@@ -7,7 +7,7 @@ import { runTurn, type HandoffNotice, type HeldNotice, type SavedNotice } from "
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
 import { prisma, type Prisma } from "@workforce/database";
 import type { MemoryService } from "@workforce/memory";
-import { isoOf, LANGUAGES, renderTemplate, type CallEventType, type UsageLimiter } from "@workforce/shared";
+import { isoOf, LANGUAGES, renderTemplate, variablesFrom, type CallEventType, type UsageLimiter } from "@workforce/shared";
 import type { STTEvent, STTProvider, STTStream } from "@workforce/stt";
 import type { MediaEvent, Outgoing, TelephonyProvider } from "@workforce/telephony";
 import { ENDED_STATUSES } from "@workforce/telephony";
@@ -590,6 +590,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       // One spoken line in the call's language: "one moment, let me pass you to my colleague".
       handoffMessage: transferTo ? lines().connecting : web ? lines().waitForPerson : lines().withPerson,
       userMessage: userText,
+      // The call's lead details and dial-time variables fill the instructions' {{variables}}, as they do the greeting.
+      ...(callVariables && { variables: callVariables }),
       interruptedReply,
       timeoutMs: deps.timeoutMs,
       // A model that never starts answering (unreachable, queued) would leave the caller in silence: a failed turn, with the apology.
@@ -738,6 +740,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
     prisma.call.update({ where: { id: call.id }, data: { endReason } }).catch((err: unknown) => log.error({ err, callId }, "Saving why the call ended failed"));
 
   const welcome = greetingText(call.greeting, call.context, (call.postCall as { variables?: unknown } | null)?.variables);
+  const fromCall = variablesFrom(call.context, (call.postCall as { variables?: unknown } | null)?.variables);
+  const callVariables = Object.keys(fromCall).length > 0 ? fromCall : undefined;
   /** A recorded call says so first. */
   const greet = () =>
     void speakLine(recorder ? joined(welcome, lines().recorded) : welcome, true).then(() => {

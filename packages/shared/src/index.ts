@@ -14,6 +14,7 @@ export type ApiError = { error: string; issues?: { path: string; message: string
 
 export * from "./employee.ts";
 export * from "./employee-templates.ts";
+export * from "./variables.ts";
 export * from "./workspace.ts";
 export * from "./conversation.ts";
 export * from "./knowledge.ts";

@@ -194,6 +194,8 @@ model Conversation {
   employee       AiEmployee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   channel        String       @default("test")
   title          String // start of the first user message
+  // {{variables}} for the employee's instructions: sent with API messages or taken from the call's details.
+  variables      Json?
 
   // Who answers the customer. The runtime replies only in AI_ACTIVE and REOPENED.
   status         ConversationStatus @default(AI_ACTIVE)
