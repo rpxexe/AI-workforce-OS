@@ -56,6 +56,8 @@ export interface ToolServices {
   calendar?: CalendarSync;
   /** The row of a Google Sheet (its sealed link) whose `column` matches `value`; throws `ToolError` when the sheet cannot be read. */
   sheetLookup?(scope: ServiceScope, q: { sheet: string; column: string; value: string }): Promise<{ row: Record<string, string> | null }>;
+  /** Tavily results for a query, cached 24 h per organization; throws `ToolError` with no key or no answer. */
+  webSearch?(scope: ServiceScope, query: string): Promise<{ title: string; url: string; snippet: string }[]>;
 }
 
 /** A booking's copy on an external calendar. */

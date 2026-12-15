@@ -4,7 +4,7 @@ import { z } from "zod";
 import { dayRangeQuery, pagingQuery, type CursorPage } from "./paging.ts";
 import { modelInfoSchema } from "./ai.ts";
 
-export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage", "crm"] as const;
+export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage", "crm", "search"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
@@ -16,6 +16,7 @@ export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
   email: "Email",
   storage: "Storage",
   crm: "CRM",
+  search: "Web search",
 };
 
 /** Types an employee or a workflow can point at another connection than the organization's default. */
@@ -507,6 +508,20 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     models: [],
     docsUrl: "https://developer.instantly.ai/",
     notes: "Each captured person is added as a lead to the campaign; the lead needs an email, so add an email variable to the call analysis. Not yet tried against the real API.",
+  },
+
+  // ---- Web search ----
+  {
+    id: "tavily",
+    type: "search",
+    name: "Tavily",
+    status: "supported",
+    capabilities: ["search"],
+    credentialFields: [secret("apiKey", "API key", true, "From app.tavily.com; used by the web_search tool")],
+    configFields: [],
+    models: [],
+    docsUrl: "https://docs.tavily.com/documentation/api-reference/endpoint/search",
+    notes: "Answers to the same question are kept 24 hours. Each new search uses one credit of your Tavily plan. Not yet tried against the real API.",
   },
 
   // ---- Email ----

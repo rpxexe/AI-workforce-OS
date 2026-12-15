@@ -30,6 +30,7 @@ model Organization {
   calendarEvents CalendarEvent[]
   googleCalendarConnections GoogleCalendarConnection[]
   externalCalendarConnections ExternalCalendarConnection[]
+  webSearchCache WebSearchCache[]
   phoneNumbers   PhoneNumber[]
   calls          Call[]
   workflows      Workflow[]
@@ -2307,4 +2308,16 @@ model WhatsAppSandboxSession {
   employeeId     String
   employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   expiresAt      DateTime
+}
+
+/// web_search answers kept 24 h per organization (queryHash = sha256 of the normalized query). Errors are never stored.
+model WebSearchCache {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  queryHash      String
+  results        Json
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, queryHash])
 }

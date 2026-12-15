@@ -16,6 +16,7 @@ import { sendDtmfTool } from "./tools/send-dtmf.ts";
 import { runWorkflowTool } from "./tools/workflow.ts";
 import { webhookTool } from "./tools/webhook.ts";
 import { sheetsLookupTool } from "./tools/sheets.ts";
+import { webSearchTool } from "./tools/web-search.ts";
 
 export { createToolExecutor, type ToolExecutor, type ToolOutcome, type ToolScope } from "./executor.ts";
 export { isPrivateAddress, publicLookup, resolver, safeFetch } from "./net.ts";
@@ -25,4 +26,4 @@ export { customerPhone } from "./recipient.ts";
 export { defineTool, ToolError, type AnyTool, type CalendarSync, type ExternalEventRef, type Mailer, type RetryPolicy, type ToolContext, type ToolDefinition, type ToolServices } from "./types.ts";
 
 /** Every tool the platform offers. */
-export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, lookupCustomerTool, updateCustomerTool, createNoteTool, createTaskTool, captureLeadTool, smsTool, whatsappTool, runWorkflowTool, callbackTool, endCallTool, sendDtmfTool, emailTool, httpRequestTool, webhookTool, sheetsLookupTool]);
+export const toolRegistry = createToolRegistry([calendarTool, calendarAvailabilityTool, calendarRescheduleTool, calendarCancelTool, lookupCustomerTool, updateCustomerTool, createNoteTool, createTaskTool, captureLeadTool, smsTool, whatsappTool, runWorkflowTool, callbackTool, endCallTool, sendDtmfTool, emailTool, httpRequestTool, webhookTool, sheetsLookupTool, webSearchTool]);

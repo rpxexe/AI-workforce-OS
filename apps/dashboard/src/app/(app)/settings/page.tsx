@@ -196,6 +196,7 @@ const SECTION_OF: Record<ProviderType, SectionId> = {
   email: "email",
   storage: "storage",
   crm: "crm",
+  search: "tools",
 };
 
 function SectionHeading({ title, description }: { title: string; description: string }) {
@@ -212,7 +213,7 @@ type ProvidersQuery = { data?: ProviderSettings; error?: { message: string }; re
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_PROVIDERS: ProviderSettings = {
   connections: [],
-  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"], crm: [] },
+  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"], crm: [], search: [] },
   canStoreKeys: true,
 };
 
@@ -495,6 +496,7 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
         <>
           <SectionHeading title="Employee tools" description="What employees can do in other systems. Grant tools per employee, on its page." />
           <EmployeeTools />
+          {list("search")}
         </>
       );
     case "api-keys":

@@ -49,6 +49,7 @@ type Products = {
   email: (c: Conn) => EmailSender;
   storage: (c: Conn) => ObjectStorage;
   crm: (c: Conn) => CrmClient;
+  search: (c: Conn) => { apiKey: string };
 };
 
 /** What a test learned besides "it worked". Failures are thrown (ProviderError). */
@@ -486,6 +487,28 @@ const CRM: Record<string, Entry<"crm">> = {
   },
 };
 
+const SEARCH: Record<string, Entry<"search">> = {
+  tavily: {
+    build: (c) => ({ apiKey: c.credentials.apiKey ?? "" }),
+    // A one-result search: the cheapest call that proves the key.
+    test: async (c, signal) => {
+      let res: Response;
+      try {
+        res = await c.fetch("https://api.tavily.com/search", {
+          method: "POST",
+          headers: { authorization: `Bearer ${c.credentials.apiKey ?? ""}`, "content-type": "application/json" },
+          body: JSON.stringify({ query: "test", max_results: 1 }),
+          signal,
+        });
+      } catch (err) {
+        throw new ProviderError("unavailable", "Tavily could not be reached", err);
+      }
+      if (!res.ok) throw new ProviderError(kindOfStatus(res.status), `Tavily answered ${res.status}`);
+      return {};
+    },
+  },
+};
+
 export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
   llm: Object.fromEntries(LLM_KINDS.map((kind) => [kind, { build: llmBuild(kind), test: llmTest(kind) }])),
   stt: STT,
@@ -495,6 +518,7 @@ export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
   email: EMAIL,
   storage: STORAGE,
   crm: CRM,
+  search: SEARCH,
 };
 
 /** The registry entry for a supported provider: catalog metadata plus build and test. */

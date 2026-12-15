@@ -21,6 +21,7 @@ export const TOOL_NAMES = [
   "end_call",
   "send_dtmf",
   "sheets_lookup",
+  "web_search",
 ] as const;
 /** The tools a workflow Tool step may run: the ones that make sense without a live conversation. */
 export const WORKFLOW_TOOL_NAMES = ["calendar_book_meeting", "send_email", "http_request", "send_webhook"] as const;
@@ -116,6 +117,7 @@ export const toolConfigSchemas = {
       sheet: z.object({ sealed: z.string().min(1), hint: z.string() }).optional(),
     })
     .refine((c) => (c.sheetUrl === undefined) !== (c.sheet === undefined), { message: "Add the Google Sheets link", path: ["sheetUrl"] }),
+  web_search: z.object({}),
 } satisfies Record<ToolName, z.ZodType>;
 
 export const setEmployeeToolsSchema = z.object({

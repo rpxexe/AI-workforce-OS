@@ -26,6 +26,7 @@ import {
   Workflow,
   Wrench,
   type LucideIcon,
+  Search,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,7 @@ const ICONS: Partial<Record<ToolName, LucideIcon>> = {
   http_request: Globe,
   send_webhook: Webhook,
   sheets_lookup: Sheet,
+  web_search: Search,
 };
 
 const draftFrom = (catalog: ToolInfo[], granted: EmployeeTool[]) =>

@@ -38,6 +38,7 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { addRowsToList, callListRoutes } from "./call-lists.ts";
+import { webSearch } from "./web-search.ts";
 import { lookupRow, readSheet, SheetError, sheetRoutes } from "./sheets.ts";
 import { demoLinkRoutes } from "./demo-links.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
@@ -448,6 +449,7 @@ export async function buildApp(
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
       syncCrm: providers.crm,
       calendar: googleSync,
+      webSearch: webSearch({ apiKeyFor: providers.searchKey }),
       sheetLookup: async (_scope, q) => {
         if (!credentialsKey) throw new ToolError("Sheet lookups are not set up on this server");
         let url: string | undefined;
