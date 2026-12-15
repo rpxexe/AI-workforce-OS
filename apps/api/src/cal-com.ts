@@ -29,9 +29,16 @@ export function calComCalendar(o: { apiKey: string; eventTypeId: string | null; 
     async busy(from, to) {
       // afterStart/beforeEnd are the only range filters, and they drop bookings that straddle an edge: widen by a day, keep the overlaps.
       const q = new URLSearchParams({ status: "upcoming", afterStart: new Date(from.getTime() - 86_400_000).toISOString(), beforeEnd: new Date(to.getTime() + 86_400_000).toISOString() });
-      // shortcut: first page only (default page size), follow pagination.nextCursor if a range ever holds more bookings
-      const body = await call<{ data?: { uid: string; start: string; end: string }[] }>("GET", `/bookings?${q}`, V.bookingsList);
-      return (body.data ?? []).map((b) => ({ startsAt: new Date(b.start), endsAt: new Date(b.end), id: b.uid })).filter((b) => b.endsAt > from && b.startsAt < to);
+      // v2 pages with take/skip and answers pagination.hasNextPage; five pages of 100 bound the work.
+      const out: { startsAt: Date; endsAt: Date; id: string }[] = [];
+      for (let page = 0; page < 5; page++) {
+        q.set("take", "100");
+        q.set("skip", String(page * 100));
+        const body = await call<{ data?: { uid: string; start: string; end: string }[]; pagination?: { hasNextPage?: boolean } }>("GET", `/bookings?${q}`, V.bookingsList);
+        for (const b of body.data ?? []) out.push({ startsAt: new Date(b.start), endsAt: new Date(b.end), id: b.uid });
+        if (!body.pagination?.hasNextPage) break;
+      }
+      return out.filter((b) => b.endsAt > from && b.startsAt < to);
     },
     async create(e) {
       if (!o.eventTypeId || !e.attendeeEmail) return null;

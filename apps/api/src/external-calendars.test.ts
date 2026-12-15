@@ -45,6 +45,17 @@ test("cal.com: busy asks for a wider range and keeps only bookings overlapping t
   assert.equal(q.get("beforeEnd"), "2030-01-03T00:00:00.000Z");
 });
 
+test("cal.com: busy follows pagination, two pages, and stops at five", async () => {
+  const win = [new Date("2030-01-01T00:00:00Z"), new Date("2030-01-02T00:00:00Z")] as const;
+  const page = (c: Call, n: number, next: boolean) => ({ json: { data: [{ uid: `u${new URL(c.url).searchParams.get("skip")}`, start: "2030-01-01T10:00:00Z", end: "2030-01-01T11:00:00Z" }].slice(0, n), pagination: { hasNextPage: next } } });
+  const two = fake((c) => page(c, 1, new URL(c.url).searchParams.get("skip") === "0"));
+  const r = await calComCalendar({ apiKey: "k", eventTypeId: "5", fetch: two.fetch }).busy(...win);
+  assert.deepEqual(r.map((b) => b.id), ["u0", "u100"]);
+  const endless = fake((c) => page(c, 1, true));
+  assert.equal((await calComCalendar({ apiKey: "k", eventTypeId: "5", fetch: endless.fetch }).busy(...win)).length, 5);
+  assert.equal(endless.calls.length, 5);
+});
+
 test("cal.com: create sends body, no email makes no call", async () => {
   const f = fake(() => ({ json: { data: { uid: "u2", meetingUrl: "https://meet/x" } } }));
   const c = calComCalendar({ apiKey: "k", eventTypeId: "5", fetch: f.fetch });
