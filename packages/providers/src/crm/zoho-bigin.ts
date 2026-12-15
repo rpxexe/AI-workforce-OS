@@ -1,5 +1,6 @@
 // Zoho Bigin v2 through a Self Client refresh token. A Contact is found by email, else phone, and created when new;
 // everything besides identity goes on a note. The access token is cached until a minute before it expires.
+import { createHash } from "node:crypto";
 import { ProviderError, type CrmRecord } from "@workforce/shared";
 import type { CrmClient } from "../types.ts";
 import { crmJson, noteText, splitName } from "./common.ts";
@@ -7,16 +8,18 @@ import { crmJson, noteText, splitName } from "./common.ts";
 const DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa"] as const;
 export type ZohoDataCenter = (typeof DATA_CENTERS)[number];
 
+// Module level: the API builds a client per push, and Zoho allows 10 access tokens per refresh token per 10 minutes.
+// Holds the in-flight promise too, so concurrent calls make one request. shortcut: entries are never evicted (one per connection), add a sweep if connections churn.
+const tokens = new Map<string, { token: Promise<string>; until: number }>();
+
 export function zohoBiginCrm(options: { clientId: string; clientSecret: string; refreshToken: string; dataCenter: ZohoDataCenter; fetch?: typeof fetch }): CrmClient {
   const http = options.fetch ?? fetch;
   const dc = options.dataCenter;
   // Exact allowlist: the refresh token must never be sent to another host.
   if (!DATA_CENTERS.includes(dc)) throw new ProviderError("invalid", "Unknown Zoho data centre");
   const api = `https://www.zohoapis.${dc}/bigin/v2`;
-  let cached: { token: string; until: number } | null = null;
 
-  async function token() {
-    if (cached && Date.now() < cached.until) return cached.token;
+  async function fetchToken() {
     const body = new URLSearchParams({ grant_type: "refresh_token", client_id: options.clientId, client_secret: options.clientSecret, refresh_token: options.refreshToken });
     const got = await crmJson<{ access_token?: string; expires_in?: number; error?: string }>(http, `https://accounts.zoho.${dc}/oauth/v2/token`, {
       label: "Zoho",
@@ -26,8 +29,27 @@ export function zohoBiginCrm(options: { clientId: string; clientSecret: string; 
     });
     // Zoho answers 200 with an error field for a bad refresh token.
     if (!got?.access_token) throw new ProviderError("auth", `Zoho returned no access token${got?.error ? `: ${got.error}` : ""}`);
-    cached = { token: got.access_token, until: Date.now() + ((got.expires_in ?? 3600) - 60) * 1000 };
-    return got.access_token;
+    return { token: got.access_token, ttl: ((got.expires_in ?? 3600) - 60) * 1000 };
+  }
+
+  const cacheKey = createHash("sha256").update(`${dc}|${options.clientId}|${options.refreshToken}`).digest("hex");
+  function token() {
+    const hit = tokens.get(cacheKey);
+    if (hit && Date.now() < hit.until) return hit.token;
+    // Until is set once the token arrives; while in flight it is Infinity so callers share the promise.
+    const entry = { token: Promise.resolve(""), until: Infinity };
+    entry.token = fetchToken().then(
+      (got) => {
+        entry.until = Date.now() + got.ttl;
+        return got.token;
+      },
+      (err) => {
+        if (tokens.get(cacheKey) === entry) tokens.delete(cacheKey);
+        throw err;
+      },
+    );
+    tokens.set(cacheKey, entry);
+    return entry.token;
   }
 
   const call = async <T>(method: string, path: string, body?: object) =>

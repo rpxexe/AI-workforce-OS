@@ -146,6 +146,23 @@ test("Zoho Bigin: one cached token, finds by email else phone, creates when new,
   await crm.check();
 });
 
+test("Zoho Bigin: the token is shared between separately built clients and concurrent calls, per refresh token", async () => {
+  let tokens = 0;
+  const api = fakeApi((c) => {
+    if (c.url.includes("/oauth/v2/token")) {
+      tokens++;
+      return { body: { access_token: "zt", expires_in: 3600 } };
+    }
+    return { body: { users: [] } };
+  });
+  const make = (refreshToken: string) => zohoBiginCrm({ clientId: "id-shared", clientSecret: "sec", refreshToken, dataCenter: "eu", fetch: api.fetch });
+  await Promise.all([make("rt-shared").check(), make("rt-shared").check()]);
+  await make("rt-shared").check();
+  assert.equal(tokens, 1);
+  await make("rt-other").check();
+  assert.equal(tokens, 2);
+});
+
 test("Instantly: adds the lead to the campaign; needs an email", async () => {
   const api = fakeApi((c) => (c.method === "POST" ? { body: { id: "l1" } } : { body: { id: "camp" } }));
   const crm = instantlyCrm({ apiKey: "k", campaignId: "camp", fetch: api.fetch });
