@@ -16,6 +16,7 @@ import { processDocument } from "@workforce/knowledge";
 import { memoryService, type MemoryService } from "@workforce/memory";
 import { sttFromEnv } from "@workforce/stt";
 import { telnyxFromEnv, twilioFromEnv, type TelephonyProvider } from "@workforce/telephony";
+import { openCredentials } from "@workforce/providers";
 import { createToolExecutor, safeFetch, ToolError, toolRegistry, type Mailer } from "@workforce/tools";
 import { ttsFromEnv } from "@workforce/tts";
 import { DEFAULT_IDLE_SEC, DEFAULT_MAX_CALL_MIN, HANDOFF_TRIGGER_LABELS, addCallListRowsSchema, placeCallSchema, type ApiError, type HandoffTrigger, type HealthResponse } from "@workforce/shared";
@@ -37,6 +38,8 @@ import { conversationRoutes } from "./conversations.ts";
 import { calendarRoutes } from "./calendar.ts";
 import { calendarSync, calendarSyncRoutes, type CalendarSyncConfig } from "./calendar-sync.ts";
 import { addRowsToList, callListRoutes } from "./call-lists.ts";
+import { webSearch } from "./web-search.ts";
+import { lookupRow, readSheet, SheetError, sheetRoutes } from "./sheets.ts";
 import { demoLinkRoutes } from "./demo-links.ts";
 import { callAlertRoutes, callAlertService } from "./call-alerts.ts";
 import { callAuditRoutes, callAuditService } from "./call-audits.ts";
@@ -287,8 +290,10 @@ export async function buildApp(
   whatsappInsightsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
   callListRoutes(app, authenticate, { minutePriceUsd });
+  sheetRoutes(app, authenticate);
   demoLinkRoutes(app, authenticate);
-  toolRoutes(app, authenticate);
+  const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
+  toolRoutes(app, authenticate, credentialsKey);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
   const durable = !options.authenticate && Boolean(process.env.REDIS_URL);
@@ -313,7 +318,6 @@ export async function buildApp(
   // Test apps never send real email unless they pass a provider.
   const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
   const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
-  const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
   // Workspaces' own Google Calendars (calendar-sync.ts). Google sends people back to the dashboard's Calendar page.
   // Test apps never reach Google unless they pass an OAuth client.
   const googleClient =
@@ -445,6 +449,22 @@ export async function buildApp(
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
       syncCrm: providers.crm,
       calendar: googleSync,
+      webSearch: webSearch({ apiKeyFor: providers.searchKey }),
+      sheetLookup: async (_scope, q) => {
+        if (!credentialsKey) throw new ToolError("Sheet lookups are not set up on this server");
+        let url: string | undefined;
+        try {
+          url = openCredentials(q.sheet, { current: credentialsKey, previous: previousSecretFromEnv() }).credentials.url;
+        } catch {
+          throw new ToolError("The sheet link could not be opened: save the tool again with the link");
+        }
+        try {
+          return { row: lookupRow(await readSheet(url ?? "", options.toolFetch), q.column, q.value) };
+        } catch (err) {
+          if (err instanceof SheetError) throw new ToolError(err.message);
+          throw err;
+        }
+      },
     },
     onError: (err, tool) => app.log.error({ err, tool }, "Tool failed unexpectedly"),
     planLimits,

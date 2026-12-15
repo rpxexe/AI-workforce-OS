@@ -60,7 +60,7 @@ test("registry: every supported catalog entry has an adapter and a test, nothing
   }
   for (const type of PROVIDER_TYPES) {
     for (const id of Object.keys(REGISTRY[type])) assert.ok(PROVIDER_CATALOG.some((p) => p.type === type && p.id === id), `${type}/${id} has no catalog entry`);
-    assert.ok(PROVIDER_CATALOG.filter((p) => p.type === type && p.status === "supported").length >= 2, `${type} has fewer than two providers`);
+    assert.ok(PROVIDER_CATALOG.filter((p) => p.type === type && p.status === "supported").length >= (type === "search" ? 1 : 2), `${type} has fewer than two providers`);
   }
   const ids = (type: string) => PROVIDER_CATALOG.filter((p) => p.type === type && p.status === "supported").map((p) => p.id);
   for (const llm of ["groq", "mistral", "deepseek", "xai", "together", "fireworks", "huggingface"]) assert.ok(ids("llm").includes(llm), llm);

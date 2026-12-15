@@ -5,7 +5,7 @@ import { MarginLayout, SectionHeading } from "@/components/marketing/section-hea
 const GROUPS: { icon: LucideIcon; title: string; text: string; names: string[] }[] = [
   { icon: Phone, title: "Phone numbers", text: "We can provide a number, or connect your own carrier account.", names: ["Twilio", "Telnyx", "Plivo", "Exotel", "SignalWire"] },
   { icon: MessageCircle, title: "WhatsApp", text: "Your own business number, with approved templates.", names: ["Meta", "Twilio", "Telnyx"] },
-  { icon: Database, title: "CRM", text: "New leads and conversation notes land in your CRM.", names: ["HubSpot", "Salesforce"] },
+  { icon: Database, title: "CRM", text: "New leads and conversation notes land in your CRM.", names: ["HubSpot", "Salesforce", "Zoho Bigin", "Instantly"] },
   { icon: Brain, title: "AI models", text: "Pick the model per employee, with automatic fallback.", names: ["OpenAI", "Anthropic", "Groq", "Mistral", "DeepSeek", "xAI"] },
   { icon: AudioLines, title: "Speech", text: "Voices from Cartesia, PlayHT, Google or Azure; live transcription from AssemblyAI.", names: [] },
   { icon: Mail, title: "Email", text: "Send from your own domain and provider.", names: ["Resend", "SendGrid", "Amazon SES", "SMTP"] },

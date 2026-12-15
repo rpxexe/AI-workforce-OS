@@ -4,7 +4,7 @@ import { z } from "zod";
 import { dayRangeQuery, pagingQuery, type CursorPage } from "./paging.ts";
 import { modelInfoSchema } from "./ai.ts";
 
-export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage", "crm"] as const;
+export const PROVIDER_TYPES = ["llm", "stt", "tts", "telephony", "messaging", "email", "storage", "crm", "search"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
@@ -16,6 +16,7 @@ export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
   email: "Email",
   storage: "Storage",
   crm: "CRM",
+  search: "Web search",
 };
 
 /** Types an employee or a workflow can point at another connection than the organization's default. */
@@ -479,6 +480,48 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     docsUrl: "https://help.salesforce.com/s/articleView?id=xcloud.connected_app_client_credentials_setup.htm&type=5",
     notes:
       "A connected app (or external client app) with the client credentials flow on and a run-as user. A Contact, else a Lead, is found by email or phone; new people become Leads. Everything else goes on a completed Task. Not yet tried against the real API.",
+  },
+
+  {
+    id: "zoho_bigin",
+    type: "crm",
+    name: "Zoho Bigin",
+    status: "supported",
+    capabilities: ["contacts", "notes"],
+    credentialFields: [secret("clientId", "Client ID"), secret("clientSecret", "Client secret"), secret("refreshToken", "Refresh token")],
+    configFields: [
+      { key: "dataCenter", label: "Data centre", kind: "select", required: true, options: ["com", "eu", "in", "com.au", "jp", "ca", "sa"], default: "com", help: "The domain your Zoho account uses: com, eu, in, com.au, jp, ca or sa" },
+    ],
+    models: [],
+    docsUrl: "https://www.bigin.com/developer/docs/apis/",
+    notes:
+      "In the Zoho API Console (for your data centre) add a Self Client, generate a grant code with the scopes ZohoBigin.modules.contacts.ALL,ZohoBigin.modules.notes.CREATE,ZohoBigin.users.READ, exchange it for a refresh token, and paste the client ID, secret and refresh token here. Contacts are found by email, else phone, and created when new; everything else goes on a note. Not yet tried against the real API.",
+  },
+  {
+    id: "instantly",
+    type: "crm",
+    name: "Instantly",
+    status: "supported",
+    capabilities: ["leads"],
+    credentialFields: [secret("apiKey", "API key", true, "An Instantly API v2 key with leads access")],
+    configFields: [text("campaignId", "Campaign ID", true, { help: "The campaign new leads are added to" })],
+    models: [],
+    docsUrl: "https://developer.instantly.ai/",
+    notes: "Each captured person is added as a lead to the campaign; the lead needs an email, so add an email variable to the call analysis. Not yet tried against the real API.",
+  },
+
+  // ---- Web search ----
+  {
+    id: "tavily",
+    type: "search",
+    name: "Tavily",
+    status: "supported",
+    capabilities: ["search"],
+    credentialFields: [secret("apiKey", "API key", true, "From app.tavily.com; used by the web_search tool")],
+    configFields: [],
+    models: [],
+    docsUrl: "https://docs.tavily.com/documentation/api-reference/endpoint/search",
+    notes: "Answers to the same question are kept 24 hours. Each new search uses one credit of your Tavily plan. Not yet tried against the real API.",
   },
 
   // ---- Email ----

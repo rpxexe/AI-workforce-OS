@@ -29,6 +29,8 @@ model Organization {
   toolExecutions ToolExecution[]
   calendarEvents CalendarEvent[]
   googleCalendarConnections GoogleCalendarConnection[]
+  externalCalendarConnections ExternalCalendarConnection[]
+  webSearchCache WebSearchCache[]
   phoneNumbers   PhoneNumber[]
   calls          Call[]
   workflows      Workflow[]
@@ -546,9 +548,11 @@ model CalendarEvent {
   /** null | placed | failed */
   callbackStatus String?
   callbackCallId String?
-  /** The copy on the workspace's Google Calendar, when one is connected; null when not copied. */
-  googleEventId  String?
-  /** The Google Meet link of that copy. */
+  /** The copy on the workspace's external calendar (see externalProvider), when one is connected; null when not copied. */
+  externalEventId String?
+  /** google | calcom | calendly: which calendar holds externalEventId. */
+  externalProvider String?
+  /** The meeting link of that copy. */
   meetingUrl     String?
   createdAt      DateTime     @default(now())
 
@@ -1366,6 +1370,27 @@ model GoogleCalendarConnection {
   /** Sealed { refreshToken } (sealCredentials with AI_CREDENTIALS_KEY). */
   encryptedToken String
   /** The last Google failure (sign-in, read or write), cleared on the next success. */
+  lastError      String?
+  lastErrorAt    DateTime?
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
+
+/// A workspace's Cal.com or Calendly account (one calendar per workspace: not together with Google).
+model ExternalCalendarConnection {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String       @unique
+  /// calcom | calendly
+  provider       String
+  /// The account shown in the dashboard.
+  label          String
+  /// Sealed { token } (sealCredentials with AI_CREDENTIALS_KEY).
+  encryptedToken String
+  /// { eventTypeId?, userUri? }: the event type bookings are made on (Calendly: its URI) and Calendly's user.
+  config         Json         @default("{}")
   lastError      String?
   lastErrorAt    DateTime?
   createdBy      String
@@ -2283,4 +2308,16 @@ model WhatsAppSandboxSession {
   employeeId     String
   employee       AiEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   expiresAt      DateTime
+}
+
+/// web_search answers kept 24 h per organization (queryHash = sha256 of the normalized query). Errors are never stored.
+model WebSearchCache {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  queryHash      String
+  results        Json
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, queryHash])
 }

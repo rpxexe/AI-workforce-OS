@@ -903,3 +903,26 @@ the workflow generator is not offered that step, because it cannot know list ids
 - **Genesys is deferred.** There is no sandbox to test against; it stays a "coming soon" placeholder.
 - **Trap: Telnyx profile webhook.** Saving an SMS number overwrites the messaging profile's webhook, which can redirect
   WhatsApp on the same profile; the card warns.
+
+## Integrations F2: one calendar, Postgres cache, own search key (2026-12-15)
+
+- **Instantly is a CRM provider.** It takes leads, which is what `capture_lead` and CRM Update produce; a separate
+  type would duplicate the default-connection rules.
+- **Generic busy filter by `externalEventId`.** Our own bookings are copied to the vendor calendar, so busy times that
+  carry one of our event ids are dropped for every adapter, not only Google.
+- **Postgres search cache.** 24 h per query and organization, no Redis; searches are slow and rare enough.
+- **Web search uses only the organization's own Tavily key** (owner, 2026-12-15): the platform pays nothing.
+- **Calendly move = cancel + rebook.** Calendly cannot reschedule through the API; a failed rebook says the old booking
+  is already cancelled. `CalendarSync.move` then returns `"lost"` and the reschedule tool clears the stored
+  `externalProvider`/`externalEventId`, so a later cancel never hits a dead id. A Calendly plan without the Scheduling
+  API (403 on `/invitees`) is expected, not an alert: it is logged at info and leaves `lastError` alone (busy times only).
+- **Sheet links are sealed in the tool config.** A share link grants read access to the whole sheet.
+- **Zoho access tokens are cached per process, not per client.** The API builds a client per CRM push and Zoho allows
+  10 access tokens per refresh token per 10 minutes, so the cache is a module-level map keyed by a hash of data centre,
+  client id and refresh token, and concurrent calls share one in-flight request.
+- **Sheet lookups match digits only for phone-like values** (digits, spaces, `+().-` on both sides). Ids and emails
+  with 7+ digits ("ORD-1234567") match on exact text, so one customer's row is never returned for another's.
+- **Zoho data-centre allowlist.** The token and API hosts are built from the data centre; only known ones are accepted
+  so a user-typed value cannot send credentials elsewhere.
+- **Trap: never run `prisma migrate dev` against the shared dev database.** In Task 3 it applied a drop and add for the
+  column rename and lost data. Write the SQL by hand and use `migrate deploy`.

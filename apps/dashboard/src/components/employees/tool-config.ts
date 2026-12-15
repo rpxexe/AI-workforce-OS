@@ -25,6 +25,12 @@ export type ToolDraft = {
   waTemplates: WaTemplate[];
   fields: string;
   webhookUrl: string;
+  sheetUrl: string;
+  sheetColumn: string;
+  /** The stored (sealed) sheet link; kept unless a new link is typed. */
+  sheet: { sealed: string; hint: string } | null;
+  /** The link as loaded, so "Keep saved link" can undo a replacement. */
+  savedSheet: { sealed: string; hint: string } | null;
 };
 
 export const emptyToolDraft = (): ToolDraft => ({
@@ -40,6 +46,10 @@ export const emptyToolDraft = (): ToolDraft => ({
   waTemplates: [],
   fields: "",
   webhookUrl: "",
+  sheetUrl: "",
+  sheetColumn: "",
+  sheet: null,
+  savedSheet: null,
 });
 
 type Config = Record<string, unknown>;
@@ -56,6 +66,8 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
     templates?: { name: string; language?: string; text: string; contentSid?: string }[];
     fields?: string[];
     webhookUrl?: string;
+    column?: string;
+    sheet?: { sealed: string; hint: string };
   };
   switch (name) {
     case "http_request":
@@ -74,6 +86,8 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
       return { ...d, waTemplates: (c.templates ?? []).map((t) => ({ name: t.name, language: t.language ?? "en", text: t.text, contentSid: t.contentSid ?? "" })) };
     case "capture_lead":
       return { ...d, fields: (c.fields ?? []).join("\n"), webhookUrl: c.webhookUrl ?? "" };
+    case "sheets_lookup":
+      return { ...d, sheetColumn: c.column ?? "", sheet: c.sheet ?? null, savedSheet: c.sheet ?? null };
     default:
       return d;
   }
@@ -107,6 +121,10 @@ export function toConfig(name: ToolName, d: ToolDraft): Config {
       const fields = d.fields.split("\n").map((f) => f.trim()).filter(Boolean);
       // Left empty, `fields` is omitted so the schema default applies.
       return { ...(fields.length > 0 && { fields }), ...(webhookUrl && { webhookUrl }) };
+    }
+    case "sheets_lookup": {
+      const sheetUrl = d.sheetUrl.trim();
+      return { column: d.sheetColumn.trim(), ...(sheetUrl ? { sheetUrl } : d.sheet && { sheet: d.sheet }) };
     }
     default:
       return {};

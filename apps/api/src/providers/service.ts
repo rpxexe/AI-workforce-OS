@@ -277,6 +277,15 @@ export function providerService(deps: ProviderServiceDeps) {
       return { provider: row.providerId, id, created };
     }) satisfies CrmSync,
 
+    /** The organization's own Tavily key (its default `search` connection, else any active one); null without one. No platform key. */
+    async searchKey(organizationId: string): Promise<string | null> {
+      const row =
+        (await defaultOf(organizationId, "search")) ??
+        (await prisma.providerConnection.findFirst({ where: { organizationId, providerType: "search", status: "active" }, orderBy: { createdAt: "asc" } }));
+      const entry = row && registryEntry("search", row.providerId);
+      return row && entry ? entry.build(conn(row)).apiKey || null : null;
+    },
+
     /**
      * A telephony provider: the organization's connection, or (null id) the platform's account of that provider.
      * Webhooks name both in their path; an unknown or disabled connection is refused.

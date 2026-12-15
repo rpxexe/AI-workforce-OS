@@ -9,17 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { useApi, useApiQuery } from "@/lib/api";
+import { useApi } from "@/lib/api";
 import { useIsAdmin } from "@/lib/workspace";
 
 /**
  * The workspace's Google Calendar: bookings are copied there with a Meet link, and its busy times block slots.
  * Google sends people back to this page with ?code&state (or ?error) after its consent page; this card finishes it.
  */
-export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: string; onChange?: () => void }) {
+/** `status` and `otherConnected` (Cal.com/Calendly) come from the page, which fetches each once; `onChange` reloads them. */
+export function GoogleCalendarCard({ workspaceId, status: { data, loading }, otherConnected: otherOn, onChange }: { workspaceId: string; status: { data?: GoogleCalendarStatus; loading: boolean }; otherConnected: boolean; onChange: () => void }) {
   const api = useApi();
   const isAdmin = useIsAdmin();
-  const { data, loading, reload } = useApiQuery<GoogleCalendarStatus>(`/workspaces/${workspaceId}/calendar/google`);
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -37,8 +37,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
     // The loading toast shows progress.
     api("/calendar/google/finish", { method: "POST", body: { code, state }, toast: { loading: "Connecting Google Calendar", success: "Google Calendar connected" } })
       .then(() => {
-        reload();
-        onChange?.();
+        onChange();
       })
       .catch(() => {});
     // Runs once, on arrival from Google.
@@ -60,7 +59,7 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
     setWorking(true);
     try {
       await api(`/workspaces/${workspaceId}/calendar/google`, { method: "DELETE", toast: "Google Calendar disconnected" });
-      reload();
+      onChange();
     } catch {
       // The toast already says why.
     } finally {
@@ -84,13 +83,15 @@ export function GoogleCalendarCard({ workspaceId, onChange }: { workspaceId: str
               Connected as <span className="font-medium text-foreground">{connection.email}</span>. Bookings are copied there with a Google Meet link, and its busy
               times are never offered to customers.
             </>
+          ) : otherOn ? (
+            "One calendar per workspace: disconnect Cal.com or Calendly to use Google Calendar."
           ) : data?.available === false ? (
             "Google Calendar is not set up on this server yet."
           ) : (
             "Connect this workspace's Google Calendar: employees then skip its busy times and copy each booking there with a Google Meet link."
           )}
         </CardDescription>
-        {isAdmin && data?.available && (
+        {isAdmin && data?.available && (connection || !otherOn) && (
           <CardAction>
             {connection ? (
               <Button variant="outline" onClick={disconnect} disabled={working}>

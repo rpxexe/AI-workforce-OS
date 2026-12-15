@@ -54,19 +54,34 @@ export interface ToolServices {
   syncCrm?: CrmSync;
   /** The workspace's connected Google Calendar. Absent where there is none (tests). */
   calendar?: CalendarSync;
+  /** The row of a Google Sheet (its sealed link) whose `column` matches `value`; throws `ToolError` when the sheet cannot be read. */
+  sheetLookup?(scope: ServiceScope, q: { sheet: string; column: string; value: string }): Promise<{ row: Record<string, string> | null }>;
+  /** Tavily results for a query, cached 24 h per organization; throws `ToolError` with no key or no answer. */
+  webSearch?(scope: ServiceScope, query: string): Promise<{ title: string; url: string; snippet: string }[]>;
 }
 
+/** A booking's copy on an external calendar. */
+export type ExternalEventRef = { provider: "google" | "calcom" | "calendly"; id: string };
+
 /**
- * The workspace's external calendar (Google). Never throws: with none connected, or when Google fails (logged and shown
- * in the dashboard), it reads no busy times and copies nothing, and the built-in calendar carries on alone.
+ * The workspace's external calendar (Google, Cal.com or Calendly). Never throws: with none connected, or when the
+ * provider fails (logged and shown in the dashboard), it reads no busy times and copies nothing, and the built-in
+ * calendar carries on alone.
  */
 export interface CalendarSync {
   /** Busy times on the external calendar overlapping [from, to), leaving out the copies of our own bookings. */
   busy(scope: ServiceScope, from: Date, to: Date): Promise<{ startsAt: Date; endsAt: Date }[]>;
-  /** Copies a booking there with a Meet link; null when not copied. */
-  push(scope: ServiceScope, event: { id: string; title: string; notes?: string | null; attendee?: string | null; startsAt: Date; endsAt: Date }): Promise<{ googleEventId: string; meetingUrl: string | null } | null>;
-  move(scope: ServiceScope, googleEventId: string, startsAt: Date, endsAt: Date): Promise<void>;
-  cancel(scope: ServiceScope, googleEventId: string): Promise<void>;
+  /** Copies a booking there; null when not copied. */
+  push(
+    scope: ServiceScope,
+    event: { id: string; title: string; notes?: string | null; attendee?: string | null; attendeeEmail?: string | null; timezone: string; startsAt: Date; endsAt: Date },
+  ): Promise<{ ref: ExternalEventRef; meetingUrl: string | null } | null>;
+  /**
+   * The ref now holding the booking (a provider that cannot move cancels and books again); null when not moved (keep the
+   * old ref); "lost" when the old copy is gone and the new one failed (forget the ref).
+   */
+  move(scope: ServiceScope, ref: ExternalEventRef, startsAt: Date, endsAt: Date): Promise<ExternalEventRef | "lost" | null>;
+  cancel(scope: ServiceScope, ref: ExternalEventRef): Promise<void>;
 }
 
 /**
@@ -95,6 +110,8 @@ export type ToolDefinition<Input = unknown, Output = unknown, Config = unknown> 
   permissions: readonly string[];
   timeoutMs: number;
   retry: RetryPolicy;
+  /** The model-facing description for one employee's grant, when it depends on the config (e.g. which column is searched). */
+  describe?(config: Config): string;
   execute(input: Input, context: ToolContext<Config>): Promise<Output>;
 };
 

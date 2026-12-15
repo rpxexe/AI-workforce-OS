@@ -12,3 +12,5 @@ export { sesEmail } from "./email/ses.ts";
 export { smtpEmail } from "./email/smtp.ts";
 export { hubspotCrm } from "./crm/hubspot.ts";
 export { salesforceCrm, salesforceHost } from "./crm/salesforce.ts";
+export { zohoBiginCrm } from "./crm/zoho-bigin.ts";
+export { instantlyCrm } from "./crm/instantly.ts";

@@ -153,12 +153,12 @@ export const calendarTool = defineTool({
     });
     const copy = await ctx.services?.calendar?.push(
       { organizationId: ctx.organizationId, workspaceId: ctx.workspaceId },
-      { id: event.id, title: input.title, notes: input.notes, attendee: [input.attendeeName, input.attendeeEmail].filter(Boolean).join(", ") || null, startsAt, endsAt },
+      { id: event.id, title: input.title, notes: input.notes, attendee: [input.attendeeName, input.attendeeEmail].filter(Boolean).join(", ") || null, attendeeEmail: input.attendeeEmail, timezone, startsAt, endsAt },
     );
     if (copy)
       await prisma.calendarEvent.updateMany({
         where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
-        data: { googleEventId: copy.googleEventId, meetingUrl: copy.meetingUrl },
+        data: { externalEventId: copy.ref.id, externalProvider: copy.ref.provider, meetingUrl: copy.meetingUrl },
       });
     return {
       status: "booked" as const,

@@ -217,7 +217,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       employee: {
         include: {
           knowledgeSources: { select: { sourceId: true } },
-          tools: { select: { tool: true } },
+          tools: { select: { tool: true, config: true } },
           ambientAudio: { select: { audio: true } },
         },
       },
@@ -252,7 +252,7 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
   if (!listener?.open || !tts) throw new Error("No live speech recognition or speech synthesis is configured for this call");
   const sourceIds = call.employee.knowledgeSources.map((k) => k.sourceId);
   const knowledge = sourceIds.length > 0 ? { embedder: deps.embedder(), sourceIds } : undefined;
-  const specs = toolRegistry.specs(call.employee.tools.map((t) => t.tool));
+  const specs = toolRegistry.specs(call.employee.tools.map((t) => t.tool), Object.fromEntries(call.employee.tools.map((t) => [t.tool, t.config])));
   const tools = specs.length > 0 ? { executor: deps.tools, specs } : undefined;
   const memory = deps.memory(scope);
   const keyterms = [...settings.keyterms];

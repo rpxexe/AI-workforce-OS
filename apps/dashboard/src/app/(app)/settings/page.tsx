@@ -32,6 +32,7 @@ import {
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { ConnectApps } from "@/components/developer/connect-apps";
 import { ApiKeys, Webhooks } from "@/components/developer/developer-api";
 import { formatDate } from "@/components/employees/meta";
 import { AuditLog, ProviderMetrics } from "@/components/providers/provider-activity";
@@ -196,6 +197,7 @@ const SECTION_OF: Record<ProviderType, SectionId> = {
   email: "email",
   storage: "storage",
   crm: "crm",
+  search: "tools",
 };
 
 function SectionHeading({ title, description }: { title: string; description: string }) {
@@ -212,7 +214,7 @@ type ProvidersQuery = { data?: ProviderSettings; error?: { message: string }; re
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_PROVIDERS: ProviderSettings = {
   connections: [],
-  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"], crm: [] },
+  platform: { llm: ["OpenAI"], stt: ["Deepgram"], tts: ["ElevenLabs"], telephony: ["Twilio"], messaging: ["Meta WhatsApp"], email: ["Resend"], storage: ["Amazon S3"], crm: [], search: [] },
   canStoreKeys: true,
 };
 
@@ -369,6 +371,7 @@ function Developer() {
   return (
     <div className="flex flex-col gap-6">
       <ProviderMetrics />
+      <ConnectApps />
       <Card>
         <CardHeader>
           <CardTitle>Adding a provider</CardTitle>
@@ -495,6 +498,7 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
         <>
           <SectionHeading title="Employee tools" description="What employees can do in other systems. Grant tools per employee, on its page." />
           <EmployeeTools />
+          {list("search")}
         </>
       );
     case "api-keys":

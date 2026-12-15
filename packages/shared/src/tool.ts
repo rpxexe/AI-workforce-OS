@@ -20,6 +20,8 @@ export const TOOL_NAMES = [
   "schedule_callback",
   "end_call",
   "send_dtmf",
+  "sheets_lookup",
+  "web_search",
 ] as const;
 /** The tools a workflow Tool step may run: the ones that make sense without a live conversation. */
 export const WORKFLOW_TOOL_NAMES = ["calendar_book_meeting", "send_email", "http_request", "send_webhook"] as const;
@@ -104,6 +106,18 @@ export const toolConfigSchemas = {
   schedule_callback: z.object({ phoneNumberId: z.string().optional() }),
   end_call: z.object({}),
   send_dtmf: z.object({}),
+  /** The link is sealed by the API on save: stored as `sheet`, never `sheetUrl`. */
+  sheets_lookup: z
+    .object({
+      column: z.string().trim().min(1, "Name the column to search").max(100),
+      sheetUrl: z
+        .url({ protocol: /^https$/, hostname: /^docs\.google\.com$/, error: "Paste a Google Sheets link (https://docs.google.com/spreadsheets/d/...)" })
+        .max(2000)
+        .optional(),
+      sheet: z.object({ sealed: z.string().min(1), hint: z.string() }).optional(),
+    })
+    .refine((c) => (c.sheetUrl === undefined) !== (c.sheet === undefined), { message: "Add the Google Sheets link", path: ["sheetUrl"] }),
+  web_search: z.object({}),
 } satisfies Record<ToolName, z.ZodType>;
 
 export const setEmployeeToolsSchema = z.object({

@@ -1,7 +1,7 @@
 import { prisma } from "@workforce/database";
 import { toolConfigSchemas } from "@workforce/shared";
 import { z } from "zod";
-import { defineTool, ToolError, type ToolContext } from "../types.ts";
+import { defineTool, ToolError, type ExternalEventRef, type ToolContext } from "../types.ts";
 import { assertWorkingHours } from "./callback.ts";
 import { busyTimes, localTime, reminderAt, slot, workingSlots, zonedTime } from "./calendar.ts";
 
@@ -10,6 +10,10 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour")
 // 12 s: room for Google Calendar (sign-in, busy read, update) when the workspace has one connected.
 const common = { retry: { attempts: 1, backoffMs: 0 }, timeoutMs: 12_000 } as const;
 const scopeOf = (ctx: ToolContext<unknown>) => ({ organizationId: ctx.organizationId, workspaceId: ctx.workspaceId });
+
+/** The booking's copy on an external calendar, or null when it has none. */
+const externalRef = (e: { externalEventId: string | null; externalProvider: string | null }) =>
+  e.externalEventId && e.externalProvider ? ({ provider: e.externalProvider, id: e.externalEventId } as ExternalEventRef) : null;
 
 /** The customer's own live booking, by id or by local start time. Never another customer's. */
 async function findOwn(ctx: ToolContext<unknown>, input: { eventId?: string; date?: string; time?: string }) {
@@ -97,7 +101,15 @@ export const calendarRescheduleTool = defineTool({
       where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
       data: { startsAt, endsAt, timezone, reminderAt: reminderAt(startsAt, event.attendeeEmail ?? undefined, lead), reminderSentAt: null },
     });
-    if (event.googleEventId) await ctx.services?.calendar?.move(scopeOf(ctx), event.googleEventId, startsAt, endsAt);
+    const ref = externalRef(event);
+    if (ref) {
+      const moved = await ctx.services?.calendar?.move(scopeOf(ctx), ref, startsAt, endsAt);
+      if (moved === "lost" || (moved && (moved.id !== ref.id || moved.provider !== ref.provider)))
+        await prisma.calendarEvent.updateMany({
+          where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
+          data: moved === "lost" ? { externalEventId: null, externalProvider: null } : { externalEventId: moved.id, externalProvider: moved.provider },
+        });
+    }
     return { status: "rescheduled" as const, eventId: event.id, start: localTime(startsAt, timezone), end: localTime(endsAt, timezone), timezone };
   },
 });
@@ -117,7 +129,8 @@ export const calendarCancelTool = defineTool({
       where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
       data: { canceledAt: new Date(), reminderAt: null },
     });
-    if (event.googleEventId) await ctx.services?.calendar?.cancel(scopeOf(ctx), event.googleEventId);
+    const ref = externalRef(event);
+    if (ref) await ctx.services?.calendar?.cancel(scopeOf(ctx), ref);
     return { status: "canceled" as const, eventId: event.id, start: localTime(event.startsAt, event.timezone), timezone: event.timezone };
   },
 });

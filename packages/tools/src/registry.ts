@@ -7,7 +7,7 @@ export type ToolRegistry = {
   get(name: string): AnyTool | undefined;
   list(): AnyTool[];
   /** How the named tools are described to the model, in registry order (stable, so prompts cache). */
-  specs(names: Iterable<string>): ToolSpec[];
+  specs(names: Iterable<string>, configs?: Record<string, unknown>): ToolSpec[];
 };
 
 export function createToolRegistry(tools: AnyTool[]): ToolRegistry {
@@ -15,7 +15,7 @@ export function createToolRegistry(tools: AnyTool[]): ToolRegistry {
   return {
     get: (name) => byName.get(name),
     list: () => [...byName.values()],
-    specs(names) {
+    specs(names, configs) {
       const wanted = new Set(names);
       return tools
         .filter((t) => wanted.has(t.name))
@@ -23,7 +23,7 @@ export function createToolRegistry(tools: AnyTool[]): ToolRegistry {
           // "input" describes what the model sends: fields with defaults are optional.
           const inputSchema: Record<string, unknown> = z.toJSONSchema(t.input, { io: "input" });
           delete inputSchema.$schema;
-          return { name: t.name, description: t.description, inputSchema };
+          return { name: t.name, description: (configs && t.describe?.(configs[t.name])) || t.description, inputSchema };
         });
     },
   };

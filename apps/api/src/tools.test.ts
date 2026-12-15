@@ -94,7 +94,7 @@ const executor = createToolExecutor(toolRegistry, { fetch: fakeFetch });
 const signal = () => AbortSignal.timeout(10_000);
 
 before(async () => {
-  app = await buildApp({ authenticate: headerAuth, provider: fake, toolFetch: fakeFetch, logger: false });
+  app = await buildApp({ authenticate: headerAuth, provider: fake, toolFetch: fakeFetch, credentialsKey: "k".repeat(40), logger: false });
   const workspaceOf = async (org: string) => (await get("/workspaces", adminOf(org))).json<Workspace[]>()[0]?.id ?? "";
   wsA = await workspaceOf(orgA);
   wsB = await workspaceOf(orgB);
@@ -398,6 +398,48 @@ test("grants: admins only, settings validated, other organizations see nothing",
   assert.equal((await get(`/workspaces/${wsB}/employees/${ava}/tools`, memberOf(orgB))).statusCode, 404);
   assert.deepEqual((await get(`/workspaces/${wsB}/tool-executions`, memberOf(orgB))).json(), []);
   assert.equal((await get(`/workspaces/${wsA}/tool-executions`, memberOf(orgB))).statusCode, 404);
-  // 18 since send_dtmf came back as an opt-in tool (d538c8a).
-  assert.equal((await get(`/workspaces/${wsA}/tools`, memberOf(orgA))).json<unknown[]>().length, 18);
+  // 20: web_search joined the 19 (sheets_lookup was the 19th, after send_dtmf).
+  assert.equal((await get(`/workspaces/${wsA}/tools`, memberOf(orgA))).json<unknown[]>().length, 20);
+});
+
+test("sheets_lookup: the model is told the column; a server without a credentials key refuses a link with 503", async () => {
+  const cfg = { column: "Phone", sheet: { sealed: "x", hint: "…x" } };
+  assert.match(toolRegistry.specs(["sheets_lookup"], { sheets_lookup: cfg })[0]?.description ?? "", /"Phone"/);
+  assert.doesNotMatch(toolRegistry.specs(["sheets_lookup"])[0]?.description ?? "", /"Phone"/);
+  const keyless = await buildApp({ authenticate: headerAuth, provider: fake, toolFetch: fakeFetch, credentialsKey: null, logger: false });
+  const res = await keyless.inject({
+    method: "PUT",
+    url: `/workspaces/${wsA}/employees/${bob}/tools`,
+    headers: adminOf(orgA),
+    payload: { tools: [{ name: "sheets_lookup", config: { sheetUrl: "https://docs.google.com/spreadsheets/d/abc123/edit", column: "Phone" } }] },
+  });
+  await keyless.close();
+  assert.equal(res.statusCode, 503, res.payload);
+});
+
+test("sheets_lookup: the link is sealed on save, never returned, kept on re-save, and the tool reads the row", async () => {
+  const sheetUrl = "https://docs.google.com/spreadsheets/d/abc123sheetKEY789/edit#gid=0";
+  const put = await grant(bob, [{ name: "sheets_lookup", config: { sheetUrl, column: "Phone" } }]);
+  assert.equal(put.statusCode, 200, put.payload);
+  assert.ok(!put.payload.includes("abc123sheet"), "the link is not in the answer");
+  const [saved] = put.json<{ name: string; config: { column: string; sheet: { sealed: string; hint: string } } }[]>();
+  assert.equal(saved?.config.sheet.hint, "Sheet …KEY789");
+  assert.equal(saved?.config.column, "Phone");
+  const again = await get(`/workspaces/${wsA}/employees/${bob}/tools`, memberOf(orgA));
+  assert.ok(!again.payload.includes("abc123sheet"));
+  const resaved = await grant(bob, [{ name: "sheets_lookup", config: saved?.config }]);
+  assert.equal(resaved.statusCode, 200, resaved.payload);
+  assert.equal(resaved.json<{ config: { sheet: { sealed: string } } }[]>()[0]?.config.sheet.sealed, saved?.config.sheet.sealed);
+  assert.equal((await grant(bob, [{ name: "sheets_lookup", config: { column: "Phone" } }])).statusCode, 400);
+  assert.equal((await grant(bob, [{ name: "sheets_lookup", config: { sheetUrl: "https://example.com/x", column: "Phone" } }])).statusCode, 400);
+
+  respond = () => new Response("Name,Phone\nAsha,+91 98765 43210\n", { status: 200, headers: { "content-type": "text/csv" } });
+  script = [
+    () => ({ calls: [call("sheets_lookup", { value: "9876543210" })] }),
+    () => ({ text: "Found her." }),
+  ];
+  const done = await send(bob, "Who has 9876543210?");
+  const [audit] = (await get(`/workspaces/${wsA}/tool-executions?conversationId=${done.conversation.id}`, memberOf(orgA))).json<ToolExecutionRecord[]>();
+  assert.equal(audit?.status, "SUCCEEDED", JSON.stringify(audit));
+  assert.deepEqual(audit?.output, { found: true, row: { Name: "Asha", Phone: "+91 98765 43210" } });
 });

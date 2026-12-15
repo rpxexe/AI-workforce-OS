@@ -25,6 +25,8 @@ import { azureBlobStorage } from "./storage/azure-blob.ts";
 import { awsS3, gcs, r2, s3Compatible } from "./storage/s3.ts";
 import { hubspotCrm } from "./crm/hubspot.ts";
 import { salesforceCrm } from "./crm/salesforce.ts";
+import { zohoBiginCrm, type ZohoDataCenter } from "./crm/zoho-bigin.ts";
+import { instantlyCrm } from "./crm/instantly.ts";
 import type { CrmClient, EmailSender, ObjectStorage } from "./types.ts";
 
 /** A connection ready to build from: secrets opened, settings as saved, and the networks to use. */
@@ -47,6 +49,7 @@ type Products = {
   email: (c: Conn) => EmailSender;
   storage: (c: Conn) => ObjectStorage;
   crm: (c: Conn) => CrmClient;
+  search: (c: Conn) => { apiKey: string };
 };
 
 /** What a test learned besides "it worked". Failures are thrown (ProviderError). */
@@ -467,6 +470,43 @@ const CRM: Record<string, Entry<"crm">> = {
     build: (c) => salesforceCrm({ domain: str(c, "domain"), clientId: c.credentials.clientId ?? "", clientSecret: c.credentials.clientSecret ?? "", fetch: c.fetch }),
     test: checked((c) => CRM.salesforce!.build(c)),
   },
+  zoho_bigin: {
+    build: (c) =>
+      zohoBiginCrm({
+        clientId: c.credentials.clientId ?? "",
+        clientSecret: c.credentials.clientSecret ?? "",
+        refreshToken: c.credentials.refreshToken ?? "",
+        dataCenter: str(c, "dataCenter", "com") as ZohoDataCenter,
+        fetch: c.fetch,
+      }),
+    test: checked((c) => CRM.zoho_bigin!.build(c)),
+  },
+  instantly: {
+    build: (c) => instantlyCrm({ apiKey: c.credentials.apiKey ?? "", campaignId: str(c, "campaignId"), fetch: c.fetch }),
+    test: checked((c) => CRM.instantly!.build(c)),
+  },
+};
+
+const SEARCH: Record<string, Entry<"search">> = {
+  tavily: {
+    build: (c) => ({ apiKey: c.credentials.apiKey ?? "" }),
+    // A one-result search: the cheapest call that proves the key.
+    test: async (c, signal) => {
+      let res: Response;
+      try {
+        res = await c.fetch("https://api.tavily.com/search", {
+          method: "POST",
+          headers: { authorization: `Bearer ${c.credentials.apiKey ?? ""}`, "content-type": "application/json" },
+          body: JSON.stringify({ query: "test", max_results: 1 }),
+          signal,
+        });
+      } catch (err) {
+        throw new ProviderError("unavailable", "Tavily could not be reached", err);
+      }
+      if (!res.ok) throw new ProviderError(kindOfStatus(res.status), `Tavily answered ${res.status}`);
+      return {};
+    },
+  },
 };
 
 export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
@@ -478,6 +518,7 @@ export const REGISTRY: { [T in ProviderType]: Record<string, Entry<T>> } = {
   email: EMAIL,
   storage: STORAGE,
   crm: CRM,
+  search: SEARCH,
 };
 
 /** The registry entry for a supported provider: catalog metadata plus build and test. */
