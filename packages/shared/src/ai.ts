@@ -1,6 +1,7 @@
 // Model routing and BYOAI: an organization's own provider credentials, a model policy per task (primary model,
 // fallbacks, cost and time limits, allowed providers), and usage records of every model call.
 import { z } from "zod";
+import { employeeConfigSchema } from "./employee.ts";
 import { pagingQuery, type CursorPage } from "./paging.ts";
 
 /** Providers an organization can bring a key for. `openai_compatible` is any service speaking OpenAI's chat-completions API. */
@@ -61,10 +62,27 @@ export const assistantRequestSchema = z.object({
     .refine((m) => m.at(-1)?.role === "user", "The last message must be the question"),
   /** The page the person is on, so Avo can answer "what is this page". */
   page: z.string().max(200).optional(),
+  /** From the employee editor: Avo may propose changes to this draft (never saves them). */
+  employee: z
+    .object({
+      id: z.string().min(1),
+      /** The form as it is now. */
+      draft: employeeConfigSchema.partial(),
+      /** "Ask Avo to fix" on a failed simulation: its conversation is shown to Avo. */
+      focus: z.object({ caseId: z.string().min(1), conversationId: z.string().min(1) }).optional(),
+    })
+    .optional(),
 });
 export type AssistantRequest = z.infer<typeof assistantRequestSchema>;
-/** `navigate`: a page of the app Avo chose to open (its open_page tool); the dashboard goes there. */
-export type AssistantReply = { reply: string; navigate: string | null };
+/** The employee fields Avo may propose changes to. The greeting lives on phone numbers and channels, not here. */
+export const AVO_EDITABLE_FIELDS = ["description", "personality", "systemInstructions", "goals"] as const;
+export type AvoField = (typeof AVO_EDITABLE_FIELDS)[number];
+export type AvoProposal = { changes: { field: AvoField; value: string | string[] }[]; reason: string };
+/**
+ * `navigate`: a page of the app Avo chose to open (its open_page tool); the dashboard goes there.
+ * `proposal`: changes to the editor's draft (propose_changes), applied only if the person presses Apply.
+ */
+export type AssistantReply = { reply: string; navigate: string | null; proposal: AvoProposal | null };
 
 /** ordered: as listed. fastest: by measured latency. cheapest: by estimated cost. Models that just failed go last either way. */
 export const ROUTING_STRATEGIES = ["ordered", "fastest", "cheapest"] as const;

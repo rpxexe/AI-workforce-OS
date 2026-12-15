@@ -32,7 +32,7 @@ import { EmployeeTools } from "@/components/employees/employee-tools";
 import { EmployeeOverview } from "@/components/employees/employee-overview";
 import { EmployeeSetup } from "@/components/employees/employee-setup";
 import { EmployeeSimulations } from "@/components/employees/employee-simulations";
-import { PublishCheck } from "@/components/employees/publish-check";
+import { PublishCheck, type SimulationFailure } from "@/components/employees/publish-check";
 import { EMPLOYEE_TABS, resolveTab } from "@/components/employees/helpers.ts";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
 import { ProviderOverridesForm } from "@/components/providers/provider-overrides";
@@ -157,9 +157,14 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             ? "This employee goes live with this configuration."
             : `Customers will be served version ${version} instead of version ${live}. You can publish another version at any time.`,
         confirmLabel: "Publish",
-        body: real && <PublishCheck workspaceId={workspace.id} employeeId={id} version={version} />,
+        body: real && <PublishCheck workspaceId={workspace.id} employeeId={id} version={version} onAskAvo={askAvoToFix} />,
         onConfirm: () => run(() => api<EmployeeDetail>(`${path}/publish`, { method: "POST", body: { version }, toast: `Version ${version} published` })),
       });
+    /** Opens the editor with Avo asked to fix the failed simulation (the editor holds the form Avo fills). */
+    const askAvoToFix = (f: SimulationFailure) => {
+      setConfirm(null);
+      router.push(`/employees/${id}/edit?fix=${encodeURIComponent(`${f.caseId}:${f.conversationId}`)}&case=${encodeURIComponent(f.name)}`);
+    };
     const duplicate = () =>
       run(async () => {
         const copy = await api<EmployeeDetail>(`${path}/duplicate`, { method: "POST", toast: `${latest.name} duplicated` });
@@ -384,7 +389,15 @@ function EmployeeView({ workspace }: { workspace: Workspace }) {
             </Section>
 
             <Section title="Simulations" description="Test scenarios an AI caller plays against the latest version. Failures warn on Publish; they never block it.">
-              {real && <EmployeeSimulations workspaceId={workspace.id} employeeId={id} version={latest.number} canEdit={isAdmin && !archived} />}
+              {real && (
+                <EmployeeSimulations
+                  workspaceId={workspace.id}
+                  employeeId={id}
+                  version={latest.number}
+                  canEdit={isAdmin && !archived}
+                  onAskAvo={isAdmin && !archived ? askAvoToFix : undefined}
+                />
+              )}
             </Section>
 
             <Section

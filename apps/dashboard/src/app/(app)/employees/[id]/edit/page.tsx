@@ -1,7 +1,8 @@
 "use client";
 
-import { defaultEmployeeConfig, type EmployeeDetail } from "@workforce/shared";
-import { useParams, useRouter } from "next/navigation";
+import { defaultEmployeeConfig, type EmployeeDetail, type Workspace } from "@workforce/shared";
+import { Suspense } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { EmployeeForm } from "@/components/employees/employee-form";
 import { ErrorState, PageHeader } from "@/components/states";
 import { Skeleton as Skullet } from "skullet/react";
@@ -33,10 +34,23 @@ const SAMPLE: EmployeeDetail = {
 };
 
 export default withWorkspace(function EditEmployeePage({ workspace }) {
+  // useSearchParams needs a Suspense boundary to prerender.
+  return (
+    <Suspense>
+      <EditEmployee workspace={workspace} />
+    </Suspense>
+  );
+});
+
+function EditEmployee({ workspace }: { workspace: Workspace }) {
   const { id } = useParams<{ id: string }>();
   const isAdmin = useIsAdmin();
   const api = useApi();
   const router = useRouter();
+  const params = useSearchParams();
+  // "Ask Avo to fix" on a failed simulation lands here with ?fix=caseId:conversationId&case=name.
+  const [caseId, conversationId] = (params.get("fix") ?? "").split(":");
+  const focus = caseId && conversationId ? { caseId, conversationId, name: params.get("case") ?? "simulation" } : undefined;
   const path = `/workspaces/${workspace.id}/employees/${id}`;
   const { data, error, reload } = useApiQuery<EmployeeDetail>(path);
 
@@ -65,6 +79,7 @@ export default withWorkspace(function EditEmployeePage({ workspace }) {
           }
           cancelHref={`/employees/${id}`}
           ambientPath={`${path}/ambient`}
+          avo={data === SAMPLE ? undefined : { workspaceId: workspace.id, employeeId: id, focus }}
           onSubmit={async (next) => {
             await api<EmployeeDetail>(path, { method: "PUT", body: next, toast: `Version ${number + 1} saved` });
             router.push(`/employees/${id}`);
@@ -79,4 +94,4 @@ export default withWorkspace(function EditEmployeePage({ workspace }) {
       {view}
     </Skullet>
   );
-});
+}
