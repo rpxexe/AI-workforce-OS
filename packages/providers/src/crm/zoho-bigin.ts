@@ -4,12 +4,14 @@ import { ProviderError, type CrmRecord } from "@workforce/shared";
 import type { CrmClient } from "../types.ts";
 import { crmJson, noteText, splitName } from "./common.ts";
 
-export type ZohoDataCenter = "com" | "eu" | "in" | "com.au" | "jp" | "ca" | "sa";
+const DATA_CENTERS = ["com", "eu", "in", "com.au", "jp", "ca", "sa"] as const;
+export type ZohoDataCenter = (typeof DATA_CENTERS)[number];
 
 export function zohoBiginCrm(options: { clientId: string; clientSecret: string; refreshToken: string; dataCenter: ZohoDataCenter; fetch?: typeof fetch }): CrmClient {
   const http = options.fetch ?? fetch;
   const dc = options.dataCenter;
-  if (!/^[a-z.]+$/.test(dc)) throw new ProviderError("config", "Unknown Zoho data centre");
+  // Exact allowlist: the refresh token must never be sent to another host.
+  if (!DATA_CENTERS.includes(dc)) throw new ProviderError("invalid", "Unknown Zoho data centre");
   const api = `https://www.zohoapis.${dc}/bigin/v2`;
   let cached: { token: string; until: number } | null = null;
 
