@@ -145,13 +145,13 @@ const proposalInput = z.object({
   changes: z.array(z.object({ field: z.enum(AVO_EDITABLE_FIELDS), value: z.union([z.string(), z.array(z.string())]) })).min(1).max(AVO_EDITABLE_FIELDS.length),
   reason: z.string().trim().min(1).max(500),
 });
-const draftSchema = employeeConfigSchema.partial();
-/** A proposal whose fields are allowed and whose draft, changes applied, is still a valid employee; else why not. */
-function checkProposal(input: unknown, draft: Record<string, unknown>): AvoProposal | string {
+const editableSchema = employeeConfigSchema.pick({ description: true, personality: true, systemInstructions: true, goals: true }).partial();
+/** A proposal whose fields are allowed and whose new values are valid for an employee; else why not. */
+function checkProposal(input: unknown): AvoProposal | string {
   const parsed = proposalInput.safeParse(input);
   if (!parsed.success) return `Only these fields can change: ${AVO_EDITABLE_FIELDS.join(", ")}`;
-  const changed = { ...draft, ...Object.fromEntries(parsed.data.changes.map((c) => [c.field, c.value])) };
-  const valid = draftSchema.safeParse(changed);
+  // Only the proposed values: the rest of the draft may be mid-edit, and the person's Save checks it as a whole.
+  const valid = editableSchema.safeParse(Object.fromEntries(parsed.data.changes.map((c) => [c.field, c.value])));
   if (!valid.success) return `The change is not valid: ${valid.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
   return parsed.data;
 }
@@ -254,7 +254,7 @@ export function assistantRoutes(app: FastifyInstance, authenticate: Authenticate
               return { callId: call.id, content: `The dashboard will open ${navigate} when you answer.`, isError: false };
             }
             if (call.name === PROPOSE_CHANGES.name && editor) {
-              const checked = checkProposal(call.input, editor.draft);
+              const checked = checkProposal(call.input);
               if (typeof checked === "string") return { callId: call.id, content: checked, isError: true };
               proposal = checked;
               return { callId: call.id, content: "The person will see the proposal as a diff with Apply and Dismiss.", isError: false };

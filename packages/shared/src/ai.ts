@@ -1,7 +1,6 @@
 // Model routing and BYOAI: an organization's own provider credentials, a model policy per task (primary model,
 // fallbacks, cost and time limits, allowed providers), and usage records of every model call.
 import { z } from "zod";
-import { employeeConfigSchema } from "./employee.ts";
 import { pagingQuery, type CursorPage } from "./paging.ts";
 
 /** Providers an organization can bring a key for. `openai_compatible` is any service speaking OpenAI's chat-completions API. */
@@ -66,8 +65,21 @@ export const assistantRequestSchema = z.object({
   employee: z
     .object({
       id: z.string().min(1),
-      /** The form as it is now. */
-      draft: employeeConfigSchema.partial(),
+      /**
+       * The form as it is now, possibly mid-edit (a blank goal, no name yet), so only sizes are checked here; other
+       * fields are dropped. A proposal's values are checked against the employee schema instead.
+       */
+      draft: z
+        .object({
+          name: z.string().max(200),
+          role: z.string().max(200),
+          language: z.string().max(20),
+          description: z.string().max(4000),
+          personality: z.string().max(4000),
+          systemInstructions: z.string().max(40_000),
+          goals: z.array(z.string().max(1000)).max(50),
+        })
+        .partial(),
       /** "Ask Avo to fix" on a failed simulation: its conversation is shown to Avo. */
       focus: z.object({ caseId: z.string().min(1), conversationId: z.string().min(1) }).optional(),
     })

@@ -52,6 +52,28 @@ const slideText = (xml: string) =>
 
 const unreadable = (what: string) => new Error(`This file could not be read as ${what}`);
 
+/** Office files are zips: a small upload can unpack to gigabytes (a zip bomb), so the unpacked size is capped. */
+const MAX_UNPACKED = 50 * 1024 * 1024;
+/**
+ * Refuses a zip whose entries would unpack past MAX_UNPACKED, reading only its directory (nothing is unpacked).
+ * shortcut: trusts the sizes the zip declares; fflate never unpacks past them, but read-excel-file's own unzip might,
+ * so a hand-forged xlsx can still lie. Upgrade: unpack xlsx with fflate and parse the sheets ourselves.
+ */
+function checkUnpackedSize(bytes: Uint8Array, what: string) {
+  let total = 0;
+  try {
+    unzipSync(bytes, {
+      filter: (f) => {
+        total += f.originalSize;
+        return false;
+      },
+    });
+  } catch {
+    throw unreadable(what);
+  }
+  if (total > MAX_UNPACKED) throw new Error(`This file is too large once unpacked (over ${MAX_UNPACKED / 1024 / 1024} MB of content)`);
+}
+
 /** Extracts the text of an uploaded file. Throws if the file cannot be read as its kind. */
 export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Promise<Section[]> {
   switch (kind) {
@@ -72,6 +94,7 @@ export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Pro
       return [{ text: htmlText(decode(bytes)) }];
     case "xlsx": {
       let sheets: { sheet: string; data: unknown[][] }[];
+      checkUnpackedSize(bytes, "an Excel file");
       try {
         sheets = await readXlsxFile(Buffer.from(bytes));
       } catch {
@@ -84,6 +107,7 @@ export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Pro
     }
     case "pptx": {
       let files: Record<string, Uint8Array>;
+      checkUnpackedSize(bytes, "a PowerPoint file");
       try {
         files = unzipSync(bytes, { filter: (f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.name) });
       } catch {

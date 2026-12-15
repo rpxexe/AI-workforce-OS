@@ -591,6 +591,10 @@ export async function buildApp(
     embedder: getEmbedder,
     timeoutMs: ai.timeoutMs,
     toolSpecs: (granted) => toolRegistry.specs(granted.map((t) => t.tool), Object.fromEntries(granted.map((t) => [t.tool, t.config]))),
+    validateTool: (name, input) => {
+      const parsed = toolRegistry.get(name)?.input.safeParse(input);
+      return !parsed || parsed.success ? null : parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+    },
   };
 
   const engine = createWorkflowEngine(

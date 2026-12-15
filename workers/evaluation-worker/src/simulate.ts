@@ -54,20 +54,23 @@ function fakeResult(tool: string, input: Record<string, unknown>): Record<string
   return { status: "done" };
 }
 
-/** Validates input against the tool's spec and answers a fake success; never calls the real tool. */
-export function simulatedExecutor(specs: ToolSpec[]): ToolExecutor {
+/**
+ * Validates input and answers a fake success; never calls the real tool. `validate` (the tool's own input schema, as
+ * the real executor uses it) returns the issues or null; without it only the spec's required fields and types are checked.
+ */
+export function simulatedExecutor(specs: ToolSpec[], validate?: (name: string, input: unknown) => string | null): ToolExecutor {
   const byName = new Map(specs.map((s) => [s.name, s]));
   return {
     async execute(call): Promise<ToolOutcome> {
       const executionId = `sim_${randomUUID()}`;
       const spec = byName.get(call.name);
-      const field = spec ? invalidField(call.input, spec.inputSchema as JsonSchema) : "tool";
+      const field = !spec ? "tool" : validate ? validate(call.name, call.input) : invalidField(call.input, spec.inputSchema as JsonSchema);
       if (field !== null)
         return {
           executionId,
           // INVALID like the real executor: the model sees the error and no tool-failure handoff starts.
           status: "INVALID",
-          result: { callId: call.id, content: JSON.stringify({ error: spec ? `Invalid input: ${field}` : `Unknown tool: ${call.name}` }), isError: true },
+          result: { callId: call.id, content: JSON.stringify({ error: spec ? `Invalid input, nothing was done. ${field}` : `Unknown tool: ${call.name}` }), isError: true },
         };
       const result = { ok: true, simulated: true, ...fakeResult(call.name, call.input as Record<string, unknown>) };
       return { executionId, status: "SUCCEEDED", result: { callId: call.id, content: JSON.stringify(result), isError: false } };

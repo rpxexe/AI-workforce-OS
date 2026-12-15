@@ -32,7 +32,7 @@ export const variablesIn = (text: string) => [...new Set([...text.matchAll(TAG)]
  */
 export const fillVariables = (text: string, values: Record<string, ConversationValue>) =>
   text.replace(TAG, (_, key: string) =>
-    key in values ? String(values[key]).replace(/[\r\n]+/g, " ").slice(0, MAX_VARIABLE_LENGTH) : "",
+    Object.hasOwn(values, key) ? String(values[key]).replace(/[\r\n]+/g, " ").slice(0, MAX_VARIABLE_LENGTH) : "",
   );
 
 /** Stored values with an update applied: later values win, null deletes. */

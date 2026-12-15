@@ -153,6 +153,16 @@ test("a valid proposal is returned", async () => {
   assert.equal(reply.proposal?.reason, "Adds a greeting.");
 });
 
+test("a draft in the middle of an edit (blank goal, no name) still reaches Avo", async () => {
+  script = [callTool("propose_changes", { changes: [{ field: "goals", value: ["Book demos"] }], reason: "Fills the goal." }), say("Done.")];
+  const res = await askAbout({ id: mine, draft: { ...DRAFT, name: "", goals: [""] } });
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.deepEqual(res.json<AssistantReply>().proposal?.changes[0]?.value, ["Book demos"]);
+  // A proposed value must itself be valid.
+  script = [callTool("propose_changes", { changes: [{ field: "goals", value: [""] }], reason: "x" }), say("Sorry.")];
+  assert.equal((await askAbout({ id: mine, draft: DRAFT })).json<AssistantReply>().proposal, null);
+});
+
 test("a disallowed field is refused", async () => {
   script = [callTool("propose_changes", { changes: [{ field: "escalation", value: "off" }], reason: "x" }), say("Sorry.")];
   const res = await askAbout({ id: mine, draft: DRAFT });

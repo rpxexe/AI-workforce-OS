@@ -39,6 +39,8 @@ export type EvaluationDeps = {
   timeoutMs: number;
   /** Specs for an employee's granted tools, offered (simulated) in simulations. Absent: simulations offer no tools. */
   toolSpecs?: (tools: { tool: string; config: unknown }[]) => ToolSpec[];
+  /** A tool's own input check, as the real executor runs it: the issues, or null when the input is valid. */
+  validateTool?: (name: string, input: unknown) => string | null;
 };
 
 type Scope = { organizationId: string; workspaceId: string };
@@ -348,7 +350,7 @@ export async function runCase(runId: string, caseId: string, deps: EvaluationDep
     if (testCase.source === "simulation") {
       // An AI caller plays the customer; granted tools answer with made-up successes and never run.
       const specs = deps.toolSpecs?.(employee.tools) ?? [];
-      const tools = specs.length > 0 ? { executor: simulatedExecutor(specs), specs } : undefined;
+      const tools = specs.length > 0 ? { executor: simulatedExecutor(specs, deps.validateTool), specs } : undefined;
       const caller = deps.provider({ ...scope, task: "evaluation" });
       const lines: CaseMessage[] = [];
       for (let n = 0; n < testCase.maxTurns; n++) {

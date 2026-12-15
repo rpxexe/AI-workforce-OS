@@ -64,6 +64,10 @@ const deps: EvaluationDeps = {
   embedder: () => embedder,
   timeoutMs: 5000,
   toolSpecs: (tools) => toolRegistry.specs(tools.map((t) => t.tool), Object.fromEntries(tools.map((t) => [t.tool, t.config]))),
+  validateTool: (name, input) => {
+    const parsed = toolRegistry.get(name)?.input.safeParse(input);
+    return !parsed || parsed.success ? null : parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+  },
 };
 
 const call = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object, headers = adminOf(org)) => app.inject({ method, url, headers, payload });
@@ -176,6 +180,13 @@ test("granted tools are simulated, never real", async () => {
   employeeTurn = () => ({ text: "", toolCalls: [{ id: "c2", name: "calendar_book_meeting", input: { title: "Demo", time: 15 } }] });
   await simulate({});
   assert.match(toolResults[0]!, /Invalid input/);
+
+  // Right types, wrong format: refused like the real tool would, not "booked".
+  reset(["Book me", END_MARK]);
+  employeeTurn = () => ({ text: "", toolCalls: [{ id: "c3", name: "calendar_book_meeting", input: { title: "Demo", date: "Friday", time: "3pm" } }] });
+  await simulate({});
+  assert.match(toolResults[0]!, /Invalid input/);
+  assert.match(toolResults[0]!, /date/);
 });
 
 test("an ungranted tool is not offered", async () => {

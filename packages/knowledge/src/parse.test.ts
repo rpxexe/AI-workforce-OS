@@ -94,6 +94,13 @@ test("a corrupt xlsx or pptx fails with a readable error", async () => {
   await assert.rejects(parseDocument("pptx", utf8("not a deck")), /could not be read as a PowerPoint file/i);
 });
 
+test("a zip that unpacks past the limit is refused before it is unpacked", async () => {
+  // 60 MB of zeros compresses to about 60 KB: a small upload that would take the server's memory.
+  const bomb = (name: string) => zipSync({ [name]: new Uint8Array(60 * 1024 * 1024) }, { level: 9 });
+  await assert.rejects(parseDocument("pptx", bomb("ppt/slides/slide1.xml")), /too large once unpacked/i);
+  await assert.rejects(parseDocument("xlsx", bomb("xl/worksheets/sheet1.xml")), /too large once unpacked/i);
+});
+
 test("the new extensions are recognized", () => {
   assert.equal(knowledgeKindOf("a.HTM"), "html");
   assert.equal(knowledgeKindOf("notes.markdown"), "md");

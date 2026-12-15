@@ -27,6 +27,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useApi } from "@/lib/api";
 import { avoChips } from "@/lib/avo-chips";
+import { proposalToShow, type StoredProposal } from "@/lib/avo-proposal";
 import { currentAvoEditor, useAvoEditor, useAvoOpen, type AvoEditor, type AvoOpen } from "@/lib/avo-editor";
 import { useWorkspaces } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
@@ -71,7 +72,7 @@ export function useAvoChat({ onNavigate }: { onNavigate?: () => void } = {}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   /** Changes Avo proposed for the open editor's draft, by the index of the answer that proposed them. */
-  const [proposals, setProposals] = useState<Record<number, AvoProposal>>({});
+  const [proposals, setProposals] = useState<Record<number, StoredProposal>>({});
 
   /** Sends a question; resolves false when it failed (the error toast says why). `focus`: a failed simulation to fix. */
   const ask = async (text: string, focus?: AvoOpen["focus"]) => {
@@ -88,7 +89,7 @@ export function useAvoChat({ onNavigate }: { onNavigate?: () => void } = {}) {
       };
       const { reply, navigate, proposal } = await api<AssistantReply>(`/workspaces/${workspace.id}/assistant`, { method: "POST", body });
       setTurns([...next, { role: "assistant", content: reply }]);
-      if (proposal) setProposals((p) => ({ ...p, [next.length]: proposal }));
+      if (proposal && editor) setProposals((p) => ({ ...p, [next.length]: { ...proposal, employeeId: editor.id } }));
       if (navigate) {
         router.push(navigate);
         onNavigate?.();
@@ -323,7 +324,10 @@ export function AvoWindow() {
                       ) : (
                         <>
                           <AnswerBody text={t.content} size="md" />
-                          {avo.proposals[i] && editor && <Proposal proposal={avo.proposals[i]} editor={editor} onDone={() => avo.dismiss(i)} />}
+                          {(() => {
+                            const shown = proposalToShow(avo.proposals[i], editor?.id);
+                            return shown && editor && <Proposal proposal={shown} editor={editor} onDone={() => avo.dismiss(i)} />;
+                          })()}
                         </>
                       )}
                     </MessageScrollerItem>
