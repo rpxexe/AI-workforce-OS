@@ -1,0 +1,74 @@
+// Zoho Bigin v2 through a Self Client refresh token. A Contact is found by email, else phone, and created when new;
+// everything besides identity goes on a note. The access token is cached until a minute before it expires.
+import { ProviderError, type CrmRecord } from "@workforce/shared";
+import type { CrmClient } from "../types.ts";
+import { crmJson, noteText, splitName } from "./common.ts";
+
+export type ZohoDataCenter = "com" | "eu" | "in" | "com.au" | "jp" | "ca" | "sa";
+
+export function zohoBiginCrm(options: { clientId: string; clientSecret: string; refreshToken: string; dataCenter: ZohoDataCenter; fetch?: typeof fetch }): CrmClient {
+  const http = options.fetch ?? fetch;
+  const dc = options.dataCenter;
+  if (!/^[a-z.]+$/.test(dc)) throw new ProviderError("config", "Unknown Zoho data centre");
+  const api = `https://www.zohoapis.${dc}/bigin/v2`;
+  let cached: { token: string; until: number } | null = null;
+
+  async function token() {
+    if (cached && Date.now() < cached.until) return cached.token;
+    const body = new URLSearchParams({ grant_type: "refresh_token", client_id: options.clientId, client_secret: options.clientSecret, refresh_token: options.refreshToken });
+    const got = await crmJson<{ access_token?: string; expires_in?: number; error?: string }>(http, `https://accounts.zoho.${dc}/oauth/v2/token`, {
+      label: "Zoho",
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    // Zoho answers 200 with an error field for a bad refresh token.
+    if (!got?.access_token) throw new ProviderError("auth", `Zoho returned no access token${got?.error ? `: ${got.error}` : ""}`);
+    cached = { token: got.access_token, until: Date.now() + ((got.expires_in ?? 3600) - 60) * 1000 };
+    return got.access_token;
+  }
+
+  const call = async <T>(method: string, path: string, body?: object) =>
+    crmJson<T>(http, `${api}${path}`, {
+      label: "Zoho",
+      method,
+      headers: { authorization: `Zoho-oauthtoken ${await token()}`, ...(body && { "content-type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    });
+
+  /** Search answers 204 (no body) when nothing matches. */
+  async function find(record: CrmRecord) {
+    const by: [string, string][] = [];
+    if (record.email) by.push(["email", record.email]);
+    if (record.phone) by.push(["phone", record.phone]);
+    for (const [field, value] of by) {
+      const found = await call<{ data?: { id: string }[] }>("GET", `/Contacts/search?${field}=${encodeURIComponent(value)}`);
+      if (found?.data?.[0]?.id) return found.data[0].id;
+    }
+    return null;
+  }
+
+  return {
+    name: "zoho_bigin",
+
+    async upsertContact(record) {
+      if (!record.email && !record.phone) throw new ProviderError("invalid", "A CRM contact needs an email or a phone number");
+      let id = await find(record);
+      const created = !id;
+      if (!id) {
+        const { first, last } = splitName(record.name);
+        const row = Object.fromEntries(Object.entries({ First_Name: first, Last_Name: last || "Unknown", Email: record.email, Mobile: record.phone }).filter(([, v]) => v));
+        const made = await call<{ data?: { details?: { id?: string } }[] }>("POST", "/Contacts", { data: [row] });
+        id = made?.data?.[0]?.details?.id ?? null;
+        if (!id) throw new ProviderError("unavailable", "Zoho created the contact but returned no id");
+      }
+      const note = noteText(record);
+      if (note) await call("POST", `/Contacts/${encodeURIComponent(id)}/Notes`, { data: [{ Note_Title: `AI employee: ${record.source}`.slice(0, 120), Note_Content: note }] });
+      return { id, created };
+    },
+
+    async check() {
+      await call("GET", "/users?type=CurrentUser");
+    },
+  };
+}

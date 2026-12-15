@@ -1,7 +1,7 @@
 // HubSpot and Salesforce adapters against fake APIs, and the record built from captured fields. No database.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hubspotCrm, salesforceCrm, salesforceHost } from "@workforce/providers";
+import { hubspotCrm, instantlyCrm, salesforceCrm, salesforceHost, zohoBiginCrm } from "@workforce/providers";
 import { crmRecordOf } from "@workforce/shared";
 
 type Call = { method: string; url: string; body: unknown; auth: string | null };
@@ -112,4 +112,48 @@ test("Salesforce: logs in with client credentials, finds a Contact, else creates
   assert.throws(() => salesforceHost("login.salesforce.com"), /My Domain/);
   assert.throws(() => salesforceHost("evil.example.com"), /My Domain/);
   assert.equal(salesforceHost("acme--dev.sandbox.my.salesforce.com"), "acme--dev.sandbox.my.salesforce.com");
+});
+
+test("Zoho Bigin: one cached token, finds by email else phone, creates when new, notes, data centre hosts", async () => {
+  let existing: string | null = "c1";
+  let tokens = 0;
+  const api = fakeApi((c) => {
+    if (c.url.includes("/oauth/v2/token")) {
+      tokens++;
+      return { body: { access_token: "zt", expires_in: 3600 } };
+    }
+    if (c.url.includes("/Contacts/search")) return existing ? { body: { data: [{ id: existing }] } } : { status: 204 };
+    if (c.method === "POST" && c.url.endsWith("/Contacts")) return { status: 201, body: { data: [{ code: "SUCCESS", details: { id: "c2" } }] } };
+    if (c.url.endsWith("/Notes")) return { status: 201, body: { data: [{ code: "SUCCESS" }] } };
+    if (c.url.includes("/users")) return { body: { users: [{ id: "u1" }] } };
+    return { status: 404 };
+  });
+  const crm = zohoBiginCrm({ clientId: "id", clientSecret: "sec", refreshToken: "rt", dataCenter: "in", fetch: api.fetch });
+  assert.deepEqual(await crm.upsertContact(crmRecordOf("a@b.co", { need: "chairs" }, "voice")), { id: "c1", created: false });
+  assert.match(api.calls[0]!.url, /^https:\/\/accounts\.zoho\.in\/oauth\/v2\/token/);
+  assert.match(api.calls[1]!.url, /^https:\/\/www\.zohoapis\.in\/bigin\/v2\/Contacts\/search\?email=a%40b\.co/);
+  assert.equal(api.calls[1]?.auth, "Zoho-oauthtoken zt");
+  assert.match(api.calls[2]!.url, /\/Contacts\/c1\/Notes$/);
+  assert.match(JSON.stringify(api.calls[2]!.body), /need: chairs/);
+
+  existing = null;
+  api.calls.length = 0;
+  assert.deepEqual(await crm.upsertContact(crmRecordOf("+14155550100", { name: "Pat Lee" }, "voice")), { id: "c2", created: true });
+  assert.match(api.calls[0]!.url, /search\?phone=/);
+  assert.deepEqual((api.calls[1]!.body as { data: unknown[] }).data[0], { First_Name: "Pat", Last_Name: "Lee", Mobile: "+14155550100" });
+  assert.equal(api.calls.length, 2); // no note: nothing besides identity
+  assert.equal(tokens, 1);
+  await crm.check();
+});
+
+test("Instantly: adds the lead to the campaign; needs an email", async () => {
+  const api = fakeApi((c) => (c.method === "POST" ? { body: { id: "l1" } } : { body: { id: "camp" } }));
+  const crm = instantlyCrm({ apiKey: "k", campaignId: "camp", fetch: api.fetch });
+  assert.deepEqual(await crm.upsertContact(crmRecordOf("a@b.co", { name: "Pat Lee", company: "Acme", phone: "+1", need: "x" }, "voice")), { id: "l1", created: true });
+  assert.equal(api.calls[0]?.url, "https://api.instantly.ai/api/v2/leads");
+  assert.equal(api.calls[0]?.auth, "Bearer k");
+  assert.deepEqual(api.calls[0]?.body, { campaign: "camp", email: "a@b.co", first_name: "Pat", last_name: "Lee", phone: "+1", company_name: "Acme", custom_variables: { need: "x" } });
+  await assert.rejects(crm.upsertContact(crmRecordOf("+14155550100", {}, "voice")), (e: Error & { kind?: string }) => e.kind === "invalid" && /needs the lead's email/.test(e.message));
+  await crm.check();
+  assert.equal(api.calls.at(-1)?.url, "https://api.instantly.ai/api/v2/campaigns/camp");
 });

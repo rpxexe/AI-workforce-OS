@@ -71,7 +71,7 @@ export type CallAnalysis = {
 
 // ---- Destinations (F4) ----
 
-/** crm: HubSpot or Salesforce, through one of the organization's CRM connections. */
+/** crm: HubSpot, Salesforce, Zoho Bigin or Instantly, through one of the organization's CRM connections. */
 export const DESTINATION_TYPES = ["webhook", "email", "slack", "sheets", "crm", "whatsapp", "sms"] as const;
 export type DestinationType = (typeof DESTINATION_TYPES)[number];
 export const DESTINATION_TYPE_LABELS: Record<DestinationType, string> = {
@@ -79,7 +79,7 @@ export const DESTINATION_TYPE_LABELS: Record<DestinationType, string> = {
   email: "Email",
   slack: "Slack",
   sheets: "Google Sheets",
-  crm: "HubSpot / Salesforce",
+  crm: "CRM",
   whatsapp: "WhatsApp",
   sms: "SMS",
 };

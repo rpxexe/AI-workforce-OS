@@ -25,6 +25,8 @@ import { azureBlobStorage } from "./storage/azure-blob.ts";
 import { awsS3, gcs, r2, s3Compatible } from "./storage/s3.ts";
 import { hubspotCrm } from "./crm/hubspot.ts";
 import { salesforceCrm } from "./crm/salesforce.ts";
+import { zohoBiginCrm, type ZohoDataCenter } from "./crm/zoho-bigin.ts";
+import { instantlyCrm } from "./crm/instantly.ts";
 import type { CrmClient, EmailSender, ObjectStorage } from "./types.ts";
 
 /** A connection ready to build from: secrets opened, settings as saved, and the networks to use. */
@@ -466,6 +468,21 @@ const CRM: Record<string, Entry<"crm">> = {
     // The host is checked to be *.my.salesforce.com, so the vendor network is right for it.
     build: (c) => salesforceCrm({ domain: str(c, "domain"), clientId: c.credentials.clientId ?? "", clientSecret: c.credentials.clientSecret ?? "", fetch: c.fetch }),
     test: checked((c) => CRM.salesforce!.build(c)),
+  },
+  zoho_bigin: {
+    build: (c) =>
+      zohoBiginCrm({
+        clientId: c.credentials.clientId ?? "",
+        clientSecret: c.credentials.clientSecret ?? "",
+        refreshToken: c.credentials.refreshToken ?? "",
+        dataCenter: str(c, "dataCenter", "com") as ZohoDataCenter,
+        fetch: c.fetch,
+      }),
+    test: checked((c) => CRM.zoho_bigin!.build(c)),
+  },
+  instantly: {
+    build: (c) => instantlyCrm({ apiKey: c.credentials.apiKey ?? "", campaignId: str(c, "campaignId"), fetch: c.fetch }),
+    test: checked((c) => CRM.instantly!.build(c)),
   },
 };
 

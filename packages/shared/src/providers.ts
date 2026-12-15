@@ -481,6 +481,34 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
       "A connected app (or external client app) with the client credentials flow on and a run-as user. A Contact, else a Lead, is found by email or phone; new people become Leads. Everything else goes on a completed Task. Not yet tried against the real API.",
   },
 
+  {
+    id: "zoho_bigin",
+    type: "crm",
+    name: "Zoho Bigin",
+    status: "supported",
+    capabilities: ["contacts", "notes"],
+    credentialFields: [secret("clientId", "Client ID"), secret("clientSecret", "Client secret"), secret("refreshToken", "Refresh token")],
+    configFields: [
+      { key: "dataCenter", label: "Data centre", kind: "select", required: true, options: ["com", "eu", "in", "com.au", "jp", "ca", "sa"], default: "com", help: "The domain your Zoho account uses: com, eu, in, com.au, jp, ca or sa" },
+    ],
+    models: [],
+    docsUrl: "https://www.bigin.com/developer/docs/apis/",
+    notes:
+      "In the Zoho API Console (for your data centre) add a Self Client, generate a grant code with the scopes ZohoBigin.modules.contacts.ALL,ZohoBigin.modules.notes.CREATE,ZohoBigin.users.READ, exchange it for a refresh token, and paste the client ID, secret and refresh token here. Contacts are found by email, else phone, and created when new; everything else goes on a note. Not yet tried against the real API.",
+  },
+  {
+    id: "instantly",
+    type: "crm",
+    name: "Instantly",
+    status: "supported",
+    capabilities: ["leads"],
+    credentialFields: [secret("apiKey", "API key", true, "An Instantly API v2 key with leads access")],
+    configFields: [text("campaignId", "Campaign ID", true, { help: "The campaign new leads are added to" })],
+    models: [],
+    docsUrl: "https://developer.instantly.ai/",
+    notes: "Each captured person is added as a lead to the campaign; the lead needs an email, so add an email variable to the call analysis. Not yet tried against the real API.",
+  },
+
   // ---- Email ----
   {
     id: "resend",

@@ -456,7 +456,7 @@ export function EmployeeDestinations({ workspaceId, employeeId, canEdit }: { wor
                 </Field>
               )}
               {form.type === "crm" && (
-                <Field id="dest-crm" label="CRM connection" hint={crms.length === 0 && settings.data ? "Connect HubSpot or Salesforce in Settings > Providers first." : undefined}>
+                <Field id="dest-crm" label="CRM connection" hint={crms.length === 0 && settings.data ? "Connect a CRM in Settings > Providers first." : undefined}>
                   <Select value={form.connectionId} onValueChange={(v) => set("connectionId", v)}>
                     <SelectTrigger id="dest-crm" className="w-full">
                       <SelectValue placeholder="Choose a connection" />
