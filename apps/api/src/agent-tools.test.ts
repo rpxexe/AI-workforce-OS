@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, nodeConfigSchemas, toolConfigSchemas, type EmployeeDetail, type Workspace } from "@workforce/shared";
-import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, localTime, zonedTime, type ToolContext, type ToolScope } from "@workforce/tools";
+import { createToolExecutor, createToolRegistry, customerPhone, defineTool, toolRegistry, localTime, zonedTime, type CalendarSync, type ToolContext, type ToolScope } from "@workforce/tools";
 import type { TelephonyProvider } from "@workforce/telephony";
 import { z } from "zod";
 import { buildApp } from "./app.ts";
@@ -133,14 +133,15 @@ const futureWeekday = () => {
   while ([0, 6].includes(new Date(d.toLocaleDateString("sv-SE", { timeZone: IST }) + "T00:00:00Z").getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
   return d.toLocaleDateString("sv-SE", { timeZone: IST });
 };
-async function calendarRun(name: string, input: unknown, customerId: string | undefined, key: string) {
+async function calendarRun(name: string, input: unknown, customerId: string | undefined, key: string, calendar?: CalendarSync) {
   for (const [tool, p] of [["calendar_check_availability", "calendar:read"], ["calendar_reschedule", "calendar:write"], ["calendar_cancel", "calendar:write"], ["calendar_book_meeting", "calendar:write"]] as const)
     await prisma.toolPermission.upsert({
       where: { employeeId_tool: { employeeId: employee, tool } },
       update: {},
       create: { employeeId: employee, tool, permissions: [p], config: tool === "calendar_book_meeting" ? { reminderMinutes: 60 } : {}, grantedBy: "test" },
     });
-  const out = await createToolExecutor(toolRegistry).execute(
+  const services = calendar && { startWorkflow: async () => ({ executionId: "x" }), sendSms: async () => ({ messageId: "x" }), sendWhatsApp: async () => {}, calendar };
+  const out = await createToolExecutor(toolRegistry, services && { services }).execute(
     { id: key, name, input },
     { organizationId: org, workspaceId: ws, employeeId: employee, conversationId: `conv-${key}`, customerId, channel: "web_chat", timezone: IST, workingHours: hours },
     AbortSignal.timeout(5000),
@@ -179,6 +180,24 @@ test("reschedule moves the customer's own event and recomputes reminderAt", asyn
   const after = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } });
   assert.equal(after.startsAt.toISOString(), zonedTime(date, "14:00", IST)!.toISOString());
   assert.equal(after.reminderAt?.toISOString(), zonedTime(date, "13:00", IST)!.toISOString());
+});
+
+test("reschedule stores the new ref when the provider moved the booking elsewhere, and forgets it when the booking was lost", async () => {
+  const c = await mkCustomer("cal-swap");
+  const date = futureWeekday();
+  const sync = (answer: Awaited<ReturnType<CalendarSync["move"]>>): CalendarSync => ({ busy: async () => [], push: async () => null, move: async () => answer, cancel: async () => {} });
+  const ref = { externalProvider: "calendly", externalEventId: "old-id" };
+  const ev = await mkEvent(c.id, date, "09:00", ref);
+  assert.ok((await calendarRun("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "09:30" }, c.id, "sw1", sync({ provider: "calendly", id: "new-id" }))).ok);
+  const swapped = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } });
+  assert.deepEqual([swapped.externalProvider, swapped.externalEventId], ["calendly", "new-id"]);
+
+  assert.ok((await calendarRun("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "13:00" }, c.id, "sw2", sync(null))).ok);
+  assert.equal((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } })).externalEventId, "new-id");
+
+  assert.ok((await calendarRun("calendar_reschedule", { eventId: ev.id, newDate: date, newTime: "16:30" }, c.id, "sw3", sync("lost"))).ok);
+  const lost = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: ev.id } });
+  assert.deepEqual([lost.externalProvider, lost.externalEventId], [null, null]);
 });
 
 test("reschedule/cancel of another customer's event says not found and changes nothing", async () => {

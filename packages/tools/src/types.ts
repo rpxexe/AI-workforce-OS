@@ -76,8 +76,11 @@ export interface CalendarSync {
     scope: ServiceScope,
     event: { id: string; title: string; notes?: string | null; attendee?: string | null; attendeeEmail?: string | null; timezone: string; startsAt: Date; endsAt: Date },
   ): Promise<{ ref: ExternalEventRef; meetingUrl: string | null } | null>;
-  /** The ref now holding the booking (a provider that cannot move cancels and books again); null when not moved. */
-  move(scope: ServiceScope, ref: ExternalEventRef, startsAt: Date, endsAt: Date): Promise<ExternalEventRef | null>;
+  /**
+   * The ref now holding the booking (a provider that cannot move cancels and books again); null when not moved (keep the
+   * old ref); "lost" when the old copy is gone and the new one failed (forget the ref).
+   */
+  move(scope: ServiceScope, ref: ExternalEventRef, startsAt: Date, endsAt: Date): Promise<ExternalEventRef | "lost" | null>;
   cancel(scope: ServiceScope, ref: ExternalEventRef): Promise<void>;
 }
 

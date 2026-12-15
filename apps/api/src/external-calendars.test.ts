@@ -84,3 +84,36 @@ test("calendly: move cancels then books, returns new id; 401 message", async () 
   const bad = calendlyCalendar({ token: "t", userUri: user, eventTypeUri: evType, fetch: fake(() => ({ status: 401, json: { title: "Unauthenticated", message: "The access token is invalid" } })).fetch });
   await assert.rejects(bad.cancel("x"), /The access token is invalid/);
 });
+
+test("calendly: when the new booking fails after the cancel, move says the old one is gone", async () => {
+  const f = fake((c) => {
+    if (c.url.includes("/invitees?")) return { json: { collection: [{ name: "Ana", email: "ana@x.com" }] } };
+    if (c.url.endsWith("/invitees")) return { status: 409, json: { message: "That time is no longer available" } };
+    return { json: {} };
+  });
+  const c = calendlyCalendar({ token: "t", userUri: user, eventTypeUri: evType, fetch: f.fetch });
+  await assert.rejects(
+    c.move("old1", e.startsAt, e.endsAt),
+    (err: Error & { kind?: string }) => err.kind === "lost" && err.message === "Calendly cancelled the old booking but could not book the new time: Calendly refused: That time is no longer available",
+  );
+  assert.ok(f.calls.some((x) => x.url.endsWith("/scheduled_events/old1/cancellation")));
+});
+
+test("calendly: the plan 403 is an expected error", async () => {
+  const denied = calendlyCalendar({ token: "t", userUri: user, eventTypeUri: evType, fetch: fake(() => ({ status: 403, json: {} })).fetch });
+  await assert.rejects(denied.create(e), (err: Error & { kind?: string }) => err.kind === "expected");
+});
+
+test("calendly: busy windows are requested in parallel", async () => {
+  let open = 0;
+  let peak = 0;
+  const fetch = (async () => {
+    peak = Math.max(peak, ++open);
+    await new Promise((r) => setTimeout(r, 20));
+    open--;
+    return new Response(JSON.stringify({ collection: [] }));
+  }) as unknown as typeof globalThis.fetch;
+  const from = new Date(Date.now() + 86_400_000);
+  await calendlyCalendar({ token: "t", userUri: user, eventTypeUri: evType, fetch }).busy(from, new Date(from.getTime() + 20 * 86_400_000));
+  assert.equal(peak, 3);
+});

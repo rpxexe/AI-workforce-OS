@@ -142,6 +142,10 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
       return result;
     } catch (err) {
       const name = found ? PROVIDER_NAMES[found.client.provider] : "The calendar";
+      if (err instanceof CalendarError && err.kind === "expected") {
+        log.info({ workspaceId: scope.workspaceId }, `${name}: ${what} skipped: ${err.message}`);
+        return fallback;
+      }
       log.warn({ err, workspaceId: scope.workspaceId }, `${name}: ${what} failed`);
       const message = err instanceof CalendarError ? err.message : `${name} did not answer`;
       if (found) await mark({ lastError: `${what}: ${message}`.slice(0, 500), lastErrorAt: new Date() }).catch(() => {});
@@ -160,8 +164,9 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
         const found = await c.busy(from, to);
         if (!found.some((b) => b.id)) return found;
         // Drop the provider's copies of our own bookings: they are already in our own calendar.
+        const ids = found.flatMap((b) => (b.id ? [b.id] : []));
         const own = new Set(
-          (await prisma.calendarEvent.findMany({ where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, externalEventId: { not: null } }, select: { externalEventId: true } })).map((e) => e.externalEventId),
+          (await prisma.calendarEvent.findMany({ where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, canceledAt: null, externalEventId: { in: ids } }, select: { externalEventId: true } })).map((e) => e.externalEventId),
         );
         return found.filter((b) => !b.id || !own.has(b.id));
       }),
@@ -170,11 +175,19 @@ export function calendarSync(config: CalendarSyncConfig): CalendarSync & { forge
         const made = await c.create(e);
         return made && { ref: { provider: c.provider, id: made.id }, meetingUrl: made.meetingUrl };
       }),
-    move: (scope, ref, startsAt, endsAt) =>
-      withCalendar(scope, "Moving a booking", null, async (c) => {
+    move: async (scope, ref, startsAt, endsAt) => {
+      let lost = false;
+      const moved = await withCalendar<ExternalEventRef | null>(scope, "Moving a booking", null, async (c) => {
         if (ref.provider !== c.provider) return skipped(scope, "move", ref, c);
-        return { provider: c.provider, id: await c.move(ref.id, startsAt, endsAt) };
-      }),
+        try {
+          return { provider: c.provider, id: await c.move(ref.id, startsAt, endsAt) };
+        } catch (err) {
+          lost = err instanceof CalendarError && err.kind === "lost";
+          throw err;
+        }
+      });
+      return moved ?? (lost ? "lost" : null);
+    },
     cancel: (scope, ref) =>
       withCalendar(scope, "Canceling a booking", undefined, async (c) => {
         if (ref.provider === c.provider) await c.cancel(ref.id);

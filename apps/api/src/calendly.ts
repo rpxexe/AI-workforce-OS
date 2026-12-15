@@ -18,7 +18,7 @@ export function calendlyCalendar(o: { token: string; userUri: string | null; eve
     });
     const body = (await res.json().catch(() => ({}))) as T & { message?: string; title?: string };
     if (!res.ok) {
-      if (res.status === 403 && path === "/invitees") throw new CalendarError("Your Calendly plan cannot book through the API: busy times only");
+      if (res.status === 403 && path === "/invitees") throw new CalendarError("Your Calendly plan cannot book through the API: busy times only", false, "expected");
       throw new CalendarError(`Calendly refused: ${body.message ?? body.title ?? res.status}`, res.status === 401);
     }
     return body;
@@ -51,13 +51,17 @@ export function calendlyCalendar(o: { token: string; userUri: string | null; eve
     async busy(from, to) {
       const user = await userUri();
       // The API refuses a range over 7 days and a start in the past.
-      const out: { startsAt: Date; endsAt: Date; id?: string }[] = [];
+      // Windows run in parallel so the total stays within one request timeout.
+      const windows: Promise<{ startsAt: Date; endsAt: Date; id?: string }[]>[] = [];
       for (let t = Math.max(from.getTime(), Date.now()); t < to.getTime(); t += WEEK_MS) {
         const q = new URLSearchParams({ user, start_time: new Date(t).toISOString(), end_time: new Date(Math.min(t + WEEK_MS, to.getTime())).toISOString() });
-        const { collection = [] } = await call<{ collection?: { start_time: string; end_time: string; event?: { uri: string } }[] }>("GET", `/user_busy_times?${q}`);
-        for (const b of collection) out.push({ startsAt: new Date(b.start_time), endsAt: new Date(b.end_time), ...(b.event?.uri ? { id: uuidOf(b.event.uri) } : {}) });
+        windows.push(
+          call<{ collection?: { start_time: string; end_time: string; event?: { uri: string } }[] }>("GET", `/user_busy_times?${q}`).then(({ collection = [] }) =>
+            collection.map((b) => ({ startsAt: new Date(b.start_time), endsAt: new Date(b.end_time), ...(b.event?.uri ? { id: uuidOf(b.event.uri) } : {}) })),
+          ),
+        );
       }
-      return out;
+      return (await Promise.all(windows)).flat();
     },
     create: (e) => create(e),
     // Calendly cannot reschedule over the API: read the invitee, cancel, book again.
@@ -66,9 +70,13 @@ export function calendlyCalendar(o: { token: string; userUri: string | null; eve
       const who = collection[0];
       if (!who || !o.eventTypeUri) throw new CalendarError("Calendly booking cannot be moved: invitee or event type unknown");
       await adapter.cancel(id);
-      const made = await create({ attendee: who.name, attendeeEmail: who.email, timezone: who.timezone ?? "UTC", startsAt });
-      if (!made) throw new CalendarError("Calendly booking could not be moved");
-      return made.id;
+      try {
+        const made = await create({ attendee: who.name, attendeeEmail: who.email, timezone: who.timezone ?? "UTC", startsAt });
+        if (!made) throw new CalendarError("Calendly booking could not be moved");
+        return made.id;
+      } catch (err) {
+        throw new CalendarError(`Calendly cancelled the old booking but could not book the new time: ${err instanceof Error ? err.message : "unknown error"}`, false, "lost");
+      }
     },
     async cancel(id) {
       await call("POST", `/scheduled_events/${encodeURIComponent(id)}/cancellation`, {});

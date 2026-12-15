@@ -6,6 +6,7 @@ import { prisma } from "@workforce/database";
 import { defaultEmployeeConfig, type EmployeeDetail, type ExternalCalendarStatus, type GoogleCalendarStatus, type Workspace } from "@workforce/shared";
 import { createToolExecutor, toolRegistry, zonedTime } from "@workforce/tools";
 import { buildApp } from "./app.ts";
+import { sealCredentials } from "@workforce/providers";
 import { calendarSync, readState, signState } from "./calendar-sync.ts";
 import { googleCalendar } from "./google-calendar.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
@@ -294,5 +295,35 @@ test("Cal.com: connect, pick an event type, book, and survive a revoked key", as
   } finally {
     await prisma.externalCalendarConnection.deleteMany({ where: { workspaceId: ws } });
     await ext.close();
+  }
+});
+
+test("a busy-only Calendly account: our own copies are dropped by id, and the plan refusal is not an alert", async () => {
+  const day = 86_400_000;
+  const start = new Date(Date.now() + day).toISOString();
+  const end = new Date(Date.now() + day + 3_600_000).toISOString();
+  const uri = (id: string) => `https://api.calendly.com/scheduled_events/${id}`;
+  const fakeCalendly = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/user_busy_times")) return json(200, { collection: [{ start_time: start, end_time: end, event: { uri: uri("own-1") } }, { start_time: start, end_time: end, event: { uri: uri("foreign-1") } }] });
+    if (init?.method === "POST" && url.endsWith("/invitees")) return json(403, {});
+    return json(200, {});
+  }) as typeof fetch;
+  const scope = { organizationId: org, workspaceId: ws };
+  const customer = await prisma.customer.create({ data: { organizationId: org, workspaceId: ws, externalId: "busy-only" } });
+  await prisma.calendarEvent.create({ data: { ...scope, employeeId: employee, customerId: customer.id, title: "Mine", startsAt: new Date(start), endsAt: new Date(end), timezone: IST, externalProvider: "calendly", externalEventId: "own-1" } });
+  await prisma.externalCalendarConnection.create({
+    data: { ...scope, provider: "calendly", label: "a@x.com", encryptedToken: sealCredentials({ token: "t" }, KEY), config: { userUri: "https://api.calendly.com/users/U", eventTypeId: "https://api.calendly.com/event_types/ET" }, createdBy: "t" },
+  });
+  try {
+    const sync = calendarSync({ oauth: null, secret: KEY, fetch: fakeCalendly, log: app.log });
+    const busy = await sync.busy(scope, new Date(Date.now() + day / 2), new Date(Date.now() + 2 * day));
+    assert.equal(busy.length, 1, "own-1 dropped, foreign-1 kept");
+
+    const pushed = await sync.push(scope, { id: "e1", title: "T", attendeeEmail: "a@b.co", timezone: IST, startsAt: new Date(start), endsAt: new Date(end) });
+    assert.equal(pushed, null);
+    assert.equal((await prisma.externalCalendarConnection.findUniqueOrThrow({ where: { workspaceId: ws } })).lastError, null);
+  } finally {
+    await prisma.externalCalendarConnection.deleteMany({ where: { workspaceId: ws } });
   }
 });

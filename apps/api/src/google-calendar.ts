@@ -30,9 +30,12 @@ const API = "https://www.googleapis.com/calendar/v3";
 /** A calendar provider's own refusal (any adapter), with its message (never a token). `revoked`: the refresh token no longer works. */
 export class CalendarError extends Error {
   revoked: boolean;
-  constructor(message: string, revoked = false) {
+  /** `lost`: the old booking is gone and the new one failed. `expected`: how this account is set up (not an alert). */
+  kind?: "lost" | "expected";
+  constructor(message: string, revoked = false, kind?: "lost" | "expected") {
     super(message);
     this.revoked = revoked;
+    this.kind = kind;
   }
 }
 

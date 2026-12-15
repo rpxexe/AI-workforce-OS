@@ -104,10 +104,10 @@ export const calendarRescheduleTool = defineTool({
     const ref = externalRef(event);
     if (ref) {
       const moved = await ctx.services?.calendar?.move(scopeOf(ctx), ref, startsAt, endsAt);
-      if (moved && (moved.id !== ref.id || moved.provider !== ref.provider))
+      if (moved === "lost" || (moved && (moved.id !== ref.id || moved.provider !== ref.provider)))
         await prisma.calendarEvent.updateMany({
           where: { id: event.id, workspaceId: ctx.workspaceId, organizationId: ctx.organizationId },
-          data: { externalEventId: moved.id, externalProvider: moved.provider },
+          data: moved === "lost" ? { externalEventId: null, externalProvider: null } : { externalEventId: moved.id, externalProvider: moved.provider },
         });
     }
     return { status: "rescheduled" as const, eventId: event.id, start: localTime(startsAt, timezone), end: localTime(endsAt, timezone), timezone };
