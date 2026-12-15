@@ -277,7 +277,7 @@ test("Cal.com: connect, pick an event type, book, and survive a revoked key", as
 
     cal.revoked = true;
     const av = await run("calendar_check_availability", { date, durationMinutes: 30 }, "ex-av");
-    assert.ok(Array.isArray(av.slots) && av.slots.length > 0);
+    assert.ok(Array.isArray(av.free) && av.free.length > 0);
     assert.ok(cal.rejected.some((u) => u.includes("/bookings")), "the revoked key was really refused on /bookings");
     const later = await run("calendar_book_meeting", { title: "Later", date, time: "15:00", attendeeEmail: "r@example.com" }, "ex-b2");
     assert.equal(later.status, "booked");
