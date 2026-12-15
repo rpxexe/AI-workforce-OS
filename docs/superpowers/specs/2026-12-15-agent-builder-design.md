@@ -175,8 +175,17 @@ Running and the publish warning:
   fields; values are validated against the employee config schema.
 - The reply carries `proposal` alongside `reply` and `navigate`. The dashboard shows it as a per-field diff (reuse
   the line diff from Compare versions) with Apply (fills the form, does not save) and Dismiss.
-- Entry point: an "Ask Avo" button on the employee editor opens the existing Avo window with the editor context
-  attached; the Ctrl+K path stays as is. Same rate limit and model task (`assistant`).
+- Same rate limit and model task (`assistant`); the Ctrl+K path stays as is.
+- How people find it (owner asked; kept in G1 by the owner): every entry opens the existing Avo window with the
+  editor context attached.
+  1. An "Ask Avo to improve" button (Sparkles icon) in the employee editor header, next to Save.
+  2. When the employee has recent failed evaluations, an Alert at the top of the editor names the count and the
+     evaluator, quotes one finding, and has "Ask Avo to fix", which opens Avo with "Fix the latest failures" typed.
+  3. Each failed simulation (Simulations card and the Publish warning) has "Ask Avo to fix", sending that case's
+     transcript and grade as the question's context.
+  4. When opened on the editor, Avo's empty state shows one line ("I can change this employee's draft. Try:") and
+     3-4 suggestion chips (shadcn/AI Elements Suggestion): "Fix the latest failures" (only when there are failures),
+     "Shorter greeting", "Add Hindi + English" (only when the employee is English-only), "Sound friendlier".
 
 ### 6. Code view
 
