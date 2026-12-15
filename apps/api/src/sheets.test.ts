@@ -88,6 +88,9 @@ test("lookupRow matches the column case-insensitively, phones by their last 10 d
     ["Ravi", "12", "ravi@x.com"],
   ];
   assert.deepEqual(lookupRow(rows, "phone", "9876543210"), { Name: "Asha", Phone: "+91 98765 43210", Email: "asha@x.com" });
+  assert.equal(lookupRow(rows, "phone", "ph: 98765 43210")?.Name, "Asha");
+  assert.equal(lookupRow(rows, "phone", "98765 43210 (mobile)")?.Name, "Asha");
+  assert.equal(lookupRow([["Id"], ["ORD-1234567"]], "id", "INV-1234567"), null);
   assert.equal(lookupRow(rows, " EMAIL ", " ASHA@x.com ")?.Name, "Asha");
   assert.equal(lookupRow(rows, "Phone", "12")?.Name, "Ravi");
   assert.equal(lookupRow(rows, "Phone", "9999999999"), null);

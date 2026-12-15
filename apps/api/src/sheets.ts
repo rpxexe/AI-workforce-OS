@@ -103,6 +103,8 @@ export async function readSheet(shareUrl: string, http: typeof fetch = safeFetch
 
 const digits = (v: string) => v.replace(/\D/g, "");
 const PHONE_LIKE = /^[\d\s+().-]+$/;
+/** "ph: 98765 43210" and "98765 43210 (mobile)" count as the bare number; other text is left alone. */
+const bare = (v: string) => v.trim().replace(/^(?:ph|tel|phone|mob|mobile)\s*:\s*/i, "").replace(/\s*\([a-z ]+\)$/i, "").trim();
 
 /** The first row whose `column` matches `value` (header = row 0, first 20 columns). Phone-like values match on their last 10 digits; anything else on trimmed text. */
 export function lookupRow(rows: string[][], column: string, value: string): Record<string, string> | null {
@@ -110,10 +112,10 @@ export function lookupRow(rows: string[][], column: string, value: string): Reco
   const col = header.indexOf(column.trim().toLowerCase());
   if (col < 0) return null;
   const want = value.trim().toLowerCase();
-  const wantDigits = PHONE_LIKE.test(value.trim()) ? digits(value) : "";
+  const wantDigits = PHONE_LIKE.test(bare(value)) ? digits(bare(value)) : "";
   const hit = rows.slice(1).find((r) => {
     const cell = r[col] ?? "";
-    const cellDigits = PHONE_LIKE.test(cell.trim()) ? digits(cell) : "";
+    const cellDigits = PHONE_LIKE.test(bare(cell)) ? digits(bare(cell)) : "";
     return wantDigits.length >= 7 && cellDigits.length >= 7 ? wantDigits.slice(-10) === cellDigits.slice(-10) : cell.trim().toLowerCase() === want;
   });
   return hit ? Object.fromEntries((rows[0] ?? []).slice(0, 20).map((h, i) => [h, hit[i] ?? ""])) : null;
