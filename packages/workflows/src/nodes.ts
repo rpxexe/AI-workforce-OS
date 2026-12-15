@@ -102,7 +102,7 @@ const aiFailed = (err: unknown) =>
 async function liveEmployee(run: StepRun, employeeId: string, customer?: string) {
   const employee = await prisma.aiEmployee.findFirst({
     where: { id: employeeId, ...run.scope },
-    include: { publishedVersion: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true } }, ...ROLLOUT_INCLUDE },
+    include: { publishedVersion: true, knowledgeSources: { select: { sourceId: true } }, tools: { select: { tool: true, config: true } }, ...ROLLOUT_INCLUDE },
   });
   if (!employee) throw new StepError("The employee no longer exists");
   if (employee.status !== "ACTIVE" || !employee.publishedVersion) throw new StepError("The employee is not published and active");
@@ -204,7 +204,7 @@ export const handlers: Handlers = {
     }
     const memory = deps.memory(run.scope);
     const customerId = config.customer ? await memory.identify(run.scope, config.customer) : undefined;
-    const specs = toolRegistry.specs(employee.tools.map((t) => t.tool));
+    const specs = toolRegistry.specs(employee.tools.map((t) => t.tool), Object.fromEntries(employee.tools.map((t) => [t.tool, t.config])));
     for await (const event of runTurn({
       provider,
       ...run.scope,
