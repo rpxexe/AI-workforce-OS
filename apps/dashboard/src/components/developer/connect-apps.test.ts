@@ -9,6 +9,8 @@ test("the n8n workflow has a webhook, a code and a no-op node, wired in order", 
   assert.deepEqual(wf.nodes.map((n: { type: string }) => n.type), ["n8n-nodes-base.webhook", "n8n-nodes-base.code", "n8n-nodes-base.noOp"]);
   for (const from of Object.keys(wf.connections)) assert.ok(wf.nodes.some((n: { name: string }) => n.name === from));
   assert.match(wf.nodes[1].parameters.jsCode, /webhook-signature/);
+  assert.equal(wf.nodes[0].parameters.options.rawBody, true);
+  assert.match(wf.nodes[1].parameters.jsCode, /getBinaryDataBuffer/);
 });
 
 test("the Make blueprint has a custom webhook and a set-variable module", () => {

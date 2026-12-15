@@ -2,7 +2,7 @@
   "name": "AI Workforce: call completed",
   "nodes": [
     {
-      "parameters": { "httpMethod": "POST", "path": "workforce-call-completed", "responseMode": "onReceived", "options": {} },
+      "parameters": { "httpMethod": "POST", "path": "workforce-call-completed", "responseMode": "onReceived", "options": { "rawBody": true } },
       "id": "a1b2c3d4-0001-4000-8000-000000000001",
       "name": "Call completed",
       "type": "n8n-nodes-base.webhook",
@@ -12,7 +12,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto on self-hosted n8n.\nconst crypto = require('crypto');\nconst SECRET = 'whsec_PASTE_THE_SIGNING_SECRET';\nconst item = $input.first().json;\nconst h = item.headers;\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst body = JSON.stringify(item.body);\nif (Math.abs(Date.now() / 1000 - Number(ts)) > 300) throw new Error('Webhook is too old');\nconst key = Buffer.from(SECRET.replace(/^whsec_/, ''), 'base64');\nconst expected = 'v1,' + crypto.createHmac('sha256', key).update(`${id}.${ts}.${body}`).digest('base64');\nif (!String(h['webhook-signature']).split(' ').includes(expected)) throw new Error('Signature does not match');\nreturn [{ json: item.body }];"
+        "jsCode": "// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto on self-hosted n8n.\nconst crypto = require('crypto');\nconst SECRET = 'whsec_PASTE_THE_SIGNING_SECRET';\nconst item = $input.first().json;\nconst h = item.headers;\nconst id = h['webhook-id'];\nconst ts = h['webhook-timestamp'];\nconst body = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8'); // the raw text, as signed\nif (Math.abs(Date.now() / 1000 - Number(ts)) > 300) throw new Error('Webhook is too old');\nconst key = Buffer.from(SECRET.replace(/^whsec_/, ''), 'base64');\nconst expected = 'v1,' + crypto.createHmac('sha256', key).update(`${id}.${ts}.${body}`).digest('base64');\nif (!String(h['webhook-signature']).split(' ').includes(expected)) throw new Error('Signature does not match');\nreturn [{ json: item.body }];"
       },
       "id": "a1b2c3d4-0002-4000-8000-000000000002",
       "name": "Check signature",
