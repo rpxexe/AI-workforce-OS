@@ -5,7 +5,7 @@ import { createPendingOpen, currentAvoEmployee, openAvo, registerAvoEditor } fro
 const editor = { id: "e1", draft: () => ({ name: "x" }) as never, apply: () => {}, hasFailures: false };
 const focus = { caseId: "c1", conversationId: "v1" };
 
-test("the failed chat stays in focus for every question until the editor unregisters", () => {
+test("the failed chat stays in focus for every question until the editor unregisters", async () => {
   const off = registerAvoEditor(editor);
   openAvo({ question: "fix", focus });
   assert.deepEqual(currentAvoEmployee()?.focus, focus); // 1st question
@@ -17,6 +17,7 @@ test("the failed chat stays in focus for every question until the editor unregis
   assert.deepEqual(currentAvoEmployee()?.focus, next);
   off();
   assert.equal(currentAvoEmployee(), null);
+  await Promise.resolve(); // gone for good: focus is cleared
   const off2 = registerAvoEditor(editor);
   assert.equal(currentAvoEmployee()?.focus, undefined);
   off2();
@@ -29,4 +30,18 @@ test("one pending open request: newest wins, taken once", () => {
   p.hold({ seq: 2, question: "b" });
   assert.equal(p.take()?.question, "b");
   assert.equal(p.take(), null);
+});
+
+test("a re-register of the same employee keeps the focus; another employee drops it", async () => {
+  const off = registerAvoEditor(editor);
+  openAvo({ question: "fix", focus });
+  off();
+  const again = registerAvoEditor({ ...editor, hasFailures: true });
+  await Promise.resolve();
+  assert.deepEqual(currentAvoEmployee()?.focus, focus);
+  again();
+  const other = registerAvoEditor({ ...editor, id: "e2" });
+  await Promise.resolve();
+  assert.equal(currentAvoEmployee()?.focus, undefined);
+  other();
 });

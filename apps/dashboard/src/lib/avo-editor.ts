@@ -16,6 +16,7 @@ export type AvoOpen = { seq: number; question?: string; focus?: { caseId: string
 let editor: AvoEditor | null = null;
 /** The failed simulation Avo is fixing; sent with every question from this editor. */
 let focus: AvoOpen["focus"];
+let lastId: string | undefined;
 let draftVersion = 0;
 let request: AvoOpen | null = null;
 const listeners = new Set<() => void>();
@@ -27,14 +28,22 @@ const subscribe = (l: () => void) => {
 
 /** Registers the open editor; returns the unregister function (call it on unmount). */
 export function registerAvoEditor(next: AvoEditor) {
+  // The editor re-registers when its failures load: the same employee keeps its focus.
+  if (editor?.id !== next.id && lastId !== next.id) focus = undefined;
   editor = next;
-  focus = undefined;
+  lastId = next.id;
   emit();
   return () => {
     if (editor === next) {
       editor = null;
-      focus = undefined;
       emit();
+      // Cleanup then re-register happen in one commit; only clear when no editor came back.
+      queueMicrotask(() => {
+        if (!editor) {
+          focus = undefined;
+          lastId = undefined;
+        }
+      });
     }
   };
 }
