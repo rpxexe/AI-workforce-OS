@@ -30,10 +30,13 @@ export function AvoHelper({
 }) {
   const failures = useApiQuery<EvaluationRecord[]>(`/workspaces/${workspaceId}/evaluations?failed=true&employeeId=${employeeId}&days=30`);
   const latest = useRef(form);
-  latest.current = form;
-  useEffect(touchAvoDraft, [form]);
   const applyRef = useRef(apply);
-  applyRef.current = apply;
+  // Before the touch below: it makes Avo read the draft again.
+  useEffect(() => {
+    latest.current = form;
+    applyRef.current = apply;
+  });
+  useEffect(touchAvoDraft, [form]);
   const failed = failures.data ?? [];
   const hasFailures = failed.length > 0;
 
