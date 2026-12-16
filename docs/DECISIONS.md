@@ -10,10 +10,9 @@ problem re-discovered.
   publishing an older version. This is how "do not overwrite production configuration" is met.
 - **Status is separate from versions.** DRAFT means never published. The status endpoint accepts
   ACTIVE, PAUSED, ARCHIVED; restoring an unpublished employee returns it to DRAFT.
-- **Roles: members read, `org:admin` writes.** Our reading of "basic roles"; uses Clerk's built-in
-  roles, no custom permissions. Change in `guards()` if members should edit.
-- **Clerk is the source of truth for users, organizations, members, roles.** No user table and no
-  webhooks. The UI shows "You" or "A teammate" for authors.
+- **Roles: members read, `org:admin` writes.** Our reading of "basic roles"; owner and admin both count
+  as admin, no custom permissions. Change in `guards()` if members should edit.
+- **Users, organizations, members and roles are in our own database**, written by Better Auth since 2026-12-16 (below).
 - **Workspaces partition an organization.** Employees carry both `organizationId` and
   `workspaceId`; routes are nested under `/workspaces/:workspaceId`.
 - **Avatars are icon keys**, not uploads, because file storage (R2) is not wired yet.
@@ -592,12 +591,6 @@ proof (logos, testimonials, numbers).
 - **`pnpm add` inside a package crashes when the path has a lower-case drive letter** (`d:\`), which
   is what Git Bash and this VS Code workspace give. Use `--filter` from the root, or PowerShell at `D:\`.
 - **Prisma 7 `migrate dev` does not regenerate the client.** The `migrate` script runs `generate` after.
-- **Clerk 7 has no implicit keyless mode.** Without both keys the dashboard returns 500 and the API
-  refuses to start, naming the missing variable.
-- **Clerk middleware needs `signInUrl` passed explicitly**, or signed-out users go to Clerk's hosted
-  page. `createRouteMatcher` is deprecated; `proxy.ts` checks the pathname itself.
-- **Signed-out non-browser requests get 404 from Clerk, not a redirect.** Test with
-  `Accept: text/html` and `Sec-Fetch-Dest: document`.
 - **Next.js 16 keeps visited pages mounted but hidden.** Form state survives navigation, so forms
   reset `saving` in `finally` and are re-keyed after a successful save.
 - **Next.js reports "dropped segment" if a layout withholds `children`.** The shell always renders
@@ -680,8 +673,8 @@ proof (logos, testimonials, numbers).
 
 ## Checking the signed-in UI without a login
 
-Real sign-in needs a person. To exercise the UI automatically, temporarily alias `@clerk/nextjs`
-and `@clerk/nextjs/server` to stubs via `turbopack.resolveAlias`, run the API through
+Real sign-in needs a person. To exercise the UI automatically, temporarily return a fixed
+session from `loadSession` in `lib/auth-client.ts`, run the API through
 `buildApp({ authenticate })` with a fixed identity, and drive headless Edge over the DevTools
 protocol. Remove all of it afterwards; none of it is in the repo.
 
@@ -720,9 +713,31 @@ Bounded lists load whole and page in the browser with `usePaged`: current employ
 attached knowledge (20 at most). Migrations that build or drop indexes on big tables use `CREATE/DROP INDEX
 CONCURRENTLY` alone in their file (it cannot run in a transaction).
 
-## Platform admins sign in without Clerk; they see metadata only (Phase 19)
+## Customers sign in with Better Auth, not Clerk (2026-12-16)
 
-Platform access must not depend on the customer-facing identity provider: a Clerk compromise or misconfiguration never grants it.
+Phase H sells the product under resellers' names, and Clerk charges for removing its branding, for each extra domain and past
+100 active organizations. Better Auth (MIT, exact version pinned) runs inside the API on our Postgres. Someone must watch its
+security advisories: we now own sign-in.
+
+- **Cookie for the browser, short token for the API.** API traffic does not pass through the dashboard, so uploads, recordings
+  and live streams work as before, and a reseller's own domain will too (a cookie shared by subdomains would not). The token
+  lasts 5 minutes but is never enough alone: each request also reads the session and membership.
+- **No auth package in the dashboard.** `lib/auth-client.ts` is a small store over the same routes, with the app's own error
+  messages.
+- **The library's organization delete is off.** It knows nothing of subscriptions, the typed name or the audit log.
+- **A new session opens the organization joined first.** The active organization belongs to the session, so all tabs of one
+  browser share it, as with Clerk.
+- **Changing an email is confirmed from the old address first**, so a stolen session cannot take the account over.
+- **`freshAge` is 0.** Otherwise the list of signed-in devices fails a day after signing in.
+- **Google joins an existing account only when both sides have verified the email**, so signing up early with someone else's
+  address gains nothing.
+- **Passwords were not copied from Clerk**; people set one through "Forgot password".
+- **Rate limits count `req.ip`.** Behind the dashboard's rewrite and a load balancer, `TRUST_PROXY` must be set, or all
+  visitors share one limit.
+
+## Platform admins have a separate sign-in; they see metadata only (Phase 19)
+
+Platform access must not depend on the customer-facing identity provider: a hole in the customer sign-in never grants it.
 So platform admins are our own accounts: email, scrypt password and a mandatory TOTP code (RFC 6238, implemented with node:crypto,
 no dependency), with 10 hashed single-use recovery codes and no SMS/email fallback (weaker). Nobody signs up: the first admin
 comes from a CLI on the server, later ones are invited, and both use a one-time 24-hour enrollment link
@@ -735,15 +750,14 @@ same 401 so no route reveals whether an email exists; five failures lock the acc
 answer 429. Both are counted from audit rows in Postgres, so they hold across API processes. Writes need `X-Platform-Request: 1`
 (a custom header forces a CORS preflight that only `DASHBOARD_ORIGIN` passes), on top of SameSite=Strict.
 
-Admins see counts, metadata, plan, usage, limits, provider connection names and hints and Clerk members; never messages, customer
+Admins see counts, metadata, plan, usage, limits, provider connection names and hints and members; never messages, customer
 memory or profiles, document contents, transcripts or decrypted secrets (GDPR, India DPDP). Impersonation is not built. One role.
 
 A suspended organization keeps read access (its data stays visible) while every write and every AI answer is refused; inbound
 provider webhooks are still accepted and the message logged REJECTED, so providers do not retry forever. Suspension is one
 column read uncached at each entry point (a primary-key read), so it applies on the next request on every process; `runTurn` checks it
 first, which covers every channel at once. Custom limits live on `Organization` and go through the existing
-limiter. Deleting has one path whichever side starts it: the platform deletes in Clerk, and Clerk's webhook deletes the rows (the
-existing cascade); deletion is refused while a Stripe subscription is active, and audited in a table without a foreign key.
+limiter. Deleting has one path whoever starts it, a platform admin or the owner (`deleteOrganization`, the existing cascade); deletion is refused while a Stripe subscription is active, and audited in a table without a foreign key.
 - **State the API instances must share goes through Redis when `REDIS_URL` is set** (`apps/api/src/shared.ts`): dashboard
   live events (pub/sub, a channel per workspace subscribed only while an instance has a dashboard on it), rate-limit
   counters (API keys, Test Connection: `INCR` on a key per fixed window, expiring with it), and widget presence and model
