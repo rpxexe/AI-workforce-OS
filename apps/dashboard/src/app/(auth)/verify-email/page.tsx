@@ -2,7 +2,7 @@
 
 // Where the link in a confirmation email ends. The link alone confirms nothing: mail scanners open links too, and someone else
 // may have signed up with this address. The password chosen at sign-up completes it.
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, Link2Off, MailCheck } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthScreen, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
@@ -36,9 +36,9 @@ export default function VerifyEmailPage() {
   };
 
   if (!token)
-    return <AuthScreen title="This link no longer works" description="Sign in with your email and password, and we send you a new one." footer={<TextLink href={`/sign-in${query}`}>Sign in</TextLink>} />;
+    return <AuthScreen icon={Link2Off} title="This link no longer works" description="Sign in with your email and password, and we send you a new one." footer={<TextLink href={`/sign-in${query}`}>Sign in</TextLink>} />;
   return (
-    <AuthScreen title="Confirm your email" description="Enter the password you chose when you signed up." footer={<TextLink href="/forgot-password">Forgot password</TextLink>}>
+    <AuthScreen icon={MailCheck} title="Confirm your email" description="Enter the password you chose when you signed up." footer={<TextLink href="/forgot-password">Forgot password</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
           {error && (

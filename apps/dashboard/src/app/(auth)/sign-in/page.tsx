@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -46,7 +46,7 @@ export default function SignInPage() {
         ? "This email already has an account that was never confirmed. Choose Forgot password to set a password and confirm it."
         : "Google could not sign you in. Try again, or use your email and password."));
   return (
-    <AuthScreen title="Sign in" footer={<p>No account yet? <TextLink href={`/sign-up${query}`}>Sign up</TextLink></p>}>
+    <AuthScreen icon={LockKeyhole} title="Sign in" description="Use your email and password." footer={<p>No account yet? <TextLink href={`/sign-up${query}`}>Sign up</TextLink></p>}>
       <form onSubmit={submit}>
         <FieldGroup>
           {problem && (

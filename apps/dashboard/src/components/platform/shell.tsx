@@ -5,6 +5,7 @@ import { Activity, BarChart3, CalendarCheck2, Megaphone, Building2, ClipboardChe
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { AuthFrame } from "@/components/auth/frame";
 import { Logo, LogoMark } from "@/components/logo";
 import { PlatformCommandMenu, type PlatformCommandPage } from "@/components/platform/command-menu";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
@@ -19,7 +20,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -111,39 +111,19 @@ const SECURITY_NOTES: { icon: LucideIcon; text: string }[] = [
   { icon: EyeOff, text: "Metadata only" },
 ];
 
-/** The blurred blobs behind the sign-in card: theme chart colours (blue, teal, amber, rose; no violet), so they follow light and dark mode. */
-const BLOBS = [
-  "-top-1/4 -left-1/4 size-[60vmax] bg-chart-1",
-  "-right-1/4 -bottom-1/3 size-[55vmax] bg-chart-2 [animation-delay:-7s]",
-  "top-1/3 left-1/2 size-[40vmax] bg-chart-3 [animation-delay:-14s]",
-  "-bottom-1/4 left-0 size-[35vmax] bg-chart-5 [animation-delay:-4s]",
-];
-
-/** Sign-in, verification and account setup: a solid rounded card over a slowly drifting gradient mesh. */
+/** Sign-in, verification and account setup, in the frame customer sign-in uses too. */
 function OpenFrame({ children }: { children: ReactNode }) {
   return (
-    <main className="relative isolate flex min-h-svh flex-col items-center justify-center overflow-hidden bg-background p-4 md:p-6">
-      {/* Decoration only: blurred blobs, drifting unless the viewer asked for reduced motion. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        {BLOBS.map((b) => (
-          <div key={b} className={`absolute rounded-full opacity-35 blur-[100px] motion-safe:animate-drift dark:opacity-25 ${b}`} />
-        ))}
-        {/* A faint dot texture over the colour, so the large gradient does not look flat or band. */}
-        <div className="absolute inset-0 bg-[radial-gradient(var(--foreground)_1px,transparent_1px)] [background-size:24px_24px] opacity-[0.04]" />
-      </div>
-
-      <div className="flex w-full max-w-[30rem] flex-col gap-5">
-        <Card className="gap-0 rounded-3xl border-border/60 bg-background/90 py-0 shadow-2xl backdrop-blur-xl">
-          <CardContent className="flex flex-col gap-6 p-7 md:p-9 [@media(max-height:800px)]:gap-4 [@media(max-height:800px)]:md:p-7">
-            <Link href="/platform/login" className="flex items-center gap-2 self-start" aria-label="Avoxbot platform sign-in">
-              <Logo className="h-6 text-foreground" />
-              <Badge variant="secondary" className="rounded-full">
-                Platform
-              </Badge>
-            </Link>
-            {children}
-          </CardContent>
-        </Card>
+    <AuthFrame
+      brand={
+        <Link href="/platform/login" className="flex items-center gap-2 self-start" aria-label="Avoxbot platform sign-in">
+          <Logo className="h-6 text-foreground" />
+          <Badge variant="secondary" className="rounded-full">
+            Platform
+          </Badge>
+        </Link>
+      }
+      below={
         <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground [@media(max-height:800px)]:hidden">
           {SECURITY_NOTES.map(({ icon: Icon, text }) => (
             <li key={text} className="flex items-center gap-1.5">
@@ -152,8 +132,10 @@ function OpenFrame({ children }: { children: ReactNode }) {
             </li>
           ))}
         </ul>
-      </div>
-    </main>
+      }
+    >
+      {children}
+    </AuthFrame>
   );
 }
 

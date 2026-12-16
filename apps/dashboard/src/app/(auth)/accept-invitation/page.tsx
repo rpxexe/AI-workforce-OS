@@ -1,5 +1,6 @@
 "use client";
 
+import { Link2Off, Users } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { AuthScreen, TextLink } from "@/components/auth/parts";
@@ -32,10 +33,10 @@ export default function AcceptInvitationPage() {
   if (!isLoaded) return <LoadingState rows={2} />;
   if (!user)
     return (
-      <AuthScreen title="You are invited" description="Use the email address the invitation was sent to.">
+      <AuthScreen icon={Users} title="You are invited" description="Use the email address the invitation was sent to.">
         <div className="flex flex-col gap-2">
-          <Button onClick={() => openFresh(`/sign-up?next=${encodeURIComponent(here)}`)}>Create an account</Button>
-          <Button variant="outline" onClick={() => openFresh(`/sign-in?next=${encodeURIComponent(here)}`)}>
+          <Button size="lg" onClick={() => openFresh(`/sign-up?next=${encodeURIComponent(here)}`)}>Create an account</Button>
+          <Button size="lg" variant="outline" onClick={() => openFresh(`/sign-in?next=${encodeURIComponent(here)}`)}>
             I have an account
           </Button>
         </div>
@@ -44,24 +45,25 @@ export default function AcceptInvitationPage() {
   if (invitation.error || !id)
     return (
       <AuthScreen
+        icon={Link2Off}
         title="This invitation does not work"
         description={`It may have expired, been used already, or been sent to another address. You are signed in as ${user.email}.`}
         footer={<TextLink href="/dashboard">Go to the dashboard</TextLink>}
       >
-        <Button variant="outline" className="w-full" onClick={() => void signOut(`/sign-in?next=${encodeURIComponent(here)}`)}>
+        <Button size="lg" variant="outline" className="w-full" onClick={() => void signOut(`/sign-in?next=${encodeURIComponent(here)}`)}>
           Sign in with another account
         </Button>
       </AuthScreen>
     );
   if (!invitation.data) return <LoadingState rows={2} />;
   return (
-    <AuthScreen title={`Join ${invitation.data.organizationName}`} description={`${invitation.data.inviterEmail} invited you as ${invitation.data.role === "member" ? "a member" : `an ${invitation.data.role}`}.`}>
+    <AuthScreen icon={Users} title={`Join ${invitation.data.organizationName}`} description={`${invitation.data.inviterEmail} invited you as ${invitation.data.role === "member" ? "a member" : `an ${invitation.data.role}`}.`}>
       <div className="flex flex-col gap-2">
-        <Button disabled={busy} onClick={() => void answer("accept")}>
+        <Button size="lg" disabled={busy} onClick={() => void answer("accept")}>
           {busy && <Spinner />}
           Accept invitation
         </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => void answer("reject")}>
+        <Button size="lg" variant="ghost" disabled={busy} onClick={() => void answer("reject")}>
           Decline
         </Button>
       </div>

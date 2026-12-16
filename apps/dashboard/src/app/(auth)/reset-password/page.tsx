@@ -1,5 +1,6 @@
 "use client";
 
+import { KeyRound, Link2Off, ShieldCheck } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthScreen, NewPasswordFields, SubmitButton, TextLink } from "@/components/auth/parts";
@@ -24,10 +25,10 @@ export default function ResetPasswordPage() {
     }
   };
 
-  if (done) return <AuthScreen title="Password changed" description="You are signed out on every device. Sign in with the new password." footer={<TextLink href="/sign-in">Sign in</TextLink>} />;
-  if (!token) return <AuthScreen title="This link no longer works" description="Links work once, for 1 hour." footer={<TextLink href="/forgot-password">Send a new link</TextLink>} />;
+  if (done) return <AuthScreen icon={ShieldCheck} title="Password changed" description="You are signed out on every device. Sign in with the new password." footer={<TextLink href="/sign-in">Sign in</TextLink>} />;
+  if (!token) return <AuthScreen icon={Link2Off} title="This link no longer works" description="Links work once, for 1 hour." footer={<TextLink href="/forgot-password">Send a new link</TextLink>} />;
   return (
-    <AuthScreen title="Set a new password" description="It signs you out on every device." footer={<TextLink href="/forgot-password">Send a new link</TextLink>}>
+    <AuthScreen icon={KeyRound} title="Set a new password" description="It signs you out on every device." footer={<TextLink href="/forgot-password">Send a new link</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
           <NewPasswordFields label="New password" value={password} onChange={setPassword} />

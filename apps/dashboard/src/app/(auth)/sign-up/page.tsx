@@ -1,9 +1,10 @@
 "use client";
 
+import { User, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { AuthScreen, ConfirmEmail, EmailField, GoogleButton, NewPasswordFields, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useApi } from "@/lib/api";
 
 export default function SignUpPage() {
@@ -30,13 +31,18 @@ export default function SignUpPage() {
 
   if (sent) return <ConfirmEmail email={email} callbackURL={verifyUrl} />;
   return (
-    <AuthScreen title="Create your account" footer={<p>Already have an account? <TextLink href={`/sign-in${query}`}>Sign in</TextLink></p>}>
+    <AuthScreen icon={UserPlus} title="Create your account" description="We send a link to confirm your email." footer={<p>Already have an account? <TextLink href={`/sign-in${query}`}>Sign in</TextLink></p>}>
       <form onSubmit={submit}>
         <FieldGroup>
           <GoogleButton next={next} />
           <Field>
             <FieldLabel htmlFor="name">Name</FieldLabel>
-            <Input id="name" autoComplete="name" required maxLength={80} pattern=".*\S.*" value={name} onChange={(e) => setName(e.target.value)} />
+            <InputGroup>
+              <InputGroupAddon>
+                <User aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput id="name" autoComplete="name" required maxLength={80} pattern=".*\S.*" value={name} onChange={(e) => setName(e.target.value)} />
+            </InputGroup>
           </Field>
           <EmailField value={email} onChange={(e) => setEmail(e.target.value)} />
           <NewPasswordFields value={password} onChange={setPassword} />

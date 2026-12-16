@@ -1,5 +1,6 @@
 "use client";
 
+import { KeyRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { AuthScreen, CheckEmail, EmailField, SubmitButton, TextLink } from "@/components/auth/parts";
 import { FieldGroup } from "@/components/ui/field";
@@ -30,7 +31,7 @@ export default function ForgotPasswordPage() {
       </CheckEmail>
     );
   return (
-    <AuthScreen title="Forgot password" description="We send you a link to set a new one." footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
+    <AuthScreen icon={KeyRound} title="Forgot password" description="We send you a link to set a new one." footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
           <EmailField value={email} onChange={(e) => setEmail(e.target.value)} />

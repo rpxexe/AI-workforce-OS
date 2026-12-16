@@ -1,13 +1,14 @@
 "use client";
 
 // Pieces shared by the sign-in pages.
+import { Mail, MailCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
+import { AuthHeader, PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldSeparator } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { useApi } from "@/lib/api";
 import { openFresh, useAuth } from "@/lib/auth-client";
@@ -17,13 +18,10 @@ import { nextPath } from "@/lib/session";
 export const PASSWORD_MIN = 12;
 
 /** One sign-in screen: what it is, the form, and where else to go. */
-export function AuthScreen({ title, description, footer, children }: { title: string; description?: ReactNode; footer?: ReactNode; children?: ReactNode }) {
+export function AuthScreen({ icon, title, description, footer, children }: { icon: LucideIcon; title: string; description: ReactNode; footer?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
-        {description && <p className="text-muted-foreground text-pretty">{description}</p>}
-      </div>
+    <div className="flex flex-col gap-6">
+      <AuthHeader icon={icon} title={title} description={description} />
       {children}
       {footer && <div className="text-sm text-muted-foreground">{footer}</div>}
     </div>
@@ -71,18 +69,23 @@ export function TextLink(props: ComponentProps<typeof Link>) {
   return <Link {...props} className="font-medium text-foreground underline underline-offset-4" />;
 }
 
-export function EmailField(props: ComponentProps<typeof Input>) {
+export function EmailField(props: ComponentProps<typeof InputGroupInput>) {
   return (
     <Field>
       <FieldLabel htmlFor="email">Email</FieldLabel>
-      <Input id="email" type="email" autoComplete="username" required placeholder="you@company.com" {...props} />
+      <InputGroup>
+        <InputGroupAddon>
+          <Mail aria-hidden />
+        </InputGroupAddon>
+        <InputGroupInput id="email" type="email" autoComplete="username" required placeholder="you@company.com" {...props} />
+      </InputGroup>
     </Field>
   );
 }
 
 export function SubmitButton({ busy, children }: { busy: boolean; children: ReactNode }) {
   return (
-    <Button type="submit" disabled={busy}>
+    <Button type="submit" size="lg" disabled={busy}>
       {busy && <Spinner />}
       {children}
     </Button>
@@ -127,11 +130,11 @@ export function GoogleButton({ next }: { next: string }) {
   };
   return (
     <>
-      <Button type="button" variant="outline" disabled={busy} onClick={go}>
+      <Button type="button" variant="outline" size="lg" disabled={busy} onClick={go}>
         {busy && <Spinner />}
         Continue with Google
       </Button>
-      <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card">or</FieldSeparator>
+      <FieldSeparator>or</FieldSeparator>
     </>
   );
 }
@@ -146,10 +149,10 @@ export function CheckEmail({ email, children, onResend }: { email: string; child
     setBusy(false);
   };
   return (
-    <AuthScreen title="Check your email" description={<>We sent a link to <span className="font-medium text-foreground">{email}</span>.</>} footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
-      <div className="flex flex-col items-start gap-6">
-        <p className="text-pretty">{children} Nothing there? Look in the spam folder.</p>
-        <Button variant="outline" disabled={busy} onClick={resend}>
+    <AuthScreen icon={MailCheck} title="Check your email" description={<>We sent a link to <span className="font-medium text-foreground">{email}</span>.</>} footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
+      <div className="flex flex-col gap-6">
+        <p className="text-sm text-pretty">{children} Nothing there? Look in the spam folder.</p>
+        <Button variant="outline" size="lg" disabled={busy} onClick={resend}>
           {busy && <Spinner />}
           Send it again
         </Button>
