@@ -12,6 +12,13 @@ datasource db {
 model Organization {
   id         String      @id
   name       String
+  // Better Auth's organization fields. The slug is required and unique there, but the app never shows or asks for it.
+  slug       String      @unique @default(cuid())
+  logo       String?
+  metadata   String?
+  members    Member[]
+  invitations Invitation[]
+  activeSessions AuthSession[]
   // Phase 19: set by a platform admin. A suspended organization can sign in and read; every write and every AI answer is refused.
   status          OrganizationStatus @default(ACTIVE)
   suspendedAt     DateTime?
@@ -2374,4 +2381,120 @@ model WebSearchCache {
   createdAt      DateTime     @default(now())
 
   @@unique([organizationId, queryHash])
+}
+
+// ---- Customer sign-in (Better Auth, apps/api/src/identity.ts) ----
+// Platform admins are not here: they have their own accounts and sessions (PlatformAdmin, PlatformSession).
+// Other tables keep user ids as plain strings, so a removed user's name stays on what they did.
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique // always lower case
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  sessions      AuthSession[]
+  accounts      AuthAccount[]
+  members       Member[]
+  invitationsSent Invitation[]
+}
+
+model AuthSession {
+  id        String   @id
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  // The organization this session is working in; signed into each API token.
+  activeOrganizationId String?
+  activeOrganization   Organization? @relation(fields: [activeOrganizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([activeOrganizationId])
+}
+
+// How a user signs in: "credential" (scrypt password hash) or "google".
+model AuthAccount {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+// Password reset links and the state of a Google sign-in in progress.
+model AuthVerification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+// The key pair that signs API tokens; the private key is encrypted under BETTER_AUTH_SECRET.
+model AuthKey {
+  id         String    @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime
+  expiresAt  DateTime?
+  alg        String?
+  crv        String?
+}
+
+model AuthRateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member") // "owner", "admin" or "member"
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String // always lower case
+  role           String?
+  status         String       @default("pending") // "pending", "accepted", "rejected" or "canceled"
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
 }

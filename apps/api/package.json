@@ -32,6 +32,7 @@
     "@workforce/tools": "workspace:*",
     "@workforce/tts": "workspace:*",
     "@workforce/workflows": "workspace:*",
+    "better-auth": "1.7.30",
     "bullmq": "^6.7.13",
     "fastify": "^5.12.8",
     "ioredis": "^6.1.0",
