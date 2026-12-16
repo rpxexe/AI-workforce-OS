@@ -1,0 +1,16 @@
+{
+  "name": "@workforce/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the AI Workforce API: lets Claude, Cursor and other AI tools manage AI employees, calls and conversations.",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "bin": { "workforce-mcp": "./dist/index.js" },
+  "files": ["dist", "README.md"],
+  "publishConfig": { "access": "public" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepublishOnly": "tsc -p tsconfig.build.json"
+  }
+}

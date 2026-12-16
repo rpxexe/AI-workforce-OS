@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { pagingQuery, type CursorPage } from "./paging.ts";
 import { SENTIMENTS } from "./insights.ts";
+import type { NumberHealth } from "./numbers.ts";
 import { LEAD_STATUSES, postCallOverrideSchema, type LeadStatus, type Sentiment, type SentimentTrend, type VariableValue } from "./post-call.ts";
 
 export const e164 = z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +14155550100");
@@ -152,6 +153,8 @@ export type PhoneNumberInfo = {
   bridgeAfterCall: BridgeAfterCall;
   /** A routing secret exists (it is shown only once, when made). */
   hasRoutingSecret: boolean;
+  /** Only in the list: how well its recent calls get answered. */
+  health?: NumberHealth;
   /** Only in the answer that made it (turning the bridge on): the routing secret, shown once. */
   routingSecret?: string;
 };

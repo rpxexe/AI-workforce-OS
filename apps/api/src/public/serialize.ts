@@ -2,7 +2,12 @@
 // knows both sides: internal refactors change these functions, never what customers receive.
 import type { Prisma } from "@workforce/database";
 import type {
+  CallListDetail,
+  DestinationInfo,
   PublicCall,
+  PublicCallListDetail,
+  PublicCallRecord,
+  PublicDestination,
   PublicPlacedCall,
   PublicConversation,
   PublicCustomer,
@@ -141,6 +146,38 @@ export const toPlacedCall = (c: Prisma.CallGetPayload<object>): PublicPlacedCall
   mode: c.mode === "bridge" ? "bridge" : "ai",
   metadata: (c.metadata as Record<string, unknown> | null) ?? null,
   createdAt: iso(c.createdAt),
+});
+
+/** A call at any moment: toCall's fields with the running statuses, without transcript and recording link. */
+export const toCallRecord = (c: Prisma.CallGetPayload<{ include: { recording: { select: { id: true } } } }>): PublicCallRecord => {
+  const { transcript: _transcript, recordingUrl: _recordingUrl, ...call } = toCall(c);
+  return { ...call, status: lower(c.status), recorded: !!c.recording };
+};
+
+export const toCallListDetail = (l: CallListDetail): PublicCallListDetail => ({
+  id: l.id,
+  name: l.name,
+  employeeId: l.employeeId,
+  status: l.status,
+  total: l.total,
+  pending: l.counts.PENDING,
+  counts: l.counts,
+  pauseReason: l.pauseReason,
+  createdAt: l.createdAt,
+  startedAt: l.startedAt,
+  completedAt: l.completedAt,
+});
+
+export const toDestination = (d: DestinationInfo): PublicDestination => ({
+  id: d.id,
+  employeeId: d.employeeId,
+  name: d.name,
+  type: d.type,
+  config: d.config,
+  filters: d.filters,
+  include: d.include,
+  enabled: d.enabled,
+  createdAt: d.createdAt,
 });
 
 /** `extra`: what call.completed adds when known (bridge calls: the recording link, transcript and summary). */

@@ -17,7 +17,9 @@ export const API_SCOPES = [
   "executions:read",
   "tools:read",
   "analytics:read",
+  "calls:read",
   "calls:write",
+  "numbers:read",
   "messages:read",
   "messages:write",
 ] as const;
@@ -37,10 +39,25 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "executions:read": "Read workflow runs",
   "tools:read": "Read the tool catalog and tool executions",
   "analytics:read": "Read analytics",
-  "calls:write": "Place bridge calls (ring a salesperson, then a lead) and add contacts to call lists",
+  "calls:read": "Read calls with their transcripts and recordings, and call lists",
+  "calls:write": "Place AI calls and bridge calls, create and run call lists",
+  "numbers:read": "Read phone numbers and their health",
   "messages:read": "Read WhatsApp broadcasts",
   "messages:write": "Create and launch WhatsApp broadcasts",
 };
+
+/** Phase G2: how long an app connected through OAuth keeps its access (an API key with this expiry). */
+export const OAUTH_TOKEN_DAYS = 90;
+export const approveOAuthSchema = z.object({
+  clientId: z.string().min(1).max(5000),
+  redirectUri: z.string().min(1).max(500),
+  /** PKCE, S256: the base64url SHA-256 of the app's verifier. */
+  codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  state: z.string().max(2000).optional(),
+  workspaceId: z.string().min(1),
+  scopes: z.array(z.enum(API_SCOPES)).min(1),
+});
+export type OAuthClientInfo = { /** What the app calls itself: not verified. */ name: string };
 
 /** Events an endpoint can subscribe to. */
 export const WEBHOOK_EVENTS = [

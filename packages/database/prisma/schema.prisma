@@ -63,6 +63,9 @@ model Organization {
   savedCallViews      SavedCallView[]
   callAlerts          CallAlert[]
   callAudits          CallAudit[]
+  oauthCodes          OAuthCode[]
+  memberPhones        MemberPhone[]
+  callConsents        CallConsent[]
 }
 
 // A partition inside an organization (a brand, a team, an environment). Every organization has at least one.
@@ -2148,6 +2151,46 @@ model BroadcastRecipient {
 }
 
 /// A number found invalid or wrong in one call list; skipped in every list of the organization.
+model OAuthCode {
+  hash           String       @id // SHA-256 of the code; using the code deletes the row
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  clientId       String // SHA-256 of the client id
+  clientName     String
+  redirectUri    String
+  codeChallenge  String // PKCE, S256
+  scopes         String[]
+  createdBy      String // Clerk user id of the admin who approved
+  expiresAt      DateTime
+
+  @@index([expiresAt])
+}
+
+/// Phase G2: the phone a team member takes bridge calls on.
+model MemberPhone {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String // Clerk user id
+  phone          String
+  updatedAt      DateTime     @updatedAt
+
+  @@id([organizationId, userId])
+}
+
+/// Phase G2: consent to promotional calls (India's 140 series).
+model CallConsent {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phone          String
+  source         String // how consent was given, in the organization's words
+  createdBy      String // Clerk user id, or "api:<key id>"
+  createdAt      DateTime     @default(now())
+  revokedAt      DateTime?
+
+  @@id([organizationId, phone])
+}
+
 model InvalidNumber {
   organizationId String
   phone          String

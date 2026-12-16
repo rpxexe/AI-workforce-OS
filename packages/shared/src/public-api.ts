@@ -7,12 +7,13 @@ import { z } from "zod";
 import { MEMORY_CATEGORIES } from "./customer.ts";
 import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
 import { LANGUAGES } from "./employee.ts";
-import { LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
-import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES } from "./call-list.ts";
+import { createDestinationSchema, destinationFiltersSchema, destinationIncludeSchema, LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
+import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES, callListRowSchema, createCallListSchema } from "./call-list.ts";
+import { addCallConsentsSchema, NUMBER_HEALTH_LEVELS } from "./numbers.ts";
 import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
 import { variablesSchema } from "./variables.ts";
-import { bridgeCallSchema } from "./voice.ts";
+import { bridgeCallSchema, e164, placeCallSchema } from "./voice.ts";
 import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
 const timestamp = z.iso.datetime();
@@ -271,6 +272,49 @@ const publicCallList = z.object({
   pending: z.number(),
   createdAt: z.string(),
 });
+/** A call at any moment, also while it runs. Lists leave the transcript and recording link out. */
+export const publicCallRecord = publicCall.omit({ transcript: true, recordingUrl: true }).extend({
+  status: publicPlacedCall.shape.status,
+  /** A recording exists: read the call for its link. */
+  recorded: z.boolean(),
+});
+export const publicCallRecordDetail = publicCallRecord.extend({ transcript: publicCall.shape.transcript, recordingUrl: publicCall.shape.recordingUrl });
+export const publicPhoneNumber = z.object({
+  id,
+  number: z.string(),
+  provider: z.string(),
+  employeeId: id,
+  via: z.enum(["account", "sip"]),
+  /** SIP numbers take and place calls only once verified. */
+  verified: z.boolean(),
+  routing: z.enum(["ai", "bridge"]),
+  /** From the last 30 days of outbound AI calls; answerRate is a percentage, null until there are enough calls. */
+  health: z.object({ calls: z.number().int(), answerRate: z.number().int().nullable(), level: z.enum(NUMBER_HEALTH_LEVELS) }),
+  createdAt: timestamp,
+});
+const entryCounts = Object.fromEntries(CALL_ENTRY_STATUSES.map((s) => [s, z.number().int()])) as Record<(typeof CALL_ENTRY_STATUSES)[number], z.ZodNumber>;
+export const publicCallListDetail = publicCallList.extend({
+  /** Contacts per status. */
+  counts: z.object(entryCounts),
+  /** Why the list paused itself; null when it runs or a person paused it. */
+  pauseReason: z.string().nullable(),
+  startedAt: timestamp.nullable(),
+  completedAt: timestamp.nullable(),
+});
+export const publicDestination = z.object({
+  id,
+  employeeId: id,
+  name: z.string(),
+  type: z.string(),
+  /** Settings without secrets: Slack and Sheets show `urlHint` instead of the URL. */
+  config: z.record(z.string(), z.unknown()),
+  filters: destinationFiltersSchema,
+  include: destinationIncludeSchema,
+  enabled: z.boolean(),
+  createdAt: timestamp,
+});
+/** Contacts come without row numbers: they are numbered in the order given. */
+export const createCallListBody = createCallListSchema.extend({ rows: z.array(callListRowSchema.omit({ row: true })).min(1).max(5000) });
 const publicAddedEntries = z.object({
   added: z.number(),
   skipped: z.number(),
@@ -510,6 +554,74 @@ export const PUBLIC_ROUTES = {
     method: "DELETE", path: "/v1/demo-links/{id}", scope: "employees:write", tag: "Employees", summary: "Revoke a demo link: its page stops working at once",
     params: idParams, response: publicDemoLink,
   },
+  placeCall: {
+    method: "POST", path: "/v1/employees/{id}/calls", scope: "calls:write", tag: "Calls",
+    summary: "Have the published employee call someone, from one of its phone numbers (default: its first)",
+    params: idParams, body: placeCallSchema, response: publicPlacedCall, status: 201, idempotent: true,
+  },
+  listCalls: {
+    method: "GET", path: "/v1/calls", scope: "calls:read", tag: "Calls", summary: "List calls, newest first",
+    query: z.object({
+      ...paging,
+      employeeId: z.string().min(1).optional(),
+      direction: z.enum(["inbound", "outbound"]).optional(),
+      status: publicPlacedCall.shape.status.optional(),
+      leadStatus: z.enum(LEAD_STATUSES).optional(),
+    }),
+    response: page(publicCallRecord),
+  },
+  getCall: {
+    method: "GET", path: "/v1/calls/{id}", scope: "calls:read", tag: "Calls", summary: "Get a call with its transcript, analysis and a recording link valid for 7 days",
+    params: idParams, response: publicCallRecordDetail,
+  },
+  listPhoneNumbers: {
+    method: "GET", path: "/v1/phone-numbers", scope: "numbers:read", tag: "Phone numbers", summary: "List the workspace's phone numbers with their health",
+    response: z.object({ data: z.array(publicPhoneNumber) }),
+  },
+  addCallConsents: {
+    method: "POST", path: "/v1/call-consents", scope: "calls:write", tag: "Calls",
+    summary: "Record people's consent to promotional calls. Calls from an Indian 140 number are placed only to numbers with consent on record",
+    body: addCallConsentsSchema, response: z.object({ added: z.number().int() }), status: 201, idempotent: true,
+  },
+  withdrawCallConsent: {
+    method: "DELETE", path: "/v1/call-consents/{phone}", scope: "calls:write", tag: "Calls", summary: "Withdraw someone's consent to promotional calls",
+    params: z.object({ phone: e164 }), response: z.object({ withdrawn: z.literal(true) }),
+  },
+  listDestinations: {
+    method: "GET", path: "/v1/employees/{id}/destinations", scope: "employees:read", tag: "Destinations", summary: "List where an employee's finished calls are sent",
+    params: idParams, response: z.object({ data: z.array(publicDestination) }),
+  },
+  // Not idempotent: the answer holds the signing secret, which must not be stored for a replay.
+  createDestination: {
+    method: "POST", path: "/v1/employees/{id}/destinations", scope: "employees:write", tag: "Destinations",
+    summary: "Send an employee's finished calls somewhere (webhook, email, Slack, Sheets, CRM, WhatsApp, ...). A webhook's signing secret is in this answer only",
+    params: idParams, body: createDestinationSchema, response: z.object({ destination: publicDestination, secret: z.string().nullable() }), status: 201,
+  },
+  deleteDestination: {
+    method: "DELETE", path: "/v1/employees/{id}/destinations/{destinationId}", scope: "employees:write", tag: "Destinations", summary: "Delete a destination and its delivery log",
+    params: idParams.extend({ destinationId: z.string().min(1) }), response: z.object({ deleted: z.literal(true) }),
+  },
+  createCallList: {
+    method: "POST", path: "/v1/call-lists", scope: "calls:write", tag: "Call lists",
+    summary: "Create a call list as a draft; start it to begin calling. Invalid, duplicate and recently answered numbers are skipped",
+    body: createCallListBody, response: publicCallListDetail, status: 201, idempotent: true, bodyLimit: 4 * 1024 * 1024,
+  },
+  getCallList: {
+    method: "GET", path: "/v1/call-lists/{id}", scope: "calls:read", tag: "Call lists", summary: "Get a call list with its contacts counted per status",
+    params: idParams, response: publicCallListDetail,
+  },
+  startCallList: {
+    method: "POST", path: "/v1/call-lists/{id}/start", scope: "calls:write", tag: "Call lists", summary: "Start a draft or paused call list: it dials inside its calling hours",
+    params: idParams, response: publicCallListDetail,
+  },
+  pauseCallList: {
+    method: "POST", path: "/v1/call-lists/{id}/pause", scope: "calls:write", tag: "Call lists", summary: "Pause a running call list; calls in progress finish",
+    params: idParams, response: publicCallListDetail,
+  },
+  cancelCallList: {
+    method: "POST", path: "/v1/call-lists/{id}/cancel", scope: "calls:write", tag: "Call lists", summary: "Cancel a call list for good",
+    params: idParams, response: publicCallListDetail,
+  },
   listCallLists: {
     method: "GET", path: "/v1/call-lists", scope: "calls:write", tag: "Call lists", summary: "List the workspace's call lists, newest first (at most 100)",
     response: z.object({ data: z.array(publicCallList) }),
@@ -568,6 +680,9 @@ export type PublicAnalytics = z.output<typeof publicAnalytics>;
 export type PublicHandoff = z.output<typeof publicHandoff>;
 export type PublicCall = z.output<typeof publicCall>;
 export type PublicPlacedCall = z.output<typeof publicPlacedCall>;
+export type PublicCallRecord = z.output<typeof publicCallRecord>;
+export type PublicCallListDetail = z.output<typeof publicCallListDetail>;
+export type PublicDestination = z.output<typeof publicDestination>;
 export type PublicErrorBody = z.output<typeof publicError>;
 export type SendMessageResult = z.output<typeof sendMessageResult>;
 export type PublicMemory = z.output<typeof publicMemory>;

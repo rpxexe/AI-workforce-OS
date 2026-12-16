@@ -54,6 +54,8 @@ import type { CallBus } from "./bus.ts";
 import { extensionOf, SAMPLE_RATE, saveRecording, wavFromMuLaw } from "./recording.ts";
 import { monitorRoutes } from "./monitor.ts";
 import { recordingNotice, runCallSession, streamToken, type VoiceLimits } from "./session.ts";
+import { assertConsent } from "../call-consents.ts";
+import { healthOf } from "../number-health.ts";
 import { askRouting, monoWav, recordingLinkValid, speechSegments, splitWav } from "./bridge.ts";
 import { assertPublicBaseUrl } from "../ai.ts";
 import { newWebhookSecret } from "../public/webhooks.ts";
@@ -1043,7 +1045,8 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(member(req), workspaceId);
     const numbers = await prisma.phoneNumber.findMany({ where: within(scope), orderBy: { createdAt: "asc" } });
-    return Promise.all(numbers.map(async (n) => toNumber(n, n.via === "sip" ? await sipUrlsOf(n) : undefined)));
+    const health = await healthOf(scope.organizationId, numbers.map((n) => n.number));
+    return Promise.all(numbers.map(async (n) => ({ ...toNumber(n, n.via === "sip" ? await sipUrlsOf(n) : undefined), health: health.get(n.number)! })));
   });
 
   // Assigns a number the provider account owns to an employee, and points the number at us.
@@ -1274,6 +1277,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       (await prisma.phoneNumber.findFirst({ where: mine, orderBy: { createdAt: "asc" } }));
     if (!from) throw httpError(400, "Give this employee a phone number before it makes calls");
     if (from.via === "sip" && !from.verifiedAt) throw httpError(409, REFUSE_UNVERIFIED);
+    await assertConsent(scope.organizationId, from.number, body.to);
     const v = ready();
     const telephony = await providerOf(from.provider, from.connectionId);
     const urls = v.urls(telephony, from.connectionId);
@@ -1358,6 +1362,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const from = await prisma.phoneNumber.findFirst({ where: { id: body.phoneNumberId, ...within(scope) } });
     if (!from) throw httpError(404, "Phone number not found");
     if (from.via === "sip" && !from.verifiedAt) throw httpError(409, REFUSE_UNVERIFIED);
+    await assertConsent(scope.organizationId, from.number, body.lead);
     const v = ready();
     const telephony = await providerOf(from.provider, from.connectionId);
     if (!telephony.placeBridge || !telephony.bridgeMarkup) throw httpError(409, NO_BRIDGE(telephony.name));
