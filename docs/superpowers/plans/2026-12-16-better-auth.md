@@ -1,6 +1,50 @@
 # Switch from Clerk to Better Auth: design and plan
 
-**Status:** waiting for the owner's approval. Nothing is built.
+**Status:** ready to build. Nothing is built yet. The owner said on 2026-12-16 that they will open a new session and say
+"implement it": that is the approval. Start at task 1 and work through the tasks in order.
+
+## Start here (for the session that builds this)
+
+- **Branch:** `feat/better-auth` (local, not pushed), cut from `feat/developer-tools`. It already contains Phase G2, so the
+  work does not wait for pull request #50 to be merged. Do not merge #50 or push without asking.
+- **Choices already made:** the platform admin login stays separate. Email stays on Resend. "Continue with Google" is
+  built but hidden until its two settings exist. Existing accounts are copied from Clerk with the same ids.
+- **Rules:** CLAUDE.md applies. Also: do not start Docker or `pnpm infra:up`. Before any migration or database test, run
+  `npx prisma migrate status` in `packages/database` and stop if the host is `neon.tech` (production). Never read `.env`;
+  ask the owner to add `BETTER_AUTH_SECRET`. No browser automation: the owner checks the pages.
+- **Stop and ask** before running the Clerk import against any database, and before removing Clerk (task 8).
+- **Do not touch** the owner's untracked files: `.superpowers/`, `docs/handbook/~$*.docx`,
+  `packages/database/scripts/seed-dummy.tmp.ts` (it is also the only thing failing root `pnpm lint`).
+
+### What the code does today
+
+| Where | What to know |
+|---|---|
+| `apps/api/src/auth.ts` | `Authenticate` is **synchronous** (`getAuth(req)`), and is called by `guards()` and by the suspension hook in `platform/routes.ts`. So the new identity must be resolved earlier, in an `onRequest` hook, and only read here |
+| `apps/api/src/app.ts` (about line 220) | Registers `clerkPlugin` unless `options.authenticate` is given (tests). CORS allows credentials only for `/platform/` |
+| `apps/api/src/testing.ts` | Tests send `x-test-user`, `x-test-org`, `x-test-role` headers through `headerAuth`. Keep this, so existing tests do not change |
+| `packages/shared/src/workspace.ts` | `ADMIN_ROLE = "org:admin"`. Map owner and admin to it |
+| `apps/api/src/assistant.ts` | Avo calls our own routes with the caller's `authorization` header, so the hook must also run for injected requests |
+| `apps/api/src/workspaces.ts` | `GET /workspaces` creates the organization row and the default workspace on first use |
+| `apps/api/src/public/webhooks.ts` | Skips organizations whose id starts with `org_test_` |
+| `apps/dashboard/src/lib/api.ts`, `lib/live.tsx`, `calls/recording.tsx`, `customers/page.tsx` | Send `Authorization: Bearer ${await getToken()}` straight to the API |
+| `apps/dashboard/src/components/app-shell.tsx`, `app/(app)/settings/page.tsx`, `app/(auth)/*` | Clerk's ready-made screens, to be replaced |
+
+### Better Auth facts checked on 2026-12-16 (version 1.7.30, MIT; supports Prisma 7, Next.js 16, React 19)
+
+- Docs are readable as Markdown by adding `.md`, for example `https://better-auth.com/docs/plugins/organization.md`. Also
+  `docs/integrations/fastify`, `docs/adapters/prisma`, `docs/plugins/jwt`, `docs/concepts/rate-limit`,
+  `docs/guides/clerk-migration-guide`.
+- The token comes from the JWT plugin. Its default life is 15 minutes and its default payload is the whole user: set 5
+  minutes and a payload of only user, session and organization id.
+- The organization table is mapped with `organization({ schema: { organization: { modelName } } })`.
+- Invitations last 48 hours by default and organizations are limited to 100 members: set 7 days, and raise the limit.
+- Accepting an invitation does not need a verified email by default: set `requireEmailVerificationOnInvitation: true`.
+- Rate limiting is off outside production and counts in memory by default. Behind a proxy it cannot find the client
+  address by itself: the Fastify route must overwrite its own header with `req.ip`, named in `ipAddressHeaders`.
+- Calling `auth.api.*` directly skips the origin and CSRF checks. Browser requests must go through `auth.handler`.
+- Do not await the sending of login emails in a way that shows, by timing, whether an email exists.
+- Passwords are hashed with scrypt; Clerk uses bcrypt, which is one reason passwords are not copied.
 
 ## Goal
 
@@ -81,6 +125,8 @@ Each task ends with typecheck, lint and its tests passing, and one commit. Branc
 ### 2. Auth server
 - [ ] New `apps/api/src/identity.ts`: Better Auth with the organization and JWT plugins, Prisma adapter, security
       settings above, organization hooks (id, default workspace, deletion guard).
+- [ ] "Continue with Google" when `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET` are set; a Google account joins an
+      existing user only when Google says the email is verified.
 - [ ] New emails in `apps/api/src/email-templates.ts`: verify, reset, invitation.
 - [ ] `apps/api/src/app.ts`: the `/api/auth/*` route and the request hook, in place of the Clerk plugin. Tokens,
       cookies and passwords are redacted from logs.
