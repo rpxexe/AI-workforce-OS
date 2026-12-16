@@ -221,7 +221,7 @@ export type WebhookDeliveryPage = { data: WebhookDeliveryRecord[]; nextCursor: s
 
 export type DeveloperAuditEntry = {
   id: string;
-  /** A Clerk user id. */
+  /** A user id. */
   actorId: string;
   action: string;
   targetId: string;

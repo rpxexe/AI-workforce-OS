@@ -1,4 +1,4 @@
-// Phase 19: platform admins' own sign-in, independent of Clerk (a Clerk compromise never grants platform access).
+// Phase 19: platform admins' own sign-in, independent of the customers' sign-in (a compromise there never grants platform access).
 // Email + password (scrypt) + a 6-digit authenticator code (TOTP, RFC 6238), mandatory; 10 single-use recovery codes.
 // Login is two steps (password -> challenge -> code). Sessions: an opaque random token in an HttpOnly, Secure, SameSite=Strict
 // cookie, stored only as its SHA-256; 30 min idle, 8 h at most. Only node:crypto; secrets sealed under PLATFORM_AUTH_KEY.
@@ -250,7 +250,7 @@ const clearCookie = (reply: FastifyReply) => reply.header("set-cookie", cookie("
 
 export type PlatformActor = { adminId: string; email: string; name: string; sessionId: string; marketplaceReviewer: boolean };
 
-/** The signed-in platform admin (active and enrolled), or 401. Never reads Clerk. */
+/** The signed-in platform admin (active and enrolled), or 401. Never reads the customers' session. */
 export async function platformAdmin(req: FastifyRequest): Promise<PlatformActor> {
   const presented = cookieOf(req);
   if (!presented) throw httpError(401, "Sign in required");

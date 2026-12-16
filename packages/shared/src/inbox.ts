@@ -76,7 +76,7 @@ export const inboxCountsQuerySchema = z.object({ employeeId: z.string().min(1).o
 export const conversationActionSchema = z.discriminatedUnion("action", [
   /** Assign to the caller and answer as a person from now on. */
   z.object({ action: z.literal("take_over") }),
-  /** Assign to someone (a Clerk user id), or back to the unassigned queue with null. Hands off an AI conversation. */
+  /** Assign to someone (a user id), or back to the unassigned queue with null. Hands off an AI conversation. */
   z.object({ action: z.literal("assign"), userId: z.string().min(1).max(100).nullable() }),
   /** Hand the conversation back to the AI, which answers the customer's next message. */
   z.object({ action: z.literal("return_to_ai") }),

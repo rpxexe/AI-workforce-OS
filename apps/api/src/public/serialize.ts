@@ -95,7 +95,7 @@ export const toWorkflow = (w: Prisma.WorkflowGetPayload<{ include: typeof workfl
   updatedAt: iso(w.updatedAt),
 });
 
-/** Runs started through the public API record "api:<key id>" (the dashboard: a Clerk user id). */
+/** Runs started through the public API record "api:<key id>" (the dashboard: a user id). */
 export const startedByOf = (startedBy: string): PublicExecution["startedBy"] =>
   startedBy === "webhook" ? "webhook" : startedBy.startsWith("api:") ? "api" : "dashboard";
 

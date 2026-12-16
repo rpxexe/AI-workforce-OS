@@ -30,7 +30,7 @@ const LOG_KEEP = 20;
 
 /**
  * Without an organization (the server's timer): every organization except the test suite's throwaway ones (testing.ts
- * `newOrg`; a Clerk id never has a second underscore). Tests share the development database and deliver their own, so a
+ * `newOrg`; a real id never has a second underscore). Tests share the development database and deliver their own, so a
  * running dev server must not claim them.
  */
 // Phase 19: suspended organizations' events wait (the scan cursor catches up after reinstatement, up to 7 days).

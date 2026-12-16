@@ -1,4 +1,4 @@
-// Phase G2: the phone each team member takes bridge calls on. Members and their names live in Clerk; only the phone is here.
+// Phase G2: the phone each team member takes bridge calls on. Members and their names live in the sign-in tables (identity.ts); only the phone is here.
 import { prisma } from "@workforce/database";
 import { ADMIN_ROLE, memberPhoneSchema, type MemberPhoneInfo } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";

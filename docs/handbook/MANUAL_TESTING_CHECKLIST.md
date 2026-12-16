@@ -2,7 +2,7 @@
 
 AI Workforce OS (Avoxbot), Phases 0-18. Run on local or staging, never production.
 
-**Setup:** `pnpm infra:up`, `pnpm db:migrate`, `pnpm dev`; an Admin and a Member in one Clerk organization; a second organization for isolation tests; files from `apps/api/src/fixtures`; Stripe sandbox card 4242 4242 4242 4242.
+**Setup:** `pnpm infra:up`, `pnpm db:migrate`, `pnpm dev`; an Admin and a Member in one organization; a second organization for isolation tests; files from `apps/api/src/fixtures`; Stripe sandbox card 4242 4242 4242 4242.
 
 Tester: ________  Date: ________  Environment / commit: ________
 
@@ -12,17 +12,17 @@ _Status in STATUS.md: Implemented; real sign-up and organization flow not yet co
 
 ### TC-AUTH-01: Sign up and reach the dashboard
 
-- **Preconditions:** Clerk keys set, Organizations enabled
+- **Preconditions:** `BETTER_AUTH_SECRET` set; `RESEND_*` set, or read the emailed link in the API log
 - **Test data:** New email, strong password
 - **Steps:**
   1. Open the dashboard URL.
-  2. Click Sign up; enter email and password; complete Clerk's verification if enabled.
+  2. Click Sign up; enter name, email and the password twice; open the link in the email and confirm with the password.
   3. On "Choose an organization" create organization "QA Org".
   4. Watch the Network tab for GET /workspaces.
 - **Expected frontend:** Dashboard home loads with workspace "Default".
 - **Expected backend:** Organization row and workspace created once.
 - **Expected API response:** GET /workspaces 200, array with Default.
-- **Expected database change:** Organization(id = Clerk org id), Workspace(name Default).
+- **Expected database change:** User, Organization, Member (owner), Workspace(name Default).
 - **Actual result:** ______________________
 - [ ] Pass  [ ] Fail
 
@@ -34,7 +34,7 @@ _Status in STATUS.md: Implemented; real sign-up and organization flow not yet co
   1. Run: curl -i http://localhost:4000/workspaces
 - **Expected frontend:** -
 - **Expected backend:** member() rejects.
-- **Expected API response:** 401 (non-browser requests may get 404 from Clerk).
+- **Expected API response:** 401.
 - **Expected database change:** None.
 - **Actual result:** ______________________
 - [ ] Pass  [ ] Fail
@@ -58,7 +58,7 @@ _Status in STATUS.md: Implemented; real sign-up and organization flow not yet co
 - **Preconditions:** Signed in
 - **Test data:** -
 - **Steps:**
-  1. Sign out in another tab (or revoke the session in Clerk).
+  1. Sign out in another tab (or end this session from another browser in Settings > General > Profile).
   2. Click any page.
 - **Expected frontend:** Redirect to /sign-in.
 - **Expected backend:** -
@@ -96,11 +96,11 @@ _Status in STATUS.md: Implemented; real sign-up and organization flow not yet co
 ### TC-NEG-04: Missing environment variable
 
 - **Preconditions:** -
-- **Test data:** Remove CLERK_SECRET_KEY
+- **Test data:** Remove BETTER_AUTH_SECRET
 - **Steps:**
   1. Restart the API.
 - **Expected frontend:** -
-- **Expected backend:** Startup throws "Missing in .env: ...".
+- **Expected backend:** Startup throws "BETTER_AUTH_SECRET is missing or shorter than 32 characters in .env".
 - **Expected API response:** Process exits.
 - **Expected database change:** -
 - **Actual result:** ______________________

@@ -99,7 +99,7 @@ test("publish, review, install with permission review, opt-in upgrade, reviews, 
   const catalog = async () => (await call("GET", "/marketplace/listings", memberOf(consumer))).json() as ListingSummary[];
   assert.ok(!(await catalog()).some((l) => l.id === listing.id));
 
-  // Only platform admins marked as reviewers can review: an organization's Clerk session is 401, another platform admin 403.
+  // Only platform admins marked as reviewers can review: a customer's session is 401, another platform admin 403.
   assert.equal((await call("GET", "/platform/marketplace/review", adminOf(publisher))).statusCode, 401);
   assert.equal((await call("POST", `/platform/marketplace/versions/${v1.id}`, { ...adminOf(publisher), "x-platform-request": "1" }, { decision: "approve" })).statusCode, 401);
   assert.equal((await call("GET", "/platform/marketplace/review", plainAdminHeaders)).statusCode, 403);

@@ -2,7 +2,7 @@
 // linked. It only reads from Clerk, shows what it will write and asks first. Passwords are not copied: each person sets one
 // through "Forgot password". Running it again adds only what is missing.
 //
-//   pnpm --filter @workforce/api auth:import-clerk
+//   pnpm --filter @workforce/api auth:import-clerk      (CLERK_SECRET_KEY set in the shell for this run)
 import { createInterface } from "node:readline/promises";
 import { prisma } from "@workforce/database";
 import { ADMIN_ROLE } from "@workforce/shared";
@@ -105,7 +105,7 @@ export const applyImport = ({ users, organizations, members }: Awaited<ReturnTyp
 
 async function main() {
   const key = process.env.CLERK_SECRET_KEY;
-  if (!key) throw new Error("CLERK_SECRET_KEY must be set");
+  if (!key) throw new Error("CLERK_SECRET_KEY must be set in the shell for this run");
   const plan = await planImport(await readClerk(key));
   const emails = new Map(plan.users.map((u) => [u.id, u.email]));
   console.log(`Database: ${new URL(process.env.DATABASE_URL!).host}`);

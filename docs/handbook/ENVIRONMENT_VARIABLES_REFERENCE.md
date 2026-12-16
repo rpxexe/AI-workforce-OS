@@ -8,8 +8,8 @@ AI Workforce OS (Avoxbot). Verified against the source on 2026-11-30 (commit d46
 
 | Service | Variables |
 |---|---|
-| Dashboard | NEXT_PUBLIC_API_URL, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY |
-| API | everything else, plus both Clerk keys |
+| Dashboard | NEXT_PUBLIC_API_URL |
+| API | everything else |
 | Migrations | DATABASE_URL (direct, non-pooled) |
 
 ## Core: database
@@ -33,12 +33,14 @@ AI Workforce OS (Avoxbot). Verified against the source on 2026-11-30 (commit d46
 |---|---|---|---|---|---|---|---|
 | `NEXT_PUBLIC_API_URL` | Required in production | Base URL the browser uses to call the API. | Defaults to http://localhost:4000; a deployed dashboard would call the visitor's own machine. | YES (inlined into the JS bundle at build time; redeploy after changing it) | apps/dashboard/src/lib/api.ts | Same value as the API's PUBLIC_URL. | `https://api.example.com` |
 
-## Authentication (Clerk)
+## Authentication (customers)
 
 | Variable | Required | Purpose | If missing | Browser | Read by | How to obtain | Example |
 |---|---|---|---|---|---|---|---|
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Required | Identifies the Clerk application. Public by design. | API throws "Missing in .env: ..." at startup; dashboard cannot render sign-in. | YES (safe: publishable) | apps/api/src/app.ts; @clerk/nextjs (implicit) | dashboard.clerk.com > your application > API keys. Use pk_live_ in production (production instance with your domain). | `pk_test_xxxxxxxxxxxxxxxx` |
-| `CLERK_SECRET_KEY` | Required | Verifies session tokens server-side. | API throws at startup; dashboard middleware fails. | NO: never prefix with NEXT_PUBLIC_ | apps/api/src/app.ts; apps/dashboard/src/proxy.ts (Clerk SDK) | Clerk dashboard > API keys. Enable Organizations in Clerk (the app requires an active organization). | `sk_test_xxxxxxxxxxxxxxxx` |
+| `BETTER_AUTH_SECRET` | Required | Signs customers' session cookies and seals the sign-in token key (table `AuthKey`). | API refuses to start (also when shorter than 32 characters). To change it, also run `DELETE FROM "AuthKey";`; everyone signs in again. | No | apps/api/src/identity.ts | Generate: openssl rand -base64 32. | `(32+ random characters)` |
+| `AUTH_GOOGLE_CLIENT_ID / AUTH_GOOGLE_CLIENT_SECRET` | Optional | "Continue with Google". | The button is hidden. | No | apps/api/src/identity.ts | Google Cloud > APIs & Services > Credentials: OAuth client, type Web application, redirect address `<DASHBOARD_ORIGIN>/api/auth/callback/google`. | `xxxx.apps.googleusercontent.com` |
+
+Sign-in emails (confirm an address, reset a password, invitations) go through `RESEND_API_KEY` and `RESEND_FROM`, so production needs both. `TRUST_PROXY` must be set behind a proxy, or all visitors share one sign-in limit.
 
 ## AI models
 
@@ -115,7 +117,6 @@ Production: the dashboard and the API must be on custom domains under one regist
 |---|---|---|---|---|---|---|---|
 | `PLATFORM_AUTH_KEY` | Required to use the platform area | Seals platform admins' authenticator (TOTP) secrets with AES-256-GCM. Separate from AI_CREDENTIALS_KEY. | Under 32 characters counts as unset: every /platform/auth route answers 503 and the CLI refuses to run. Losing it means every admin re-enrolls (platform:reset-2fa). | No | apps/api/src/platform/auth.ts; apps/api/src/platform/cli.ts | Generate: openssl rand -base64 32. | `(32+ random characters: openssl rand -base64 32)` |
 | `PLATFORM_AUTH_KEY_PREVIOUS` | Optional (rotation only) | Old key during rotation; a secret that opens only with it is sealed again with the new key at that admin's next sign-in. | No rotation. Leave empty (or remove) when not rotating. | No | apps/api/src/platform/auth.ts | The previous PLATFORM_AUTH_KEY. Remove once every admin has signed in. | `(old key)` |
-| `CLERK_WEBHOOK_SIGNING_SECRET` | Required for deletion sync | Verifies Clerk's webhook at PUBLIC_URL/webhooks/clerk (Svix signature, 5-minute tolerance) for organization.created, organization.updated and organization.deleted. The only path that deletes an organization's rows. | The webhook answers 503: deleted organizations keep their rows and names do not sync. | No | apps/api/src/platform/routes.ts | Clerk dashboard > Webhooks > Add endpoint > Signing secret. | `whsec_xxxxxxxx` |
 
 ## Present but unused
 
@@ -133,7 +134,7 @@ Production: the dashboard and the API must be on custom domains under one regist
 
 ## Not in the code
 
-- No `PORT` (the API reads `API_PORT`; it binds 0.0.0.0), no `HOST`, no `NODE_ENV` checks, no JWT secret (Clerk), no storage variables (object storage is per organization in Settings > Storage).
+- No `PORT` (the API reads `API_PORT`; it binds 0.0.0.0), no `HOST`, no `NODE_ENV` checks, no JWT secret (the sign-in token key is in the database, sealed with `BETTER_AUTH_SECRET`), no storage variables (object storage is per organization in Settings > Storage).
 - `REDIS_URL` is in `.env.example` but nothing reads it.
 
 ## Development example
@@ -143,8 +144,7 @@ DATABASE_URL=postgresql://workforce:workforce@localhost:5432/workforce
 API_PORT=4000
 DASHBOARD_ORIGIN=http://localhost:3000
 NEXT_PUBLIC_API_URL=http://localhost:4000
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_xxxxxxxx
-CLERK_SECRET_KEY=sk_test_xxxxxxxx
+BETTER_AUTH_SECRET=<openssl rand -base64 32>
 OPENROUTER_API_KEY=sk-or-v1-xxxxxxxx
 AI_CREDENTIALS_KEY=<openssl rand -base64 32>
 # PUBLIC_URL=https://<random>.ngrok-free.app   (webhooks/calls only)
@@ -159,23 +159,22 @@ API_PORT=10000            # Render. Railway: PORT=4000 and API_PORT=4000
 DASHBOARD_ORIGIN=https://app.example.com
 PUBLIC_URL=https://api.example.com
 TRUST_PROXY=true
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxxxxxx
-CLERK_SECRET_KEY=sk_live_xxxxxxxx
+BETTER_AUTH_SECRET=<32+ random characters from the secret store>
+RESEND_API_KEY=re_xxxxxxxx
+RESEND_FROM=Name <hello@example.com>
 OPENROUTER_API_KEY=sk-or-v1-xxxxxxxx
 AI_CREDENTIALS_KEY=<32+ random characters from the secret store>
 INNGEST_EVENT_KEY=xxxxxxxx
 INNGEST_SIGNING_KEY=signkey-prod-xxxxxxxx
-# optional: RESEND_*, STRIPE_*, BILLING_*, TWILIO_*/TELNYX_*, DEEPGRAM_*, ELEVENLABS_*, META_*
+# optional: AUTH_GOOGLE_*, STRIPE_*, BILLING_*, TWILIO_*/TELNYX_*, DEEPGRAM_*, ELEVENLABS_*, META_*
 ```
 
 ## Production example (dashboard)
 
 ```env
 NEXT_PUBLIC_API_URL=https://api.example.com
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxxxxxx
-CLERK_SECRET_KEY=sk_live_xxxxxxxx
 ```
 
 ## Staging
 
-Separate Clerk development instance, separate Neon project/branch, Stripe sandbox keys, Inngest branch environment and a separate `AI_CREDENTIALS_KEY`. Never run `pnpm test` against staging or production databases.
+Separate `BETTER_AUTH_SECRET`, separate Neon project/branch, Stripe sandbox keys, Inngest branch environment and a separate `AI_CREDENTIALS_KEY`. Never run `pnpm test` against staging or production databases.

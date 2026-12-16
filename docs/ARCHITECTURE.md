@@ -193,6 +193,7 @@ foreign key.
 - `GET /workspaces/:id/events` ends after 5 minutes and the dashboard reconnects, so a removed member stops hearing events.
 - `/v1`, `/mcp`, web chat, webhooks and `/platform` do not use this sign-in.
 - `pnpm --filter @workforce/api auth:import-clerk` copies accounts from Clerk once, with their ids (`import-clerk.ts`).
+  It needs no Clerk package; give it `CLERK_SECRET_KEY` in the shell. Delete it once production is copied.
 - `guards(authenticate)` gives three helpers used by every tenant route:
   - `member(req)`: 401 if signed out, 403 if no organization is active.
   - `admin(req)`: also 403 unless the role is `org:admin`.

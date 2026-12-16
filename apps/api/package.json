@@ -15,7 +15,6 @@
     "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa"
   },
   "dependencies": {
-    "@clerk/fastify": "^3.1.100",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.9",
     "@fastify/websocket": "^11.3.7",
