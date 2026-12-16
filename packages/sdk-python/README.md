@@ -28,5 +28,3 @@ event = verify_webhook(raw_body, request_headers, os.environ["WORKFORCE_WEBHOOK_
 Keyword arguments use Python names (`employee_id`, `time_zone`); the SDK sends the API's names. Errors raise
 `WorkforceError` (`status`, `type`, `issues`, `request_id`). Reads, and writes that carry an idempotency key (the SDK adds
 one), are retried after network errors, 429 and 5xx. The full contract is `GET /v1/openapi.json`.
-
-Publish: `python -m build` then `twine upload dist/*` (needs a PyPI account; check that the name `workforce-sdk` is yours).

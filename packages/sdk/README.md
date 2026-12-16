@@ -25,10 +25,3 @@ const event = await verifyWebhook(rawBody, request.headers, process.env.WORKFORC
 Errors throw `WorkforceError` (`status`, `type`, `issues`, `requestId`). Reads, and writes that carry an idempotency key
 (the SDK adds one), are retried after network errors, 429 (honouring Retry-After) and 5xx. Types are generated from the
 API's contract; the full description is `GET /v1/openapi.json`.
-
-## Publishing
-
-1. Choose the npm name (a scope you own, e.g. `@yourcompany/workforce-sdk`) and set it as `name` in package.json; remove
-   `"private": true`.
-2. `pnpm --filter <name> publish --access public` (runs `generate` and `build` first; publishes `dist/` with the
-   `publishConfig` exports).
