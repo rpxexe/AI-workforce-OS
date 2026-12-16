@@ -5,7 +5,7 @@ import { keepPreviousData, QueryCache, QueryClient, useIsFetching, useQuery } fr
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { refreshSession, useAuth } from "@/lib/auth-client";
-import { SessionChangedError } from "@/lib/session";
+import { SessionError } from "@/lib/session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -101,7 +101,7 @@ function useRequest() {
           body: form ?? file ?? (body === undefined ? undefined : JSON.stringify(body)),
         });
       } catch (err) {
-        throw new ApiRequestError(0, { error: err instanceof SessionChangedError ? err.message : "Cannot reach the server. Check your connection and try again." });
+        throw new ApiRequestError(0, { error: err instanceof SessionError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (blob && res.ok) return (await res.blob()) as T;
       const data: unknown = await res.json().catch(() => null);
@@ -143,7 +143,7 @@ export function useApiStream() {
           signal,
         });
       } catch (err) {
-        throw new ApiRequestError(0, { error: err instanceof SessionChangedError ? err.message : "Cannot reach the server. Check your connection and try again." });
+        throw new ApiRequestError(0, { error: err instanceof SessionError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (!res.ok || !res.body) throw new ApiRequestError(res.status, (await res.json().catch(() => null)) as ApiError | null);
 

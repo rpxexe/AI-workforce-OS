@@ -6,8 +6,11 @@ export const claimsOf = (token: string) => {
   return JSON.parse(atob(part)) as { iat: number; exp: number; sid: string; org: string | null };
 };
 
+/** No API token: its message says why, where a failed request would only say that the server cannot be reached. */
+export class SessionError extends Error {}
+
 /** The session changed in another tab while this page still shows the previous one. */
-export class SessionChangedError extends Error {
+export class SessionChangedError extends SessionError {
   constructor() {
     super("You switched account or organization in another tab. Try again.");
   }

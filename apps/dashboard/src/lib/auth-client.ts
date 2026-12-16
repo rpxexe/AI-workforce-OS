@@ -5,7 +5,7 @@
 import { orgRoleOf, type SignedIn } from "@workforce/shared";
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { claimsOf, tokenSource } from "@/lib/session";
+import { SessionError, claimsOf, tokenSource } from "@/lib/session";
 
 /** Undefined until the first answer. */
 let me: SignedIn | undefined;
@@ -41,7 +41,7 @@ const tokens = tokenSource(async () => {
     void loadSession();
     return null;
   }
-  if (!res.ok) throw new Error("The session could not be renewed. Try again.");
+  if (!res.ok) throw new SessionError("The server could not renew your session. Try again.");
   const { token } = (await res.json()) as { token: string };
   // Another tab switched organization or account (all tabs share the cookie): this one follows.
   if (!fitsPage(claimsOf(token))) void loadSession();

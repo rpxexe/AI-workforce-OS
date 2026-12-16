@@ -20,7 +20,9 @@ const google: Record<string, { verified: boolean }> = {};
 const lines: string[] = [];
 
 const identity = customerIdentity({
-  secret: "test-secret-test-secret-test-secret",
+  // The app's own secret where there is one: the token key is kept in this database, sealed with the secret of whoever asked first,
+  // and with another one the running app could not sign tokens any more.
+  secret: process.env.BETTER_AUTH_SECRET || "test-secret-test-secret-test-secret",
   dashboardOrigin: ORIGIN,
   send: async (m) => void outbox.push(m),
   google: {
