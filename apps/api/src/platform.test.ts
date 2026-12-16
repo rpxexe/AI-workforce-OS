@@ -1,12 +1,11 @@
 // Needs the database from .env to be running (pnpm infra:up && pnpm db:migrate).
 // Phase 19: platform administration. Its own sign-in (scrypt, TOTP, two-step login, recovery codes, lockout, per-IP limit,
 // sessions, CSRF header), admin management and the CLI; what admins see (never secrets or customer content); suspension on
-// every entry point; custom limits; deletion through Clerk and Clerk's webhook; the audit log.
+// every entry point; custom limits; deletion; the audit log.
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { runTurn } from "@workforce/agent-runtime";
-import { svixSignature } from "@workforce/channels";
 import { prisma } from "@workforce/database";
 import {
   defaultEmployeeConfig,
@@ -33,11 +32,9 @@ const tenant = newOrg();
 const gone = newOrg();
 const paying = newOrg();
 const KEY = "platform-test-key-0123456789abcdef0123";
-const webhookSecret = `whsec_${Buffer.from("platform-test-webhook").toString("base64")}`;
 const run = randomUUID().slice(0, 8);
 const emails = { first: `first-${run}@test.example`, second: `second-${run}@test.example`, locked: `locked-${run}@test.example`, logged: `logged-${run}@test.example` };
 const PASSWORD = "correct horse battery staple";
-const deletedInClerk: string[] = [];
 /** A fresh address per run, so failed attempts from earlier runs (same database) never reach the per-IP limit. */
 const IP = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
 const usedIps = [IP];
@@ -103,13 +100,12 @@ before(async () => {
     logger: false,
     billing: { stripe: null, enforced: true },
     platform: {
-      clerk: { deleteOrganization: async (id) => void deletedInClerk.push(id), members: async () => [{ name: "Asha Rao", email: "asha@example.com", role: "org:admin" }] },
-      clerkWebhookSecret: webhookSecret,
       keys: { current: KEY },
     },
   });
   for (const org of [tenant, gone, paying]) await call("GET", "/workspaces", adminOf(org));
   ws = ((await call("GET", "/workspaces", adminOf(tenant))).json() as Workspace[])[0]!.id;
+  await prisma.user.create({ data: { id: `user_${run}`, name: "Asha Rao", email: `asha-${run}@test.example`, members: { create: { id: `member_${run}`, organizationId: tenant, role: "owner" } } } });
   const link = await runCli(["create-admin", "--email", emails.first, "--name", "First Admin"], () => {});
   first = await enroll(link.url);
   staff = first.session;
@@ -118,6 +114,7 @@ before(async () => {
 after(async () => {
   const ids = (await prisma.platformAdmin.findMany({ where: { email: { in: Object.values(emails) } }, select: { id: true } })).map((a) => a.id);
   await deleteOrgs(tenant, gone, paying);
+  await prisma.user.deleteMany({ where: { id: `user_${run}` } });
   await prisma.platformAdmin.deleteMany({ where: { id: { in: ids } } });
   await prisma.platformAuditLog.deleteMany({ where: { OR: [{ organizationId: { in: [tenant, gone, paying] } }, { actorId: { in: ids } }, { ip: { in: usedIps } }] } });
   await app.close();
@@ -165,7 +162,7 @@ test("enrollment: bad links 404, weak passwords 400, a wrong code leaves the acc
   assert.equal((await call("GET", `/platform/auth/enroll/${expired.url.split("/platform/enroll/")[1]}`)).statusCode, 404, "expired");
 });
 
-test("login: generic 401s, challenge single use, a recovery code works once; Clerk sessions and missing headers refused", async () => {
+test("login: generic 401s, challenge single use, a recovery code works once; customer identities and missing headers refused", async () => {
   for (const res of [await login(`nobody-${run}@test.example`), await login(emails.first, "wrong password!!")])
     assert.deepEqual([res.statusCode, res.json<{ error: string }>().error], [401, LOGIN_FAILED]);
 
@@ -186,7 +183,7 @@ test("login: generic 401s, challenge single use, a recovery code works once; Cle
   assert.equal((await viaRecovery()).statusCode, 401, "a recovery code works once");
   await prisma.platformAdmin.update({ where: { email: emails.first }, data: { failedAttempts: 0, lockedUntil: null } });
 
-  // A Clerk organization admin is nobody here; writes without the header are refused before anything else.
+  // An organization admin is nobody here; writes without the header are refused before anything else.
   for (const url of ["/platform/auth/me", "/platform/organizations", "/platform/organizations/summary", `/platform/organizations/${tenant}`, "/platform/usage?from=2026-01-01&to=2026-02-01", "/platform/health", "/platform/audit", "/platform/admins", "/platform/auth/sessions"])
     assert.equal((await call("GET", url, adminOf(tenant))).statusCode, 401, url);
   assert.equal((await call("POST", `/platform/organizations/${tenant}/suspend`, staff, { reason: "x" }, { csrf: false })).statusCode, 403);
@@ -283,7 +280,7 @@ test("organizations: paging, search, filters, summary; detail has members and hi
   });
   const res = await call("GET", `/platform/organizations/${tenant}`, staff);
   const detail = res.json<PlatformOrganizationDetail>();
-  assert.deepEqual(detail.members, [{ name: "Asha Rao", email: "asha@example.com", role: "org:admin" }]);
+  assert.deepEqual(detail.members, [{ name: "Asha Rao", email: `asha-${run}@test.example`, role: "owner" }]);
   assert.deepEqual(detail.providers.map((p) => [p.name, p.hints.apiKey]), [["OpenAI main", "…abcd"]]);
   assert.deepEqual(detail.workspaceList.map((w) => w.name), ["Default"]);
   assert.equal(detail.audit[0]?.action, "viewed_detail");
@@ -311,7 +308,7 @@ test("organizations: paging, search, filters, summary; detail has members and hi
 test("log lines never carry a password, authenticator secret, code, recovery code, challenge, session or enrollment token", async () => {
   const lines: string[] = [];
   const main = app;
-  app = await buildApp({ authenticate: headerAuth, logger: { stream: { write: (line) => void lines.push(line) } }, platform: { clerk: null, clerkWebhookSecret: null, keys: { current: KEY } } });
+  app = await buildApp({ authenticate: headerAuth, logger: { stream: { write: (line) => void lines.push(line) } }, platform: { keys: { current: KEY } } });
   try {
     const email = emails.logged;
     const link = (await call("POST", "/platform/admins", staff, { email, name: "Logged Admin" })).json<PlatformEnrollmentLink>();
@@ -492,30 +489,17 @@ test("custom limits replace the plan's, are enforced, cleared with null; invalid
   assert.equal((await create()).statusCode, 201, "back on the plan's limit");
 });
 
-test("delete: name typed back, active subscriptions refused, Clerk called, its signed webhook deletes the rows (idempotent)", async () => {
+test("delete: name typed back, active subscriptions refused, every row goes at once, with its audit row", async () => {
   const name = (await prisma.organization.findUniqueOrThrow({ where: { id: gone } })).name;
   assert.equal((await call("DELETE", `/platform/organizations/${gone}`, staff, { confirmName: "nope" })).statusCode, 400);
   await prisma.billingAccount.upsert({ where: { organizationId: paying }, create: { organizationId: paying, plan: "growth", status: "active", stripeSubscriptionId: "sub_test" }, update: {} });
   const payingName = (await prisma.organization.findUniqueOrThrow({ where: { id: paying } })).name;
   assert.equal((await call("DELETE", `/platform/organizations/${paying}`, staff, { confirmName: payingName })).statusCode, 409);
-  assert.equal((await call("DELETE", `/platform/organizations/${gone}`, staff, { confirmName: name })).statusCode, 202);
-  assert.deepEqual(deletedInClerk, [gone]);
-  assert.equal(await prisma.organization.count({ where: { id: gone } }), 1, "rows wait for Clerk's webhook");
-
-  const body = JSON.stringify({ type: "organization.deleted", data: { id: gone, deleted: true } });
-  const ts = String(Math.floor(Date.now() / 1000));
-  const post = (signature: string, at = ts) =>
-    app.inject({ method: "POST", url: "/webhooks/clerk", headers: { "content-type": "application/json", "svix-id": "msg_1", "svix-timestamp": at, "svix-signature": signature }, payload: body });
-  assert.equal((await post("v1,bad")).statusCode, 400);
-  const stale = String(Math.floor(Date.now() / 1000) - 600);
-  assert.equal((await post(`v1,${svixSignature(webhookSecret, "msg_1", stale, body)}`, stale)).statusCode, 400, "older than 5 minutes");
-  const signed = `v1,${svixSignature(webhookSecret, "msg_1", ts, body)}`;
-  assert.equal((await post(signed)).statusCode, 200);
+  assert.equal((await call("DELETE", `/platform/organizations/${gone}`, staff, { confirmName: name })).statusCode, 200);
   assert.equal(await prisma.organization.count({ where: { id: gone } }), 0);
-  assert.equal((await post(signed)).statusCode, 200, "a second delivery is harmless");
+  assert.equal((await call("DELETE", `/platform/organizations/${gone}`, staff, { confirmName: name })).statusCode, 404);
 
   const audit = (await call("GET", `/platform/audit?organizationId=${gone}`, staff)).json<PlatformAuditPage>().data;
-  assert.deepEqual(audit.map((a) => a.action), ["deleted", "delete_requested"]);
-  assert.equal(audit[0]!.actorId, "clerk-webhook");
-  assert.equal(audit[1]!.organizationName, name);
+  assert.deepEqual(audit.map((a) => a.action), ["deleted"]);
+  assert.equal(audit[0]!.organizationName, name);
 });

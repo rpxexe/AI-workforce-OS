@@ -1,13 +1,32 @@
 import { Prisma, prisma } from "@workforce/database";
-import { workspaceSchema, type Workspace } from "@workforce/shared";
+import { deleteOrganizationSchema, workspaceSchema, type Workspace } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { guards, httpError, type Authenticate } from "./auth.ts";
+import { platformAudit } from "./platform/auth.ts";
 
 const toWorkspace = (w: { id: string; name: string; createdAt: Date }): Workspace => ({
   id: w.id,
   name: w.name,
   createdAt: w.createdAt.toISOString(),
 });
+
+/** Subscription states that charge, or will. */
+export const PAYING = ["active", "trialing", "past_due"];
+
+/** Deletes an organization and everything in it (every tenant table cascades), with its audit row, for its owner or a platform admin. */
+export async function deleteOrganization(id: string, confirmName: string, by: { actorId: string; ip: string }) {
+  await prisma.$transaction(async (tx) => {
+    const org = await tx.organization.findUnique({ where: { id }, include: { billingAccount: true } });
+    if (!org) throw httpError(404, "Organization not found");
+    if (confirmName.trim() !== org.name.trim()) throw httpError(400, "Type the organization's name to confirm");
+    const a = org.billingAccount;
+    // Deleting would drop the only link to a subscription Stripe keeps charging.
+    if (a?.stripeSubscriptionId && PAYING.includes(a.status) && !a.cancelAtPeriodEnd)
+      throw httpError(409, "This organization has an active subscription. Cancel it first.");
+    await platformAudit(tx, { ...by, action: "deleted", organizationId: id, detail: { organizationName: org.name, plan: a?.plan ?? "free" } });
+    await tx.organization.delete({ where: { id } });
+  }, { timeout: 60_000 });
+}
 
 export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate) {
   const { member, admin } = guards(authenticate);
@@ -19,8 +38,14 @@ export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate
     return { suspended: org?.status === "SUSPENDED" };
   });
 
-  // Also where an organization first appears in our database: Clerk creates organizations,
-  // and the first signed-in request from one provisions its row and a default workspace.
+  app.delete("/organization", async (req) => {
+    const { organizationId, userId } = member(req);
+    if (!(await prisma.member.findFirst({ where: { organizationId, userId, role: { contains: "owner" } } }))) throw httpError(403, "Only the owner can delete the organization");
+    await deleteOrganization(organizationId, deleteOrganizationSchema.parse(req.body ?? {}).confirmName, { actorId: userId, ip: req.ip });
+    return { ok: true };
+  });
+
+  // The first request from a new organization creates its default workspace (and, in tests, the organization's row).
   app.get("/workspaces", async (req): Promise<Workspace[]> => {
     const auth = member(req);
     const list = () =>

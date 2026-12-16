@@ -1,6 +1,6 @@
 // Phase 19: platform administration, for the people who operate the platform, not for organizations. Platform admins sign in
-// with their own accounts (email + password + authenticator code), never through Clerk. They see counts, metadata, plan, usage,
-// limits, provider connection names and hints, and Clerk members: never messages, customer memory or profiles, document
+// with their own accounts (email + password + authenticator code), never through customer sign-in. They see counts, metadata, plan, usage,
+// limits, provider connection names and hints, and members: never messages, customer memory or profiles, document
 // contents, transcripts or decrypted secrets.
 import { z } from "zod";
 import { LIMIT_KEYS, PLANS, type LimitKey, type LimitUsage, type PlanId } from "./billing.ts";
@@ -42,7 +42,7 @@ export type PlatformOrganizationSummary = {
 
 export type PlatformAuditEntry = {
   id: string;
-  /** A platform admin's id, "cli", "clerk-webhook", or "unknown". */
+  /** A platform admin's id, "cli", "unknown", or the user id of an owner who deleted their organization ("clerk-webhook" in old rows). */
   actorId: string;
   /** The admin's email when the actor is a platform admin that still exists. */
   actorEmail: string | null;
@@ -89,8 +89,7 @@ export type PlatformOrganizationDetail = PlatformOrganization & {
   };
   /** Failures in the last 7 days. */
   failures: { documents: number; toolCalls: number; workflowRuns: number; webhookDeliveries: number; evaluations: number };
-  /** Clerk's members of the organization; null when Clerk could not be asked. */
-  members: { name: string | null; email: string | null; role: string }[] | null;
+  members: { name: string; email: string; role: string }[];
   /** Provider connections: names and the last characters of each secret field, never the secrets. */
   providers: { id: string; name: string; type: string; providerId: string; hints: Record<string, string>; status: string; isDefault: boolean }[];
   audit: PlatformAuditEntry[];

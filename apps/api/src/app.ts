@@ -1,5 +1,4 @@
 import { recordingLink } from "./voice/bridge.ts";
-import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import {
@@ -28,7 +27,8 @@ import { speechTestRoutes } from "./speech-test.ts";
 import { voiceCloneRoutes } from "./voices.ts";
 import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
-import { clerkAuthenticate, type Authenticate } from "./auth.ts";
+import type { Authenticate } from "./auth.ts";
+import { identityFromEnv, type CustomerIdentity } from "./identity.ts";
 import { channelRoutes } from "./channels/routes.ts";
 import { smsRoutes } from "./channels/sms.ts";
 import { channelService, whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
@@ -62,7 +62,7 @@ import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-ru
 import { bullmqJobs, inlineJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
 import { deleteExpiredPlatformAuth, platformAuthRoutes, platformKeysFromEnv, type PlatformKeys } from "./platform/auth.ts";
-import { clerkAdminFromEnv, platformRoutes, type ClerkAdmin } from "./platform/routes.ts";
+import { platformRoutes } from "./platform/routes.ts";
 import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } from "./marketplace.ts";
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
@@ -103,11 +103,13 @@ const WEBHOOK_TICK_MS = 5_000;
 
 /**
  * `authenticate`, `provider`, `embedder`, `memory`, `toolFetch` and `aiTimeoutMs` exist so tests can supply identities, fake models and a fake network;
- * the server always uses Clerk and the provider configured in .env.
+ * the server always uses identity.ts and the provider configured in .env.
  */
 export async function buildApp(
   options: {
     authenticate?: Authenticate;
+    /** Customer sign-in with its routes and request hook, for tests that sign in for real (with its `authenticate`). */
+    identity?: CustomerIdentity;
     provider?: AIProvider;
     embedder?: EmbeddingProvider;
     memory?: (provider: AIProvider, timeoutMs: number) => MemoryService;
@@ -156,8 +158,8 @@ export async function buildApp(
     webhooks?: { fetch?: typeof fetch };
     /** Phase 18: whether listings may be priced; default from .env (MARKETPLACE_MONETIZATION). Reviewers are platform admins. */
     marketplace?: MarketplaceConfig;
-    /** Phase 19: Clerk (delete, members), Clerk's webhook secret and PLATFORM_AUTH_KEY; default from .env (none in test apps). */
-    platform?: { clerk: ClerkAdmin | null; clerkWebhookSecret: string | null; keys: PlatformKeys | null };
+    /** Phase 19: PLATFORM_AUTH_KEY; default from .env (none in test apps). */
+    platform?: { keys: PlatformKeys | null };
     /** false: no log. `stream`: log lines go there instead of stdout (tests read them). */
     logger?: boolean | { stream: { write: (line: string) => void } };
   } = {},
@@ -186,15 +188,16 @@ export async function buildApp(
       "*.token",
       "*.qrDataUrl",
       "*.otpauthUri",
+      'req.headers["x-client-ip"]',
       'res.headers["set-cookie"]',
     ],
     censor: "[redacted]",
   };
-  // Tokens that sit in the URL path (platform enrollment links, workflow hook URLs) never reach the log either.
+  // Tokens that sit in the URL (platform enrollment links, workflow hook URLs, sign-in links) never reach the log either.
   const serializers = {
     req: (req: { method: string; url: string; host?: string; ip?: string }) => ({
       method: req.method,
-      url: req.url.replace(/^(\/platform\/auth\/enroll\/|\/hooks\/workflows\/[^/]+\/)[^/?]+/, "$1[redacted]"),
+      url: req.url.replace(/^(\/platform\/auth\/enroll\/|\/hooks\/workflows\/[^/]+\/)[^/?]+/, "$1[redacted]").replace(/^(\/api\/auth\/(?:reset-password\/)?)([^?]*)(\?.*)?$/, (_, base: string, rest: string, query?: string) => `${base}${base.endsWith("reset-password/") ? "[redacted]" : rest}${query ? "?[redacted]" : ""}`),
       host: req.host,
       remoteAddress: req.ip,
     }),
@@ -217,18 +220,14 @@ export async function buildApp(
   });
   await app.register(websocket);
 
-  if (!options.authenticate) {
-    const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-    const secretKey = process.env.CLERK_SECRET_KEY;
-    const missing = [
-      !publishableKey && "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
-      !secretKey && "CLERK_SECRET_KEY",
-    ].filter(Boolean);
-    if (!publishableKey || !secretKey)
-      throw new Error(`Missing in .env: ${missing.join(", ")} (see .env.example)`);
-    await app.register(clerkPlugin, { publishableKey, secretKey });
-  }
-  const authenticate = options.authenticate ?? clerkAuthenticate;
+  // Email: Resend when RESEND_API_KEY is set; otherwise test mode everywhere (logged, not delivered).
+  // Test apps never send real email unless they pass a provider.
+  const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
+  const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
+
+  const identity = options.identity ?? (options.authenticate ? null : identityFromEnv({ dashboardOrigin, resend, emailFrom, log: app.log }));
+  await identity?.register(app);
+  const authenticate = options.authenticate ?? identity!.authenticate;
 
   app.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; retryAfterSec?: number }, req, reply) => {
     if (err.retryAfterSec) reply.header("retry-after", String(err.retryAfterSec));
@@ -274,13 +273,9 @@ export async function buildApp(
   const billing = billingService({ ...meterConfig, enforced: options.billing?.enforced ?? stripe !== null }, app.log);
   const planLimits = billing.check;
   // Phase 19: platform administration. First, so its suspension hook covers every route registered after it.
-  const platformConfig =
-    options.platform ??
-    (options.authenticate
-      ? { clerk: null, clerkWebhookSecret: null, keys: null }
-      : { clerk: clerkAdminFromEnv(), clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || null, keys: platformKeysFromEnv() });
-  platformAuthRoutes(app, { keys: platformConfig.keys, dashboardOrigin });
-  platformRoutes(app, authenticate, { ...platformConfig, billing, jobBackend: () => jobs.current?.backend ?? "inline" });
+  const platformKeys = options.platform ? options.platform.keys : options.authenticate ? null : platformKeysFromEnv();
+  platformAuthRoutes(app, { keys: platformKeys, dashboardOrigin });
+  platformRoutes(app, authenticate, { billing, jobBackend: () => jobs.current?.backend ?? "inline" });
   // Test apps read fresh pages; real ones cache for 30 seconds.
   statusRoutes(app, { cacheMs: options.authenticate ? 0 : 30_000 });
   billingRoutes(app, authenticate, { billing, stripe, dashboardOrigin });
@@ -319,10 +314,6 @@ export async function buildApp(
     kind: options.provider?.name ?? (process.env.AI_PROVIDER || "openrouter"),
     get: (model) => options.provider ?? (model ? providerFromEnv({ ...process.env, AI_MODEL: model }) : (provider ??= providerFromEnv())),
   };
-  // Email: Resend when RESEND_API_KEY is set; otherwise test mode everywhere (logged, not delivered).
-  // Test apps never send real email unless they pass a provider.
-  const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
-  const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
   // Workspaces' own Google Calendars (calendar-sync.ts). Google sends people back to the dashboard's Calendar page.
   // Test apps never reach Google unless they pass an OAuth client.
   const googleClient =
