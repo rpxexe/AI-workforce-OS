@@ -68,6 +68,9 @@ class Client:
         self.analytics = _Analytics(self)
         self.calls = _Calls(self)
         self.call_lists = _CallLists(self)
+        self.phone_numbers = _PhoneNumbers(self)
+        self.destinations = _Destinations(self)
+        self.call_consents = _CallConsents(self)
         self.broadcasts = _Broadcasts(self)
         self.demo_links = _DemoLinks(self)
 
@@ -267,7 +270,54 @@ class _DemoLinks(_Namespace):
         return self._c._request("DELETE", f"/v1/demo-links/{_id(demo_link_id)}", idempotent=True)
 
 
+class _PhoneNumbers(_Namespace):
+    def list(self) -> dict:
+        """The workspace's numbers, each with its health (the answer rate of its recent calls)."""
+        return self._c._request("GET", "/v1/phone-numbers")
+
+
+class _CallConsents(_Namespace):
+    def add(self, phones: list, source: str, idempotency_key: Optional[str] = None) -> dict:
+        """Records consent to promotional calls: calls from an Indian 140 number need it. `source` says how it was given."""
+        return self._c._request("POST", "/v1/call-consents", body={"phones": phones, "source": source}, idempotent=True, idempotency_key=idempotency_key)
+
+    def withdraw(self, phone: str) -> dict:
+        return self._c._request("DELETE", f"/v1/call-consents/{_id(phone)}")
+
+
+class _Destinations(_Namespace):
+    def list(self, employee_id: str) -> dict:
+        """Where the employee's finished calls are sent."""
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/destinations")
+
+    def create(self, employee_id: str, name: str, config: dict, **fields: Any) -> dict:
+        """`config` is {"type": "webhook", "url": ...} and so on. Optional: filters, include, enabled. Not retried.
+        A webhook's signing secret is in this answer only."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/destinations", body=_clean({"name": name, "config": config, **fields}))
+
+    def delete(self, employee_id: str, destination_id: str) -> dict:
+        return self._c._request("DELETE", f"/v1/employees/{_id(employee_id)}/destinations/{_id(destination_id)}")
+
+
 class _CallLists(_Namespace):
+    def create(self, employee_id: str, name: str, rows: list, idempotency_key: Optional[str] = None, **settings: Any) -> dict:
+        """A draft; `start` begins calling. Settings as in the API, in snake_case (max_attempts, daily_cap_per_number, ...)."""
+        body = _clean({"employee_id": employee_id, "name": name, "rows": rows, **settings})
+        return self._c._request("POST", "/v1/call-lists", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def get(self, call_list_id: str) -> dict:
+        """A list with its contacts counted per status."""
+        return self._c._request("GET", f"/v1/call-lists/{_id(call_list_id)}")
+
+    def start(self, call_list_id: str) -> dict:
+        return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/start")
+
+    def pause(self, call_list_id: str) -> dict:
+        return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/pause")
+
+    def cancel(self, call_list_id: str) -> dict:
+        return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/cancel")
+
     def list(self) -> dict:
         """The workspace's call lists, newest first (at most 100)."""
         return self._c._request("GET", "/v1/call-lists")
@@ -296,6 +346,20 @@ class _Broadcasts(_Namespace):
 
 
 class _Calls(_Namespace):
+    def place(self, employee_id: str, to: str, idempotency_key: Optional[str] = None, **fields: Any) -> dict:
+        """The published employee calls `to` (E.164). Optional: phone_number_id, greeting, context, metadata, post_call."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/calls", body=_clean({"to": to, **fields}), idempotent=True,
+                                idempotency_key=idempotency_key)
+
+    def list(self, limit: Optional[int] = None, cursor: Optional[str] = None, employee_id: Optional[str] = None, direction: Optional[str] = None,
+             status: Optional[str] = None, lead_status: Optional[str] = None) -> dict:
+        query = {"limit": limit, "cursor": cursor, "employee_id": employee_id, "direction": direction, "status": status, "lead_status": lead_status}
+        return self._c._request("GET", "/v1/calls", query=query)
+
+    def get(self, call_id: str) -> dict:
+        """A call with its transcript, analysis and a recording link valid for 7 days."""
+        return self._c._request("GET", f"/v1/calls/{_id(call_id)}")
+
     def bridge(self, phone_number_id: str, salesperson: str, lead: str, salesperson_id: Optional[str] = None,
                metadata: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
         """Rings the salesperson from one of your numbers, then connects them to the lead (recorded). Numbers in E.164."""

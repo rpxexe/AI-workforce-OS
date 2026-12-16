@@ -948,3 +948,13 @@ the workflow generator is not offered that step, because it cannot know list ids
   editable fields are description, personality, instructions and goals. Avo proposes; only the person's Apply changes
   the form, and saving is still theirs.
 - **Memory pools not built** (owner): memory is already shared by every employee in a workspace.
+
+## Phase G2: developer tools (2026-12-16)
+
+- **Buying numbers waits.** The owner has not decided who pays the carrier (the customer's own account, or the platform).
+- **MCP tools are generated from `/v1`** and call it in process, so scopes, limits and validation exist once. Trap: the hosted
+  server must not check the key itself on `tools/call`, or each call counts twice against the key's rate limit.
+- **`createDestination` takes no Idempotency-Key.** Its answer holds a signing secret, and replays store the answer in plain text.
+- **A missing consent is a 403, not a 409.** The call-list sweep pauses the whole list on 400, 402 and 409; a 403 fails only
+  that contact.
+- **Listing call lists still needs `calls:write`.** Keys already issued rely on it; only the new read routes use `calls:read`.

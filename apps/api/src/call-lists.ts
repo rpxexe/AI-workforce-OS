@@ -19,6 +19,7 @@ import {
   type CallListStatus,
   type CallListSummary,
   type CallStatus,
+  type CreateCallList,
   type SkipReason,
   type WorkingHours,
 } from "@workforce/shared";
@@ -260,8 +261,12 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
   app.post("/workspaces/:workspaceId/call-lists", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply): Promise<CallListDetail> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const caller = await inWorkspace(admin(req), workspaceId);
-    const scope = within(caller);
-    const body = createCallListSchema.parse(req.body);
+    const detail = await create(within(caller), createCallListSchema.parse(req.body), caller.userId);
+    reply.code(201);
+    return detail;
+  });
+
+  const create = async (scope: Tenant, body: CreateCallList, createdBy: string): Promise<CallListDetail> => {
     if (body.budgetUsd !== null && minutePriceUsd === null) throw httpError(400, NO_PRICE);
     if (!(await prisma.aiEmployee.findFirst({ where: { id: body.employeeId, ...scope }, select: { id: true } }))) throw httpError(404, "Employee not found");
     const phoneNumberIds = [...new Set(body.phoneNumberIds)];
@@ -290,15 +295,14 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
           dailyCapPerNumber: body.dailyCapPerNumber,
           maxInFlight: body.maxInFlight,
           budgetUsd: body.budgetUsd,
-          createdBy: caller.userId,
+          createdBy,
         },
       });
       await tx.callListEntry.createMany({ data: entries.map((e) => ({ ...e, callListId: created.id })) });
       return created;
     }, BULK_TX);
-    reply.code(201);
     return detailOf(scope, list.id);
-  });
+  };
 
   app.get("/workspaces/:workspaceId/call-lists", async (req): Promise<CallListSummary[]> => {
     const { workspaceId } = workspaceParams.parse(req.params);
@@ -339,7 +343,10 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
 
   app.post("/workspaces/:workspaceId/call-lists/:id/start", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
-    const scope = within(await inWorkspace(admin(req), workspaceId));
+    return start(within(await inWorkspace(admin(req), workspaceId)), id);
+  });
+
+  const start = async (scope: Tenant, id: string): Promise<CallListDetail> => {
     const list = await findList(scope, id);
     if (list.status !== "DRAFT" && list.status !== "PAUSED") throw httpError(409, "Only a draft or paused list can be started");
     const employee = await prisma.aiEmployee.findUnique({ where: { id: list.employeeId }, select: { status: true, publishedVersionId: true } });
@@ -353,21 +360,27 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     if (phoneNumberIds.length === 0) throw httpError(409, "Verify this list's SIP numbers before starting");
     await transition(scope, id, ["DRAFT", "PAUSED"], "RUNNING", { phoneNumberIds, pauseReason: null, startedAt: list.startedAt ?? new Date() });
     return detailOf(scope, id);
-  });
+  };
 
   app.post("/workspaces/:workspaceId/call-lists/:id/pause", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
-    const scope = within(await inWorkspace(admin(req), workspaceId));
+    return pause(within(await inWorkspace(admin(req), workspaceId)), id);
+  });
+
+  const pause = async (scope: Tenant, id: string): Promise<CallListDetail> => {
     await transition(scope, id, ["RUNNING"], "PAUSED", { pauseReason: null });
     return detailOf(scope, id);
-  });
+  };
 
   app.post("/workspaces/:workspaceId/call-lists/:id/cancel", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
-    const scope = within(await inWorkspace(admin(req), workspaceId));
+    return cancel(within(await inWorkspace(admin(req), workspaceId)), id);
+  });
+
+  const cancel = async (scope: Tenant, id: string): Promise<CallListDetail> => {
     await transition(scope, id, ["DRAFT", "RUNNING", "PAUSED"], "CANCELED");
     return detailOf(scope, id);
-  });
+  };
 
   // Not-reached and failed rows go back in the queue; a completed list runs again.
   app.post("/workspaces/:workspaceId/call-lists/:id/retry", async (req): Promise<CallListDetail> => {
@@ -391,4 +404,8 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     if (count === 0) throw httpError(409, "Pause or cancel the list before deleting it");
     return reply.code(204).send();
   });
+
+  /** The same actions for the public API; the caller has authorized the tenant ids. */
+  return { create, get: (scope: Tenant, id: string) => detailOf(scope, id), start, pause, cancel };
 }
+export type CallListActions = ReturnType<typeof callListRoutes>;

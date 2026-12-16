@@ -28,7 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useApi } from "@/lib/api";
 import { avoChips } from "@/lib/avo-chips";
 import { proposalDiff, proposalToShow, type StoredProposal } from "@/lib/avo-proposal";
-import { createPendingOpen, currentAvoEditor, currentAvoEmployee, useAvoDraftVersion, useAvoEditor, useAvoOpen, type AvoEditor, type AvoOpen } from "@/lib/avo-editor";
+import { createPendingOpen, currentAvoEditor, currentAvoEmployee, useAvoDraftVersion, useAvoEditor, useAvoOpen, type AvoEditor } from "@/lib/avo-editor";
 import { useWorkspaces } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
@@ -109,7 +109,8 @@ export function useAvoChat({ onNavigate }: { onNavigate?: () => void } = {}) {
   };
   const dismiss = (index: number) =>
     setProposals((p) => {
-      const { [index]: _, ...rest } = p;
+      const rest = { ...p };
+      delete rest[index];
       return rest;
     });
 
@@ -232,29 +233,34 @@ export function AvoWindow() {
   const editor = useAvoEditor();
   const request = useAvoOpen();
   const [handled, setHandled] = useState(0);
+  if (request && request.seq !== handled) {
+    setHandled(request.seq);
+    setOpen(true);
+  }
 
+  const asked = useRef(0);
   const held = useRef(createPendingOpen());
+  const ask = (question: string) =>
+    void avo.ask(question).then((ok) => {
+      if (!ok) setDraft(question);
+    });
   const send = (text: string) => {
     const question = text.trim();
     if (!question || avo.pending !== null) return;
     setDraft("");
-    void avo.ask(question).then((ok) => {
-      if (!ok) setDraft(question);
-    });
+    ask(question);
   };
-  // "Ask Avo to improve" / "Ask Avo to fix" elsewhere on the page: open, and ask when there is a question.
+  // "Ask Avo to improve" / "Ask Avo to fix" elsewhere on the page: opened above, and asked here when there is a question.
   useEffect(() => {
-    if (!request || request.seq === handled) return;
-    setHandled(request.seq);
-    setOpen(true);
-    if (!request.question) return;
+    if (!request?.question || request.seq === asked.current) return;
+    asked.current = request.seq;
     if (avo.pending !== null) held.current.hold(request); // sent when the current answer finishes
-    else send(request.question);
+    else ask(request.question);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per request
   }, [request]);
   useEffect(() => {
     const next = avo.pending === null ? held.current.take() : null;
-    if (next?.question) send(next.question);
+    if (next?.question) ask(next.question);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when an answer finishes
   }, [avo.pending]);
   if (!workspace) return null;

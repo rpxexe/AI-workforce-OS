@@ -936,6 +936,371 @@ export type RevokeDemoLinkResult = {
   createdAt: string;
 };
 
+export type PlaceCallBody = {
+  to: string;
+  phoneNumberId?: string;
+  greeting?: string;
+  context?: Record<string, string>;
+  metadata?: Record<string, unknown>;
+  postCall?: {
+    variables?: ({
+      key: string;
+      type: "text" | "number" | "boolean" | "date" | "choice";
+      description?: string;
+      options?: string[];
+    })[];
+    destinationIds?: string[];
+    language?: string;
+  };
+};
+
+export type PlaceCallResult = {
+  id: string;
+  employeeId: string;
+  direction: "inbound" | "outbound";
+  status: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+  from: string;
+  to: string;
+  mode: "ai" | "bridge";
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+export type ListCallsQuery = {
+  limit?: number;
+  cursor?: string;
+  employeeId?: string;
+  direction?: "inbound" | "outbound";
+  status?: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+  leadStatus?: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation";
+};
+
+export type ListCallsResult = {
+  data: ({
+    id: string;
+    employeeId: string;
+    conversationId: string | null;
+    direction: "inbound" | "outbound";
+    status: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+    from: string;
+    to: string;
+    durationSec: number | null;
+    createdAt: string;
+    endedAt: string | null;
+    mode: "ai" | "bridge";
+    metadata: Record<string, unknown> | null;
+    summary: string | null;
+    leadStatus: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation" | null;
+    sentiment: "positive" | "negative" | "neutral" | "mixed" | null;
+    sentimentTrend: "improving" | "steady" | "worsening" | null;
+    variables: Record<string, string | number | boolean | null> | null;
+    recorded: boolean;
+  })[];
+  nextCursor: string | null;
+};
+
+export type GetCallResult = {
+  id: string;
+  employeeId: string;
+  conversationId: string | null;
+  direction: "inbound" | "outbound";
+  status: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+  from: string;
+  to: string;
+  durationSec: number | null;
+  createdAt: string;
+  endedAt: string | null;
+  mode: "ai" | "bridge";
+  metadata: Record<string, unknown> | null;
+  summary: string | null;
+  leadStatus: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation" | null;
+  sentiment: "positive" | "negative" | "neutral" | "mixed" | null;
+  sentimentTrend: "improving" | "steady" | "worsening" | null;
+  variables: Record<string, string | number | boolean | null> | null;
+  recorded: boolean;
+  transcript: ({
+    speaker: "customer" | "employee" | "agent" | "salesperson";
+    text: string;
+    offsetMs: number;
+  })[];
+  recordingUrl: string | null;
+};
+
+export type ListPhoneNumbersResult = {
+  data: ({
+    id: string;
+    number: string;
+    provider: string;
+    employeeId: string;
+    via: "account" | "sip";
+    verified: boolean;
+    routing: "ai" | "bridge";
+    health: {
+      calls: number;
+      answerRate: number | null;
+      level: "unknown" | "good" | "watch" | "poor";
+    };
+    createdAt: string;
+  })[];
+};
+
+export type AddCallConsentsBody = {
+  phones: string[];
+  source: string;
+};
+
+export type AddCallConsentsResult = {
+  added: number;
+};
+
+export type WithdrawCallConsentResult = {
+  withdrawn: true;
+};
+
+export type ListDestinationsResult = {
+  data: ({
+    id: string;
+    employeeId: string;
+    name: string;
+    type: string;
+    config: Record<string, unknown>;
+    filters: {
+      outcomes: ("completed" | "no_answer" | "busy" | "failed" | "canceled")[];
+      sendFor: "all" | "inbound" | "outbound";
+      leadStatuses: ("interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation")[];
+    };
+    include: {
+      summary: boolean;
+      transcript: boolean;
+      variables: boolean;
+      recording: boolean;
+    };
+    enabled: boolean;
+    createdAt: string;
+  })[];
+};
+
+export type CreateDestinationBody = {
+  name: string;
+  config: {
+    type: "webhook";
+    url: string;
+  } | {
+    type: "email";
+    to: string[];
+  } | {
+    type: "slack";
+    url: string;
+  } | {
+    type: "sheets";
+    url: string;
+  } | {
+    type: "crm";
+    connectionId: string;
+  } | {
+    type: "whatsapp";
+    to: string[];
+    template?: {
+      name: string;
+      language: string;
+      contentSid?: string;
+    };
+  } | {
+    type: "sms";
+    phoneNumberId: string;
+    to: string[];
+    dlt?: {
+      entityId: string;
+      senderId: string;
+      templateId: string;
+    };
+  };
+  filters?: {
+    outcomes?: ("completed" | "no_answer" | "busy" | "failed" | "canceled")[];
+    sendFor?: "all" | "inbound" | "outbound";
+    leadStatuses?: ("interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation")[];
+  };
+  include?: {
+    summary?: boolean;
+    transcript?: boolean;
+    variables?: boolean;
+    recording?: boolean;
+  };
+  enabled?: boolean;
+};
+
+export type CreateDestinationResult = {
+  destination: {
+    id: string;
+    employeeId: string;
+    name: string;
+    type: string;
+    config: Record<string, unknown>;
+    filters: {
+      outcomes: ("completed" | "no_answer" | "busy" | "failed" | "canceled")[];
+      sendFor: "all" | "inbound" | "outbound";
+      leadStatuses: ("interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation")[];
+    };
+    include: {
+      summary: boolean;
+      transcript: boolean;
+      variables: boolean;
+      recording: boolean;
+    };
+    enabled: boolean;
+    createdAt: string;
+  };
+  secret: string | null;
+};
+
+export type DeleteDestinationResult = {
+  deleted: true;
+};
+
+export type CreateCallListBody = {
+  name: string;
+  employeeId: string;
+  phoneNumberIds?: string[];
+  maxAttempts?: number;
+  retryAfterMinutes?: number;
+  window?: {
+    timezone: string;
+    days: ({
+      day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+      enabled: boolean;
+      start: string;
+      end: string;
+    })[];
+  } | null;
+  defaultCountryCode?: string;
+  maxConcurrent?: number;
+  skipCalledWithinDays?: number | null;
+  retryMinutes?: number[];
+  retryNoConversation?: boolean;
+  bestTimeRetry?: boolean;
+  rescheduleCallbacks?: boolean;
+  dailyCapPerNumber?: number | null;
+  maxInFlight?: number | null;
+  budgetUsd?: number | null;
+  rows: {
+    phone: string;
+    name?: string;
+    location?: string;
+    budget?: string;
+    data?: Record<string, string>;
+  }[];
+};
+
+export type CreateCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+export type GetCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+export type StartCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+export type PauseCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
+export type CancelCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+};
+
 export type ListCallListsResult = {
   data: ({
     id: string;

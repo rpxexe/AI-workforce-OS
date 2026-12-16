@@ -274,6 +274,7 @@ function ComboboxChip({
 
 function ComboboxChipsInput({
   className,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept out of props: an input takes no children
   children,
   ...props
 }: ComboboxPrimitive.Input.Props) {

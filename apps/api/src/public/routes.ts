@@ -25,6 +25,7 @@ import {
   type StreamEvent,
   type UsageLimiter,
   type BridgeCall,
+  type PlaceCall,
   type CallListStatus,
   type BroadcastSummary,
   type CreateBroadcast,
@@ -44,7 +45,10 @@ import { resolveConversation } from "../inbox.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
 import { insightRange, whatsappInsights } from "../whatsapp-insights.ts";
-import { addRowsToList } from "../call-lists.ts";
+import { addRowsToList, type CallListActions } from "../call-lists.ts";
+import type { DestinationActions } from "../destinations.ts";
+import { healthOf } from "../number-health.ts";
+import { addConsents, withdrawConsent } from "../call-consents.ts";
 import { broadcastSummary, listBroadcasts } from "../broadcasts.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
@@ -62,6 +66,10 @@ import {
   toWorkflow,
   workflowInclude,
   toPlacedCall,
+  toCall,
+  toCallListDetail,
+  toCallRecord,
+  toDestination,
 } from "./serialize.ts";
 
 /** The channel name of conversations started through the API. */
@@ -85,8 +93,16 @@ type Deps = {
   knowledge: { uploadDocument: (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyRequest["log"]) => Promise<{ id: string }> };
   /** Per-key request counts, shared by every API instance. */
   count: Counter;
-  /** Human bridge click-to-call (voice routes' placeBridgeCall). */
-  calls?: { bridge: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, body: BridgeCall) => Promise<Prisma.CallGetPayload<object>> };
+  calls: {
+    /** Human bridge click-to-call (voice routes' placeBridgeCall). */
+    bridge: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, body: BridgeCall) => Promise<Prisma.CallGetPayload<object>>;
+    /** An AI call from the employee (voice routes' placeCall). */
+    place: (scope: { organizationId: string; workspaceId: string; createdBy: string | null }, employeeId: string, body: PlaceCall) => Promise<Prisma.CallGetPayload<object>>;
+    /** A signed link to a call's recording; null when the server has no public address. */
+    recordingLink: (callId: string) => string | null;
+  };
+  callLists: CallListActions;
+  destinations: DestinationActions;
   /** WhatsApp broadcasts (broadcastRoutes): create and launch. */
   broadcasts?: { createAndLaunch: (scope: { organizationId: string; workspaceId: string }, body: CreateBroadcast, createdBy: string) => Promise<BroadcastSummary> };
 };
@@ -464,6 +480,97 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
       return revokeDemoLink(tenant, params.id);
     },
 
+    async placeCall({ params, body }, { key, tenant }) {
+      return toPlacedCall(await deps.calls.place({ ...tenant, createdBy: `api:${key.id}` }, params.id, body));
+    },
+
+    async listCalls({ query }, { tenant }) {
+      const rows = await prisma.call.findMany({
+        where: {
+          ...tenant,
+          ...(query.employeeId && { employeeId: query.employeeId }),
+          ...(query.direction && { direction: query.direction.toUpperCase() as "INBOUND" }),
+          ...(query.status && { status: query.status.toUpperCase() as "COMPLETED" }),
+          ...(query.leadStatus && { leadStatus: query.leadStatus }),
+        },
+        include: { recording: { select: { id: true } } },
+        ...paged(query),
+      });
+      return pageOf(rows, query.limit, toCallRecord);
+    },
+
+    async getCall({ params }, { tenant }) {
+      const call = await prisma.call.findFirst({
+        where: { id: params.id, ...tenant },
+        include: { recording: { select: { id: true } }, transcript: { orderBy: { offsetMs: "asc" } } },
+      });
+      if (!call) throw notFound("Call");
+      const { transcript, recordingUrl } = toCall(call, { transcript: call.transcript, recordingUrl: call.recording && deps.calls.recordingLink(call.id) });
+      return { ...toCallRecord(call), transcript, recordingUrl };
+    },
+
+    async listPhoneNumbers(_input, { tenant }) {
+      const numbers = await prisma.phoneNumber.findMany({ where: tenant, orderBy: { createdAt: "asc" } });
+      const health = await healthOf(tenant.organizationId, numbers.map((n) => n.number));
+      return {
+        data: numbers.map((n) => ({
+          id: n.id,
+          number: n.number,
+          provider: n.provider,
+          employeeId: n.employeeId,
+          via: n.via as "account" | "sip",
+          verified: n.via !== "sip" || !!n.verifiedAt,
+          routing: n.routing as "ai" | "bridge",
+          health: health.get(n.number)!,
+          createdAt: n.createdAt.toISOString(),
+        })),
+      };
+    },
+
+    async addCallConsents({ body }, { key, tenant }) {
+      return addConsents(tenant.organizationId, body, `api:${key.id}`);
+    },
+
+    async withdrawCallConsent({ params }, { tenant }) {
+      await withdrawConsent(tenant.organizationId, params.phone);
+      return { withdrawn: true as const };
+    },
+
+    async listDestinations({ params }, { tenant }) {
+      return { data: (await deps.destinations.list(tenant, params.id)).map(toDestination) };
+    },
+
+    async createDestination({ params, body }, { key, tenant }) {
+      const { destination, secret } = await deps.destinations.create(tenant, params.id, body, `api:${key.id}`);
+      return { destination: toDestination(destination), secret };
+    },
+
+    async deleteDestination({ params }, { tenant }) {
+      await deps.destinations.remove(tenant, params.id, params.destinationId);
+      return { deleted: true as const };
+    },
+
+    async createCallList({ body }, { key, tenant }) {
+      const rows = body.rows.map((r, i) => ({ ...r, row: i + 1 }));
+      return toCallListDetail(await deps.callLists.create(tenant, { ...body, rows }, `api:${key.id}`));
+    },
+
+    async getCallList({ params }, { tenant }) {
+      return toCallListDetail(await deps.callLists.get(tenant, params.id));
+    },
+
+    async startCallList({ params }, { tenant }) {
+      return toCallListDetail(await deps.callLists.start(tenant, params.id));
+    },
+
+    async pauseCallList({ params }, { tenant }) {
+      return toCallListDetail(await deps.callLists.pause(tenant, params.id));
+    },
+
+    async cancelCallList({ params }, { tenant }) {
+      return toCallListDetail(await deps.callLists.cancel(tenant, params.id));
+    },
+
     async listCallLists(_input, { tenant }) {
       const lists = await prisma.callList.findMany({ where: tenant, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, name: true, employeeId: true, status: true, createdAt: true } });
       const counts = await prisma.callListEntry.groupBy({ by: ["callListId", "status"], where: { callListId: { in: lists.map((l) => l.id) } }, _count: { _all: true } });
@@ -489,7 +596,6 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
     },
 
     async bridgeCall({ body }, { key, tenant }) {
-      if (!deps.calls) throw httpError(503, "Voice is not configured on this server");
       return toPlacedCall(await deps.calls.bridge({ ...tenant, createdBy: `api:${key.id}` }, body));
     },
 

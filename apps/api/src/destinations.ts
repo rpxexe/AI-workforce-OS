@@ -8,6 +8,7 @@ import {
   destinationIncludeSchema,
   SECRET_URL_TYPES,
   updateDestinationSchema,
+  type CreateDestination,
   type CreatedDestination,
   type DestinationAttempt,
   type DestinationConfig,
@@ -31,6 +32,7 @@ const destinationParams = params.extend({ destinationId: z.string().min(1) });
 export const hint = (url: string) => `…${url.slice(-6)}`;
 
 type Row = Prisma.CallDestinationGetPayload<object>;
+type Tenant = { organizationId: string; workspaceId: string };
 
 export function destinationRoutes(app: FastifyInstance, authenticate: Authenticate, deps: { secret: string | null; postCall: Pick<PostCallService, "sendTest"> }) {
   const { member, admin, inWorkspace } = guards(authenticate);
@@ -111,20 +113,32 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
     log: d.log as DestinationAttempt[],
   });
 
+  const list = async (scope: Tenant, employeeId: string): Promise<DestinationInfo[]> => {
+    await employeeIn(scope, employeeId);
+    return info(await prisma.callDestination.findMany({ where: { employeeId, ...within(scope) }, orderBy: { createdAt: "asc" } }));
+  };
+  const remove = async (scope: Tenant, employeeId: string, id: string) => {
+    const row = await findDestination(scope, employeeId, id);
+    await prisma.callDestination.delete({ where: { id: row.id } }); // its deliveries go with it
+  };
+
   const base = "/workspaces/:workspaceId/employees/:employeeId/destinations";
 
   app.get(base, async (req): Promise<DestinationInfo[]> => {
     const { workspaceId, employeeId } = params.parse(req.params);
-    const scope = await inWorkspace(member(req), workspaceId);
-    await employeeIn(scope, employeeId);
-    return info(await prisma.callDestination.findMany({ where: { employeeId, ...within(scope) }, orderBy: { createdAt: "asc" } }));
+    return list(await inWorkspace(member(req), workspaceId), employeeId);
   });
 
   app.post(base, async (req, reply): Promise<CreatedDestination> => {
     const { workspaceId, employeeId } = params.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
+    const created = await create(scope, employeeId, createDestinationSchema.parse(req.body), scope.userId);
+    reply.code(201);
+    return created;
+  });
+
+  const create = async (scope: Tenant, employeeId: string, body: CreateDestination, createdBy: string): Promise<CreatedDestination> => {
     await employeeIn(scope, employeeId);
-    const body = createDestinationSchema.parse(req.body);
     const stored = await store(scope, body.config);
     const row = await prisma.callDestination.create({
       data: {
@@ -137,12 +151,11 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
         filters: body.filters,
         include: body.include,
         enabled: body.enabled,
-        createdBy: scope.userId,
+        createdBy,
       },
     });
-    reply.code(201);
     return { destination: (await info([row]))[0]!, secret: stored.secret };
-  });
+  };
 
   app.patch(`${base}/:destinationId`, async (req): Promise<DestinationInfo> => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
@@ -170,8 +183,7 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
   app.delete(`${base}/:destinationId`, async (req, reply) => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
-    const row = await findDestination(scope, employeeId, destinationId);
-    await prisma.callDestination.delete({ where: { id: row.id } }); // its deliveries go with it
+    await remove(scope, employeeId, destinationId);
     return reply.code(204).send();
   });
 
@@ -208,4 +220,8 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
     if (count === 0) throw httpError(409, "This delivery is already waiting to be sent");
     return toDelivery(await prisma.callDelivery.findUniqueOrThrow({ where: { id: deliveryId } }));
   });
+
+  /** The same actions for the public API; the caller has authorized the tenant ids. */
+  return { list, create, remove };
 }
+export type DestinationActions = ReturnType<typeof destinationRoutes>;

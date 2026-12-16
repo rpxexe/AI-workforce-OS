@@ -3,6 +3,7 @@
 import type { CallSummary, PhoneNumberInfo } from "@workforce/shared";
 import { PhoneForwarded } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { useTeam } from "@/components/settings/team-phones";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,8 @@ export function BridgeCallDialog({ workspaceId, lead }: { workspaceId: string; l
   const usable = (numbers.data ?? []).filter((n) => n.verified);
   const [numberId, setNumberId] = useState<string>();
   const [salesperson, setSalesperson] = useState("");
+  const [person, setPerson] = useState("");
+  const team = (useTeam(open).team ?? []).filter((m) => m.phone);
   const [busy, setBusy] = useState(false);
   const chosen = numberId ?? usable[0]?.id;
 
@@ -32,7 +35,7 @@ export function BridgeCallDialog({ workspaceId, lead }: { workspaceId: string; l
     try {
       await api<CallSummary>(`${base}/calls/bridge`, {
         method: "POST",
-        body: { phoneNumberId: chosen, salesperson: salesperson.trim(), lead },
+        body: { phoneNumberId: chosen, salesperson: salesperson.trim(), lead, ...(person && { salespersonId: person }) },
         toast: { loading: "Placing the call…", success: `Ringing ${salesperson.trim()}, then ${lead}` },
       });
       setOpen(false);
@@ -74,9 +77,36 @@ export function BridgeCallDialog({ workspaceId, lead }: { workspaceId: string; l
               </SelectContent>
             </Select>
           </div>
+          {team.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="bridge-person">Team member</Label>
+              <Select
+                value={person}
+                onValueChange={(id) => {
+                  setPerson(id);
+                  setSalesperson(team.find((m) => m.userId === id)?.phone ?? "");
+                }}
+              >
+                <SelectTrigger id="bridge-person" className="w-full">
+                  <SelectValue placeholder="Choose a person, or type a phone below" />
+                </SelectTrigger>
+                <SelectContent>
+                  {team.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>
+                      {m.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="bridge-salesperson">Salesperson&apos;s phone</Label>
-            <Input id="bridge-salesperson" value={salesperson} onChange={(e) => setSalesperson(e.target.value)} placeholder="+919811000002" inputMode="tel" className="font-mono" required />
+            <Input id="bridge-salesperson" value={salesperson} onChange={(e) => {
+                // A typed phone is no longer the chosen person's.
+                setSalesperson(e.target.value);
+                setPerson("");
+              }} placeholder="+919811000002" inputMode="tel" className="font-mono" required />
           </div>
           <DialogFooter>
             <Button type="submit" disabled={busy || !chosen || salesperson.trim() === ""}>

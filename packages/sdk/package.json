@@ -2,9 +2,8 @@
   "name": "@workforce/sdk",
   "version": "0.1.0",
   "description": "TypeScript SDK for the AI Workforce public API: typed client, paging, retries, streaming replies and webhook verification.",
-  "private": true,
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "exports": "./src/index.ts",
   "files": ["dist", "README.md"],
   "publishConfig": {

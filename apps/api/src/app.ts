@@ -69,6 +69,10 @@ import { publicRoutes } from "./public/routes.ts";
 import { webhookService } from "./public/webhooks.ts";
 import { postCallService } from "./post-call.ts";
 import { destinationRoutes } from "./destinations.ts";
+import { callConsentRoutes } from "./call-consents.ts";
+import { mcpRoutes } from "./mcp.ts";
+import { memberPhoneRoutes } from "./member-phones.ts";
+import { oauthRoutes } from "./oauth.ts";
 import { demoCapacityFromEnv, demoRoutes, demoTimeZoneFromEnv } from "./demo.ts";
 import { demoCalendarFromEnv, type DemoCalendar } from "./google-calendar.ts";
 import { claimMinute, probesFromEnv, runChecks } from "./status/checks.ts";
@@ -290,7 +294,7 @@ export async function buildApp(
   callAnalyticsRoutes(app, authenticate);
   whatsappInsightsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
-  callListRoutes(app, authenticate, { minutePriceUsd });
+  const callLists = callListRoutes(app, authenticate, { minutePriceUsd });
   sheetRoutes(app, authenticate);
   demoLinkRoutes(app, authenticate);
   const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
@@ -636,16 +640,16 @@ export async function buildApp(
   );
   workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
-  // Phase 17: the public API (/v1, API keys), and what the dashboard manages for it: keys and webhook endpoints.
-  publicRoutes(app, { ai, engine, employees: employeeActions, knowledge: knowledgeActions, count: shared.count, calls: { bridge: voice.placeBridgeCall }, broadcasts });
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
+  const linkOf = (callId: string) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null);
+  // Phase 17: what the dashboard manages for the public API: keys and webhook endpoints.
   const webhooks = webhookService({
     secret: credentialsKey,
     previousSecret: previousSecretFromEnv(),
     fetch: options.webhooks?.fetch ?? safeFetch,
     log: app.log,
-    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+    recordingLink: linkOf,
   });
   developerRoutes(app, authenticate, { secret: credentialsKey, webhooks });
 
@@ -661,10 +665,28 @@ export async function buildApp(
     fetch: options.webhooks?.fetch ?? safeFetch,
     secret: credentialsKey,
     previousSecret: previousSecretFromEnv(),
-    recordingLink: (callId) => (voiceConfig.publicUrl && voiceConfig.secret ? recordingLink(voiceConfig.publicUrl, voiceConfig.secret, callId) : null),
+    recordingLink: linkOf,
     log: app.log,
   });
-  destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
+  const destinations = destinationRoutes(app, authenticate, { secret: credentialsKey, postCall });
+  // Phase 17: the public API (/v1, API keys).
+  publicRoutes(app, {
+    ai,
+    engine,
+    employees: employeeActions,
+    knowledge: knowledgeActions,
+    count: shared.count,
+    calls: { bridge: voice.placeBridgeCall, place: voice.placeCall, recordingLink: linkOf },
+    broadcasts,
+    callLists,
+    destinations,
+  });
+  // Phase G2: the hosted MCP server over /v1, and how AI tools sign in to it.
+  const apiUrl = voiceConfig.publicUrl?.replace(/\/+$/, "") || null;
+  mcpRoutes(app, { count: shared.count, publicUrl: apiUrl });
+  oauthRoutes(app, authenticate, { secret: credentialsKey, publicUrl: apiUrl, dashboardOrigin, count: shared.count });
+  callConsentRoutes(app, authenticate);
+  memberPhoneRoutes(app, authenticate);
   const callAlerts = callAlertService({ mailer, fetch: options.webhooks?.fetch ?? safeFetch, secret: credentialsKey, previousSecret: previousSecretFromEnv(), log: app.log });
   callAlertRoutes(app, authenticate, { secret: credentialsKey, service: callAlerts });
   const callAudits = callAuditService({

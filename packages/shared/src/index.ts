@@ -21,6 +21,7 @@ export * from "./knowledge.ts";
 export * from "./customer.ts";
 export * from "./tool.ts";
 export * from "./voice.ts";
+export * from "./numbers.ts";
 export * from "./call-analytics.ts";
 export * from "./call-list.ts";
 export * from "./csv.ts";

@@ -192,7 +192,32 @@ export function createClient(options: ClientOptions) {
       /** The page stops working at once. */
       revoke: (demoLinkId: string, opts?: RequestOptions) => request<T.RevokeDemoLinkResult>("DELETE", `/v1/demo-links/${id(demoLinkId)}`, { idempotent: true, ...opts }),
     },
+    phoneNumbers: {
+      /** The workspace's numbers, each with its health (the answer rate of its recent calls). */
+      list: (opts?: RequestOptions) => request<T.ListPhoneNumbersResult>("GET", "/v1/phone-numbers", opts),
+    },
+    callConsents: {
+      /** Consent to promotional calls: calls from an Indian 140 number need it. */
+      add: (body: T.AddCallConsentsBody, opts?: RequestOptions) => request<T.AddCallConsentsResult>("POST", "/v1/call-consents", { body, idempotent: true, ...opts }),
+      withdraw: (phone: string, opts?: RequestOptions) => request<T.WithdrawCallConsentResult>("DELETE", `/v1/call-consents/${id(phone)}`, opts),
+    },
+    destinations: {
+      /** Where the employee's finished calls are sent. */
+      list: (employeeId: string, opts?: RequestOptions) => request<T.ListDestinationsResult>("GET", `/v1/employees/${id(employeeId)}/destinations`, opts),
+      /** Not retried. A webhook's signing secret is in this answer only. */
+      create: (employeeId: string, body: T.CreateDestinationBody, opts?: RequestOptions) =>
+        request<T.CreateDestinationResult>("POST", `/v1/employees/${id(employeeId)}/destinations`, { body, ...opts }),
+      delete: (employeeId: string, destinationId: string, opts?: RequestOptions) =>
+        request<T.DeleteDestinationResult>("DELETE", `/v1/employees/${id(employeeId)}/destinations/${id(destinationId)}`, opts),
+    },
     callLists: {
+      /** A draft; `start` begins calling. */
+      create: (body: T.CreateCallListBody, opts?: RequestOptions) => request<T.CreateCallListResult>("POST", "/v1/call-lists", { body, idempotent: true, ...opts }),
+      /** A list with its contacts counted per status. */
+      get: (callListId: string, opts?: RequestOptions) => request<T.GetCallListResult>("GET", `/v1/call-lists/${id(callListId)}`, opts),
+      start: (callListId: string, opts?: RequestOptions) => request<T.StartCallListResult>("POST", `/v1/call-lists/${id(callListId)}/start`, opts),
+      pause: (callListId: string, opts?: RequestOptions) => request<T.PauseCallListResult>("POST", `/v1/call-lists/${id(callListId)}/pause`, opts),
+      cancel: (callListId: string, opts?: RequestOptions) => request<T.CancelCallListResult>("POST", `/v1/call-lists/${id(callListId)}/cancel`, opts),
       /** The workspace's call lists, newest first (at most 100). */
       list: (opts?: RequestOptions) => request<T.ListCallListsResult>("GET", "/v1/call-lists", opts),
       /** Adds contacts to a running list; each is checked like a new list. A completed list runs again. */
@@ -208,6 +233,12 @@ export function createClient(options: ClientOptions) {
       get: (broadcastId: string, opts?: RequestOptions) => request<T.GetBroadcastResult>("GET", `/v1/broadcasts/${id(broadcastId)}`, opts),
     },
     calls: {
+      /** The published employee calls someone. */
+      place: (employeeId: string, body: T.PlaceCallBody, opts?: RequestOptions) =>
+        request<T.PlaceCallResult>("POST", `/v1/employees/${id(employeeId)}/calls`, { body, idempotent: true, ...opts }),
+      list: (query: T.ListCallsQuery = {}, opts?: RequestOptions) => request<T.ListCallsResult>("GET", "/v1/calls", { query, ...opts }),
+      /** A call with its transcript, analysis and a recording link valid for 7 days. */
+      get: (callId: string, opts?: RequestOptions) => request<T.GetCallResult>("GET", `/v1/calls/${id(callId)}`, opts),
       /** Rings the salesperson from one of your numbers, then connects them to the lead; both hear that the call is recorded. */
       bridge: (body: T.BridgeCallBody, opts?: RequestOptions) => request<T.BridgeCallResult>("POST", "/v1/calls/bridge", { body, idempotent: true, ...opts }),
     },

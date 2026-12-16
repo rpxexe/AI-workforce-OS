@@ -129,7 +129,7 @@ const KEEP_LABELS: Record<string, string> = { "0": "Stop it now", "1": "For 1 ho
 const ipsOf = (text: string) => text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 
 /** A list of switches, one per choice. */
-function Choices<T extends string>({ all, labels, value, onChange, idPrefix }: { all: readonly T[]; labels: Record<T, string>; value: T[]; onChange: (next: T[]) => void; idPrefix: string }) {
+export function Choices<T extends string>({ all, labels, value, onChange, idPrefix }: { all: readonly T[]; labels: Record<T, string>; value: T[]; onChange: (next: T[]) => void; idPrefix: string }) {
   return (
     <div className="flex flex-col gap-2">
       {all.map((item) => (
@@ -149,7 +149,7 @@ function Choices<T extends string>({ all, labels, value, onChange, idPrefix }: {
   );
 }
 
-function WorkspacePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+export function WorkspacePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const { workspaces = [] } = useWorkspaces();
   return (
     <Select value={value} onValueChange={onChange}>
