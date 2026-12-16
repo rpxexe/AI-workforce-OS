@@ -94,7 +94,7 @@ const COMMAND_PAGES: PlatformCommandPage[] = [
   { ...ACCOUNT, group: "Account" },
 ].map((page) => ({ ...page, key: GO_KEYS[page.href] }));
 
-/** The platform frame, separate from the organization app shell: no Clerk session, organization or workspace. */
+/** The platform frame, separate from the organization app shell: no customer session, organization or workspace. */
 export function PlatformShell({ children, defaultOpen }: { children: ReactNode; defaultOpen: boolean }) {
   const pathname = usePathname();
   // Outside the organization app shell, so it brings its own TooltipProvider (RelativeTime and others need one).

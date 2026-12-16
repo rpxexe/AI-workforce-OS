@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import type { CustomerCounts, CustomerFilter, CustomerPage, CustomerSummary } from "@workforce/shared";
 import { Activity, AtSign, Building2, ChevronRight, Download, Mail, Phone, Search, SearchX, Users } from "lucide-react";
 import Link from "next/link";

@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 19: platform admins. One role, plus a per-admin "Marketplace reviewer" switch (review moved here from Clerk user ids). New admins are invited (a one-time enrollment link to hand over); an admin who lost the
+// Phase 19: platform admins. One role, plus a per-admin "Marketplace reviewer" switch (review moved here from customer user ids). New admins are invited (a one-time enrollment link to hand over); an admin who lost the
 // authenticator and the recovery codes gets a 2FA reset (sessions end, re-enrollment through a new link).
 import type { PlatformAdminInfo, PlatformEnrollmentLink, PlatformMe } from "@workforce/shared";
 import { Check, CircleCheck, ClipboardCheck, Clock, Copy, EllipsisVertical, KeyRound, LinkIcon, Lock, Mail, ShieldUser, UserCheck, UserPlus, UserRound, UserX } from "lucide-react";

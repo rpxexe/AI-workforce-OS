@@ -2,7 +2,7 @@
 
 // The call log's extra filters (in a popover) and saved views (a menu). The filters are one object, keyed by
 // CALL_VIEW_KEYS, so a saved view is applied in one step.
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { ADMIN_ROLE, LEAD_STATUS_LABELS, LEAD_STATUSES, SENTIMENTS, type CALL_VIEW_KEYS, type SavedCallView } from "@workforce/shared";
 import { Bookmark, Check, ListFilter, Trash2 } from "lucide-react";
 import { useState } from "react";

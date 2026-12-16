@@ -32,8 +32,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
           <AutoTheme />
-          {/* Clerk is provided by the app, auth and platform layouts only (AuthProvider), so the public landing and
-              status pages never load Clerk's script. Layouts that read the request need this Suspense with cacheComponents. */}
+          {/* Who is signed in is loaded by the app and auth layouts only (AuthProvider), so the public landing and
+              status pages never ask. Layouts that read the request need this Suspense with cacheComponents. */}
           <Suspense>{children}</Suspense>
           {/* Every action's result (success, error, loading) is announced here; see `toast` in lib/api.ts. */}
           <Toaster position="bottom-right" closeButton />

@@ -73,7 +73,7 @@ export function AuditTable({ rows, showOrganization = false }: { rows: PlatformA
         {rows.map((r) => {
           const Icon = CATEGORIES[categoryOf(r.action) ?? "admins"].icon;
           const detail = describe(r);
-          const actor = r.actorEmail ?? (r.actorId === "cli" ? "Server command line" : r.actorId === "clerk-webhook" ? "Clerk" : r.actorId);
+          const actor = r.actorEmail ?? (r.actorId === "cli" ? "Server command line" : r.actorId === "clerk-webhook" ? "Clerk" : r.actorId.startsWith("user_") ? "The organization's owner" : r.actorId);
           return (
             <TableRow key={r.id}>
               <TableCell className="max-w-80">
@@ -123,7 +123,7 @@ function describe(r: PlatformAuditEntry) {
     const after = Object.entries((d.after ?? {}) as Record<string, number>);
     return after.length ? after.map(([k, v]) => `${k} ${v}`).join(", ") : "Back to the plan's limits";
   }
-  if (r.action === "deleted") return "Rows removed after Clerk's deletion";
+  if (r.action === "deleted") return "All its data was removed";
   if (["admin_invited", "two_factor_reset", "admin_disabled", "admin_enabled", "marketplace_reviewer_granted", "marketplace_reviewer_revoked"].includes(r.action)) return String(d.email ?? "");
   if (r.action === "marketplace_version_approved" || r.action === "marketplace_version_rejected") return [d.version, d.notes].filter(Boolean).join(" · ");
   if (r.action === "marketplace_report_resolved") return String(d.resolution ?? "");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { defaultEmployeeConfig, EVAL_DIMENSION_LABELS, KPI_LABELS, type EmployeeDetail, type ImprovementDetail, type SuggestionStage } from "@workforce/shared";
 import { ArrowLeft, Check, CircleCheck, CircleDot, FlaskConical, X } from "lucide-react";
 import Link from "next/link";

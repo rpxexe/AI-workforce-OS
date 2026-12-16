@@ -1,31 +1,23 @@
-import { ClerkProvider } from "@clerk/nextjs";
+"use client";
 
-// Clerk components read the shadcn tokens, so they follow light and dark mode with the rest of the app.
-const clerkAppearance = {
-  variables: {
-    colorPrimary: "var(--primary)",
-    colorPrimaryForeground: "var(--primary-foreground)",
-    colorBackground: "var(--popover)",
-    colorForeground: "var(--popover-foreground)",
-    colorMuted: "var(--muted)",
-    colorMutedForeground: "var(--muted-foreground)",
-    colorNeutral: "var(--foreground)",
-    colorInput: "var(--background)",
-    colorInputForeground: "var(--foreground)",
-    colorBorder: "var(--border)",
-    colorRing: "var(--ring)",
-    colorDanger: "var(--destructive)",
-    // Capped: Clerk scales this up for its cards and modals, and the theme's large radius made them balloon and misalign.
-    borderRadius: "min(var(--radius), 0.75rem)",
-    fontFamily: "var(--font-sans)",
-  },
-};
+import { useEffect, type ReactNode } from "react";
+import { loadSession, openFresh, useAuth } from "@/lib/auth-client";
 
-/** Clerk for the signed-in areas (app, sign-in/up, platform). Not in the root layout: marketing pages must not load it. */
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  return (
-    <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" appearance={clerkAppearance}>
-      {children}
-    </ClerkProvider>
-  );
+/**
+ * Loads who is signed in, for the app and the sign-in pages, and looks again when the person comes back to the tab. Not in the
+ * root layout: marketing and platform pages must not ask. `required`: someone signed out goes to the sign-in page, then back.
+ */
+export function AuthProvider({ required = false, children }: { required?: boolean; children: ReactNode }) {
+  const { isLoaded, userId } = useAuth();
+  useEffect(() => {
+    const look = () => void (document.hidden || loadSession());
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+  const signedOut = required && isLoaded && !userId;
+  useEffect(() => {
+    if (signedOut) openFresh(`/sign-in?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }, [signedOut]);
+  return children;
 }

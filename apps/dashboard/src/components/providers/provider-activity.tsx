@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { PROVIDER_TYPE_LABELS, providerMeta, type ProviderAuditEntry, type ProviderAuditPage, type ProviderMetric, type ProviderSettings, type ProviderType } from "@workforce/shared";
 import { Activity, ScrollText } from "lucide-react";
 import { useState } from "react";

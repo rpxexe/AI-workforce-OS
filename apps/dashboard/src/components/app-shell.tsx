@@ -1,6 +1,5 @@
 "use client";
 
-import { OrganizationList, OrganizationSwitcher, useAuth } from "@clerk/nextjs";
 import {
   BookOpen,
   Bot,
@@ -35,6 +34,7 @@ import { AvoWindow } from "@/components/assistant";
 import { CommandMenu } from "@/components/command-menu";
 import { Logo, LogoMark } from "@/components/logo";
 import { NavUser } from "@/components/nav-user";
+import { ChooseOrganization, OrganizationSwitcher } from "@/components/organization/switcher";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
 import { ErrorState } from "@/components/states";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
@@ -72,6 +72,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useAuth } from "@/lib/auth-client";
 import { LiveNotifications, useWaitingCount } from "@/lib/live";
 import { useStored, writeStored } from "@/lib/stored";
 import { cn } from "@/lib/utils";
@@ -387,18 +388,6 @@ function WorkspaceGate({ children }: { children: ReactNode }) {
   return children;
 }
 
-function ChooseOrganization() {
-  return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-10 text-center">
-      <h1 className="text-xl font-semibold tracking-tight">Choose an organization</h1>
-      <p className="text-sm text-muted-foreground">
-        Everything in Avoxbot belongs to an organization. Create one, or pick one you have been invited to.
-      </p>
-      <OrganizationList hidePersonal afterSelectOrganizationUrl="/dashboard" afterCreateOrganizationUrl="/dashboard" />
-    </div>
-  );
-}
-
 /** G then this letter opens the page (shown in the command menu). */
 const GO_KEYS: Record<string, string> = {
   "/dashboard": "d",
@@ -457,7 +446,7 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               <div className="flex items-center justify-end gap-2">
                 {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
                 {orgId && <AvoWindow />}
-                <OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/dashboard" afterCreateOrganizationUrl="/dashboard" />
+                <OrganizationSwitcher />
                 <ThemeToggle />
               </div>
             </header>

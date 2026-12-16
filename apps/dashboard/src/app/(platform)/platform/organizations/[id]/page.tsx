@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 19: one organization as platform admins see it: plan, limits with use, counts, recent failures, Clerk members, provider
+// Phase 19: one organization as platform admins see it: plan, limits with use, counts, recent failures, members, provider
 // connection names and hints, and the actions (suspend/reinstate, custom limits, delete). Never messages, memory, documents or secrets.
 import { LIMIT_KEYS, LIMIT_LABELS, PLANS, type LimitKey, type OrganizationHealth, type PlatformOrganizationDetail } from "@workforce/shared";
 import {
@@ -365,8 +365,7 @@ function Overview({ data }: { data: PlatformOrganizationDetail }) {
 }
 
 function Members({ members }: { members: PlatformOrganizationDetail["members"] }) {
-  if (members === null) return <EmptyState icon={Users} title="Members unavailable" description="Clerk could not be asked. Check CLERK_SECRET_KEY on the API server." />;
-  if (members.length === 0) return <EmptyState icon={Users} title="No members" description="Clerk lists nobody in this organization." />;
+  if (members.length === 0) return <EmptyState icon={Users} title="No members" description="Nobody belongs to this organization." />;
   return (
     <Card className="gap-0 py-0">
       <Table>
@@ -378,8 +377,8 @@ function Members({ members }: { members: PlatformOrganizationDetail["members"] }
         </TableHeader>
         <TableBody>
           {members.map((m, i) => {
-            const name = m.name ?? m.email ?? "Unknown";
-            const role = m.role.replace(/^org:/, "");
+            const name = m.name || m.email;
+            const role = m.role;
             return (
               <TableRow key={`${m.email}-${i}`}>
                 <TableCell>
@@ -392,7 +391,7 @@ function Members({ members }: { members: PlatformOrganizationDetail["members"] }
                   </span>
                 </TableCell>
                 <TableCell className="text-right">
-                  <Badge variant={role === "admin" ? "secondary" : "outline"}>{role}</Badge>
+                  <Badge variant={role !== "member" ? "secondary" : "outline"}>{role}</Badge>
                 </TableCell>
               </TableRow>
             );
@@ -635,7 +634,7 @@ function DeleteDialog({ open, path, data, onClose }: Omit<DialogProps, "onDone">
       await api(path, {
         method: "DELETE",
         body: { confirmName: confirm },
-        toast: { success: "Deleted in Clerk", description: "Its data here is removed when Clerk's webhook arrives, usually within seconds." },
+        toast: `${data.name} deleted`,
       });
       router.push("/platform/organizations");
     } catch {
@@ -648,7 +647,7 @@ function DeleteDialog({ open, path, data, onClose }: Omit<DialogProps, "onDone">
         <DialogHeader>
           <DialogTitle>Delete {data.name}?</DialogTitle>
           <DialogDescription>
-            This deletes the organization in Clerk; Clerk&apos;s webhook then deletes every row it owns here: employees, conversations, customers, knowledge,
+            This deletes the organization and everything it owns: employees, conversations, customers, knowledge,
             workflows, usage and invoices. It cannot be undone. An organization with an active subscription must have it cancelled in Stripe first.
           </DialogDescription>
         </DialogHeader>

@@ -188,6 +188,16 @@ test("expired, altered, foreign and signed-out tokens are refused; API keys and 
   assert.equal(fay.jar.has("signed_in"), false);
 });
 
+test("who am I: the user, their organizations with today's roles, the active one; nobody when signed out", async () => {
+  type Me = { user: { email: string } | null; orgId: string | null; organizations: { id: string; name: string; role: string }[] };
+  const me = (await bob.auth("GET", "/me")).json<Me>();
+  assert.equal(me.user!.email, bob.email);
+  assert.equal(me.orgId, orgB);
+  assert.deepEqual(me.organizations, [{ id: orgB, name: "Org B", role: "owner" }]);
+  const nobody = await browser().auth("GET", "/me");
+  assert.deepEqual([nobody.statusCode, nobody.json<Me>().user], [200, null]);
+});
+
 test("the marker cookie says only that someone is signed in; the session cookie is HttpOnly", async () => {
   const b = browser();
   const res = await b.auth("POST", "/sign-in/email", { email: cat.email, password: PASSWORD });

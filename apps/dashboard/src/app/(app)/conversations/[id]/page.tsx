@@ -13,7 +13,7 @@ import { ArrowLeft, ArrowUp, Bot, Phone, PhoneForwarded, type LucideIcon, Corner
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { useUser } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { Checkpoint, MessageSources, MessageTools, Suggestions, useToolExecutions } from "@/components/chat/message-parts";
 import { ConversationInsightCard } from "@/components/inbox/conversation-insight";
 import { LoadOnView } from "@/components/load-on-view";
@@ -308,7 +308,7 @@ function Composer({
   };
 
   // The customer sees your first name and "typing" in the web chat widget.
-  const myName = useUser().user?.firstName ?? "";
+  const myName = useAuth().user?.name.split(" ")[0] ?? "";
   const lastTypingPing = useRef(0);
   const typing = () => {
     const now = Date.now();

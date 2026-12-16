@@ -6,7 +6,7 @@
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import type { EmailProvider } from "@workforce/channels";
 import { prisma } from "@workforce/database";
-import { ADMIN_ROLE } from "@workforce/shared";
+import { orgRoleOf, type SignedIn } from "@workforce/shared";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { generateRandomString } from "better-auth/crypto";
@@ -47,6 +47,8 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
     baseURL: dashboardOrigin,
     basePath: BASE_PATH,
     trustedOrigins: [dashboardOrigin],
+    // Where a sign-in link or a Google answer that cannot be read ends, instead of a page of the library.
+    onAPIError: { errorURL: `${dashboardOrigin}/sign-in` },
     telemetry: { enabled: false },
     // Warnings only: the library's info lines name the emails people try.
     logger: { level: "warn", log: (level, message) => void log?.[level === "error" ? "error" : "warn"](`Sign-in: ${message}`) },
@@ -158,8 +160,7 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
     if (!session) return {};
     const member = session.user.members[0];
     if (!member) return { userId: sub };
-    const roles = member.role.split(",");
-    return { userId: sub, orgId: member.organizationId, orgSlug: member.organization.name, orgRole: roles.includes("owner") || roles.includes("admin") ? ADMIN_ROLE : "org:member" };
+    return { userId: sub, orgId: member.organizationId, orgSlug: member.organization.name, orgRole: orgRoleOf(member.role) };
   }
 
   return {
@@ -176,6 +177,18 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
         routes.removeAllContentTypeParsers();
         routes.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
         routes.get(`${BASE_PATH}/providers`, async () => ({ google: Boolean(google) }));
+        // Everything the dashboard's frame needs, in one request. `disableRefresh`: renewing the session also renews its cookie,
+        // which only the library's own routes send back (/token, asked every few minutes).
+        routes.get(`${BASE_PATH}/me`, async (req, reply): Promise<SignedIn> => {
+          reply.header("cache-control", "no-store");
+          const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers), query: { disableRefresh: true } });
+          if (!current) return { user: null, sessionId: null, orgId: null, organizations: [] };
+          const { id, name, email, image } = current.user;
+          const members = await prisma.member.findMany({ where: { userId: id }, orderBy: { createdAt: "asc" }, select: { role: true, organization: { select: { id: true, name: true } } } });
+          const organizations = members.map((m) => ({ ...m.organization, role: m.role }));
+          const active = current.session.activeOrganizationId;
+          return { user: { id, name, email, image: image ?? null }, sessionId: current.session.id, orgId: organizations.find((o) => o.id === active)?.id ?? null, organizations };
+        });
         routes.route({
           method: ["GET", "POST"],
           url: `${BASE_PATH}/*`,
