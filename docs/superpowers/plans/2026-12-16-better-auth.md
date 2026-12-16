@@ -112,10 +112,13 @@ Each task ends with typecheck, lint and its tests passing, and one commit. Branc
 - [ ] Settings > Profile: name, email, password, signed-in devices.
 - [ ] `nav-user.tsx`, `members.ts`, `team-phones.tsx`.
 
-### 7. Keep the existing test organizations
-- [ ] A command, `pnpm --filter @workforce/api auth:claim --email you@example.com`, makes a verified account the owner of
-      organizations that have no members. It lists them and asks before writing. Old entries made under Clerk show
-      "A teammate", and phones and assignments saved for old users must be set again.
+### 7. Copy the existing accounts from Clerk
+- [ ] A one-time command, `pnpm --filter @workforce/api auth:import-clerk`, reads users, organizations and memberships
+      from Clerk and writes them to the new tables **with the same ids**, so data, roles, assignments and saved phones
+      stay linked. It only reads from Clerk, shows what it will write, asks first, and can be run again safely.
+- [ ] Passwords are not copied: each person sets a new one through "Forgot password". Only emails Clerk has verified are
+      marked verified. Clerk's creator of an organization becomes its owner, if still an admin; otherwise its first admin.
+- [ ] Test: ids and roles are kept, a second run changes nothing, an unverified email stays unverified.
 
 ### 8. Owner checks in a browser, then Clerk is removed
 - [ ] Owner checks: sign up, verify, create an organization, invite a second email, accept, switch, reset password, sign
