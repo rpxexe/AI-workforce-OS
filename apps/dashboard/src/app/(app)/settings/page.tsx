@@ -33,10 +33,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { ConnectApps } from "@/components/developer/connect-apps";
+import { ConnectMcp } from "@/components/developer/connect-mcp";
 import { ApiKeys, Webhooks } from "@/components/developer/developer-api";
 import { formatDate } from "@/components/employees/meta";
 import { AuditLog, ProviderMetrics } from "@/components/providers/provider-activity";
 import { ProviderList, platformNames } from "@/components/providers/provider-list";
+import { TeamPhones } from "@/components/settings/team-phones";
 import { Voices } from "@/components/settings/voices";
 import { Skeleton as Skullet } from "skullet/react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/states";
@@ -371,6 +373,7 @@ function Developer() {
   return (
     <div className="flex flex-col gap-6">
       <ProviderMetrics />
+      <ConnectMcp />
       <ConnectApps />
       <Card>
         <CardHeader>
@@ -453,6 +456,7 @@ function SectionBody({ section, providers, accountTab }: { section: SectionId; p
             description="Phone accounts that carry your numbers. The voices and transcription calls use are under AI Providers."
           />
           {list("telephony")}
+          <TeamPhones />
         </>
       );
     case "voices":

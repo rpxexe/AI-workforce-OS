@@ -23,7 +23,8 @@ export const MCP_TOOLS: Map<string, Tool> = new Map(
     .filter(([operation]) => !EXCLUDED.includes(operation))
     .map(([operation, spec]) => {
       const fields = z.object({ ...spec.params?.shape, ...spec.query?.shape, ...spec.body?.shape });
-      const { $schema: _schema, ...inputSchema } = z.toJSONSchema(fields, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+      const inputSchema = z.toJSONSchema(fields, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+      delete inputSchema.$schema;
       const name = snake(operation);
       return [name, { spec, info: { name, description: spec.summary, inputSchema, annotations: { readOnlyHint: spec.method === "GET" } } }];
     }),

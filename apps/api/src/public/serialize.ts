@@ -150,7 +150,9 @@ export const toPlacedCall = (c: Prisma.CallGetPayload<object>): PublicPlacedCall
 
 /** A call at any moment: toCall's fields with the running statuses, without transcript and recording link. */
 export const toCallRecord = (c: Prisma.CallGetPayload<{ include: { recording: { select: { id: true } } } }>): PublicCallRecord => {
-  const { transcript: _transcript, recordingUrl: _recordingUrl, ...call } = toCall(c);
+  const call: Partial<PublicCall> & Omit<PublicCall, "transcript" | "recordingUrl"> = toCall(c);
+  delete call.transcript;
+  delete call.recordingUrl;
   return { ...call, status: lower(c.status), recorded: !!c.recording };
 };
 

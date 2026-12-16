@@ -1395,3 +1395,17 @@ to await its background `remember` calls; knowledge tests upload the sample file
 `apps/api/src/fixtures`. `jobs.test.ts` builds the app with a fake queue (`jobs` factory) and runs each job's
 handler with recording step tools; its last test runs `bullmqJobs` against the local Redis (ordering, retry, sleep,
 schedulers). There are no dashboard tests in the repo.
+
+## Developer tools, Phase G2 (2026-12-16, spec `docs/superpowers/specs/2026-12-16-developer-tools-design.md`)
+
+- **Shared actions:** `callListRoutes` and `destinationRoutes` return their actions, which the dashboard routes and `/v1` both call.
+- **MCP** (`apps/api/src/mcp.ts`): `POST /mcp`, JSON answers, no sessions. `MCP_TOOLS` is built from `PUBLIC_ROUTES`, so a new
+  `/v1` route is a tool at once (except `EXCLUDED`). A tool call runs the `/v1` route with `app.inject` and the caller's key.
+  `packages/mcp` relays stdio to it and knows no tools itself.
+- **OAuth** (`apps/api/src/oauth.ts`): `/.well-known/oauth-*`, `POST /oauth/register`, the dashboard page `/connect` ->
+  `POST /oauth/approve`, `POST /oauth/token`. A client id is signed by the server, not stored. Codes are in `OAuthCode`. The
+  access token is an `ApiKey` that expires after 90 days.
+- **Consent** (`apps/api/src/call-consents.ts`): `CallConsent` per organization and phone. `assertConsent` runs in `placeCall` and
+  `placeBridgeCall` for +91 140 numbers.
+- **Number health** (`apps/api/src/number-health.ts`): outbound AI calls of 30 days that rang, unknown below 20 calls.
+- **Team phones** (`apps/api/src/member-phones.ts`): `MemberPhone` per organization and Clerk user; names come from Clerk.
