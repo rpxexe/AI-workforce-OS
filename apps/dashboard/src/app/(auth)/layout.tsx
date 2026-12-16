@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { CallPanel } from "@/components/auth/call-panel";
 import { AuthProvider } from "@/components/auth-provider";
 import { Logo } from "@/components/logo";
 
@@ -9,12 +10,15 @@ export const metadata: Metadata = { referrer: "no-referrer", robots: { index: fa
 export default function AuthLayout({ children }: LayoutProps<"/">) {
   return (
     <AuthProvider>
-      <main className="flex flex-1 flex-col items-center justify-center gap-6 bg-muted/40 p-4">
-        <Link href="/" aria-label="Avoxbot home">
-          <Logo className="h-8 text-foreground" />
-        </Link>
-        <div className="w-full max-w-sm">{children}</div>
-      </main>
+      <div className="grid flex-1 bg-card lg:grid-cols-2">
+        <main className="flex min-h-svh flex-col gap-10 px-6 py-8 sm:px-12 sm:py-12">
+          <Link href="/" aria-label="Avoxbot home" className="self-start rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            <Logo className="h-7 text-foreground" />
+          </Link>
+          <div className="mx-auto flex w-full max-w-sm flex-1 flex-col sm:justify-center">{children}</div>
+        </main>
+        <CallPanel />
+      </div>
     </AuthProvider>
   );
 }

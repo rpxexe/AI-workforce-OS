@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { AuthCard, ConfirmEmail, EmailField, GoogleButton, PASSWORD_MIN, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
-import { PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { AuthScreen, ConfirmEmail, EmailField, GoogleButton, NewPasswordFields, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useApi } from "@/lib/api";
 
@@ -31,7 +30,7 @@ export default function SignUpPage() {
 
   if (sent) return <ConfirmEmail email={email} callbackURL={verifyUrl} />;
   return (
-    <AuthCard title="Create your account" footer={<p>Already have an account? <TextLink href={`/sign-in${query}`}>Sign in</TextLink></p>}>
+    <AuthScreen title="Create your account" footer={<p>Already have an account? <TextLink href={`/sign-in${query}`}>Sign in</TextLink></p>}>
       <form onSubmit={submit}>
         <FieldGroup>
           <GoogleButton next={next} />
@@ -40,15 +39,10 @@ export default function SignUpPage() {
             <Input id="name" autoComplete="name" required maxLength={80} pattern=".*\S.*" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <EmailField value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Field>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
-            <PasswordInput id="password" autoComplete="new-password" required minLength={PASSWORD_MIN} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
-            <PasswordStrength password={password} />
-            <FieldDescription>At least {PASSWORD_MIN} characters.</FieldDescription>
-          </Field>
+          <NewPasswordFields value={password} onChange={setPassword} />
           <SubmitButton busy={busy}>Create account</SubmitButton>
         </FieldGroup>
       </form>
-    </AuthCard>
+    </AuthScreen>
   );
 }

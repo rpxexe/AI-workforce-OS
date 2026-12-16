@@ -2,9 +2,8 @@
 
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { AuthCard, PASSWORD_MIN, SubmitButton, TextLink } from "@/components/auth/parts";
-import { PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { AuthScreen, NewPasswordFields, SubmitButton, TextLink } from "@/components/auth/parts";
+import { FieldGroup } from "@/components/ui/field";
 import { useApi } from "@/lib/api";
 
 export default function ResetPasswordPage() {
@@ -25,21 +24,16 @@ export default function ResetPasswordPage() {
     }
   };
 
-  if (done) return <AuthCard title="Password changed" description="You are signed out on every device. Sign in with the new password." footer={<TextLink href="/sign-in">Sign in</TextLink>} />;
-  if (!token) return <AuthCard title="This link no longer works" description="Links work once, for 1 hour." footer={<TextLink href="/forgot-password">Send a new link</TextLink>} />;
+  if (done) return <AuthScreen title="Password changed" description="You are signed out on every device. Sign in with the new password." footer={<TextLink href="/sign-in">Sign in</TextLink>} />;
+  if (!token) return <AuthScreen title="This link no longer works" description="Links work once, for 1 hour." footer={<TextLink href="/forgot-password">Send a new link</TextLink>} />;
   return (
-    <AuthCard title="Set a new password" footer={<TextLink href="/forgot-password">Send a new link</TextLink>}>
+    <AuthScreen title="Set a new password" description="It signs you out on every device." footer={<TextLink href="/forgot-password">Send a new link</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="password">New password</FieldLabel>
-            <PasswordInput id="password" autoComplete="new-password" required minLength={PASSWORD_MIN} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
-            <PasswordStrength password={password} />
-            <FieldDescription>At least {PASSWORD_MIN} characters. You are signed out on every device.</FieldDescription>
-          </Field>
+          <NewPasswordFields label="New password" value={password} onChange={setPassword} />
           <SubmitButton busy={busy}>Set password</SubmitButton>
         </FieldGroup>
       </form>
-    </AuthCard>
+    </AuthScreen>
   );
 }

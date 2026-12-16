@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { AuthCard, CheckEmail, EmailField, SubmitButton, TextLink } from "@/components/auth/parts";
+import { AuthScreen, CheckEmail, EmailField, SubmitButton, TextLink } from "@/components/auth/parts";
 import { FieldGroup } from "@/components/ui/field";
 import { useApi } from "@/lib/api";
 
@@ -30,13 +30,13 @@ export default function ForgotPasswordPage() {
       </CheckEmail>
     );
   return (
-    <AuthCard title="Forgot password" description="We send you a link to set a new one." footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
+    <AuthScreen title="Forgot password" description="We send you a link to set a new one." footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
           <EmailField value={email} onChange={(e) => setEmail(e.target.value)} />
           <SubmitButton busy={busy}>Send link</SubmitButton>
         </FieldGroup>
       </form>
-    </AuthCard>
+    </AuthScreen>
   );
 }

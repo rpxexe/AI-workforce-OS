@@ -4,7 +4,7 @@ import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { AuthCard, ConfirmEmail, EmailField, GoogleButton, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
+import { AuthScreen, ConfirmEmail, EmailField, GoogleButton, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
 import { PasswordInput } from "@/components/platform/auth-parts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -46,7 +46,7 @@ export default function SignInPage() {
         ? "This email already has an account that was never confirmed. Choose Forgot password to set a password and confirm it."
         : "Google could not sign you in. Try again, or use your email and password."));
   return (
-    <AuthCard title="Sign in" description="Welcome back" footer={<p>No account yet? <TextLink href={`/sign-up${query}`}>Sign up</TextLink></p>}>
+    <AuthScreen title="Sign in" footer={<p>No account yet? <TextLink href={`/sign-up${query}`}>Sign up</TextLink></p>}>
       <form onSubmit={submit}>
         <FieldGroup>
           {problem && (
@@ -69,6 +69,6 @@ export default function SignInPage() {
           <SubmitButton busy={busy}>Sign in</SubmitButton>
         </FieldGroup>
       </form>
-    </AuthCard>
+    </AuthScreen>
   );
 }

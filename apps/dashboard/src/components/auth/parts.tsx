@@ -1,13 +1,12 @@
 "use client";
 
 // Pieces shared by the sign-in pages.
-import { MailCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel, FieldSeparator } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useApi } from "@/lib/api";
@@ -17,18 +16,54 @@ import { nextPath } from "@/lib/session";
 /** The minimum the API accepts (identity.ts). */
 export const PASSWORD_MIN = 12;
 
-export function AuthCard({ title, description, footer, children }: { title: string; description?: ReactNode; footer?: ReactNode; children?: ReactNode }) {
+/** One sign-in screen: what it is, the form, and where else to go. */
+export function AuthScreen({ title, description, footer, children }: { title: string; description?: ReactNode; footer?: ReactNode; children?: ReactNode }) {
   return (
-    <Card>
-      <CardHeader className="text-center">
-        <CardTitle className="text-xl">
-          <h1>{title}</h1>
-        </CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      {children && <CardContent>{children}</CardContent>}
-      {footer && <CardFooter className="justify-center text-center text-sm text-muted-foreground">{footer}</CardFooter>}
-    </Card>
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+        {description && <p className="text-muted-foreground text-pretty">{description}</p>}
+      </div>
+      {children}
+      {footer && <div className="text-sm text-muted-foreground">{footer}</div>}
+    </div>
+  );
+}
+
+/** A new password, typed twice. The form cannot be sent while the two differ. */
+export function NewPasswordFields({ value, onChange, label = "Password" }: { value: string; onChange: (password: string) => void; label?: string }) {
+  const [again, setAgain] = useState("");
+  const [left, setLeft] = useState(false);
+  const repeat = useRef<HTMLInputElement>(null);
+  const differs = again !== value;
+  useEffect(() => repeat.current?.setCustomValidity(differs ? "The passwords do not match." : ""), [differs]);
+  // Not while it is still being typed.
+  const wrong = differs && again !== "" && (left || again.length >= value.length);
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor="new-password">{label}</FieldLabel>
+        <PasswordInput id="new-password" autoComplete="new-password" required minLength={PASSWORD_MIN} maxLength={128} aria-describedby="new-password-hint" value={value} onChange={(e) => onChange(e.target.value)} />
+        <PasswordStrength password={value} />
+        <FieldDescription id="new-password-hint">At least {PASSWORD_MIN} characters.</FieldDescription>
+      </Field>
+      <Field data-invalid={wrong || undefined}>
+        <FieldLabel htmlFor="repeat-password">Confirm password</FieldLabel>
+        <PasswordInput
+          ref={repeat}
+          id="repeat-password"
+          autoComplete="new-password"
+          required
+          maxLength={128}
+          aria-invalid={wrong || undefined}
+          aria-describedby={wrong ? "repeat-password-error" : undefined}
+          value={again}
+          onChange={(e) => setAgain(e.target.value)}
+          onBlur={() => setLeft(true)}
+        />
+        {wrong && <FieldError id="repeat-password-error">The passwords do not match.</FieldError>}
+      </Field>
+    </>
   );
 }
 
@@ -111,16 +146,15 @@ export function CheckEmail({ email, children, onResend }: { email: string; child
     setBusy(false);
   };
   return (
-    <AuthCard title="Check your email" description={<>We sent a link to <span className="font-medium text-foreground">{email}</span>.</>} footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
-      <div className="flex flex-col items-center gap-4 text-center text-sm text-muted-foreground">
-        <MailCheck className="size-8 text-primary" aria-hidden />
-        <p>{children} Nothing there? Look in the spam folder.</p>
+    <AuthScreen title="Check your email" description={<>We sent a link to <span className="font-medium text-foreground">{email}</span>.</>} footer={<TextLink href="/sign-in">Back to sign in</TextLink>}>
+      <div className="flex flex-col items-start gap-6">
+        <p className="text-pretty">{children} Nothing there? Look in the spam folder.</p>
         <Button variant="outline" disabled={busy} onClick={resend}>
           {busy && <Spinner />}
           Send it again
         </Button>
       </div>
-    </AuthCard>
+    </AuthScreen>
   );
 }
 

@@ -5,7 +5,7 @@
 import { CircleAlert } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { AuthCard, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
+import { AuthScreen, SubmitButton, TextLink, useLeaveWhenSignedIn, useNext } from "@/components/auth/parts";
 import { PasswordInput } from "@/components/platform/auth-parts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -36,9 +36,9 @@ export default function VerifyEmailPage() {
   };
 
   if (!token)
-    return <AuthCard title="This link no longer works" description="Sign in with your email and password, and we send you a new one." footer={<TextLink href={`/sign-in${query}`}>Sign in</TextLink>} />;
+    return <AuthScreen title="This link no longer works" description="Sign in with your email and password, and we send you a new one." footer={<TextLink href={`/sign-in${query}`}>Sign in</TextLink>} />;
   return (
-    <AuthCard title="Confirm your email" description="Enter the password you chose when you signed up." footer={<TextLink href="/forgot-password">Forgot password</TextLink>}>
+    <AuthScreen title="Confirm your email" description="Enter the password you chose when you signed up." footer={<TextLink href="/forgot-password">Forgot password</TextLink>}>
       <form onSubmit={submit}>
         <FieldGroup>
           {error && (
@@ -54,6 +54,6 @@ export default function VerifyEmailPage() {
           <SubmitButton busy={busy}>Confirm and sign in</SubmitButton>
         </FieldGroup>
       </form>
-    </AuthCard>
+    </AuthScreen>
   );
 }

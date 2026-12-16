@@ -2,9 +2,9 @@
 
 // Settings > General > Profile: the signed-in person's name, email, password and devices.
 import { useState, type FormEvent } from "react";
-import { PASSWORD_MIN } from "@/components/auth/parts";
+import { NewPasswordFields } from "@/components/auth/parts";
 import { formatDate } from "@/components/employees/meta";
-import { PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
+import { PasswordInput } from "@/components/platform/auth-parts";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -99,6 +99,7 @@ function PasswordCard({ user, onChanged }: { user: User; onChanged: () => void }
   const { data: accounts, error, reload } = useApiQuery<{ providerId: string }[]>("/auth/list-accounts");
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [changes, setChanges] = useState(0);
   const change = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
@@ -109,6 +110,7 @@ function PasswordCard({ user, onChanged }: { user: User; onChanged: () => void }
       });
       setCurrent("");
       setNext("");
+      setChanges((n) => n + 1); // empties "Confirm password" too
       await refreshSession(); // this browser got a new session too
       onChanged();
     });
@@ -132,12 +134,7 @@ function PasswordCard({ user, onChanged }: { user: User; onChanged: () => void }
                 <FieldLabel htmlFor="current-password">Current password</FieldLabel>
                 <PasswordInput id="current-password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="new-password">New password</FieldLabel>
-                <PasswordInput id="new-password" autoComplete="new-password" required minLength={PASSWORD_MIN} maxLength={128} value={next} onChange={(e) => setNext(e.target.value)} />
-                <PasswordStrength password={next} />
-                <FieldDescription>At least {PASSWORD_MIN} characters.</FieldDescription>
-              </Field>
+              <NewPasswordFields key={changes} label="New password" value={next} onChange={setNext} />
               <Button type="submit" className="self-start" disabled={busy}>
                 Change password
               </Button>

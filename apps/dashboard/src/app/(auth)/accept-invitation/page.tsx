@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { AuthCard, TextLink } from "@/components/auth/parts";
+import { AuthScreen, TextLink } from "@/components/auth/parts";
 import { LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,18 +32,18 @@ export default function AcceptInvitationPage() {
   if (!isLoaded) return <LoadingState rows={2} />;
   if (!user)
     return (
-      <AuthCard title="You are invited" description="Use the email address the invitation was sent to.">
+      <AuthScreen title="You are invited" description="Use the email address the invitation was sent to.">
         <div className="flex flex-col gap-2">
           <Button onClick={() => openFresh(`/sign-up?next=${encodeURIComponent(here)}`)}>Create an account</Button>
           <Button variant="outline" onClick={() => openFresh(`/sign-in?next=${encodeURIComponent(here)}`)}>
             I have an account
           </Button>
         </div>
-      </AuthCard>
+      </AuthScreen>
     );
   if (invitation.error || !id)
     return (
-      <AuthCard
+      <AuthScreen
         title="This invitation does not work"
         description={`It may have expired, been used already, or been sent to another address. You are signed in as ${user.email}.`}
         footer={<TextLink href="/dashboard">Go to the dashboard</TextLink>}
@@ -51,11 +51,11 @@ export default function AcceptInvitationPage() {
         <Button variant="outline" className="w-full" onClick={() => void signOut(`/sign-in?next=${encodeURIComponent(here)}`)}>
           Sign in with another account
         </Button>
-      </AuthCard>
+      </AuthScreen>
     );
   if (!invitation.data) return <LoadingState rows={2} />;
   return (
-    <AuthCard title={`Join ${invitation.data.organizationName}`} description={`${invitation.data.inviterEmail} invited you as ${invitation.data.role === "member" ? "a member" : `an ${invitation.data.role}`}.`}>
+    <AuthScreen title={`Join ${invitation.data.organizationName}`} description={`${invitation.data.inviterEmail} invited you as ${invitation.data.role === "member" ? "a member" : `an ${invitation.data.role}`}.`}>
       <div className="flex flex-col gap-2">
         <Button disabled={busy} onClick={() => void answer("accept")}>
           {busy && <Spinner />}
@@ -65,6 +65,6 @@ export default function AcceptInvitationPage() {
           Decline
         </Button>
       </div>
-    </AuthCard>
+    </AuthScreen>
   );
 }
