@@ -3,6 +3,7 @@
 import { Link2Off, Users } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { AuthPanel } from "@/components/auth/frame";
 import { AuthScreen, TextLink } from "@/components/auth/parts";
 import { LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ export default function AcceptInvitationPage() {
     }
   };
 
-  if (!isLoaded) return <LoadingState rows={2} />;
+  if (!isLoaded) return <AuthPanel><LoadingState rows={2} /></AuthPanel>;
   if (!user)
     return (
       <AuthScreen icon={Users} title="You are invited" description="Use the email address the invitation was sent to.">
@@ -55,7 +56,7 @@ export default function AcceptInvitationPage() {
         </Button>
       </AuthScreen>
     );
-  if (!invitation.data) return <LoadingState rows={2} />;
+  if (!invitation.data) return <AuthPanel><LoadingState rows={2} /></AuthPanel>;
   return (
     <AuthScreen icon={Users} title={`Join ${invitation.data.organizationName}`} description={`${invitation.data.inviterEmail} invited you as ${invitation.data.role === "member" ? "a member" : `an ${invitation.data.role}`}.`}>
       <div className="flex flex-col gap-2">

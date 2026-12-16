@@ -5,7 +5,7 @@ import { Activity, BarChart3, CalendarCheck2, Megaphone, Building2, ClipboardChe
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { AuthFrame } from "@/components/auth/frame";
+import { AuthFooter, AuthFrame, AuthPanel } from "@/components/auth/frame";
 import { Logo, LogoMark } from "@/components/logo";
 import { PlatformCommandMenu, type PlatformCommandPage } from "@/components/platform/command-menu";
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
@@ -123,8 +123,10 @@ function OpenFrame({ children }: { children: ReactNode }) {
           </Badge>
         </Link>
       }
-      below={
-        <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground [@media(max-height:800px)]:hidden">
+    >
+      <AuthPanel>{children}</AuthPanel>
+      <AuthFooter>
+        <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
           {SECURITY_NOTES.map(({ icon: Icon, text }) => (
             <li key={text} className="flex items-center gap-1.5">
               <Icon className="size-3.5" aria-hidden />
@@ -132,9 +134,7 @@ function OpenFrame({ children }: { children: ReactNode }) {
             </li>
           ))}
         </ul>
-      }
-    >
-      {children}
+      </AuthFooter>
     </AuthFrame>
   );
 }

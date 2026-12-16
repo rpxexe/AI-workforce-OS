@@ -5,6 +5,7 @@ import { Mail, MailCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { AuthFooter, AuthPanel } from "@/components/auth/frame";
 import { AuthHeader, PasswordInput, PasswordStrength } from "@/components/platform/auth-parts";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel, FieldSeparator } from "@/components/ui/field";
@@ -20,11 +21,15 @@ export const PASSWORD_MIN = 12;
 /** One sign-in screen: what it is, the form, and where else to go. */
 export function AuthScreen({ icon, title, description, footer, children }: { icon: LucideIcon; title: string; description: ReactNode; footer?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-col gap-6">
-      <AuthHeader icon={icon} title={title} description={description} />
-      {children}
-      {footer && <div className="text-sm text-muted-foreground">{footer}</div>}
-    </div>
+    <>
+      <AuthPanel>
+        <div className="flex flex-col gap-6 [@media(max-height:800px)]:gap-5">
+          <AuthHeader icon={icon} title={title} description={description} />
+          {children}
+        </div>
+      </AuthPanel>
+      {footer && <AuthFooter>{footer}</AuthFooter>}
+    </>
   );
 }
 
