@@ -43,7 +43,7 @@ export default function SignInPage() {
     error ??
     (refused &&
       (refused === "account_not_linked" || refused === "account not linked"
-        ? "This email already has an account that was never confirmed. Choose Forgot password, sign in with the new password, then confirm the email."
+        ? "This email already has an account that was never confirmed. Choose Forgot password to set a password and confirm it."
         : "Google could not sign you in. Try again, or use your email and password."));
   return (
     <AuthCard title="Sign in" description="Welcome back" footer={<p>No account yet? <TextLink href={`/sign-up${query}`}>Sign up</TextLink></p>}>

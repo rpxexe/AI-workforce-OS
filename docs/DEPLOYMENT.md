@@ -23,8 +23,8 @@ Requirements: Node **22.18 or newer** (the API runs TypeScript directly), pnpm *
 2. **Buy or pick a domain**, e.g. `yourdomain.com`. You will use:
    - `app.yourdomain.com` for the dashboard
    - `api.yourdomain.com` for the API
-3. **Generate two keys** with the command below, one each for `BETTER_AUTH_SECRET` (customer sign-in; changing it signs
-   everyone out) and `AI_CREDENTIALS_KEY` (seals organizations' provider keys; keep it safe, losing it loses every saved
+3. **Generate two keys** with the command below, one each for `BETTER_AUTH_SECRET` (customer sign-in; to change it,
+   also run `DELETE FROM "AuthKey";`, or nobody can use the app; everyone signs in again) and `AI_CREDENTIALS_KEY` (seals organizations' provider keys; keep it safe, losing it loses every saved
    connection):
    ```bash
    openssl rand -base64 32

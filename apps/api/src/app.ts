@@ -226,7 +226,6 @@ export async function buildApp(
   const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
 
   const identity = options.identity ?? (options.authenticate ? null : identityFromEnv({ dashboardOrigin, resend, emailFrom, log: app.log }));
-  await identity?.register(app);
   const authenticate = options.authenticate ?? identity!.authenticate;
 
   app.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; retryAfterSec?: number }, req, reply) => {
@@ -243,6 +242,8 @@ export async function buildApp(
     const issues = status === 400 ? (err as { issues?: ApiError["issues"] }).issues : undefined;
     return reply.code(status).send({ error: shown, ...(issues && { issues }) } satisfies ApiError);
   });
+
+  await identity?.register(app);
 
   app.get("/health", async (_req, reply): Promise<HealthResponse> => {
     const db = await prisma.$queryRaw`SELECT 1`.then(

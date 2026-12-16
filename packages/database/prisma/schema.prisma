@@ -13,7 +13,7 @@ model Organization {
   id         String      @id
   name       String
   // Better Auth's organization fields. The slug is required and unique there, but the app never shows or asks for it.
-  slug       String      @unique @default(cuid())
+  slug       String      @unique @default(dbgenerated("(gen_random_uuid())::text"))
   logo       String?
   metadata   String?
   members    Member[]

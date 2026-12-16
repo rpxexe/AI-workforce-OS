@@ -5,8 +5,10 @@ import { randomInt, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { prisma } from "@workforce/database";
 import type { Workspace } from "@workforce/shared";
+import Fastify from "fastify";
 import { buildApp } from "./app.ts";
 import { customerIdentity } from "./identity.ts";
+import { liveRoutes } from "./live.ts";
 
 const ORIGIN = "http://localhost:3000";
 const PASSWORD = "correct horse battery";
@@ -68,13 +70,18 @@ const linkTo = (email: string) => {
   return url.slice(ORIGIN.length);
 };
 
+/** The page the confirmation link opens asks for the password chosen at sign-up, and sends both. */
+const confirm = (b: Pick<ReturnType<typeof browser>, "auth">, email: string, password = PASSWORD) =>
+  b.auth("POST", "/confirm-email", { token: new URL(linkTo(email), ORIGIN).searchParams.get("token")!, password });
+
 /** Signs up, follows the link in the email and is signed in. */
 async function person(name: string) {
   const b = browser();
   const email = mail(name);
   const res = await b.auth("POST", "/sign-up/email", { name, email, password: PASSWORD, callbackURL: "/" });
   assert.equal(res.statusCode, 200, res.body);
-  assert.equal((await b.auth("GET", linkTo(email))).statusCode, 302);
+  const confirmed = await confirm(b, email);
+  assert.equal(confirmed.statusCode, 200, confirmed.body);
   assert.ok(await b.token(), "signed in after verifying");
   return Object.assign(b, { email });
 }
@@ -227,6 +234,38 @@ test("unverified people cannot sign in; wrong password, unknown email and a take
   assert.equal((await b.auth("POST", "/sign-up/email", { name: "S", email: mail("short"), password: "elevenchars" })).statusCode, 400);
 });
 
+test("signing up early with someone else's email gains nothing: the link alone confirms nothing, and a reset drops other ways in", async () => {
+  const email = mail("victim");
+  const mallory = browser();
+  await mallory.auth("POST", "/sign-up/email", { name: "M", email, password: PASSWORD });
+  const link = linkTo(email);
+  assert.match(link, /^\/verify-email\?/, "a page of the dashboard, which a mail scanner can open safely");
+  const token = new URL(link, ORIGIN).searchParams.get("token")!;
+  // The library's own route would confirm on a plain GET.
+  const opened = await browser().auth("GET", `/verify-email?token=${token}`);
+  assert.equal(opened.cookies.length, 0);
+  const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+  assert.equal(user.emailVerified, false);
+
+  const victim = browser();
+  await victim.auth("POST", "/sign-up/email", { name: "V", email, password: "the victim's own password" });
+  await victim.auth("POST", "/send-verification-email", { email, callbackURL: "/verify-email?next=%2Fcalls" });
+  assert.match(linkTo(email), /next=%2Fcalls/);
+  assert.equal((await confirm(victim, email, "the victim's own password")).statusCode, 401, "not the password this account has");
+  assert.equal((await victim.auth("POST", "/confirm-email", { token: "junk", password: PASSWORD })).statusCode, 400);
+  assert.equal((await victim.auth("POST", "/confirm-email", { password: PASSWORD })).statusCode, 400);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { email } })).emailVerified, false);
+
+  // "Forgot password" proves the mailbox, so it confirms the address too, and nothing Mallory set up survives.
+  await prisma.authAccount.create({ data: { id: `acc_${run}`, accountId: `g-m-${run}`, providerId: "google", userId: user.id } });
+  await victim.auth("POST", "/request-password-reset", { email, redirectTo: "/reset-password" });
+  const reset = /reset-password\/([^?]+)/.exec(linkTo(email))![1]!;
+  assert.equal((await victim.auth("POST", "/reset-password", { token: reset, newPassword: "the victim's own password" })).statusCode, 200);
+  assert.deepEqual((await prisma.authAccount.findMany({ where: { userId: user.id } })).map((a) => a.providerId), ["credential"]);
+  assert.equal((await mallory.auth("POST", "/sign-in/email", { email, password: PASSWORD })).statusCode, 401);
+  assert.equal((await victim.auth("POST", "/sign-in/email", { email, password: "the victim's own password" })).statusCode, 200);
+});
+
 test("a reset link works once and for an hour, ends every session and any other reset link", async () => {
   const hal = await person("hal");
   await createOrg(hal, "Org H");
@@ -255,7 +294,12 @@ test("changing the email needs the current address, then the new one; until then
   const next = mail("ned-new");
   assert.equal((await ned.auth("POST", "/change-email", { newEmail: next, callbackURL: "/settings" })).statusCode, 200);
   assert.equal(outbox.some((m) => m.to === next), false, "the new address hears nothing yet");
+  // Only in a browser signed in to this account: not a mail scanner, and not the person an address was taken from.
+  for (const b of [browser(), cat]) await b.auth("GET", linkTo(ned.email));
+  assert.equal(outbox.some((m) => m.to === next), false, "the link needs the account's own session");
   await ned.auth("GET", linkTo(ned.email));
+  assert.equal(await prisma.user.count({ where: { email: next } }), 0);
+  for (const b of [browser(), cat]) await b.auth("GET", linkTo(next));
   assert.equal(await prisma.user.count({ where: { email: next } }), 0);
   await ned.auth("GET", linkTo(next));
   assert.equal((await prisma.user.findUniqueOrThrow({ where: { email: next } })).emailVerified, true);
@@ -311,6 +355,66 @@ test("rate limits count the real address, whatever address the browser claims", 
   }
   assert.deepEqual([codes[0], codes[9], codes[10], codes[11]], [401, 401, 429, 429]);
   assert.equal((await browser().auth("POST", "/sign-in/email", { email: mail("nobody"), password: PASSWORD })).statusCode, 401, "someone else is not affected");
+});
+
+test("guessing one account's password is limited whatever address it comes from; so are emails to one address", async () => {
+  const email = mail("target");
+  const tries: number[] = [];
+  for (let i = 0; i < 22; i++) tries.push((await browser().auth("POST", "/sign-in/email", { email: i % 2 ? email : email.toUpperCase(), password: PASSWORD })).statusCode);
+  assert.deepEqual([tries[0], tries[19], tries[20], tries[21]], [401, 401, 429, 429]);
+  const asks: number[] = [];
+  for (let i = 0; i < 7; i++) asks.push((await browser().auth("POST", "/request-password-reset", { email, redirectTo: "/reset-password" })).statusCode);
+  assert.deepEqual([asks[4], asks[5]], [200, 429]);
+});
+
+test("a live event stream ends by itself, so it cannot outlast the access it was opened with", async () => {
+  const bare = Fastify();
+  const { userId } = await prisma.member.findFirstOrThrow({ where: { organizationId: orgA, role: "owner" } });
+  liveRoutes(bare, () => ({ userId, orgId: orgA }), { subscribe: () => () => {} } as never, 50);
+  const res = await bare.inject({ method: "GET", url: `/workspaces/${wsA}/events` });
+  assert.match(res.body, /connected/);
+  await bare.close();
+});
+
+test("an invitation ends with the rights of the person who sent it", async () => {
+  const [pam, pat] = [await person("pam"), await person("pat")];
+  const admin = await join(bob, pam, "admin");
+  const invitation = (await invite(pam, pat.email, "admin")).json<{ id: string }>();
+  await bob.auth("POST", "/organization/remove-member", { memberIdOrEmail: admin.id });
+  assert.equal((await accept(pat, invitation.id)).statusCode, 403);
+});
+
+test("a suspended organization cannot invite, rename or change roles", async () => {
+  const sue = await person("sue");
+  const org = await createOrg(sue, "Org S");
+  const early = (await invite(sue, cat.email)).json<{ id: string }>();
+  const own = await prisma.member.findFirstOrThrow({ where: { organizationId: org } });
+  await prisma.organization.update({ where: { id: org }, data: { status: "SUSPENDED" } });
+  for (const [path, body] of [
+    ["invite-member", { email: mail("x"), role: "member" }],
+    ["invite-member", { email: cat.email, role: "member", resend: true }],
+    ["update", { data: { name: "Spam" } }],
+    ["update", { organizationId: org, data: { name: "Spam" } }],
+    ["update-member-role", { memberId: own.id, role: "owner" }],
+  ] as const)
+    assert.equal((await sue.auth("POST", `/organization/${path}`, body)).statusCode, 403, path);
+  assert.equal((await accept(cat, early.id)).statusCode, 403);
+  assert.equal((await sue.auth("POST", "/organization/set-active", { organizationId: org })).statusCode, 200);
+});
+
+test("a new password keeps the organization the person is working in", async () => {
+  const tom = await person("tom");
+  await createOrg(tom, "Org T1");
+  const second = await createOrg(tom, "Org T2");
+  const res = await tom.auth("POST", "/change-password", { currentPassword: PASSWORD, newPassword: "another long password", revokeOtherSessions: true });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal((await tom.auth("GET", "/me")).json<{ orgId: string }>().orgId, second);
+});
+
+test("an organization can be added without a slug, as the version before this one did", async () => {
+  const id = `org_plain${run}`;
+  await prisma.$executeRaw`INSERT INTO "Organization" ("id", "name", "updatedAt") VALUES (${id}, 'Plain', now())`;
+  await prisma.organization.delete({ where: { id } });
 });
 
 test("requests from other websites are refused", async () => {

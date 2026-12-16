@@ -3,22 +3,32 @@
 /** What an API token says about itself. Never trusted for access: the API checks the signature and the membership. */
 export const claimsOf = (token: string) => {
   const part = (token.split(".")[1] ?? "").replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(atob(part)) as { iat: number; exp: number; org: string | null };
+  return JSON.parse(atob(part)) as { iat: number; exp: number; sid: string; org: string | null };
 };
+
+/** The session changed in another tab while this page still shows the previous one. */
+export class SessionChangedError extends Error {
+  constructor() {
+    super("You switched account or organization in another tab. Try again.");
+  }
+}
 
 /**
  * The 5-minute API token, in memory only. Callers at the same moment share one request; it is asked for again 30 seconds
- * before it expires. Its lifetime is counted from its arrival, so a computer with a wrong clock works too.
+ * before it expires. Its lifetime is counted from its arrival, so a computer with a wrong clock works too. `fits`
+ * says whether a token is for what the page shows: another one is never handed out, or the page would change the wrong
+ * organization.
  */
-export function tokenSource(fetchToken: () => Promise<string | null>, now: () => number = Date.now) {
+export function tokenSource(fetchToken: () => Promise<string | null>, now: () => number = Date.now, fits: (claims: ReturnType<typeof claimsOf>) => boolean = () => true) {
   let current: { token: string; until: number } | null = null;
   let pending: Promise<string | null> | null = null;
   return {
     get(): Promise<string | null> {
-      if (current && now() < current.until) return Promise.resolve(current.token);
+      if (current && now() < current.until && fits(claimsOf(current.token))) return Promise.resolve(current.token);
       if (pending) return pending;
       const mine = fetchToken()
         .then((token) => {
+          if (token && !fits(claimsOf(token))) throw new SessionChangedError();
           if (token && pending === mine) {
             const { iat, exp } = claimsOf(token);
             current = { token, until: now() + (exp - iat - 30) * 1000 };

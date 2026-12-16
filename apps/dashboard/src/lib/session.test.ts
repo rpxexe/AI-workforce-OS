@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { claimsOf, deviceName, nextPath, tokenSource } from "./session.ts";
+import { SessionChangedError, claimsOf, deviceName, nextPath, tokenSource } from "./session.ts";
 
 const tokenFor = (seconds: number, org: string | null = "org_a") =>
   `h.${Buffer.from(JSON.stringify({ iat: 1000, exp: 1000 + seconds, org })).toString("base64url")}.s`;
@@ -36,6 +36,19 @@ test("tokenSource: clearing drops the token, also one still on its way; a failur
   await assert.rejects(flaky.get());
   assert.equal(await flaky.get(), null);
   assert.ok(await flaky.get());
+});
+
+test("tokenSource: a token of another session or organization than the page shows is never handed out", async () => {
+  let shown = "org_a";
+  const answers = [tokenFor(300, "org_a"), tokenFor(300, "org_b"), tokenFor(300, "org_c")];
+  const tokens = tokenSource(async () => answers.shift()!, () => 0, (c) => c.org === shown);
+  await tokens.get();
+  shown = "org_b"; // switched in another tab
+  assert.equal(claimsOf((await tokens.get())!).org, "org_b", "the kept token is not used");
+  shown = "org_c";
+  answers.unshift(tokenFor(300, "org_b"));
+  await assert.rejects(tokens.get(), SessionChangedError);
+  assert.equal(claimsOf((await tokens.get())!).org, "org_c");
 });
 
 test("nextPath: only pages of this site; everything else is the dashboard", () => {

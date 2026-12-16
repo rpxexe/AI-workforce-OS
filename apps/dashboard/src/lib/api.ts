@@ -4,7 +4,8 @@ import type { ApiError } from "@workforce/shared";
 import { keepPreviousData, QueryCache, QueryClient, useIsFetching, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth-client";
+import { refreshSession, useAuth } from "@/lib/auth-client";
+import { SessionChangedError } from "@/lib/session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -99,8 +100,8 @@ function useRequest() {
           },
           body: form ?? file ?? (body === undefined ? undefined : JSON.stringify(body)),
         });
-      } catch {
-        throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
+      } catch (err) {
+        throw new ApiRequestError(0, { error: err instanceof SessionChangedError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (blob && res.ok) return (await res.blob()) as T;
       const data: unknown = await res.json().catch(() => null);
@@ -111,6 +112,8 @@ function useRequest() {
           // A full load on purpose: it also drops every in-memory response of the ended session.
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination
           window.location.assign(`/platform/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        // Signed out on another device or in another window: look again, and AuthProvider takes the person to the sign-in page.
+        if (!cookie && res.status === 401) void refreshSession();
         throw error;
       }
       return data as T;
@@ -139,8 +142,8 @@ export function useApiStream() {
           body: JSON.stringify(body),
           signal,
         });
-      } catch {
-        throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
+      } catch (err) {
+        throw new ApiRequestError(0, { error: err instanceof SessionChangedError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (!res.ok || !res.body) throw new ApiRequestError(res.status, (await res.json().catch(() => null)) as ApiError | null);
 

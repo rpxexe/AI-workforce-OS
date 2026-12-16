@@ -5,7 +5,7 @@ Last updated: 2026-12-16, developer tools and numbers (Phase G2) built on `feat/
 **Now (2026-12-16):** customers sign in with Better Auth instead of Clerk, built on `feat/better-auth` (plan
 `docs/superpowers/plans/2026-12-16-better-auth.md`), not tried in a browser. Open: the owner's browser check (plan, task 8), the
 one-time `auth:import-clerk`, then removing the `@clerk/*` packages and `CLERK_*` variables, which nothing but the import uses.
-Production needs `prisma migrate deploy` for `20261219090000_better_auth`, and `BETTER_AUTH_SECRET`, `RESEND_*` and `TRUST_PROXY`
+Production needs `prisma migrate deploy` for `20261219090000_better_auth` and `20261219100000_organization_slug_default`, and `BETTER_AUTH_SECRET`, `RESEND_*` and `TRUST_PROXY`
 on the API. After it: Phase H, then the wider public API and SDKs, see `docs/superpowers/plans/2026-12-16-after-better-auth.md`.
 
 ## Phases

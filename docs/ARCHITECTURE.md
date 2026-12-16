@@ -189,7 +189,8 @@ foreign key.
 - A request hook checks the token, then reads the session and the membership from the database, so signing out, removing a
   member or changing a role applies on the next request. Owner and admin both become `org:admin`.
 - `DELETE /organization { confirmName }`: owner only, refused with an active subscription, audited in `PlatformAuditLog`.
-  The library's own delete route is off.
+  The library's own delete route is off. A suspended organization cannot invite, rename or change members.
+- `GET /workspaces/:id/events` ends after 5 minutes and the dashboard reconnects, so a removed member stops hearing events.
 - `/v1`, `/mcp`, web chat, webhooks and `/platform` do not use this sign-in.
 - `pnpm --filter @workforce/api auth:import-clerk` copies accounts from Clerk once, with their ids (`import-clerk.ts`).
 - `guards(authenticate)` gives three helpers used by every tenant route:

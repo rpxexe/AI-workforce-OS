@@ -4,6 +4,7 @@
 // /api/auth/me says about it and the short-lived token every API request carries (apps/api/src/identity.ts).
 import { orgRoleOf, type SignedIn } from "@workforce/shared";
 import { useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import { claimsOf, tokenSource } from "@/lib/session";
 
 /** Undefined until the first answer. */
@@ -31,6 +32,8 @@ export async function loadSession(): Promise<SignedIn | undefined> {
   return me;
 }
 
+const fitsPage = ({ sid, org }: { sid: string; org: string | null }) => !me || (sid === me.sessionId && org === me.orgId);
+
 const tokens = tokenSource(async () => {
   const res = await fetch("/api/auth/token");
   if (res.status === 401) {
@@ -40,10 +43,10 @@ const tokens = tokenSource(async () => {
   }
   if (!res.ok) throw new Error("The session could not be renewed. Try again.");
   const { token } = (await res.json()) as { token: string };
-  // Another tab switched organization (all tabs share the session): this one follows.
-  if (me && claimsOf(token).org !== me.orgId) void loadSession();
+  // Another tab switched organization or account (all tabs share the cookie): this one follows.
+  if (!fitsPage(claimsOf(token))) void loadSession();
   return token;
-});
+}, Date.now, fitsPage);
 
 const getToken = () => tokens.get();
 
@@ -58,8 +61,9 @@ export const openFresh = (path: string) => window.location.assign(path);
 
 export async function signOut(next = "/sign-in") {
   tokens.clear();
-  await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-  openFresh(next);
+  const res = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
+  if (res?.ok) openFresh(next);
+  else toast.error("You are still signed in", { description: "Signing out did not work. Try again." });
 }
 
 /** The signed-in user and their active organization. `orgRole` is one of the two roles the app checks (ADMIN_ROLE or not). */

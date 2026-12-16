@@ -8,21 +8,53 @@ import type { EmailProvider } from "@workforce/channels";
 import { prisma } from "@workforce/database";
 import { orgRoleOf, type SignedIn } from "@workforce/shared";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
-import { generateRandomString } from "better-auth/crypto";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { generateRandomString, verifyJWT, verifyPassword } from "better-auth/crypto";
 import { fromNodeHeaders } from "better-auth/node";
 import { jwt, organization } from "better-auth/plugins";
 import type { GoogleOptions } from "better-auth/social-providers";
-import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
 import type { Authenticate } from "./auth.ts";
+import { SUSPENDED_MESSAGE, suspended } from "./suspension.ts";
 import { changeEmailEmail, existingAccountEmail, invitationEmail, resetPasswordEmail, verifyEmailEmail, type RenderedEmail } from "./email-templates.ts";
 
 const BASE_PATH = "/api/auth";
 /** Says only that this browser is signed in, for choosing "Dashboard" or "Sign in" on the landing page. It grants nothing. */
 const MARKER_COOKIE = "signed_in";
 const DAY = 86_400;
+const confirmation = z.object({ token: z.string().max(4096), password: z.string().max(128) });
 /** Routes with their own credentials (API keys, visitor sessions, signatures, platform admins): a customer token means nothing there. */
 const OTHER_CREDENTIALS = /^\/(v1|mcp|chat|widget|webhooks|hooks|platform|status|health)(\/|\?|$)/;
+
+/** Tries per email address in 15 minutes, from all addresses together; the library's own limits count the caller's address. */
+const PER_EMAIL: Record<string, number> = { "/sign-in/email": 20, "/request-password-reset": 5, "/send-verification-email": 5 };
+/** Changes an organization's own people and name, so refused while it is suspended. */
+const ORGANIZATION_WRITES = new Set(["/organization/invite-member", "/organization/update", "/organization/update-member-role", "/organization/remove-member"]);
+
+async function limitPerEmail(path: string, email: string) {
+  const key = `email|${path}|${email.toLowerCase()}`;
+  const now = Date.now();
+  const since = now - 15 * 60_000;
+  // One statement, so requests at the same moment all count.
+  const [row] = await prisma.$queryRaw<{ count: number }[]>`
+    INSERT INTO "AuthRateLimit" ("id", "key", "count", "lastRequest") VALUES (${generateRandomString(27)}, ${key}, 1, ${now})
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE WHEN "AuthRateLimit"."lastRequest" < ${since} THEN 1 ELSE "AuthRateLimit"."count" + 1 END,
+      "lastRequest" = CASE WHEN "AuthRateLimit"."lastRequest" < ${since} THEN ${now} ELSE "AuthRateLimit"."lastRequest" END
+    RETURNING "count"`;
+  if (row!.count > PER_EMAIL[path]!) throw new APIError("TOO_MANY_REQUESTS", { message: "Too many tries for this email address. Wait 15 minutes and try again." });
+}
+
+/**
+ * The person proved that this mailbox is theirs. Whoever signed up with it before may have been someone else, so other ways
+ * into a not yet confirmed account end here.
+ */
+const confirmMailbox = (userId: string) =>
+  prisma.$transaction(async (tx) => {
+    const { count } = await tx.user.updateMany({ where: { id: userId, emailVerified: false }, data: { emailVerified: true } });
+    if (count) await tx.authAccount.deleteMany({ where: { userId, providerId: { not: "credential" } } });
+  });
 
 export type IdentityOptions = {
   secret: string;
@@ -40,6 +72,15 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
   const organizationName = (name: unknown) => {
     if (typeof name !== "string" || !name.trim() || name.length > 100) throw new APIError("BAD_REQUEST", { message: "Give the organization a name of at most 100 characters" });
     return name.trim();
+  };
+
+  /** The page that asks for the password before the address counts as confirmed (POST /confirm-email). */
+  const confirmPage = (token: string, callbackURL: string | null) => {
+    const page = new URL("/verify-email", dashboardOrigin);
+    page.searchParams.set("token", token);
+    const next = new URL(callbackURL ?? "/", dashboardOrigin).searchParams.get("next");
+    if (next) page.searchParams.set("next", next);
+    return page.href;
   };
 
   const auth = betterAuth({
@@ -74,6 +115,24 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
         "/token": false,
       },
     },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        const body = (ctx.body ?? {}) as { email?: unknown; organizationId?: unknown };
+        if (ctx.path in PER_EMAIL && typeof body.email === "string") await limitPerEmail(ctx.path, body.email);
+        if (ORGANIZATION_WRITES.has(ctx.path)) {
+          const id = body.organizationId ?? (await getSessionFromCtx(ctx))?.session.activeOrganizationId;
+          if (typeof id === "string" && (await suspended(id))) throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+        }
+        if (ctx.path === "/verify-email") {
+          const { token, callbackURL } = ctx.query as { token: string; callbackURL?: string };
+          const claims = await verifyJWT(token, secret);
+          if (!claims) return; // the library says what is wrong with it
+          // A link alone proves little: mail scanners open links, and the account may be someone else's sign-up with this address.
+          if (!claims.updateTo) throw ctx.redirect(confirmPage(token, callbackURL ?? null));
+          if (!(await getSessionFromCtx(ctx))) throw ctx.redirect(`${dashboardOrigin}/sign-in?next=${encodeURIComponent(`${BASE_PATH}/verify-email?${new URLSearchParams({ token, ...(callbackURL && { callbackURL }) })}`)}`);
+        }
+      }),
+    },
     user: {
       modelName: "user",
       changeEmail: {
@@ -95,24 +154,31 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: ({ user, url }) => post(user.email, resetPasswordEmail({ url })),
       // Other reset links still in the inbox end with this one; only they hold a user id as their value.
-      onPasswordReset: async ({ user }) => void (await prisma.authVerification.deleteMany({ where: { value: user.id } })),
+      onPasswordReset: async ({ user }) => {
+        await prisma.authVerification.deleteMany({ where: { value: user.id } });
+        await confirmMailbox(user.id);
+      },
       onExistingUserSignUp: ({ user }) => post(user.email, existingAccountEmail({ url: `${dashboardOrigin}/sign-in` })),
     },
     emailVerification: {
       sendOnSignUp: true,
       sendOnSignIn: true,
-      autoSignInAfterVerification: true,
       expiresIn: 3600,
-      sendVerificationEmail: ({ user, url }) => post(user.email, verifyEmailEmail({ url })),
+      sendVerificationEmail: async ({ user, url, token }) => {
+        const change = Boolean((await verifyJWT(token, secret))?.updateTo);
+        await post(user.email, verifyEmailEmail({ url: change ? url : confirmPage(token, new URL(url).searchParams.get("callbackURL")) }));
+      },
     },
     ...(google && { socialProviders: { google: { ...google, requireEmailVerification: true } } }),
     databaseHooks: {
       session: {
         create: {
-          // People start in the organization they joined first; someone without one is asked to create or join one.
-          before: async (session) => {
-            const first = await prisma.member.findFirst({ where: { userId: session.userId }, orderBy: { createdAt: "asc" }, select: { organizationId: true } });
-            return { data: { ...session, activeOrganizationId: first?.organizationId ?? null } };
+          // People start in the organization they joined first; someone without one is asked to create or join one. A new password
+          // replaces the session, which stays in its organization.
+          before: async (session, ctx) => {
+            const current = ctx?.context.session?.session.activeOrganizationId;
+            const ids = (await prisma.member.findMany({ where: { userId: session.userId }, orderBy: { createdAt: "asc" }, select: { organizationId: true } })).map((m) => m.organizationId);
+            return { data: { ...session, activeOrganizationId: ids.find((id) => id === current) ?? ids[0] ?? null } };
           },
         },
       },
@@ -132,6 +198,12 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
           beforeCreateOrganization: async ({ organization }) => ({ data: { name: organizationName(organization.name) } }),
           beforeUpdateOrganization: async ({ organization }) => {
             if (organization.name !== undefined) organizationName(organization.name);
+          },
+          // An invitation is worth what its sender may still do: a removed admin must not come back through one.
+          beforeAcceptInvitation: async ({ invitation, organization }) => {
+            if (await suspended(organization.id)) throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
+            const sender = await prisma.member.findFirst({ where: { organizationId: organization.id, userId: invitation.inviterId, role: { in: ["owner", "admin"] } } });
+            if (!sender) throw new APIError("FORBIDDEN", { message: "The person who invited you can no longer invite people. Ask for a new invitation." });
           },
           // Their open sessions leave the organization too, so the dashboard asks for another one.
           afterRemoveMember: async ({ member }) =>
@@ -189,30 +261,45 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
           const active = current.session.activeOrganizationId;
           return { user: { id, name, email, image: image ?? null }, sessionId: current.session.id, orgId: organizations.find((o) => o.id === active)?.id ?? null, organizations };
         });
+        /** Confirms a new address: the link from the mailbox and the account's password together. Then signs in. */
+        routes.post(`${BASE_PATH}/confirm-email`, async (req, reply) => {
+          const { token, password } = confirmation.parse(JSON.parse(String(req.body || "{}")));
+          const claims = await verifyJWT(token, secret);
+          const user = typeof claims?.email === "string" && !claims.updateTo ? await prisma.user.findUnique({ where: { email: claims.email }, include: { accounts: { where: { providerId: "credential" } } } }) : null;
+          if (!user) return reply.code(400).send({ message: "This link no longer works. Sign in to get a new one." });
+          const hash = user.accounts[0]?.password;
+          if (!hash || !(await verifyPassword({ hash, password })))
+            return reply.code(401).send({ message: "This is not the password of this account. Choose Forgot password to set a new one." });
+          await confirmMailbox(user.id);
+          return forward(req, reply, "/sign-in/email", JSON.stringify({ email: user.email, password }));
+        });
         routes.route({
           method: ["GET", "POST"],
           url: `${BASE_PATH}/*`,
-          async handler(req, reply) {
-            const headers = fromNodeHeaders(req.headers);
-            headers.set("x-client-ip", req.ip);
-            const res = await auth.handler(
-              new Request(new URL(req.url, dashboardOrigin), { method: req.method, headers, ...(req.method === "POST" && typeof req.body === "string" && { body: req.body }) }),
-            );
-            reply.code(res.status);
-            res.headers.forEach((value, key) => {
-              if (key !== "set-cookie") reply.header(key, value);
-            });
-            const cookies = res.headers.getSetCookie();
-            const session = cookies.findLast((c) => /^[^=]*session_token=/.test(c));
-            if (session) {
-              const secure = /;\s*secure/i.test(session) ? "; Secure" : "";
-              const signedIn = !/^[^=]*=;/.test(session) && !/;\s*max-age=0\b/i.test(session);
-              cookies.push(`${MARKER_COOKIE}=${signedIn ? 1 : ""}; Path=/; SameSite=Lax; Max-Age=${signedIn ? 7 * DAY : 0}${secure}`);
-            }
-            if (cookies.length) reply.header("set-cookie", cookies);
-            return reply.header("cache-control", "no-store").send(res.body ? await res.text() : null);
-          },
+          handler: (req, reply) => forward(req, reply, req.url.slice(BASE_PATH.length), req.body),
         });
+
+        async function forward(req: FastifyRequest, reply: FastifyReply, path: string, body: unknown) {
+          const headers = fromNodeHeaders(req.headers);
+          headers.set("x-client-ip", req.ip);
+          headers.delete("content-length"); // of the browser's body, not always this one
+          const res = await auth.handler(
+            new Request(new URL(BASE_PATH + path, dashboardOrigin), { method: req.method, headers, ...(req.method === "POST" && typeof body === "string" && { body }) }),
+          );
+          reply.code(res.status);
+          res.headers.forEach((value, key) => {
+            if (key !== "set-cookie") reply.header(key, value);
+          });
+          const cookies = res.headers.getSetCookie();
+          const session = cookies.findLast((c) => /^[^=]*session_token=/.test(c));
+          if (session) {
+            const secure = /;\s*secure/i.test(session) ? "; Secure" : "";
+            const signedIn = !/^[^=]*=;/.test(session) && !/;\s*max-age=0\b/i.test(session);
+            cookies.push(`${MARKER_COOKIE}=${signedIn ? 1 : ""}; Path=/; SameSite=Lax; Max-Age=${signedIn ? 7 * DAY : 0}${secure}`);
+          }
+          if (cookies.length) reply.header("set-cookie", cookies);
+          return reply.header("cache-control", "no-store").send(res.body ? await res.text() : null);
+        }
       });
     },
   };

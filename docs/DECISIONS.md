@@ -729,11 +729,20 @@ security advisories: we now own sign-in.
   browser share it, as with Clerk.
 - **Changing an email is confirmed from the old address first**, so a stolen session cannot take the account over.
 - **`freshAge` is 0.** Otherwise the list of signed-in devices fails a day after signing in.
-- **Google joins an existing account only when both sides have verified the email**, so signing up early with someone else's
-  address gains nothing.
+- **Signing up early with someone else's address gains nothing.** The confirmation link only opens a page; the address counts
+  as confirmed with the account's password too (`POST /api/auth/confirm-email`), so neither a mail scanner nor the address's
+  real owner can confirm a stranger's password. A password reset proves the mailbox: it confirms the address and removes other
+  ways in. Google joins an existing account only when both sides have verified the email. The library's own link handler confirmed
+  on a plain GET and kept the first password.
+- **Links of an email change work only in a browser signed in to that account**, for the same reasons.
+- **A token for another organization than the page shows is never used** (`tokenSource` in `lib/session.ts`): after switching in
+  one tab, another tab went on writing to the previous organization under the new one's name.
+- **An invitation is worth what its sender may still do**, or a removed admin could come back through one.
 - **Passwords were not copied from Clerk**; people set one through "Forgot password".
 - **Rate limits count `req.ip`.** Behind the dashboard's rewrite and a load balancer, `TRUST_PROXY` must be set, or all
-  visitors share one limit.
+  visitors share one limit. With `true`, someone who calls the API host directly may be able to invent addresses (it depends on
+  the host's proxy), so tries are also counted per email address: 20 sign-ins and 5 emails in 15 minutes. The price: a stranger
+  can make one person wait 15 minutes.
 
 ## Platform admins have a separate sign-in; they see metadata only (Phase 19)
 
