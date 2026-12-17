@@ -7,7 +7,7 @@ Last updated: 2026-12-16, developer tools and numbers (Phase G2) built on `feat/
 `CLERK_*` variables are gone. Open: the owner's browser check (plan, task 8) and the one-time `auth:import-clerk` on production (done
 on the development database); it takes `CLERK_SECRET_KEY` from the shell. After it, delete `import-clerk.ts`, its test and script.
 Production needs `prisma migrate deploy` for `20261219090000_better_auth` and `20261219100000_organization_slug_default`, and `BETTER_AUTH_SECRET`, `RESEND_*` and `TRUST_PROXY`
-on the API. After it: Phase H, then the wider public API and SDKs, see `docs/superpowers/plans/2026-12-16-after-better-auth.md`.
+on the API. After it: Phase H (wallet and referrals only; resellers and own domains moved to future updates on 2026-12-17), then the wider public API and SDKs, see `docs/superpowers/plans/2026-12-16-after-better-auth.md`.
 
 ## Phases
 
