@@ -2,10 +2,12 @@
 
 import { LIMIT_KEYS, LIMIT_LABELS, PLAN_IDS, PLANS, USAGE_KIND_LABELS, USAGE_KINDS, type BillingOverview, type LimitUsage, type PlanId, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
 import { useSearchParams } from "next/navigation";
-import { CalendarClock, Check, CreditCard, Cpu, DollarSign, ExternalLink, FileText, Gauge, Info, MessageSquare, MessagesSquare, Phone, Receipt, Workflow, Wrench, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, CreditCard, Cpu, DollarSign, ExternalLink, FileText, Gauge, IndianRupee, Info, MessageSquare, MessagesSquare, Phone, Receipt, Workflow, Wrench, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { Suspense, useState } from "react";
+import { createContext, Suspense, use, useState } from "react";
 import { Skeleton as Skullet } from "skullet/react";
+import { Receipts, Statement, WalletBalance } from "@/components/billing/wallet";
+import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { EmptyState, ErrorState, PageHeader, StatTile } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -17,12 +19,15 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApi, useApiQuery, type ToastOption } from "@/lib/api";
+import { rupees } from "@/lib/receipt";
 import { usePageTab } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { useIsAdmin } from "@/lib/workspace";
 import { TablePager, useCursorPaged } from "@/components/table-pager";
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Usage is priced in dollars; with a wallet it is shown in the rupees taken for it, at today's rate. */
+const Money = createContext(usd);
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 const amount = (cents: number, currency: string) => `${(cents / 100).toLocaleString("en-US", { style: "currency", currency: currency.toUpperCase() })}`;
 const number = (n: number) => (Number.isInteger(n) ? n.toLocaleString("en-US") : n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
@@ -46,6 +51,7 @@ const SAMPLE: BillingOverview = {
   },
   invoices: [],
   plans: PLAN_IDS.map((id) => ({ id, ...PLANS[id] })),
+  wallet: null,
 };
 
 
@@ -68,10 +74,40 @@ function Billing() {
       setBusy(null);
     }
   };
-  const choose = (plan: PlanId) =>
+  const [confirming, setConfirming] = useState<Confirmation | null>(null);
+  const setPlan = async (plan: PlanId) => {
+    setBusy(plan);
+    try {
+      await api("/billing/wallet/plan", { method: "POST", body: { plan }, toast: "Plan saved" });
+      reload();
+    } catch {
+      // The toast in useApi shows why it failed, such as too little money in the wallet.
+    } finally {
+      setBusy(null);
+    }
+  };
+  const choose = (plan: PlanId) => {
+    const current = data && PLANS[data.plan];
+    if (!data?.wallet || !current) return buy(plan);
+    const next = PLANS[plan];
+    const upgrade = next.monthlyInr > current.monthlyInr;
+    setConfirming({
+      title: plan === data.plan ? `Keep ${next.name}?` : `Switch to ${next.name}?`,
+      description: upgrade
+        ? `${rupees(next.monthlyInr)}${current.monthlyInr > 0 ? `, less the unused part of ${current.name},` : ""} is taken from the wallet now, then ${rupees(next.monthlyInr)} each month.`
+        : plan === data.plan
+          ? `The change is cancelled, and ${next.name} renews on ${date(data.period.end)}.`
+          : `${current.name} stays until ${date(data.period.end)}. Then the limits of ${next.name} apply. Nothing is deleted.`,
+      confirmLabel: upgrade ? `Pay and switch` : plan === data.plan ? `Keep ${next.name}` : `Switch to ${next.name}`,
+      onConfirm: () => void setPlan(plan),
+    });
+  };
+  const buy = (plan: PlanId) =>
     go(plan, "/billing/checkout", { loading: "Contacting Stripe…", success: `Switch to ${PLANS[plan].name} started` }, { plan });
 
+  const rate = data?.wallet?.usdToInr;
   return (
+    <Money value={rate ? (n) => rupees(n * rate) : usd}>
     <div className="flex flex-col gap-6">
       <PageHeader title="Billing" description="Your plan, what this period has used, invoices, and the limits that apply.">
         {data?.hasSubscription && isAdmin && (
@@ -91,10 +127,12 @@ function Billing() {
         <ErrorState message={error.message} onRetry={reload} />
       ) : (
         <Skullet data={data} sample={SAMPLE} id="billing" label="Loading billing">
-          {(data) => <BillingTabs data={data} isAdmin={isAdmin} busy={busy} choose={choose} />}
+          {(data) => <BillingTabs data={data} isAdmin={isAdmin} busy={busy} choose={choose} reload={reload} />}
         </Skullet>
       )}
+      <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
     </div>
+    </Money>
   );
 }
 
@@ -122,6 +160,8 @@ const toneClass = (share: number) =>
 
 /** Always-visible summary: the plan, what this period has billed, how much of the period is left, and the limit closest to running out. */
 function Summary({ data }: { data: BillingOverview }) {
+  const money = use(Money);
+  const next = data.wallet?.nextPlan;
   const plan = data.plans.find((p) => p.id === data.plan);
   const start = Date.parse(data.period.start);
   const end = Date.parse(data.period.end);
@@ -143,11 +183,17 @@ function Summary({ data }: { data: BillingOverview }) {
             </Badge>
           </span>
         }
-        hint={`${plan && plan.monthlyUsd > 0 ? `${usd(plan.monthlyUsd)} a month · ` : ""}${data.cancelAtPeriodEnd ? `ends ${date(data.period.end)}, then Free` : `renews ${date(data.period.end)}`}`}
+        hint={
+          data.wallet
+            ? data.plan === "free"
+              ? "No monthly fee"
+              : `${rupees(PLANS[data.plan].monthlyInr)} a month · ${next ? `ends ${date(data.period.end)}, then ${PLANS[next].name}` : `renews ${date(data.period.end)}`}`
+            : `${plan && plan.monthlyUsd > 0 ? `${usd(plan.monthlyUsd)} a month · ` : ""}${data.cancelAtPeriodEnd ? `ends ${date(data.period.end)}, then ${PLANS.free.name}` : `renews ${date(data.period.end)}`}`
+        }
       />
       <StatTile
-        label="Usage billed this period" icon={DollarSign} value={usd(data.usage.amountUsd)}
-        hint={data.usage.daily.length > 0 ? `${usd(data.usage.amountUsd / data.usage.daily.length)} a day on average` : "Nothing billed yet"}
+        label={data.wallet ? "Usage this period" : "Usage billed this period"} icon={data.wallet ? IndianRupee : DollarSign} value={money(data.usage.amountUsd)}
+        hint={data.usage.daily.length > 0 ? `${money(data.usage.amountUsd / data.usage.daily.length)} a day on average` : "Nothing billed yet"}
       >
         <SpendSpark rows={data.usage.daily} />
       </StatTile>
@@ -169,9 +215,12 @@ function Summary({ data }: { data: BillingOverview }) {
 
 /** One plan to compare and pick: price, what it allows, and the action that moves to it. */
 function PlanCard({ p, data, isAdmin, busy, choose }: { p: BillingOverview["plans"][number]; data: BillingOverview; isAdmin: boolean; busy: string | null; choose: (plan: PlanId) => void }) {
+  const { wallet } = data;
   const current = p.id === data.plan;
+  // A change is waiting for the month to end: the current plan's button takes it back.
+  const leaving = current && !!wallet?.nextPlan;
   const currentPrice = data.plans.find((x) => x.id === data.plan)?.monthlyUsd ?? 0;
-  const action = p.id === "free" ? "Downgrade at period end" : p.monthlyUsd > currentPrice ? `Upgrade to ${p.name}` : `Switch to ${p.name}`;
+  const action = leaving ? `Keep ${p.name}` : wallet?.nextPlan === p.id ? `Starts ${date(data.period.end)}` : p.id === "free" ? "Downgrade at period end" : p.monthlyUsd > currentPrice ? `Upgrade to ${p.name}` : `Switch to ${p.name}`;
   return (
     <Card className={cn("gap-4", current && "border-primary ring-1 ring-primary")}>
       <CardHeader className="gap-1">
@@ -180,28 +229,28 @@ function PlanCard({ p, data, isAdmin, busy, choose }: { p: BillingOverview["plan
           {current && <Badge>Current</Badge>}
         </CardTitle>
         <p className="flex items-baseline gap-1">
-          <span className="text-3xl font-bold tabular-nums">{p.monthlyUsd === 0 ? "Free" : usd(p.monthlyUsd)}</span>
-          {p.monthlyUsd > 0 && <span className="text-sm text-muted-foreground">/ month</span>}
+          <span className="text-3xl font-bold tabular-nums">{wallet ? `₹${p.monthlyInr.toLocaleString("en-IN")}` : usd(p.monthlyUsd)}</span>
+          <span className="text-sm text-muted-foreground">/ month</span>
         </p>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-4 text-sm">
         <Separator />
         <ul className="flex flex-1 flex-col gap-2">
-          {Object.entries(p.limits).map(([key, value]) => (
+          {Object.entries(p.limits).filter(([key]) => !wallet || key !== "aiUsageUsd").map(([key, value]) => (
             <li key={key} className="flex items-start gap-2">
               <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
               <span>{key === "aiUsageUsd" ? `Usage up to ${usd(value)}` : `${number(value)} ${LIMIT_LABELS[key as keyof typeof LIMIT_LABELS].toLowerCase()}`}</span>
             </li>
           ))}
         </ul>
-        {current ? (
+        {current && !leaving ? (
           <Button variant="outline" disabled>
             Current plan
           </Button>
         ) : (
           <Button
             variant={p.id === "free" ? "outline" : "default"}
-            disabled={!isAdmin || !data.stripe || busy !== null || (p.id === "free" && !data.hasSubscription)}
+            disabled={!isAdmin || busy !== null || (wallet ? wallet.nextPlan === p.id : !data.stripe || (p.id === "free" && !data.hasSubscription))}
             onClick={() => choose(p.id)}
           >
             {busy === p.id ? "Opening…" : action}
@@ -247,27 +296,33 @@ function BillingTabs({
   isAdmin,
   busy,
   choose,
+  reload,
 }: {
   data: BillingOverview;
   isAdmin: boolean;
   busy: string | null;
   choose: (plan: PlanId) => void;
+  reload: () => void;
 }) {
+  const { wallet } = data;
   const [tab, setTab] = usePageTab("/billing");
   return (
     <div className="flex flex-col gap-6">
+      {wallet && <WalletBalance wallet={wallet} isAdmin={isAdmin} onChanged={reload} />}
       <Summary data={data} />
 
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList>
           <TabsTrigger value="plan">Plan</TabsTrigger>
           <TabsTrigger value="usage">Usage</TabsTrigger>
-          <TabsTrigger value="invoices">Invoices</TabsTrigger>
+          {/* Receipts name the buyer and the payment, so members do not see them. */}
+          {(!wallet || isAdmin) && <TabsTrigger value="invoices">{wallet ? "Receipts" : "Invoices"}</TabsTrigger>}
+          {wallet && <TabsTrigger value="statement">Statement</TabsTrigger>}
           <TabsTrigger value="limits">Limits</TabsTrigger>
         </TabsList>
 
         <TabsContent value="plan" className="flex flex-col gap-4">
-          {!data.stripe && (
+          {!data.stripe && !wallet && (
             <Alert>
               <Info aria-hidden />
               <AlertTitle>Payments are not set up on this server</AlertTitle>
@@ -280,8 +335,10 @@ function BillingTabs({
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            Usage of the platform&apos;s AI, speech, call and email services is billed on the next invoice. Usage through your own provider keys is paid to the provider
-            directly.
+            {wallet
+              ? "AI, speech, calls and messages are taken from the wallet as you use them, at the same price on every plan. With your own AI or phone account you pay the provider directly, and a small platform fee is taken per reply and call minute."
+              : "Usage of the platform's AI, speech, call and email services is billed on the next invoice. With your own AI or phone account you pay the provider directly, plus a small platform fee per reply and call minute."}
+            {wallet?.gst && " Plan fees and usage are before GST, which is added when you put money in the wallet."}
           </p>
         </TabsContent>
 
@@ -294,8 +351,17 @@ function BillingTabs({
           <Ledger usage={data.usage} />
         </TabsContent>
 
+        {wallet && (
+          <TabsContent value="statement">
+            {/* Read again after a payment or a plan change. */}
+            <Statement key={wallet.balanceInr} />
+          </TabsContent>
+        )}
+
         <TabsContent value="invoices">
-          {data.invoices.length === 0 ? (
+          {wallet ? (
+            isAdmin && <Receipts key={wallet.balanceInr} />
+          ) : data.invoices.length === 0 ? (
             <EmptyState icon={FileText} title="No invoices yet" description="Invoices appear here once Stripe issues the first one." />
           ) : (
             <Card>
@@ -375,6 +441,7 @@ export default function BillingPage() {
 
 /** The period's ledger entries, newest first, a page at a time from the server; the tiles above count them, so pages line up. */
 function Ledger({ usage }: { usage: UsageSummary }) {
+  const money = use(Money);
   const [kind, setKind] = useState<UsageKind | "all">("all");
   const paged = useCursorPaged(kind);
   const range = `from=${encodeURIComponent(usage.from)}&to=${encodeURIComponent(usage.to)}${kind === "all" ? "" : `&kind=${kind}`}`;
@@ -427,7 +494,7 @@ function Ledger({ usage }: { usage: UsageSummary }) {
                           <TableCell className="whitespace-nowrap text-muted-foreground">{new Date(e.occurredAt).toLocaleString()}</TableCell>
                           <TableCell>{USAGE_KIND_LABELS[e.kind]}</TableCell>
                           <TableCell className="text-right tabular-nums">{number(e.quantity)}</TableCell>
-                          <TableCell className="text-right tabular-nums">{e.amountUsd === null ? "—" : usd(e.amountUsd)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{e.amountUsd === null ? "—" : money(e.amountUsd)}</TableCell>
                           <TableCell>
                             <span className="flex items-center gap-2">
                               <Badge variant="outline" className="font-normal">

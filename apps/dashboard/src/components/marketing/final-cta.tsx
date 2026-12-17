@@ -23,11 +23,11 @@ export function FinalCta() {
             Get started now.
             <span className="block">Set up in minutes.</span>
           </h2>
-          <p className="max-w-xl text-muted-foreground text-pretty">Start on the free plan, or let us show you how it fits your business.</p>
+          <p className="max-w-xl text-muted-foreground text-pretty">Start with no monthly fee, or let us show you how it fits your business.</p>
           <div className="flex flex-wrap justify-center gap-3">
             <Button size="lg" className="rounded-full" asChild>
               <Link href="/sign-up">
-                Sign up free <ArrowRight />
+                Sign up <ArrowRight />
               </Link>
             </Button>
             <DemoButton size="lg" className="rounded-full" />

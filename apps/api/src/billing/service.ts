@@ -5,6 +5,7 @@ import { LIMIT_LABELS, PLANS, USAGE_KINDS, type LimitKey, type LimitUsage, type 
 import type { FastifyBaseLogger } from "fastify";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
 import { meter, type MeterConfig } from "./meter.ts";
+import { WALLET_EMPTY, type Wallet } from "./wallet.ts";
 
 /** Subscription states in which the paid plan applies; anything else falls back to Free. */
 const PAYING = ["active", "trialing", "past_due"];
@@ -24,11 +25,19 @@ type Account = Awaited<ReturnType<typeof prisma.billingAccount.findUniqueOrThrow
 
 export type BillingService = ReturnType<typeof billingService>;
 
+/**
+ * What an empty wallet refuses: starting a call, AI replies, tools and broadcasts (all ask about spend), uploads and voice clones. A
+ * call in progress does not ask about spend, so it finishes.
+ */
+const COSTS_MONEY: LimitKey[] = ["voiceMinutes", "aiUsageUsd", "storageMb", "voiceClones"];
+/** A call older than this that never ended is a lost webhook, not a call. */
+const CALL_AT_MOST_MS = 2 * 3_600_000;
+
 /** What a customer sees while an owner has paused AI answers. */
 export const PAUSED_MESSAGE = "AI answers are paused for a short time. Try again soon.";
 
-/** `enforced`: limits apply (Stripe configured, or asked for). `paused`: an owner stopped AI answers everywhere. */
-export function billingService(config: MeterConfig & { enforced: boolean; paused?: () => boolean }, log: FastifyBaseLogger) {
+/** `enforced`: limits apply (payments configured, or asked for). `wallet`: usage is prepaid; null: billed later through Stripe. `paused`: an owner stopped AI answers everywhere. */
+export function billingService(config: MeterConfig & { enforced: boolean; paused?: () => boolean; wallet?: Wallet | null }, log: FastifyBaseLogger) {
   /** The organization's billing account, created on first use (Free). */
   async function account(organizationId: string): Promise<Account> {
     await prisma.billingAccount.createMany({ data: [{ organizationId }], skipDuplicates: true });
@@ -79,7 +88,9 @@ export function billingService(config: MeterConfig & { enforced: boolean; paused
       else if (key === "storageMb") {
         const { _sum } = await prisma.knowledgeDocument.aggregate({ where: { organizationId }, _sum: { sizeBytes: true } });
         out[key] = (_sum.sizeBytes ?? 0) / 1_048_576;
-      } else if (key === "aiUsageUsd") out[key] = totals!.amountUsd;
+      } else if (key === "concurrentCalls")
+        out[key] = await prisma.call.count({ where: { organizationId, status: { in: ["QUEUED", "RINGING", "IN_PROGRESS"] }, createdAt: { gte: new Date(Date.now() - CALL_AT_MOST_MS) } } });
+      else if (key === "aiUsageUsd") out[key] = totals!.amountUsd;
       else out[key] = totals!.byKind.get(LEDGER_KIND[key]!)?.quantity ?? 0;
     }
     return out;
@@ -91,9 +102,10 @@ export function billingService(config: MeterConfig & { enforced: boolean; paused
     const period = periodOf(a);
     await meterSince(organizationId, new Date(Math.max(period.start.getTime(), Date.now() - READ_WINDOW_MS)));
     const plan = planOf(a);
-    const keys = Object.keys(PLANS[plan].limits) as LimitKey[];
-    const use = await used(organizationId, keys, period);
     const custom = await overridesOf(organizationId);
+    // With a wallet the balance is the cap on spend, unless a platform admin set one.
+    const keys = (Object.keys(PLANS[plan].limits) as LimitKey[]).filter((k) => k !== "aiUsageUsd" || !config.wallet || k in custom);
+    const use = await used(organizationId, keys, period);
     const max = { ...PLANS[plan].limits, ...custom };
     return { custom, account: a, plan, period, limits: keys.map((key) => ({ key, label: LIMIT_LABELS[key], used: use[key], limit: max[key] })) };
   }
@@ -113,9 +125,12 @@ export function billingService(config: MeterConfig & { enforced: boolean; paused
       const plan = PLANS[planOf(a)];
       const custom = await overridesOf(organizationId);
       const max = { ...plan.limits, ...custom };
-      await meterSince(organizationId, new Date(Date.now() - HOT_WINDOW_MS));
+      const spends = keys.some((k) => COSTS_MONEY.includes(k));
+      if (spends || keys.some((k) => LEDGER_KIND[k])) await meterSince(organizationId, new Date(Date.now() - HOT_WINDOW_MS));
+      if (config.wallet && spends && (await config.wallet.settle(organizationId)) <= 0) return WALLET_EMPTY;
       const use = await used(organizationId, keys, periodOf(a));
       for (const key of keys) {
+        if (key === "aiUsageUsd" && config.wallet && !(key in custom)) continue;
         const limit = max[key];
         const over = key === "aiUsageUsd" ? use[key] >= limit : use[key] + (adding[key] ?? (key === "storageMb" ? 0 : 1)) > limit;
         if (over && key in custom) return `This organization has reached its limit for ${LIMIT_LABELS[key].toLowerCase()} (${limit}). Contact support to change it.`;

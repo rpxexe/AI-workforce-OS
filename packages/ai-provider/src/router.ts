@@ -176,7 +176,7 @@ export function createRouter(deps: RouterDeps) {
                 latency.set(key, Math.round((latency.get(key) ?? latencyMs) * 0.7 + latencyMs * 0.3));
                 if (cooling.get(key) !== undefined) cooling.delete(key);
                 deps.record({ ...base, ...who, ...handledBy, attempt, inputTokens: event.inputTokens, outputTokens: event.outputTokens, costUsd, latencyMs, success: true, errorKind: null, error: null });
-                yield { ...event, ...handledBy, ...(costUsd !== null && { costUsd }) };
+                yield { ...event, ...handledBy, ...(who.credentialId !== null && { ownKey: true }), ...(costUsd !== null && { costUsd }) };
                 return;
               }
               throw new AIProviderError("unavailable", "The provider stream ended early");

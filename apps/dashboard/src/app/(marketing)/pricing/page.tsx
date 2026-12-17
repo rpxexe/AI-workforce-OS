@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 export const metadata: Metadata = {
   title: "Pricing · Avoxbot",
-  description: "Start free. Every plan includes every channel and feature; plans differ in limits. Usage is billed on top.",
+  description: "Pay as you go with no monthly fee, or choose a plan with higher limits. Every plan includes every channel and feature. Usage is paid on top.",
   alternates: { canonical: "/pricing" },
 };
 
@@ -25,6 +25,7 @@ const CELL: Record<LimitKey, (v: number) => string> = {
   aiUsageUsd: (v) => `$${n(v)}`,
   toolCalls: n,
   voiceClones: n,
+  concurrentCalls: n,
 };
 
 // Every plan includes all of these: plans differ only in their limits (packages/shared/src/billing.ts).
@@ -87,7 +88,7 @@ export default function PricingPage() {
         <div className="flex max-w-2xl flex-col items-start gap-5">
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">Choose your Avoxbot plan</h1>
           <p className="text-lg text-muted-foreground text-pretty">
-            Start for free, then move to Starter, Growth or Scale as your volume grows. Every plan has every channel and
+            Pay as you go with no monthly fee, then move to Starter, Growth or Scale as your volume grows. Every plan has every channel and
             feature; plans differ in their limits.
           </p>
           <div className="flex flex-wrap gap-3">
@@ -117,13 +118,13 @@ export default function PricingPage() {
                   {PLAN_IDS.map((id) => (
                     <TableHead key={id} className="py-4 text-center">
                       <span className="block font-semibold text-foreground">{PLANS[id].name}</span>
-                      <span className="text-xs font-normal">{PLANS[id].monthlyUsd ? `$${n(PLANS[id].monthlyUsd)} per month` : "Free"}</span>
+                      <span className="text-xs font-normal">{PLANS[id].monthlyUsd ? `$${n(PLANS[id].monthlyUsd)} per month` : "No monthly fee"}</span>
                     </TableHead>
                   ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {LIMIT_KEYS.map((key) => (
+                {LIMIT_KEYS.filter((key) => key !== "aiUsageUsd").map((key) => (
                   <TableRow key={key}>
                     <TableCell className="pl-6 text-muted-foreground">{LIMIT_LABELS[key]}</TableCell>
                     {PLAN_IDS.map((id) => (

@@ -59,6 +59,8 @@ export type ProviderServiceDeps = {
   fetch?: typeof fetch;
   /** For addresses admins typed; defaults to safeFetch (public https, pinned DNS, no redirects). */
   userFetch?: typeof fetch;
+  /** Why the organization may not spend now (an empty wallet), or null. Calls in progress are not asked about. */
+  refuse?: (organizationId: string) => Promise<string | null>;
   log: FastifyBaseLogger;
 };
 
@@ -173,6 +175,11 @@ export function providerService(deps: ProviderServiceDeps) {
     return typeof v === "string" ? v : "";
   };
 
+  const mustPay = async (organizationId: string) => {
+    const refused = await deps.refuse?.(organizationId);
+    if (refused) throw httpError(402, refused);
+  };
+
   return {
     platform: deps.platform,
     conn,
@@ -181,6 +188,7 @@ export function providerService(deps: ProviderServiceDeps) {
 
     /** Speech recognition for a request (calls: live; WhatsApp voice notes: files), with fallback. null: none configured. */
     async stt(scope: ProviderScope, task = "voice"): Promise<STTProvider | null> {
+      if (task !== "voice" && (await deps.refuse?.(scope.organizationId))) return null;
       const targets: Target<STTProvider>[] = [];
       for (const { row } of await levels("stt", scope)) {
         if (!row) {
@@ -195,6 +203,7 @@ export function providerService(deps: ProviderServiceDeps) {
 
     /** One speech connection of the organization (or "platform") on its own, no fallback: for comparing providers. null: not found or disabled. */
     async sttById(scope: ProviderScope, id: string, task: string): Promise<{ label: string; providerId: string; stt: STTProvider } | null> {
+      await mustPay(scope.organizationId);
       if (id === "platform") {
         const p = deps.platform.stt;
         return p && { label: "Platform default", providerId: p.name, stt: fallbackSTT([{ key: "platform", provider: p.name, connectionId: null, value: p, costPerUnit: deps.platform.sttCost }], recorder(scope, "stt", task)) };
@@ -207,6 +216,7 @@ export function providerService(deps: ProviderServiceDeps) {
 
     /** One voice connection of the organization (or "platform") on its own, no fallback, optionally another voice: for comparing voices. null: not found or disabled. */
     async ttsById(scope: ProviderScope, id: string, voice: string | undefined, task: string): Promise<{ label: string; tts: TTSProvider } | null> {
+      await mustPay(scope.organizationId);
       if (id === "platform") {
         const p = deps.platform.tts;
         return p && { label: "Platform default", tts: fallbackTTS([{ key: "platform", provider: p.name, connectionId: null, value: p, costPerUnit: deps.platform.ttsCost }], recorder(scope, "tts", task)) };

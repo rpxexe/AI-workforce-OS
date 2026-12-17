@@ -31,7 +31,8 @@ export const PAGE_TABS = {
   "/billing": [
     { value: "plan", label: "Plan" },
     { value: "usage", label: "Usage" },
-    { value: "invoices", label: "Invoices" },
+    { value: "statement", label: "Statement" },
+    { value: "invoices", label: "Invoices and receipts" },
     { value: "limits", label: "Limits" },
   ],
 } as const satisfies Record<string, readonly { value: string; label: string }[]>;

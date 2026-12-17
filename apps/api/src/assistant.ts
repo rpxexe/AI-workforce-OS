@@ -99,7 +99,7 @@ Pages (sidebar):
 - Quality (/quality): tabs Overview, Failures, Evaluators (automatic graders) and Datasets (test cases you run against an employee version). A conversation page also has a Quality card (Evaluate now, Add to dataset).
 - Improvements (/improvements): "Find improvements" proposes changes to an employee from real conversations, with evidence, a diff, regression tests, approval and a gradual rollout.
 - Model routing (/model-routing): which AI models each task uses (Policies: primary model, fallbacks, cost and time limits) and the Usage of every model call.
-- Billing (/billing): tabs Plan, Usage, Invoices, Limits; change plan through Stripe or open the billing portal.
+- Billing (/billing): the prepaid wallet (add money with Razorpay; every use and the plan fee are taken from it; at zero AI answers and new calls stop), tabs Plan, Usage, Receipts, Statement, Limits; change plan.
 - Settings (/settings): General (workspaces, organization, profile), AI Providers (your own LLM, speech-to-text and text-to-speech keys), Voice & Telephony (phone numbers), Messaging, Email, Storage, Employee tools, API Keys and Webhooks (developer API), Credentials & audit.
 - Search: the search box in the header (Ctrl K) jumps to any page or action.`;
 

@@ -337,6 +337,13 @@ GET   /billing/usage                            member; ?from&to; UsageSummary (
 POST  /billing/checkout                         admin; { plan }; no subscription: { url } (Stripe Checkout); else changes the price ({ url: null }); free = cancel at period end
 POST  /billing/portal                           admin; { url } of Stripe's customer portal; 409 without a customer
 POST  /billing/stripe/webhook                   public; Stripe-Signature checked (5 minutes); idempotent handlers
+POST  /billing/wallet/top-ups                   admin; { amountInr } 500-500000; TopUpOrder for Razorpay's payment window; 409 while GST is on and billing details are missing
+POST  /billing/wallet/top-ups/:id/check         admin; { paid }; asks Razorpay and adds the money the first time it is captured
+GET   /billing/wallet/entries                   member; cursor paged statement
+GET   /billing/wallet/receipts                  admin; newest 100 paid top-ups with their GST and both parties
+POST  /billing/wallet/plan                      admin; { plan }; a higher plan is paid now (402 when the wallet is short), a lower one starts at the month's end
+PUT   /billing/wallet/details                   admin; { name, address, state, gstin }
+POST  /billing/razorpay/webhook                 public; X-Razorpay-Signature over the raw body; order.paid only names the order, Razorpay's API says whether it is paid
 GET   /workspaces/:workspaceId/evaluators       member; creates the 8 built-in ones on first call; with 30-day pass counts
 POST  /workspaces/:workspaceId/evaluators       admin; body evaluatorSchema (name, description, dimension, kind, config, passScore); 201
 GET   .../evaluators/:id                        member; current version, all versions, its newest 50 results
@@ -1070,6 +1077,32 @@ Stripe (billing/stripe.ts, the only Stripe code): Checkout (subscription, client
 - Tenant analytics (`apps/api/src/reports.ts`): organization from the session, an optional workspace that must be its own,
   regression replays left out; latency percentiles and the daily series in SQL.
 - Dashboard: `/billing` (tabs Plan, Usage, Invoices, Limits) and `/reports` (date range, workspace filter), in the sidebar.
+
+### The prepaid wallet (Phase H1)
+
+On when `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` are all set; Stripe is then not used, whatever its
+variables say. `GET /billing` has `wallet: null` without it.
+
+```
+top-up   WalletTopUp -> Razorpay order -> payment window -> webhook, browser check or sweep -> checkTopUp: captured? -> WalletEntry "topup"
+usage    UsageEvent (USD, marked up) -> settle -> x usdToInr -> one WalletEntry "usage" per UTC day, each event stamped with walletEntryId
+plan     choosePlan / renew -> WalletEntry "plan_fee"
+sweep    with the meter, every 5 minutes: unpaid top-ups of the last day, settle, renewals, reminders 3 days before, low-balance email
+```
+
+- `billing/wallet.ts` is the only writer of `BillingAccount.balanceInr`. Each change locks the account row and writes its entry in the same
+  transaction, so the balance is the sum of the entries.
+- Price: provider cost x (1 + markup), 20% unless an owner sets another, then x `usdToInr` (88). On a customer's own account: `ownMessage`
+  per AI reply and `ownCallPerMinute`, without the markup. A spoken reply is not also charged as a message.
+- At zero or below: the model router refuses (except tasks `voice` and `post_call`), and so do new calls (402), uploads and voice clones.
+  Calls in progress finish, so the balance can go a little below zero.
+- `concurrentCalls`: calls at once per plan. Over it an outgoing call gets 429 (a call list tries that person again), an incoming caller
+  hears that the lines are busy.
+- `WalletEntry` and `WalletTopUp` have no foreign key: tax records outlive the organization. Receipts are numbered `R<year>-000001` per
+  Indian financial year, under an advisory lock so there are no gaps.
+- GST: off until an owner saves the registration in App settings (`PlatformSettings.tax`). It is added on top of a top-up (CGST and SGST
+  within our state, else IGST), and both parties are copied onto the top-up.
+- Tests: `wallet.test.ts` uses a fake Razorpay `fetch`.
 
 ## Public API, API keys and webhooks (Phase 17)
 

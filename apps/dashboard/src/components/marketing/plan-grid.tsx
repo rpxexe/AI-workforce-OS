@@ -11,14 +11,14 @@ import { cn } from "@/lib/utils";
 
 // Copy only: what each plan is for. Prices and limits come from PLANS.
 const TAGLINE: Record<PlanId, string> = {
-  free: "Try an AI employee on your own channels.",
+  free: "No monthly fee. Add money and pay for what you use.",
   starter: "For a small team's first AI employees.",
   growth: "For teams answering on every channel, every day.",
   scale: "For high volume, many employees and many teams.",
 };
 // The line under each card's button.
 const NOTE: Record<PlanId, string> = {
-  free: "*Free forever",
+  free: "*Plus usage, from a prepaid wallet.",
   starter: "*Plus usage. Change plans any time.",
   growth: "*Plus usage. Change plans any time.",
   scale: "*Plus usage. Change plans any time.",
@@ -29,10 +29,7 @@ const FEATURED: PlanId = "growth";
 const n = (v: number) => v.toLocaleString("en-US");
 
 type Region = "india" | "international";
-// shortcut: fixed rate rounded to the nearest ₹100; replace with real rupee prices once they exist in Stripe.
-const INR_PER_USD = 88;
-const price = (usd: number, region: Region) =>
-  region === "india" ? `₹${(Math.round((usd * INR_PER_USD) / 100) * 100).toLocaleString("en-IN")}` : `$${n(usd)}`;
+const price = (plan: PlanId, region: Region) => (region === "india" ? `₹${PLANS[plan].monthlyInr.toLocaleString("en-IN")}` : `$${n(PLANS[plan].monthlyUsd)}`);
 
 /** The four plan cards on /pricing, priced for India or everywhere else. */
 export function PlanGrid() {
@@ -52,7 +49,7 @@ export function PlanGrid() {
         <TabsContent key={region} value={region} className="flex flex-col gap-4 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
           <Cards region={region} />
           {region === "india" && (
-            <p className="text-xs text-muted-foreground">Rupee prices are converted from US dollars at ₹{INR_PER_USD} to $1. Checkout is billed in US dollars.</p>
+            <p className="text-xs text-muted-foreground">Prices are before GST. Plan fees and usage are paid from a prepaid wallet.</p>
           )}
         </TabsContent>
       ))}
@@ -66,19 +63,18 @@ function Cards({ region }: { region: Region }) {
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {cards.map((plan, i) => {
         const featured = plan.id === FEATURED;
-        const monthly = PLANS[plan.id].monthlyUsd;
         return (
           <Card key={plan.id} className={cn("gap-0 rounded-2xl py-0 shadow-sm", featured && "border-foreground/40 ring-1 ring-foreground/10")}>
             <div className="flex flex-col gap-4 p-6">
               <h3 className="font-semibold">{plan.name}</h3>
               <p className="min-h-10 text-sm text-muted-foreground">{TAGLINE[plan.id]}</p>
               <p className="flex items-baseline gap-1.5">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums">{monthly ? price(monthly, region) : "Free"}</span>
-                {monthly > 0 && <span className="text-sm text-muted-foreground">per month</span>}
+                <span className="text-4xl font-semibold tracking-tight tabular-nums">{price(plan.id, region)}</span>
+                <span className="text-sm text-muted-foreground">per month</span>
               </p>
               <div className="flex flex-col gap-2">
                 <Button asChild className="w-full rounded-full" variant={featured ? "default" : "outline"}>
-                  <Link href="/sign-up">{plan.id === "free" ? "Use for free" : "Sign up"}</Link>
+                  <Link href="/sign-up">Sign up</Link>
                 </Button>
                 {plan.cta === "demo-and-signup" && <DemoButton variant="ghost" className="w-full rounded-full" />}
               </div>

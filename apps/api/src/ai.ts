@@ -158,7 +158,7 @@ const byoTarget = (connection: ConnectionRow, model: string, secret: string, max
 };
 
 /** The router the whole API uses. `ai.provider(route)` hands out providers bound to a route. */
-export function modelRouter(platform: Platform, secret: string | null, log: FastifyBaseLogger, create?: ProviderFactory, broadcast?: Broadcast) {
+export function modelRouter(platform: Platform, secret: string | null, log: FastifyBaseLogger, create?: ProviderFactory, broadcast?: Broadcast, /** Why the organization may not spend on AI now (an empty wallet), or null. */ refuse?: (organizationId: string) => Promise<string | null>) {
   const record = ({ route, ...usage }: UsageRecord) => {
     prisma.aiUsage
       .create({
@@ -180,7 +180,16 @@ export function modelRouter(platform: Platform, secret: string | null, log: Fast
   const cooling = new Map<string, number>();
   const send = broadcast?.<{ key: string; until: number | null }>("cooldown", ({ key, until }) => (until === null ? cooling.delete(key) : cooling.set(key, until)));
   const cooldowns = send && { get: (key: string) => cooling.get(key), set: (key: string, until: number) => send({ key, until }), delete: (key: string) => send({ key, until: null }) };
-  return createRouter({ plan: (route) => planFor(route, platform, secret, create), record, ...(cooldowns && { cooldowns }) });
+  return createRouter({
+    async plan(route) {
+      // Calls in progress finish, and so does what is written about them; a new one is refused before it starts.
+      const refused = route.task === "voice" || route.task === "post_call" ? null : await refuse?.(route.organizationId);
+      if (refused) throw new AIProviderError("billing", refused);
+      return planFor(route, platform, secret, create);
+    },
+    record,
+    ...(cooldowns && { cooldowns }),
+  });
 }
 
 // ---- Routes ----

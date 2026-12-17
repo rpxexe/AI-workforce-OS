@@ -49,7 +49,7 @@ export function Hero() {
           <div className="flex flex-wrap justify-center gap-3">
             <Button size="lg" className="rounded-full" asChild>
               <Link href="/sign-up">
-                Sign up free <ArrowRight />
+                Sign up <ArrowRight />
               </Link>
             </Button>
             <DemoButton size="lg" className="rounded-full" />

@@ -259,6 +259,15 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   const { member, admin, inWorkspace } = guards(authenticate);
   monitorRoutes(app, authenticate, voice, bus);
 
+  /** Refuses a new call: 402 without minutes or money, 429 while every line of the plan is in use (call lists try again later). */
+  // shortcut: two calls starting at the same moment can both take the last line; claim lines in one statement if that matters
+  const roomForCall = async (organizationId: string) => {
+    const refused = await ai.planLimits?.(organizationId, ["voiceMinutes"]);
+    if (refused) throw httpError(402, refused);
+    const busy = await ai.planLimits?.(organizationId, ["concurrentCalls"]);
+    if (busy) throw httpError(429, busy);
+  };
+
   /** The address and signing secret voice needs whoever's account carries the call, or 503 naming what is missing. */
   const ready = () => {
     if (!voice.publicUrl || !voice.secret)
@@ -500,6 +509,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     // The provider retries webhooks; one call row per call.
     let call = await prisma.call.findUnique({ where: { providerCallId: sid } });
     if (!call) {
+      if (await ai.planLimits?.(number.organizationId, ["concurrentCalls"])) return { refused: "All our lines are busy right now. Please try again in a few minutes." };
       const scope = { organizationId: number.organizationId, workspaceId: number.workspaceId };
       const customerId = from ? await ai.memory(scope).identify(scope, from) : null;
       call = await prisma.call.create({
@@ -1286,8 +1296,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     if (speech && (!speech.stt?.open || !speech.tts))
       throw httpError(503, "No live speech recognition or speech synthesis is configured: connect them in Settings, or in the server's .env");
     if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
-    const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
-    if (refused) throw httpError(402, refused);
+    await roomForCall(scope.organizationId);
 
     const customerId = await ai.memory(scope).identify(scope, body.to);
     // A lead's details are remembered on the customer, so our own runtime recalls them on this call (and the inbox shows the name).
@@ -1368,8 +1377,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     if (!telephony.placeBridge || !telephony.bridgeMarkup) throw httpError(409, NO_BRIDGE(telephony.name));
     await checkPostCall(scope, from.employeeId, body.postCall);
     if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
-    const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
-    if (refused) throw httpError(402, refused);
+    await roomForCall(scope.organizationId);
     const urls = v.urls(telephony, from.connectionId);
     const customerId = await ai.memory(scope).identify(scope, body.lead);
     const version = await liveVersion(from.employeeId, body.lead);
@@ -1456,8 +1464,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     const v = ready();
     await employeeIn(scope, employeeId);
     if (await suspended(scope.organizationId)) throw httpError(409, SUSPENDED_MESSAGE);
-    const refused = await ai.planLimits?.(scope.organizationId, ["voiceMinutes"]);
-    if (refused) throw httpError(402, refused);
+    await roomForCall(scope.organizationId);
     const version =
       o.version === "draft"
         ? await prisma.aiEmployeeVersion.findFirst({ where: { employeeId }, orderBy: { number: "desc" } })

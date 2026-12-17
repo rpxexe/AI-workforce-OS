@@ -57,6 +57,7 @@ model Organization {
   usageEvents        UsageEvent[]
   usageCharges       UsageCharge[]
   billingInvoices    BillingInvoice[]
+  walletEntries      WalletEntry[]
   apiKeys            ApiKey[]
   webhookEndpoints   WebhookEndpoint[]
   callDestinations   CallDestination[]
@@ -294,6 +295,7 @@ model ConversationMessage {
   inputTokens     Int?
   outputTokens    Int?
   latencyMs       Int?
+  ownKey          Boolean @default(false) // written with the organization's own AI key: charged the platform fee
   // Knowledge excerpts the reply was given: [{ documentId, documentName, sourceName, page }]
   sources         Json?
   // Tools called while writing the reply: [{ executionId, tool, status }]
@@ -1525,6 +1527,13 @@ model BillingAccount {
   currentPeriodStart   DateTime?
   currentPeriodEnd     DateTime?
   cancelAtPeriodEnd    Boolean      @default(false)
+  // The prepaid wallet. `balanceInr` is the sum of the organization's WalletEntry rows, changed in the same transaction.
+  balanceInr           Decimal      @default(0) @db.Decimal(14, 4)
+  walletStartedAt      DateTime? // usage before this is never taken from the wallet
+  nextPlan             String? // starts when the period ends; null: the plan renews
+  details              Json? // BillingDetails: who receipts are made out to
+  lowBalanceSentAt     DateTime? // cleared by a top-up
+  renewalNoticeFor     DateTime? // the period end the "add money" reminder was sent for
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 }
@@ -1543,15 +1552,56 @@ model UsageEvent {
   sourceType     String // ai_usage | conversation | conversation_message | call | tool_execution | workflow_execution | storage
   sourceId       String
   costUsd        Float? // provider rows: what the provider charged, when known
-  amountUsd      Float? // provider rows: what the organization is billed (cost x (1 + markup) on the platform's providers, 0 on its own keys); null when unknown
+  amountUsd      Float? // what the organization is billed: cost x (1 + markup) on the platform's providers, the platform fee on its own accounts; null when unknown
   detail         Json?
   occurredAt     DateTime
   createdAt      DateTime     @default(now())
+  walletEntryId  String? // the WalletEntry that paid for it; null: not settled yet
 
   @@index([organizationId, occurredAt, id])
+  @@index([organizationId, walletEntryId, occurredAt])
   @@index([organizationId, kind, occurredAt, id])
   // Workspace-scoped usage totals (reports, dashboard).
   @@index([organizationId, workspaceId, occurredAt])
+}
+
+/** The wallet's statement. Usage is one row per organization and UTC day that grows; `id` names the cause, so nothing counts twice. */
+model WalletEntry {
+  id             String       @id // topup:<top-up> | usage:<org>:<day> | plan_fee:<uuid>
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           String // WALLET_ENTRY_KINDS
+  amountInr      Decimal      @db.Decimal(14, 4) // negative: taken out
+  description    String
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt, id])
+}
+
+/**
+ * A Razorpay order for wallet money, and its receipt once paid. No foreign key: tax records outlive the organization.
+ * Who it was from and to is copied, so a later change never alters an issued receipt.
+ */
+model WalletTopUp {
+  id             String    @id @default(cuid())
+  organizationId String
+  createdBy      String
+  status         String    @default("CREATED") // CREATED | PAID
+  amountPaise    Int // what the wallet gets
+  cgstPaise      Int       @default(0)
+  sgstPaise      Int       @default(0)
+  igstPaise      Int       @default(0)
+  totalPaise     Int // what the customer pays
+  supplier       Json? // PlatformTax; null: no GST
+  customer       Json? // BillingDetails
+  orderId        String?   @unique
+  paymentId      String?   @unique
+  receiptNumber  String?   @unique // consecutive within the Indian financial year
+  createdAt      DateTime  @default(now())
+  paidAt         DateTime?
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
 }
 
 /** The usage charged for one billing period, added to that period's Stripe invoice once. */
@@ -1963,6 +2013,7 @@ model PlatformSettings {
   signupsOpen Boolean  @default(true) // false: only invited people can create an account, and nobody a new organization
   aiPaused    Boolean  @default(false) // true: employees answer nobody and no call, broadcast or tool starts
   prices      Json? // { markup, sttPerMinute, ... }: replaces .env's BILLING_* as a whole
+  tax         Json? // PlatformTax: our GST registration; null: no GST is added
   updatedBy   String
   updatedAt   DateTime @updatedAt
 }

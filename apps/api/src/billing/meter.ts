@@ -17,7 +17,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { estimateBroadcast, EVALUATION_CHANNEL, TEMPLATE_CATEGORIES, type TemplateCategory } from "@workforce/shared";
 
 /** USD unit prices for the platform's own providers when they report no cost; null: unknown (not billed). */
-export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null; /** Flat USD per WhatsApp template send; unset or null: Meta's table price by country. */ whatsappTemplatePerSend?: number | null };
+export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null; /** Flat USD per WhatsApp template send; unset or null: Meta's table price by country. */ whatsappTemplatePerSend?: number | null; /** Platform fees on the customer's own accounts, charged without the markup; unset: none. */ ownCallPerMinute?: number; ownMessage?: number; /** Rupees the wallet pays for a dollar of usage. */ usdToInr?: number };
 export type MeterConfig = { markup: number; prices: UnitPrices };
 
 // A call's duration can still change right after it ends (the provider's billed length replaces our estimate).
@@ -74,7 +74,9 @@ export async function meter(organizationId: string | null, since: Date, { markup
       ON CONFLICT ("id") DO NOTHING`,
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
-      SELECT 'conversation_message:' || m.id, c."organizationId", c."workspaceId", 'message', 1, 'conversation_message', m.id, NULL, NULL,
+      SELECT 'conversation_message:' || m.id, c."organizationId", c."workspaceId", 'message', 1, 'conversation_message', m.id, NULL,
+             -- A call's replies are part of its minutes.
+             CASE WHEN m."ownKey" AND c.channel <> 'voice' THEN ${prices.ownMessage ?? 0}::float8 END,
              jsonb_build_object('conversationId', c.id, 'channel', c.channel, 'employeeId', c."employeeId", 'model', m.model), m."createdAt"
       FROM "ConversationMessage" m JOIN "Conversation" c ON c.id = m."conversationId"
       WHERE m.role = 'ASSISTANT' AND c.channel <> ${EVALUATION_CHANNEL} AND m."createdAt" >= ${since} ${org(Prisma.sql`c."organizationId"`)}
@@ -83,7 +85,7 @@ export async function meter(organizationId: string | null, since: Date, { markup
       INSERT INTO "UsageEvent" ${columns}
       SELECT 'call:' || c.id, c."organizationId", c."workspaceId", 'voice_minutes', m.minutes, 'call', c.id,
              CASE WHEN c."connectionId" IS NULL THEN m.minutes * ${callPrice} END,
-             CASE WHEN c."connectionId" IS NOT NULL THEN 0 ELSE m.minutes * ${callPrice} * ${multiplier}::float8 END,
+             CASE WHEN c."connectionId" IS NOT NULL THEN m.minutes * ${prices.ownCallPerMinute ?? 0}::float8 ELSE m.minutes * ${callPrice} * ${multiplier}::float8 END,
              jsonb_build_object('direction', c.direction, 'provider', c.provider, 'seconds', c."durationSec", 'connectionId', c."connectionId", 'employeeId', c."employeeId", 'mode', c.mode),
              c."endedAt"
       FROM "Call" c
@@ -171,14 +173,15 @@ async function whatsappTemplates(organizationId: string | null, since: Date, mul
   return count;
 }
 
-/** Prices and markup from the server's environment: BILLING_MARKUP (a fraction; unset = 0) and BILLING_PRICE_* for the platform's providers. */
+/** Prices and markup from the server's environment: BILLING_MARKUP (a fraction; unset = 0.2) and BILLING_PRICE_* for the platform's providers. */
 export function meterConfigFromEnv(env: Record<string, string | undefined> = process.env): MeterConfig {
   const num = (name: string) => {
     const v = env[name];
     return v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
   };
   return {
-    markup: num("BILLING_MARKUP") ?? 0,
+    // Unset must not mean sold at cost.
+    markup: num("BILLING_MARKUP") ?? 0.2,
     prices: {
       sttPerMinute: num("BILLING_PRICE_STT_MINUTE"),
       ttsPer1kChars: num("BILLING_PRICE_TTS_1K_CHARS"),
@@ -189,6 +192,9 @@ export function meterConfigFromEnv(env: Record<string, string | undefined> = pro
       // about 0.25 rupees; the platform currency is USD
       smsPerSend: num("BILLING_PRICE_SMS") ?? 0.003,
       whatsappTemplatePerSend: num("BILLING_PRICE_WHATSAPP_TEMPLATE"),
+      ownCallPerMinute: num("BILLING_FEE_OWN_CALL_MINUTE") ?? 0.02,
+      ownMessage: num("BILLING_FEE_OWN_MESSAGE") ?? 0.002,
+      usdToInr: num("BILLING_USD_TO_INR") || 88,
     },
   };
 }

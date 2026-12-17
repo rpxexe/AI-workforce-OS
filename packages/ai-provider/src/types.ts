@@ -43,6 +43,8 @@ export type ProviderEvent =
       /** Who actually answered. Set by the providers and the router; record these, not the router's own name. */
       provider?: string;
       model?: string;
+      /** Set by the router: the organization's own key answered. */
+      ownKey?: boolean;
       /** The cost the provider reported for this call, in US dollars, when it reports one (OpenRouter does). */
       costUsd?: number;
     };

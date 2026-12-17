@@ -56,7 +56,7 @@ export function createToolExecutor(
     mailer?: Mailer;
     services?: ToolServices;
     onError?: (err: unknown, tool: string) => void;
-    /** Plan limits (Phase 16): a tool call over the plan's limit is DENIED, and DENIED calls are not billed. */
+    /** Plan limits (Phase 16): a tool call over the plan's limit is DENIED, and DENIED calls are not billed. Spend is not asked about in a call: one in progress finishes. */
     planLimits?: UsageLimiter;
   } = {},
 ): ToolExecutor {
@@ -112,7 +112,7 @@ export function createToolExecutor(
       if (!config.success)
         return finish("FAILED", { error: `${tool.name} is not set up correctly. An admin needs to fix its settings.` });
 
-      const refused = await options.planLimits?.(scope.organizationId, ["toolCalls"]);
+      const refused = await options.planLimits?.(scope.organizationId, scope.channel === "voice" ? ["toolCalls"] : ["toolCalls", "aiUsageUsd"]);
       if (refused) return finish("DENIED", { error: refused });
 
       const input = tool.input.safeParse(call.input);

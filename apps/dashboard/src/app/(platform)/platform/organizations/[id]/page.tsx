@@ -327,7 +327,7 @@ function Overview({ data }: { data: PlatformOrganizationDetail }) {
           <CardContent className="flex flex-col gap-4 text-sm">
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2">
               <dt className="text-muted-foreground">Subscription</dt>
-              <dd className="text-right">{data.billing.subscription ? data.billingStatus.replace(/_/g, " ") : "None (Free)"}</dd>
+              <dd className="text-right">{data.billing.subscription ? data.billingStatus.replace(/_/g, " ") : "None"}</dd>
               <dt className="text-muted-foreground">Stripe customer</dt>
               <dd className="text-right">{data.billing.stripeCustomer ? "Yes" : "No"}</dd>
               <dt className="text-muted-foreground">Renews</dt>

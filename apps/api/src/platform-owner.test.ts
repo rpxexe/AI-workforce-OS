@@ -133,7 +133,7 @@ after(async () => {
   await prisma.$executeRaw`DELETE FROM "Embedding" WHERE "model" LIKE ${`%${run}`}`;
   await clear();
   if (kept.providers.length) await prisma.platformProvider.createMany({ data: kept.providers as Prisma.PlatformProviderCreateManyInput[] });
-  if (kept.settings) await prisma.platformSettings.create({ data: { ...kept.settings, prices: kept.settings.prices ?? Prisma.DbNull } });
+  if (kept.settings) await prisma.platformSettings.create({ data: { ...kept.settings, prices: kept.settings.prices ?? Prisma.DbNull, tax: kept.settings.tax ?? Prisma.DbNull } });
   await deleteOrgs(org);
   const ids = [owner, other, staff, ...bosses].map((a) => a.id);
   await prisma.platformAuditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { organizationId: org }, { actorId: "cli", detail: { path: ["email"], string_contains: run } }] } });

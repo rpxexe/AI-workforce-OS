@@ -3,7 +3,8 @@
 // What owners control for the whole app: the platform's own provider of each type, prices and markup, sign-ups
 // and the AI pause. Every change asks an owner for a fresh authenticator code. Staff see only which providers are in use.
 import type { PlatformControls, PlatformDefaultProvider, PlatformDefaults, PlatformPrices } from "@workforce/shared";
-import { PLATFORM_CATALOG } from "@workforce/shared";
+import { PLATFORM_CATALOG, platformTaxSchema, type PlatformTax } from "@workforce/shared";
+import { errorsOf, PartyFields, type Party } from "@/components/billing/wallet";
 import { AudioLines, BookOpen, Brain, ChevronDown, CircleAlert, Folder, Globe, Mail, MessageCircle, Mic, Pencil, Phone, Plus, RotateCcw, Trash2, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { RelativeTime } from "@/components/customers/meta";
@@ -149,6 +150,7 @@ export function PlatformSettings() {
 
           {/* Remounted after a save, so the fields show what was stored. */}
           <Prices key={`prices-${JSON.stringify(data.prices)}`} prices={data.prices} ownCost={new Set(data.providers.filter((p) => p.source === "saved").map((p) => p.type))} onSubmit={setPending} />
+          <Gst key={`tax-${JSON.stringify(data.tax)}`} tax={data.tax} onSubmit={setPending} />
           <Controls key={`controls-${JSON.stringify(data.controls)}`} controls={data.controls} onSubmit={setPending} />
         </>
       )}
@@ -348,6 +350,9 @@ const PRICE_FIELDS: { key: Exclude<keyof PlatformPrices, "markup">; label: strin
   { key: "smsPerSend", label: "Text message" },
   { key: "emailPerSend", label: "Email", help: "Only while it comes from .env" },
   { key: "whatsappTemplatePerSend", label: "WhatsApp template", help: "Empty: Meta's price for the country" },
+  { key: "ownCallPerMinute", label: "Fee: call on their own phone account, per minute", help: "Charged as it is, without the markup" },
+  { key: "ownMessage", label: "Fee: reply with their own AI key", help: "Charged as it is, without the markup" },
+  { key: "usdToInr", label: "Rupees for $1", help: "What the wallet pays for a dollar of usage. Keep it at or above the bank's rate" },
 ];
 /** Empty is a fine answer for these; for the others it means customers are not charged. */
 const MAY_BE_EMPTY = new Set(["bridgePerMinute", "whatsappTemplatePerSend"]);
@@ -361,14 +366,15 @@ function Prices({ prices, ownCost, onSubmit }: { prices: NonNullable<PlatformDef
   const [markup, setMarkup] = useState(String(Math.round(prices.markup * 10_000) / 100));
   const [values, setValues] = useState(() => Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, prices[key]?.toString() ?? ""])) as Record<(typeof PRICE_FIELDS)[number]["key"], string>);
   const bad = (v: string) => v.trim() !== "" && !(Number(v) >= 0 && Number(v) <= 1000);
-  const valid = markup.trim() !== "" && Number(markup) >= 0 && Number(markup) <= 2000 && !Object.values(values).some(bad);
+  const noRate = !(Number(values.usdToInr) >= 1);
+  const valid = !noRate && markup.trim() !== "" && Number(markup) >= 0 && Number(markup) <= 2000 && !Object.values(values).some(bad);
   const free = PRICE_FIELDS.filter(({ key }) => !MAY_BE_EMPTY.has(key) && !(PRICED_BY[key] && ownCost.has(PRICED_BY[key])) && FREE(values[key]));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
     const num = (v: string) => (v.trim() === "" ? null : Number(v));
-    const next: PlatformPrices = { ...(Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, num(values[key])])) as Omit<PlatformPrices, "markup">), webCallPerMinute: num(values.webCallPerMinute) ?? 0, markup: Number(markup) / 100 };
+    const next: PlatformPrices = { ...(Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, num(values[key])])) as Omit<PlatformPrices, "markup">), webCallPerMinute: num(values.webCallPerMinute) ?? 0, ownCallPerMinute: num(values.ownCallPerMinute) ?? 0, ownMessage: num(values.ownMessage) ?? 0, usdToInr: Number(values.usdToInr), markup: Number(markup) / 100 };
     onSubmit({
       title: "Change prices?",
       description: "New usage is charged at these prices from now on. Usage already recorded keeps its price.",
@@ -392,13 +398,13 @@ function Prices({ prices, ownCost, onSubmit }: { prices: NonNullable<PlatformDef
             <Field data-invalid={markup.trim() === "" || bad(markup) ? true : undefined}>
               <FieldLabel htmlFor="price-markup">Markup, %</FieldLabel>
               <Input id="price-markup" inputMode="decimal" value={markup} onChange={(e) => setMarkup(e.target.value)} />
-              <FieldDescription>Your profit on top of every cost. 50 turns $1 into $1.50.</FieldDescription>
+              <FieldDescription>Your profit on top of every cost. 20 turns $1 into $1.20.</FieldDescription>
             </Field>
             {PRICE_FIELDS.map(({ key, label, help }) => (
-              <Field key={key} data-invalid={bad(values[key]) || undefined}>
+              <Field key={key} data-invalid={bad(values[key]) || (key === "usdToInr" && noRate) || undefined}>
                 <FieldLabel htmlFor={`price-${key}`}>{label}</FieldLabel>
-                <Input id={`price-${key}`} inputMode="decimal" placeholder="Not set" value={values[key]} onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))} aria-invalid={bad(values[key])} />
-                {bad(values[key]) ? <FieldError>Enter a number from 0 to 1000</FieldError> : help && <FieldDescription>{help}</FieldDescription>}
+                <Input id={`price-${key}`} inputMode="decimal" placeholder="Not set" value={values[key]} onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))} aria-invalid={bad(values[key]) || (key === "usdToInr" && noRate)} />
+                {bad(values[key]) || (key === "usdToInr" && noRate) ? <FieldError>Enter a number from {key === "usdToInr" ? 1 : 0} to 1000</FieldError> : help && <FieldDescription>{help}</FieldDescription>}
               </Field>
             ))}
           </div>
@@ -428,6 +434,56 @@ function Prices({ prices, ownCost, onSubmit }: { prices: NonNullable<PlatformDef
               }
             >
               <RotateCcw aria-hidden /> Use .env
+            </Button>
+          )}
+        </CardFooter>
+      </form>
+    </Card>
+  );
+}
+
+/** Our own GST registration. Saving it starts adding GST to wallet money, so it must not be filled in before there is one. */
+function Gst({ tax, onSubmit }: { tax: PlatformTax | null; onSubmit: (p: Pending) => void }) {
+  const api = useApi();
+  const [value, setValue] = useState<Party>(tax ?? { name: "", address: "", state: "", gstin: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const send = (next: PlatformTax | null, toast: string) => (code: string) => api(`${PATH}/tax`, { method: "PUT", body: { tax: next, code }, toast });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = platformTaxSchema.safeParse(value);
+    setErrors(parsed.success ? {} : errorsOf(parsed.error.issues));
+    if (parsed.success)
+      onSubmit({
+        title: tax ? "Change the GST details?" : "Start adding GST?",
+        description: "From now on 18% GST is added when a customer puts money in the wallet, and receipts show these details. Receipts already given stay as they are.",
+        confirmLabel: "Save",
+        send: send(parsed.data, "GST details saved"),
+      });
+  };
+  return (
+    <Card>
+      <form onSubmit={submit} className="flex flex-col gap-6">
+        <CardHeader>
+          <CardTitle>GST</CardTitle>
+          <CardDescription>Fill this in once the company is registered. Until then no GST may be collected, and none is added.</CardDescription>
+          <CardAction>
+            <Badge variant="secondary">{tax ? "On" : "Off"}</Badge>
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          <PartyFields value={value} onChange={setValue} errors={errors} gstinHelp="The company's 15-character number. It starts with the state's code." />
+        </CardContent>
+        <CardFooter className="gap-2">
+          <Button type="submit">{tax ? "Save" : "Turn on GST"}</Button>
+          {tax && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() =>
+                onSubmit({ title: "Stop adding GST?", description: "New wallet payments are taken without GST. Do this only if the registration has ended.", confirmLabel: "Turn off GST", send: send(null, "GST is off") })
+              }
+            >
+              Turn off
             </Button>
           )}
         </CardFooter>

@@ -1000,3 +1000,19 @@ the workflow generator is not offered that step, because it cannot know list ids
 - **OmniDimension cannot be the platform's phone provider**: its calls run on one agent of one account.
 - **Trap: `WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can take more than n rows**, depending on the plan Postgres picks. Use
   `= ANY(ARRAY(SELECT ...))`. It let broadcasts pass their daily limit; fixed in `broadcast-sweep.ts`.
+
+## Prepaid wallet with Razorpay (2026-12-17)
+
+- **One wallet, two ways to buy** (owner): Pay as you go (no monthly fee, smaller limits) and the monthly plans. Both pay the same price for
+  usage; plans differ in limits only. Pay as you go keeps the id `free` in the code and database, so no data had to change.
+- **20% on top of every provider cost, on every plan** (owner asked for 15 to 20%). Razorpay keeps about 2% plus GST of each payment, so 15%
+  would leave about 12%.
+- **Razorpay only takes one-time payments.** Plan fees come out of the wallet, so no card mandates, and changing gateway touches one file.
+- **The webhook is not believed.** It only names an order; Razorpay's API says whether the payment is captured. Webhook, browser and sweep
+  share one function that adds the money once.
+- **Plans have their own rupee prices**, not converted dollars, so the price shown is the price taken.
+- **Wallet money is not refunded** (owner). An amount that arrives for a deleted organization is logged for a person to handle.
+- **Nothing is switched on by the migration.** When the Razorpay keys are set, every organization starts at 0, and its AI employees stop until
+  money is added. Tell customers before setting them on a live server.
+- **Tax questions for the accountant:** SAC 998315, GST on advances (the receipt is a receipt voucher), and the monthly tax invoice, which
+  is not built.

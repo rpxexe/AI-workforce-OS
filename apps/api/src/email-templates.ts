@@ -279,6 +279,10 @@ export const existingAccountEmail = ({ url }: { url: string }) =>
 export const platformChangeEmail = ({ who, what, url }: { who: string; what: string; url: string }) =>
   accountEmail({ subject: "Platform settings were changed", lead: `${what} Changed by ${who}.`, action: "Open the audit log", url, note: "You get this because you are an owner of the platform. If nobody on your team did this, reset that person's sign-in on the server at once." });
 
+/** To an organization's admins: the wallet is low or empty, or the plan needs money. */
+export const walletEmail = ({ subject, lead, url }: { subject: string; lead: string; url: string }) =>
+  accountEmail({ subject, lead, action: "Open Billing", url, note: "You get this because you are an admin of the organization." });
+
 /** Names are cut short: people type them, and this email goes to someone who does not know them yet. */
 export const invitationEmail = (i: { organizationName: string; inviterName: string; url: string }) =>
   accountEmail({

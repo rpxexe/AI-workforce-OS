@@ -600,7 +600,8 @@ async function startCall(event: Extract<MediaEvent, { type: "start" }>, socket: 
       onHandoff: deps.onHandoff,
       onHeld: deps.onHeld,
       onSaved: deps.onSaved,
-      planLimits: deps.planLimits,
+      // Spend was checked when the call started: a wallet that runs out lets the call finish.
+      planLimits: deps.planLimits && ((org, keys, adding) => deps.planLimits!(org, keys.filter((k) => k !== "aiUsageUsd"), adding)),
     })) {
       if (result.type === "text") {
         if (!firstToken) {

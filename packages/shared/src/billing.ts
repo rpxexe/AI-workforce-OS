@@ -8,7 +8,7 @@ import type { WorkflowExecutionStatus } from "./workflow.ts";
 export const PLAN_IDS = ["free", "starter", "growth", "scale"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const LIMIT_KEYS = ["employees", "conversations", "messages", "voiceMinutes", "storageMb", "aiUsageUsd", "toolCalls", "voiceClones"] as const;
+export const LIMIT_KEYS = ["employees", "conversations", "messages", "voiceMinutes", "storageMb", "aiUsageUsd", "toolCalls", "voiceClones", "concurrentCalls"] as const;
 export type LimitKey = (typeof LIMIT_KEYS)[number];
 export type PlanLimits = Record<LimitKey, number>;
 
@@ -21,29 +21,40 @@ export const LIMIT_LABELS: Record<LimitKey, string> = {
   aiUsageUsd: "AI and provider usage per period (USD)",
   toolCalls: "Tool calls per period",
   voiceClones: "Voice clones",
+  concurrentCalls: "Calls at the same time",
 };
 
 /**
- * The plans. `monthlyUsd` is shown in the dashboard and must match the Stripe Price named by STRIPE_PRICE_<PLAN>.
- * Usage is charged on top, up to the `aiUsageUsd` cap.
+ * The plans. `monthlyInr` (before GST) is taken from the wallet. `monthlyUsd` is the price elsewhere and must match the Stripe
+ * Price named by STRIPE_PRICE_<PLAN>. Usage is charged on top at the same price on every plan: plans differ in limits.
+ * `free` is Pay as you go: no monthly fee, nothing works until money is in the wallet. With a wallet the balance replaces the
+ * `aiUsageUsd` cap.
  */
 // shortcut: plan names, prices and limits are placeholders in code; move them to the database when sales needs custom plans
-export const PLANS: Record<PlanId, { name: string; monthlyUsd: number; limits: PlanLimits }> = {
-  free: { name: "Free", monthlyUsd: 0, limits: { employees: 1, conversations: 100, messages: 500, voiceMinutes: 30, storageMb: 50, aiUsageUsd: 5, toolCalls: 200, voiceClones: 0 } },
+export const PLANS: Record<PlanId, { name: string; monthlyUsd: number; monthlyInr: number; limits: PlanLimits }> = {
+  free: {
+    name: "Pay as you go",
+    monthlyUsd: 0,
+    monthlyInr: 0,
+    limits: { employees: 2, conversations: 500, messages: 2_500, voiceMinutes: 150, storageMb: 100, aiUsageUsd: 5, toolCalls: 1_000, voiceClones: 0, concurrentCalls: 1 },
+  },
   starter: {
     name: "Starter",
     monthlyUsd: 49,
-    limits: { employees: 3, conversations: 1_000, messages: 5_000, voiceMinutes: 300, storageMb: 500, aiUsageUsd: 50, toolCalls: 2_000, voiceClones: 1 },
+    monthlyInr: 4_300,
+    limits: { employees: 3, conversations: 1_000, messages: 5_000, voiceMinutes: 300, storageMb: 500, aiUsageUsd: 50, toolCalls: 2_000, voiceClones: 1, concurrentCalls: 3 },
   },
   growth: {
     name: "Growth",
     monthlyUsd: 199,
-    limits: { employees: 10, conversations: 10_000, messages: 50_000, voiceMinutes: 2_000, storageMb: 5_000, aiUsageUsd: 300, toolCalls: 20_000, voiceClones: 3 },
+    monthlyInr: 17_500,
+    limits: { employees: 10, conversations: 10_000, messages: 50_000, voiceMinutes: 2_000, storageMb: 5_000, aiUsageUsd: 300, toolCalls: 20_000, voiceClones: 3, concurrentCalls: 10 },
   },
   scale: {
     name: "Scale",
     monthlyUsd: 799,
-    limits: { employees: 50, conversations: 100_000, messages: 500_000, voiceMinutes: 10_000, storageMb: 50_000, aiUsageUsd: 2_000, toolCalls: 200_000, voiceClones: 10 },
+    monthlyInr: 70_300,
+    limits: { employees: 50, conversations: 100_000, messages: 500_000, voiceMinutes: 10_000, storageMb: 50_000, aiUsageUsd: 2_000, toolCalls: 200_000, voiceClones: 10, concurrentCalls: 50 },
   },
 };
 
@@ -108,7 +119,9 @@ export type BillingOverview = {
   limits: LimitUsage[];
   usage: UsageSummary;
   invoices: InvoiceRecord[];
-  plans: { id: PlanId; name: string; monthlyUsd: number; limits: PlanLimits }[];
+  plans: { id: PlanId; name: string; monthlyUsd: number; monthlyInr: number; limits: PlanLimits }[];
+  /** The prepaid wallet; null while Razorpay is not set up. */
+  wallet: WalletOverview | null;
 };
 
 export type UsageSummary = {
@@ -144,3 +157,88 @@ export type AnalyticsReport = {
   quality: { evaluations: number; averageScore: number | null; passRate: number | null };
   daily: { date: string; conversations: number; messages: number; billedUsd: number }[];
 };
+
+// ---- The prepaid wallet (Razorpay top-ups, in rupees) ----
+
+export const TOP_UP_MIN_INR = 500;
+export const TOP_UP_MAX_INR = 500_000;
+
+/** GST state codes: the first two digits of every GSTIN. */
+export const GST_STATES: Record<string, string> = {
+  "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh", "05": "Uttarakhand", "06": "Haryana",
+  "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh", "13": "Nagaland",
+  "14": "Manipur", "15": "Mizoram", "16": "Tripura", "17": "Meghalaya", "18": "Assam", "19": "West Bengal", "20": "Jharkhand",
+  "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat", "26": "Dadra and Nagar Haveli and Daman and Diu",
+  "27": "Maharashtra", "29": "Karnataka", "30": "Goa", "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry",
+  "35": "Andaman and Nicobar Islands", "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
+};
+
+const gstin = z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "Enter the 15-character GSTIN");
+const party = {
+  name: z.string().trim().min(2, "Enter the name").max(200),
+  address: z.string().trim().min(5, "Enter the address").max(500),
+  state: z.string().refine((s) => s in GST_STATES, "Choose the state"),
+};
+const stateMatches = (v: { state: string; gstin: string | null }) => v.gstin === null || v.gstin.startsWith(v.state);
+const STATE_MISMATCH = { path: ["gstin"], message: "The GSTIN belongs to another state" };
+
+/** Who a receipt is made out to. */
+export const billingDetailsSchema = z.object({ ...party, gstin: gstin.nullable() }).refine(stateMatches, STATE_MISMATCH);
+export type BillingDetails = z.infer<typeof billingDetailsSchema>;
+/** Our own registration. Saved: GST is added to every top-up. */
+export const platformTaxSchema = z.object({ ...party, gstin }).refine(stateMatches, STATE_MISMATCH);
+export type PlatformTax = z.infer<typeof platformTaxSchema>;
+
+export const topUpSchema = z.object({ amountInr: z.number().int("Whole rupees only").min(TOP_UP_MIN_INR, `At least ₹${TOP_UP_MIN_INR}`).max(TOP_UP_MAX_INR) });
+/** GET /billing/wallet/entries: the statement, newest first. */
+export const walletEntriesQuerySchema = z.object(pagingQuery);
+export const walletPlanSchema = z.object({ plan: z.enum(PLAN_IDS) });
+
+export const GST_RATE = 0.18;
+/** SAC for hosted software and IT infrastructure services. */
+export const GST_SAC = "998315";
+export type GstLines = { cgstPaise: number; sgstPaise: number; igstPaise: number };
+
+/** GST on top of an amount: half central and half state within our state, integrated otherwise. */
+export function gstOn(amountPaise: number, ourState: string, customerState: string): GstLines {
+  if (ourState === customerState) {
+    const half = Math.round((amountPaise * GST_RATE) / 2);
+    return { cgstPaise: half, sgstPaise: half, igstPaise: 0 };
+  }
+  return { cgstPaise: 0, sgstPaise: 0, igstPaise: Math.round(amountPaise * GST_RATE) };
+}
+
+export const WALLET_ENTRY_KINDS = ["topup", "usage", "plan_fee"] as const;
+export type WalletEntryKind = (typeof WALLET_ENTRY_KINDS)[number];
+export const WALLET_ENTRY_LABELS: Record<WalletEntryKind, string> = { topup: "Money added", usage: "Usage", plan_fee: "Plan fee" };
+
+export type WalletOverview = {
+  balanceInr: number;
+  /** Below this the admins are emailed. */
+  low: boolean;
+  /** Rupees for a dollar of usage. */
+  usdToInr: number;
+  /** GST is added to top-ups, so the billing details are needed first. */
+  gst: boolean;
+  /** Our own state, to show the tax before paying. */
+  gstState: string | null;
+  details: BillingDetails | null;
+  /** The plan that starts when this period ends, when it differs. */
+  nextPlan: PlanId | null;
+};
+export type WalletEntryRecord = { id: string; kind: WalletEntryKind; amountInr: number; description: string; createdAt: string };
+export type WalletEntryPage = CursorPage<WalletEntryRecord>;
+
+export type TopUpRecord = {
+  id: string;
+  receiptNumber: string | null;
+  amountPaise: number;
+  tax: GstLines | null;
+  totalPaise: number;
+  paymentId: string | null;
+  supplier: PlatformTax | null;
+  customer: BillingDetails | null;
+  paidAt: string | null;
+};
+/** What the browser needs to open Razorpay's payment window. */
+export type TopUpOrder = { id: string; orderId: string; keyId: string; totalPaise: number };
