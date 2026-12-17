@@ -101,7 +101,7 @@ export const toRecord = (m: Prisma.ChannelMessageGetPayload<object>): ChannelMes
 export function channelRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { service: ChannelService; whatsapp: WhatsAppProvider[]; resend: EmailProvider | null; publicUrl: string | null; providers: ProviderService; secret?: string | null },
+  deps: { service: ChannelService; /** The platform's accounts now, the default first. */ whatsapp: () => WhatsAppProvider[]; /** The platform's Resend accounts that can receive. */ receivers: () => EmailProvider[]; /** Who sends the platform's email; null: test mode. */ emailProvider: () => string | null; publicUrl: string | null; providers: ProviderService; secret?: string | null },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
   const { service, whatsapp } = deps;
@@ -120,7 +120,7 @@ export function channelRoutes(
         if (!provider) throw httpError(404, "Unknown WhatsApp connection");
         return { provider, connection };
       }
-      const provider = whatsapp.find((p) => p.name === name);
+      const provider = whatsapp().find((p) => p.name === name);
       if (!provider) throw httpError(503, `WhatsApp through ${name} is not configured. Missing in .env: ${MISSING[name]}`);
       return { provider, connection };
     };
@@ -173,17 +173,18 @@ export function channelRoutes(
     const resendWebhook = async (req: FastifyRequest, reply: FastifyReply) => {
       // An organization's Resend connection (/c/<id>, its own signing secret), or the platform's account.
       const { connection } = (req.params as { connection?: string }).connection ? connectionParams.parse(req.params) : { connection: null };
-      let resend = deps.resend;
+      let receivers = deps.receivers();
       if (connection) {
         const row = await prisma.providerConnection.findFirst({ where: { id: connection, providerType: "email", providerId: "resend", status: "active" } });
         if (!row) throw httpError(404, "Unknown email connection");
         const { credentials, fetch: http } = deps.providers.conn(row);
-        resend = resendEmail({ apiKey: credentials.apiKey ?? "", webhookSecret: credentials.webhookSecret || undefined, fetch: http });
+        receivers = [resendEmail({ apiKey: credentials.apiKey ?? "", webhookSecret: credentials.webhookSecret || undefined, fetch: http })];
       }
-      if (!resend) throw httpError(503, "Resend is not configured. Missing in .env: RESEND_API_KEY, RESEND_WEBHOOK_SECRET");
-      let parsed: Awaited<ReturnType<EmailProvider["readWebhook"]>>;
+      if (receivers.length === 0) throw httpError(503, "Resend is not configured. Missing in .env: RESEND_API_KEY, RESEND_WEBHOOK_SECRET");
+      let parsed: Awaited<ReturnType<EmailProvider["readWebhook"]>> = null;
       try {
-        parsed = await resend.readWebhook({ url: baseUrl(deps.publicUrl, req) + req.url, rawBody: typeof req.body === "string" ? req.body : "", headers: req.headers });
+        // The account whose secret signed it: the saved one, or .env's while mail still arrives there.
+        for (const resend of receivers) parsed ??= await resend.readWebhook({ url: baseUrl(deps.publicUrl, req) + req.url, rawBody: typeof req.body === "string" ? req.body : "", headers: req.headers });
       } catch (err) {
         // The received email could not be fetched: an error makes Resend send the webhook again.
         if (err instanceof ChannelError) throw httpError(502, err.message);
@@ -316,9 +317,9 @@ export function channelRoutes(
           return { ...info, url: number ? (await smsWebhook(number, url)).url : null };
         }),
       ),
-      whatsappProviders: whatsapp.map((p) => p.name),
-      emailProvider: deps.resend ? "resend" : null,
-      emailWebhookUrl: deps.resend ? `${url}/channels/email/resend/webhook` : null,
+      whatsappProviders: whatsapp().map((p) => p.name),
+      emailProvider: deps.emailProvider(),
+      emailWebhookUrl: deps.receivers().length > 0 ? `${url}/channels/email/resend/webhook` : null,
     };
   });
 

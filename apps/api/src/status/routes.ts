@@ -18,7 +18,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { httpError } from "../auth.ts";
-import { platformAdmin, platformAudit } from "../platform/auth.ts";
+import { platformAdmin, platformAudit, platformPermission } from "../platform/auth.ts";
 
 const DAY_MS = 86_400_000;
 const DAYS = 90;
@@ -147,7 +147,7 @@ export function statusRoutes(app: FastifyInstance, { cacheMs }: { cacheMs: numbe
   });
 
   app.post("/platform/status/incidents", async (req, reply): Promise<StatusIncident> => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "incidents");
     const { title, impact, components, body } = createSchema.parse(req.body);
     const row = await prisma.$transaction(async (tx) => {
       const created = await tx.statusIncident.create({
@@ -162,7 +162,7 @@ export function statusRoutes(app: FastifyInstance, { cacheMs }: { cacheMs: numbe
   });
 
   app.post("/platform/status/incidents/:id/updates", async (req): Promise<StatusIncident> => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "incidents");
     const { id } = idParams.parse(req.params);
     const { status, body } = updateSchema.parse(req.body);
     const current = await load(id);
@@ -181,7 +181,7 @@ export function statusRoutes(app: FastifyInstance, { cacheMs }: { cacheMs: numbe
   });
 
   app.patch("/platform/status/incidents/:id", async (req): Promise<StatusIncident> => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "incidents");
     const { id } = idParams.parse(req.params);
     const data = editSchema.parse(req.body);
     await load(id);

@@ -174,20 +174,20 @@ export const openAICompatibleProvider =
     },
   });
 
-type EmbeddingResponse = { data?: { index: number; embedding: number[] }[]; error?: { message?: string; code?: number | string } };
+type EmbeddingResponse = { data?: { index: number; embedding: number[] }[]; usage?: { prompt_tokens?: number } | null; error?: { message?: string; code?: number | string } };
 
 /** The same services' `/embeddings` endpoint. */
 export const openAICompatibleEmbedder =
   (vendor: Vendor & { defaultEmbeddingModel: string }) =>
-  (model: string | undefined, env: Record<string, string | undefined>): EmbeddingProvider => ({
+  (model: string | undefined, env: Record<string, string | undefined>, http: typeof fetch = fetch): EmbeddingProvider => ({
     name: vendor.name,
     model: model ?? vendor.defaultEmbeddingModel,
-    async embed(texts, signal) {
+    async embed(texts, signal, onTokens) {
       const key = env[vendor.keyVar];
       if (!key) throw new AIProviderError("auth", `${vendor.keyVar} is not set`);
       let res: Response;
       try {
-        res = await fetch(`${env[vendor.baseUrlVar] || vendor.baseUrl}/embeddings`, {
+        res = await http(`${env[vendor.baseUrlVar] || vendor.baseUrl}/embeddings`, {
           method: "POST",
           headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
           body: JSON.stringify({ model: this.model, input: texts }),
@@ -210,6 +210,8 @@ export const openAICompatibleEmbedder =
           typeof body.error?.code === "number" ? kindOf(body.error.code) : "invalid",
           `${vendor.name} embeddings failed: ${body.error?.message ?? "wrong number of vectors returned"}`,
         );
+      // shortcut: four characters a token when the service does not say; measure per language if one omits it
+      onTokens?.(body.usage?.prompt_tokens ?? Math.ceil(texts.join("").length / 4));
       return body.data.toSorted((a, b) => a.index - b.index).map((d) => d.embedding);
     },
   });

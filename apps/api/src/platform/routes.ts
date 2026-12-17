@@ -32,8 +32,8 @@ import { httpError, type Authenticate } from "../auth.ts";
 import type { BillingService } from "../billing/service.ts";
 import { cursorQuery, keysetQuery, pagingContext } from "../cursor.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
-import { deleteOrganization, PAYING } from "../workspaces.ts";
-import { platformAdmin, platformAudit, type PlatformActor } from "./auth.ts";
+import { deleteOrganization, PAYING, type DropFiles } from "../workspaces.ts";
+import { platformAdmin, platformAudit, platformOwner, platformPermission, type PlatformActor } from "./auth.ts";
 
 const DAY_MS = 86_400_000;
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -54,7 +54,7 @@ const planWhere = (plan: PlanId): Prisma.OrganizationWhereInput =>
 export function platformRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { billing: BillingService; jobBackend: () => string },
+  deps: { billing: BillingService; jobBackend: () => string; dropFiles: DropFiles },
 ) {
   const { billing } = deps;
 
@@ -65,11 +65,18 @@ export function platformRoutes(
     if (orgId && (await suspended(orgId))) throw httpError(403, SUSPENDED_MESSAGE);
   });
 
-  const toAudit = async (rows: Prisma.PlatformAuditLogGetPayload<object>[]): Promise<PlatformAuditEntry[]> => {
-    const admins = await prisma.platformAdmin.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId))] } }, select: { id: true, email: true } });
+  const toAudit = async (rows: Prisma.PlatformAuditLogGetPayload<object>[], owner: boolean): Promise<PlatformAuditEntry[]> => {
+    const actors = [...new Set(rows.map((r) => r.actorId))];
+    const admins = await prisma.platformAdmin.findMany({ where: { id: { in: actors } }, select: { id: true, email: true } });
     const emails = new Map(admins.map((a) => [a.id, a.email]));
+    const gone = actors.filter((id) => !emails.has(id));
+    if (gone.length) {
+      const deleted = await prisma.platformAuditLog.findMany({ where: { action: "admin_deleted", OR: gone.map((id) => ({ detail: { path: ["adminId"], equals: id } })) }, select: { detail: true } });
+      for (const { detail } of deleted as { detail: { adminId: string; email: string } }[]) emails.set(detail.adminId, `${detail.email} (deleted)`);
+    }
     return rows.map((r) => {
-      const detail = r.detail as Record<string, unknown> | null;
+      // Prices are for owners only: staff see that they changed, not to what.
+      const detail = r.action === "prices_changed" && !owner ? null : (r.detail as Record<string, unknown> | null);
       return {
         id: r.id,
         actorId: r.actorId,
@@ -260,7 +267,7 @@ export function platformRoutes(
         status: c.status,
         isDefault: c.isDefault,
       })),
-      audit: await toAudit(auditRows),
+      audit: await toAudit(auditRows, actor.role === "OWNER"),
     };
   });
 
@@ -282,7 +289,7 @@ export function platformRoutes(
   };
 
   app.post("/platform/organizations/:id/suspend", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "suspend");
     const { id } = idParams.parse(req.params);
     const { reason } = suspendSchema.parse(req.body);
     return change(req, actor, id, "suspend", async (tx) => {
@@ -296,7 +303,7 @@ export function platformRoutes(
   });
 
   app.post("/platform/organizations/:id/reinstate", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "suspend");
     const { id } = idParams.parse(req.params);
     return change(req, actor, id, "reinstate", async (tx) => {
       const { count } = await tx.organization.updateMany({
@@ -309,7 +316,7 @@ export function platformRoutes(
   });
 
   app.put("/platform/organizations/:id/limits", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "limits");
     const { id } = idParams.parse(req.params);
     const { overrides } = limitOverridesSchema.parse(req.body);
     return change(req, actor, id, "set_limits", async (tx) => {
@@ -322,10 +329,10 @@ export function platformRoutes(
   });
 
   app.delete("/platform/organizations/:id", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
     const { confirmName } = deleteOrganizationSchema.parse(req.body ?? {});
-    await deleteOrganization(id, confirmName, { actorId: actor.adminId, ip: req.ip });
+    await deleteOrganization(id, confirmName, { actorId: actor.adminId, ip: req.ip }, deps.dropFiles);
     return { ok: true };
   });
 
@@ -402,7 +409,7 @@ export function platformRoutes(
   });
 
   app.get("/platform/audit", async (req): Promise<PlatformAuditPage> => {
-    await platformAdmin(req);
+    const actor = await platformAdmin(req);
     const { organizationId, category, ...paging } = z
       .object({ organizationId: z.string().max(200).optional(), category: z.enum(Object.keys(PLATFORM_AUDIT_CATEGORIES) as [PlatformAuditCategory, ...PlatformAuditCategory[]]).optional(), ...cursorQuery })
       .parse(req.query);
@@ -414,6 +421,6 @@ export function platformRoutes(
       take: k.take,
     });
     const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
-    return { data: await toAudit(page), nextCursor, prevCursor };
+    return { data: await toAudit(page, actor.role === "OWNER"), nextCursor, prevCursor };
   });
 }

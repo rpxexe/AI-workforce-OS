@@ -981,3 +981,22 @@ the workflow generator is not offered that step, because it cannot know list ids
 - **A missing consent is a 403, not a 409.** The call-list sweep pauses the whole list on 400, 402 and 409; a 403 fails only
   that contact.
 - **Listing call lists still needs `calls:write`.** Keys already issued rely on it; only the new read routes use `calls:read`.
+
+## Platform owners and default providers (2026-12-17)
+
+- **Owners are made on the server, never in the website.** Several people run the platform; someone who takes over one staff account, or
+  finds a bug in a page, still cannot become an owner. For the same reason one owner cannot change another there.
+- **Existing admins became staff.** Guessing an owner in a migration could pick the wrong person.
+- **Every change on App settings takes a fresh authenticator code and emails all owners**, so a stolen browser session is not enough.
+- **A saved key is reused only while the provider and its address stay the same.** Otherwise an owner's session could send the key to
+  another server by editing the address and pressing Test.
+- **A provider is tested before it is saved** (a language model must answer once): every customer without their own depends on it.
+- **Trap: never edit a migration that any database has run**, even an uncommitted one: `migrate dev` then offers to reset that
+  database. Ask which databases ran it first, and add a second migration instead.
+- **Numbers and files never move when the default changes.** A number exists in one vendor's account only, so moving it would stop its calls.
+- **A new embedding model waits for every document.** Vectors of two models cannot be compared: switching at once would make knowledge
+  search find nothing until the documents are converted.
+- **Exotel needs its list of numbers typed in.** Its API does not say who owns a number, so a customer could otherwise claim any number.
+- **OmniDimension cannot be the platform's phone provider**: its calls run on one agent of one account.
+- **Trap: `WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can take more than n rows**, depending on the plan Postgres picks. Use
+  `= ANY(ARRAY(SELECT ...))`. It let broadcasts pass their daily limit; fixed in `broadcast-sweep.ts`.

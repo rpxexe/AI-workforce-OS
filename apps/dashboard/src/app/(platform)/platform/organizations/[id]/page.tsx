@@ -40,6 +40,7 @@ import { Skeleton as Skullet } from "skullet/react";
 import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { RelativeTime } from "@/components/customers/meta";
+import { usePlatformAccess } from "@/components/platform/access";
 import { AuditLog } from "@/components/platform/audit-table";
 import { count, PlanBadge, PlatformAvatar, usd } from "@/components/platform/meta";
 import { EmptyState, ErrorState, StatTile } from "@/components/states";
@@ -205,6 +206,7 @@ export default function PlatformOrganizationPage() {
 
 /** Who the organization is (avatar, name, plan, health, id) and what can be done to it. */
 function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: PlatformOrganizationDetail; onLimits: () => void; onSuspend: () => void; onReinstate: () => void; onDelete: () => void }) {
+  const { owner, can } = usePlatformAccess();
   const health = HEALTH[data.health];
   const copy = () => navigator.clipboard.writeText(data.id).then(() => toast.success("Organization id copied"));
   return (
@@ -227,10 +229,12 @@ function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: Pl
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onLimits}>
-          <Gauge aria-hidden /> Edit limits
-        </Button>
-        {data.suspended ? (
+        {can("limits") && (
+          <Button variant="outline" onClick={onLimits}>
+            <Gauge aria-hidden /> Edit limits
+          </Button>
+        )}
+        {!can("suspend") ? null : data.suspended ? (
           <Button onClick={onReinstate}>
             <RotateCcw aria-hidden /> Reinstate
           </Button>
@@ -249,10 +253,14 @@ function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: Pl
             <DropdownMenuItem onSelect={copy}>
               <Copy aria-hidden /> Copy organization id
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-              <Trash2 aria-hidden /> Delete organization
-            </DropdownMenuItem>
+            {owner && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash2 aria-hidden /> Delete organization
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -414,6 +422,7 @@ const TOTALS: { key: keyof PlatformOrganizationDetail["counts"]; label: string; 
 ];
 
 function UsageLimits({ data, onEdit }: { data: PlatformOrganizationDetail; onEdit: () => void }) {
+  const { can } = usePlatformAccess();
   return (
     <div className="flex flex-col gap-4">
       {!data.limitsEnforced && (
@@ -430,9 +439,11 @@ function UsageLimits({ data, onEdit }: { data: PlatformOrganizationDetail; onEdi
             {day(data.billing.periodStart)} to {day(data.billing.periodEnd)} · {usd(data.billedUsd)} billed so far
           </CardDescription>
           <CardAction>
-            <Button variant="outline" size="sm" onClick={onEdit}>
-              <Gauge aria-hidden /> Edit limits
-            </Button>
+            {can("limits") && (
+              <Button variant="outline" size="sm" onClick={onEdit}>
+                <Gauge aria-hidden /> Edit limits
+              </Button>
+            )}
           </CardAction>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

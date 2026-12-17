@@ -100,9 +100,18 @@ export function maxOutputTokensFromEnv(env: Env = process.env): number {
   return maxOutputTokens;
 }
 
-const EMBEDDERS: Record<string, (model: string | undefined, env: Env) => EmbeddingProvider> = {
+const EMBEDDERS: Record<string, (model: string | undefined, env: Env, http?: typeof fetch) => EmbeddingProvider> = {
   openrouter: openAICompatibleEmbedder(OPENROUTER),
+  openai: openAICompatibleEmbedder({ ...VENDORS.openai!, defaultEmbeddingModel: "text-embedding-3-small" }),
 };
+
+/** An embedder with an explicit key and the vendor's own address (an owner's saved default). */
+export function createEmbedder(name: string, o: { model: string; apiKey: string; fetch?: typeof fetch }): EmbeddingProvider {
+  const create = EMBEDDERS[name];
+  const vendor = VENDORS[name];
+  if (!create || !vendor) throw new AIProviderError("config", `Embedding provider "${name}" is not supported. Use one of: ${Object.keys(EMBEDDERS).join(", ")}`);
+  return create(o.model, { [vendor.keyVar]: o.apiKey }, o.fetch);
+}
 
 /**
  * The size of every stored vector. The database column is `vector(1536)`, so an embedding model

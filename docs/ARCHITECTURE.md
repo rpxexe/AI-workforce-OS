@@ -1177,7 +1177,13 @@ csrf       every non-GET /platform/* needs X-Platform-Request: 1 (403); CORS cre
 proxy      the dashboard calls /api/platform/* on its own origin; next.config.ts rewrites it to NEXT_PUBLIC_API_URL/platform/* (same-site cookie)
 account    POST /platform/auth/password { currentPassword, newPassword, code } (ends other sessions) | /recovery-codes { code } |
            GET/DELETE /platform/auth/sessions[/:id] | /logout | GET /me
-admins     GET/POST /platform/admins | POST /:id/reset-2fa (not yourself) | /:id/disable (not the last active) | /:id/enable
+roles      PlatformAdmin.role OWNER | STAFF, permissions (limits, suspend, incidents). platformOwner(req) / platformPermission(req, p): 403.
+           Staff read everything but prices and provider settings. Owners only: admins, deleting an organization, /platform/defaults writes. Owners are named and removed
+           by the CLI only (platform:make-owner | remove-owner, one always stays); the routes below refuse an owner as their target
+admins     GET /platform/admins (all) | owners: POST /platform/admins | POST /:id/reset-2fa | /:id/disable | /:id/enable | DELETE /:id |
+           PUT /:id/permissions { permissions } | POST /:id/marketplace-reviewer
+defaults   GET /platform/defaults (owners: everything, hints, never keys; staff: the name and model in use per type, no prices or controls) | owners: POST /providers/:type/test | PUT /providers/:type { providerId,
+           credentials?, configuration, asDefault?, code } (tested before it is saved) | DELETE /providers/:type { id?, code } | PUT /prices | PUT /controls
 read       GET /platform/organizations?q&status&plan&limit&cursor | /summary | /:id (writes viewed_detail) | /platform/usage?from&to
            (<= 366 days, UsageEvent) | /platform/health | /platform/audit?organizationId
 change     POST /:id/suspend { reason } (409 twice) | /:id/reinstate (409 if not) | PUT /:id/limits { overrides: { key: n | null } }
@@ -1186,6 +1192,24 @@ delete     DELETE /:id { confirmName } -> 409 with an active Stripe subscription
            one transaction -> 200 (`deleteOrganization`, shared with the owner's own delete)
 limits     Organization.limitOverrides (partial PlanLimits) over PLANS[plan].limits in billing.limits / check (enforced only when billing is on)
 ```
+
+Default providers, prices and controls (`platform/defaults.ts`; tables `PlatformProvider`, unique on type and place, and `PlatformSettings`, one row):
+- Types: llm, stt, tts, telephony, messaging (WhatsApp), email, search, storage, embedding. Not CRM: it would mix every customer's contacts.
+- `place` tells accounts of a type apart: the bucket (storage), the model (embedding), the provider (every other type).
+  Owners save any number of them; one per type is `isDefault`. "Make default" is the same PUT with `asDefault` and no key. Without a
+  saved default `.env` serves, also when others are saved. The default serves new numbers and files only; existing ones stay on their account, which cannot be removed while in use (409).
+- Storage: `storageConnectionId` on a document or recording may be a `PlatformProvider` id. Charged once a day by `meter`.
+- Embeddings: key `(chunkId, model)`. A new model is `preparing` until `embedding-sweep` (every minute) has converted every document; only
+  then do searches use it. The old model's vectors are kept.
+- The status page (`status/checks.ts`) checks saved providers in place of `.env`'s, through the provider's own test. Not checked: Google
+  and custom speech (the test is paid), SMTP (a login every minute).
+- Resolution: the organization's own -> `PlatformProvider` -> `.env`. A snapshot in memory, read through getters in `app.ts` on every use;
+  reloaded after a save, on the `platform-defaults` broadcast (Redis) and every 30 seconds.
+- Each must have a cost (`costPerUnit` for speech; input and output price of the model, except OpenRouter, which reports it), so use is never free.
+- A customer's policy naming a platform model the saved provider has no price for is answered by the default model.
+- Saved prices replace `BILLING_*` as a whole. `aiPaused`: `billing.check` refuses conversations, messages, voice minutes and tool calls;
+  the call-list, callback and broadcast sweeps wait. `signupsOpen` false: `identity.ts` lets only invited addresses sign up.
+- Test apps ignore the tables unless they pass `platform: { defaults: true }`.
 
 Suspension (`Organization.status`, read uncached by `suspension.ts`, so it applies on the next request everywhere):
 - `platformRoutes`' preHandler (registered before every tenant route): non-GET from the organization's members/admins -> 403.

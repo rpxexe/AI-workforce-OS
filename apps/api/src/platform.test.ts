@@ -24,7 +24,7 @@ import {
 import { queueDueEvaluations } from "@workforce/evaluation-worker";
 import { buildApp } from "./app.ts";
 import { quietInsights } from "./inbox.ts";
-import { runCli } from "./platform/cli.ts";
+import { runCli, setOwner } from "./platform/cli.ts";
 import { base32, CODE_FAILED, currentStep, hashPassword, LOGIN_FAILED, matchStep, SESSION_COOKIE, totp, verifyPassword } from "./platform/auth.ts";
 import { adminOf, deleteOrgs, headerAuth, newOrg } from "./testing.ts";
 
@@ -107,6 +107,7 @@ before(async () => {
   ws = ((await call("GET", "/workspaces", adminOf(tenant))).json() as Workspace[])[0]!.id;
   await prisma.user.create({ data: { id: `user_${run}`, name: "Asha Rao", email: `asha-${run}@test.example`, members: { create: { id: `member_${run}`, organizationId: tenant, role: "owner" } } } });
   const link = await runCli(["create-admin", "--email", emails.first, "--name", "First Admin"], () => {});
+  await setOwner(["make-owner", "--email", emails.first], () => {});
   first = await enroll(link.url);
   staff = first.session;
 });
@@ -242,7 +243,7 @@ test("sessions: idle and absolute expiry, logout, password change ends others, d
   first.recoveryCodes = regen.json<{ recoveryCodes: string[] }>().recoveryCodes;
 
   const me = await adminId(emails.first);
-  assert.equal((await call("POST", `/platform/admins/${me}/reset-2fa`, staff)).statusCode, 400, "not your own 2FA");
+  assert.equal((await call("POST", `/platform/admins/${me}/reset-2fa`, staff)).statusCode, 400, "an owner, your own account included");
   const lockedId = await adminId(emails.locked);
   const lockedSession = await signIn(emails.locked, lockedTotp);
   assert.equal((await call("POST", `/platform/admins/${lockedId}/disable`, staff)).statusCode, 200);
@@ -251,22 +252,17 @@ test("sessions: idle and absolute expiry, logout, password change ends others, d
   assert.equal((await call("POST", `/platform/admins/${lockedId}/enable`, staff)).statusCode, 200);
   const list = (await call("GET", "/platform/admins", staff)).json<PlatformAdminInfo[]>();
   assert.equal(list.find((a) => a.email === emails.locked)?.status, "ACTIVE");
-  // Marketplace reviewer: off by default, granted and revoked by any admin, audited, shown on /me.
+  // Marketplace reviewer: off by default, granted and revoked by owners (who always are reviewers), audited, shown on /me.
   assert.equal(list.find((a) => a.email === emails.locked)?.marketplaceReviewer, false);
-  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: "yes" })).statusCode, 400);
-  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: true }, { csrf: false })).statusCode, 403);
-  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: true })).statusCode, 200);
-  assert.equal((await call("GET", "/platform/auth/me", staff)).json<PlatformMe>().admin.marketplaceReviewer, true);
-  assert.equal((await call("POST", `/platform/admins/${me}/marketplace-reviewer`, staff, { enabled: false })).statusCode, 200);
-  assert.equal((await call("GET", "/platform/marketplace/review", staff)).statusCode, 403, "revoked at once");
+  assert.equal((await call("POST", `/platform/admins/${lockedId}/marketplace-reviewer`, staff, { enabled: "yes" })).statusCode, 400);
+  assert.equal((await call("POST", `/platform/admins/${lockedId}/marketplace-reviewer`, staff, { enabled: true }, { csrf: false })).statusCode, 403);
+  const reviewer = await signIn(emails.locked, lockedTotp);
+  assert.equal((await call("POST", `/platform/admins/${lockedId}/marketplace-reviewer`, staff, { enabled: true })).statusCode, 200);
+  assert.equal((await call("GET", "/platform/auth/me", reviewer)).json<PlatformMe>().admin.marketplaceReviewer, true);
+  assert.equal((await call("POST", `/platform/admins/${lockedId}/marketplace-reviewer`, staff, { enabled: false })).statusCode, 200);
+  assert.equal((await call("GET", "/platform/marketplace/review", reviewer)).statusCode, 403, "revoked at once");
   const reviewerLog = await prisma.platformAuditLog.findMany({ where: { actorId: me, action: { startsWith: "marketplace_reviewer_" } }, orderBy: { createdAt: "asc" } });
   assert.deepEqual(reviewerLog.map((r) => r.action), ["marketplace_reviewer_granted", "marketplace_reviewer_revoked"]);
-  // The last-active-admin rule, when the development database has no other admins.
-  const others = await prisma.platformAdmin.count({ where: { status: "ACTIVE", email: { notIn: [emails.first] } } });
-  await prisma.platformAdmin.updateMany({ where: { email: { in: [emails.second, emails.locked] } }, data: { status: "DISABLED" } });
-  if (others === 2) assert.equal((await call("POST", `/platform/admins/${me}/disable`, staff)).statusCode, 409);
-  await prisma.platformAdmin.updateMany({ where: { email: { in: [emails.second, emails.locked] } }, data: { status: "ACTIVE" } });
-
   // Reset 2FA by another admin: sessions end, the old authenticator stops working, a new link is issued.
   const reset = await call("POST", `/platform/admins/${lockedId}/reset-2fa`, staff);
   assert.equal(reset.statusCode, 200);

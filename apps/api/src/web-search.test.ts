@@ -31,7 +31,7 @@ test("normalizeQuery trims, lower-cases and collapses whitespace", () => {
 test("a repeated query costs one request; 25 h old rows ask again; the key is the organization's", async () => {
   await make([orgA]);
   const { http, calls } = tavily();
-  const search = webSearch({ apiKeyFor: async () => "tvly-A", fetch: http });
+  const search = webSearch({ keyFor: async () => ({ apiKey: "tvly-A" }), fetch: http });
   const first = await search(scope(orgA), "Pune  Weather");
   assert.equal(first[0]?.snippet.length, 300);
   await search(scope(orgA), "pune weather");
@@ -46,29 +46,40 @@ test("a repeated query costs one request; 25 h old rows ask again; the key is th
 
 test("no search connection: a plain error and no request", async () => {
   const { http, calls } = tavily();
-  await assert.rejects(webSearch({ apiKeyFor: async () => null, fetch: http })(scope(orgA), "x y"), (e: Error) => e instanceof ToolError && e.message === "Add a Tavily API key in Settings > Providers to use web search");
+  await assert.rejects(webSearch({ keyFor: async () => null, fetch: http })(scope(orgA), "x y"), (e: Error) => e instanceof ToolError && e.message === "Add a Tavily API key in Settings > Providers to use web search");
   assert.equal(calls.length, 0);
 });
 
 test("a Tavily error is a tool error and is not cached", async () => {
   await make([orgB]);
   const { http } = tavily(500);
-  await assert.rejects(webSearch({ apiKeyFor: async () => "k", fetch: http })(scope(orgB), "broken"), (e: Error) => e instanceof ToolError && e.message === "Web search did not answer: try again");
+  await assert.rejects(webSearch({ keyFor: async () => ({ apiKey: "k" }), fetch: http })(scope(orgB), "broken"), (e: Error) => e instanceof ToolError && e.message === "Web search did not answer: try again");
   assert.equal(await prisma.webSearchCache.count({ where: { organizationId: orgB } }), 0);
 });
 
 test("a bad key and an empty account get their own messages and are not cached", async () => {
   const msg = (e: Error) => e instanceof ToolError && !e.retryable;
-  await assert.rejects(webSearch({ apiKeyFor: async () => "bad", fetch: tavily(401).http })(scope(orgB), "bad key"), (e: Error) => msg(e) && e.message === "Tavily refused the key: check it in Settings > Providers");
-  await assert.rejects(webSearch({ apiKeyFor: async () => "k", fetch: tavily(432).http })(scope(orgB), "no credit"), (e: Error) => msg(e) && e.message === "The Tavily account is out of credit");
+  await assert.rejects(webSearch({ keyFor: async () => ({ apiKey: "bad" }), fetch: tavily(401).http })(scope(orgB), "bad key"), (e: Error) => msg(e) && e.message === "Tavily refused the key: check it in Settings > Providers");
+  await assert.rejects(webSearch({ keyFor: async () => ({ apiKey: "k" }), fetch: tavily(432).http })(scope(orgB), "no credit"), (e: Error) => msg(e) && e.message === "The Tavily account is out of credit");
   assert.equal(await prisma.webSearchCache.count({ where: { organizationId: orgB } }), 0);
 });
 
 test("two organizations searching the same text get separate rows", async () => {
   const { http, calls } = tavily();
-  const search = webSearch({ apiKeyFor: async () => "k", fetch: http });
+  const search = webSearch({ keyFor: async () => ({ apiKey: "k" }), fetch: http });
   await search(scope(orgA), "shared text");
   await search(scope(orgB), "shared text");
   assert.equal(calls.length, 2);
   for (const org of [orgA, orgB]) assert.equal(await prisma.webSearchCache.count({ where: { organizationId: org, queryHash: createHash("sha256").update("shared text").digest("hex") } }), 1);
+});
+
+test("the platform's key: each search asked of Tavily is recorded, a kept answer is not, and its trouble is not blamed on the customer", async () => {
+  let used = 0;
+  const keyFor = async () => ({ apiKey: "ours", used: () => void used++ });
+  const search = webSearch({ keyFor, fetch: tavily().http });
+  await search(scope(orgA), "platform text");
+  await search(scope(orgA), "platform text");
+  assert.equal(used, 1);
+  await assert.rejects(webSearch({ keyFor, fetch: tavily(401).http })(scope(orgA), "refused"), (e: Error) => e.message === "Web search did not answer: try again");
+  assert.equal(used, 1);
 });

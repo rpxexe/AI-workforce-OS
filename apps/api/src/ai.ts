@@ -55,8 +55,11 @@ export const previousSecretFromEnv = () => process.env.AI_CREDENTIALS_KEY_PREVIO
 
 // ---- Routing ----
 
-/** The platform's own provider (from .env, or the test's fake), optionally with another model. */
-export type Platform = { kind: string; get: (model?: string) => AIProvider };
+/**
+ * The platform's own provider (the one an owner saved, .env's, or the test's fake), optionally with another model. `info`: what
+ * the model `get` returns costs; without it, only models the built-in list knows have a price.
+ */
+export type Platform = { readonly kind: string; get: (model?: string) => AIProvider; info?: (model?: string) => ModelInfo | undefined };
 /** Builds a provider from an organization's credential; `createProvider`, or a fake in tests. */
 export type ProviderFactory = typeof createProvider;
 
@@ -104,7 +107,9 @@ export async function planFor(route: Route, platform: Platform, secret: string |
   const targets: RouteTarget[] = [];
   for (const target of wanted) {
     if (target.credentialId === null) {
-      targets.push({ provider: platform.get(target.model || undefined), kind: platform.kind, credentialId: null, info: target.model ? modelInfo(platform.kind, target.model) : undefined });
+      const provider = platform.get(target.model || undefined);
+      const info = platform.info?.(target.model || undefined) ?? (target.model ? modelInfo(platform.kind, target.model) : undefined);
+      targets.push({ provider, kind: platform.kind, credentialId: null, info });
       continue;
     }
     // A connection deleted or disabled after the policy or override was saved is skipped.

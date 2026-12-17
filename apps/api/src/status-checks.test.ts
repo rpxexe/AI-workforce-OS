@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { prisma } from "@workforce/database";
 import type { ComponentId } from "@workforce/shared";
-import { probesFromEnv, runChecks, type Probe } from "./status/checks.ts";
+import { probesFromEnv, runChecks, type Probe, type SavedProvider } from "./status/checks.ts";
 
 // Throwaway component names: status rows are global (no organization), so tests must never touch real ones.
 const tag = randomUUID().slice(0, 8);
@@ -90,4 +90,28 @@ test("probesFromEnv: a provider that answers 4xx is reachable (a narrow key's sc
   await email(401).run(AbortSignal.timeout(1000));
   await email(200).run(AbortSignal.timeout(1000));
   await assert.rejects(email(503).run(AbortSignal.timeout(1000)));
+});
+
+test("probesFromEnv: providers saved in App settings are checked instead of .env's; paid checks are never run", async () => {
+  const asked: string[] = [];
+  let status = 200;
+  const http = (async (url: string | URL | Request) => (asked.push(new URL(String(url)).host), new Response("{}", { status }))) as typeof fetch;
+  const saved = (type: SavedProvider["type"], providerId: string): SavedProvider => ({ type, providerId, conn: { credentials: { apiKey: "k", accountSid: "AC2", authToken: "t" }, configuration: {}, fetch: http, userFetch: http } });
+  const env = { OPENROUTER_API_KEY: "x", TWILIO_ACCOUNT_SID: "AC1", TWILIO_AUTH_TOKEN: "t", TELNYX_API_KEY: "t", DEEPGRAM_API_KEY: "d", ELEVENLABS_API_KEY: "e", RESEND_API_KEY: "r" };
+  const probes = probesFromEnv(env, {
+    ...{ prisma, ping: async () => "off" as const, redis: false, jobs: false, fetch: http },
+    saved: [saved("llm", "openai"), saved("telephony", "twilio"), saved("stt", "google_stt"), saved("tts", "cartesia"), saved("email", "smtp")],
+  });
+  const run = async (component: string) => {
+    asked.length = 0;
+    await probes.find((p) => p.id === component)!.run(AbortSignal.timeout(1000));
+    return asked.toSorted();
+  };
+  assert.deepEqual(await run("ai"), ["api.openai.com"]);
+  assert.deepEqual(await run("voice"), ["api.cartesia.ai", "api.telnyx.com", "api.twilio.com"]);
+  assert.ok(!probes.some((p) => p.id === "email"), "an SMTP mailbox is not logged into every minute");
+  status = 401;
+  await run("ai");
+  status = 503;
+  await assert.rejects(run("ai"), /openai: unavailable/);
 });

@@ -14,6 +14,7 @@ import { ExternalLink, Megaphone, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { RelativeTime } from "@/components/customers/meta";
+import { usePlatformAccess } from "@/components/platform/access";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ const IMPACT_BADGE: Record<IncidentImpact, string> = {
 const componentName = (id: ComponentId) => STATUS_COMPONENTS.find((c) => c.id === id)?.name ?? id;
 
 export default function StatusIncidentsPage() {
+  const { can } = usePlatformAccess();
   const { data, error, loading, reload } = useApiQuery<StatusIncident[]>(PATH);
   const open = data?.filter((i) => !i.resolvedAt) ?? [];
   const resolved = data?.filter((i) => i.resolvedAt) ?? [];
@@ -62,7 +64,7 @@ export default function StatusIncidentsPage() {
             Status page <ExternalLink />
           </Link>
         </Button>
-        <IncidentDialog onDone={reload} />
+        {can("incidents") && <IncidentDialog onDone={reload} />}
       </PageHeader>
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
@@ -91,6 +93,7 @@ function Section({ title, incidents, onDone, empty }: { title: string; incidents
 }
 
 function IncidentCard({ incident, onDone }: { incident: StatusIncident; onDone: () => void }) {
+  const { can } = usePlatformAccess();
   const latest = incident.updates[0];
   return (
     <Card>
@@ -111,7 +114,7 @@ function IncidentCard({ incident, onDone }: { incident: StatusIncident; onDone: 
             </>
           )}
         </CardDescription>
-        {!incident.resolvedAt && (
+        {can("incidents") && !incident.resolvedAt && (
           <CardAction className="flex gap-2">
             <UpdateDialog incident={incident} onDone={onDone} />
             <UpdateDialog incident={incident} onDone={onDone} resolve />

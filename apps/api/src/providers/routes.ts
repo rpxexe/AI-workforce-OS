@@ -47,25 +47,27 @@ const TESTS_PER_MINUTE = 10;
 
 /** Where a connection's webhooks live: what the admin enters in the provider's console. */
 export function webhookUrlsOf(
-  row: Pick<ConnectionRow, "id" | "providerType" | "providerId">,
+  /** `id` null: the platform's own account. */
+  row: Pick<ConnectionRow, "providerType" | "providerId"> & { id: string | null },
   publicUrl: string | null,
   /** Exotel only: the token its stream URL carries (Exotel signs nothing). */
   streamToken?: string,
 ): Record<string, string> | null {
   if (!publicUrl) return null;
   const base = publicUrl.replace(/\/+$/, "");
+  const account = row.id ? `/c/${row.id}` : "";
   // OmniDimension gets its (signed) status URL with each call; nothing to paste in its console.
   if (row.providerType === "telephony" && row.providerId === "omnidimension") return null;
   // Exotel: the Voicebot applet's URL; outbound status URLs go with each call.
   if (row.providerType === "telephony" && row.providerId === "exotel")
-    return streamToken ? { stream: `${base.replace(/^http/, "ws")}/voice/exotel/c/${row.id}/stream?token=${streamToken}` } : null;
+    return streamToken ? { stream: `${base.replace(/^http/, "ws")}/voice/exotel${account}/stream?token=${streamToken}` } : null;
   if (row.providerType === "telephony")
-    return { voice: `${base}/voice/${row.providerId}/c/${row.id}/inbound`, status: `${base}/voice/${row.providerId}/c/${row.id}/status` };
+    return { voice: `${base}/voice/${row.providerId}${account}/inbound`, status: `${base}/voice/${row.providerId}${account}/status` };
   if (row.providerType === "messaging") {
     const name = row.providerId.replace(/_whatsapp$/, "");
-    return { webhook: `${base}/channels/whatsapp/${name}/c/${row.id}/webhook` };
+    return { webhook: `${base}/channels/whatsapp/${name}${account}/webhook` };
   }
-  if (row.providerType === "email" && row.providerId === "resend") return { webhook: `${base}/channels/email/resend/c/${row.id}/webhook` };
+  if (row.providerType === "email" && row.providerId === "resend") return { webhook: `${base}/channels/email/resend${account}/webhook` };
   return null;
 }
 
@@ -87,11 +89,11 @@ export const toConnection = (row: ConnectionRow, admin: boolean, publicUrl: stri
   updatedAt: row.updatedAt.toISOString(),
 });
 
-const hintsOf = (credentials: Record<string, string>) => Object.fromEntries(Object.entries(credentials).filter(([, v]) => v).map(([k, v]) => [k, hintOf(v)]));
-const nonEmpty = (credentials: Record<string, string>) => Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ""));
+export const hintsOf = (credentials: Record<string, string>) => Object.fromEntries(Object.entries(credentials).filter(([, v]) => v).map(([k, v]) => [k, hintOf(v)]));
+export const nonEmpty = (credentials: Record<string, string>) => Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ""));
 
 /** Addresses the server will call must be public https (checked again on every request by safeFetch). */
-async function assertPublicFields(type: ProviderType, id: string, configuration: Record<string, unknown>) {
+export async function assertPublicFields(type: ProviderType, id: string, configuration: Record<string, unknown>) {
   const meta = providerMeta(type, id);
   for (const field of meta?.configFields ?? []) {
     const value = configuration[field.key];
@@ -101,7 +103,7 @@ async function assertPublicFields(type: ProviderType, id: string, configuration:
     await assertPublicBaseUrl(`https://${configuration.host.replace(/[/:].*$/, "")}`);
 }
 
-const fieldIssues = (issues: { path: string; message: string }[]) => {
+export const fieldIssues = (issues: { path: string; message: string }[]) => {
   if (issues.length === 0) return;
   const err = httpError(400, "Validation failed") as Error & { issues?: unknown };
   err.issues = issues;
@@ -151,7 +153,7 @@ async function assertOverrides(organizationId: string, overrides: ProviderOverri
 export function providerRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { service: ProviderService; secret: string | null; platform: PlatformProviders & { llm: string }; publicUrl: string | null; count: Counter },
+  deps: { service: ProviderService; secret: string | null; platform: () => PlatformProviders & { llm: string }; publicUrl: string | null; count: Counter },
 ) {
   const { member, admin, inWorkspace } = guards(authenticate);
   /** A connection as the dashboard sees it; an admin also sees an Exotel connection's stream URL, whose token needs its API token. */
@@ -189,14 +191,16 @@ export function providerRoutes(
   app.get("/providers/settings", async (req): Promise<ProviderSettings> => {
     const auth = member(req);
     const rows = await prisma.providerConnection.findMany({ where: { organizationId: auth.organizationId }, orderBy: { createdAt: "asc" } });
-    const p = deps.platform;
+    const p = deps.platform();
     const platform = Object.fromEntries(PROVIDER_TYPES.map((t) => [t, [] as string[]])) as Record<ProviderType, string[]>;
     platform.llm = [p.llm];
     if (p.stt) platform.stt = [p.stt.name];
     if (p.tts) platform.tts = [p.tts.name];
     platform.telephony = p.telephony.map((t) => t.name);
     platform.messaging = p.whatsapp.map((w) => `${w.name}_whatsapp`.replace("meta_whatsapp", "meta_whatsapp"));
-    if (p.email) platform.email = ["resend"];
+    if (p.email) platform.email = [p.email.name];
+    if (p.search) platform.search = [p.search.name];
+    if (p.storage) platform.storage = [p.storage.storage.name];
     return { connections: rows.map((r) => info(r, auth.role === ADMIN_ROLE)), platform, canStoreKeys: deps.secret !== null };
   });
 

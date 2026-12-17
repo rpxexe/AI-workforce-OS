@@ -25,7 +25,7 @@ export type Target<T> = {
   provider: string;
   connectionId: string | null;
   value: T;
-  /** US dollars per unit (minute of audio or call, 1,000 characters of speech), from the connection's settings. */
+  /** US dollars per unit (minute of audio or call, 1,000 characters of speech, email), from the connection's settings. */
   costPerUnit?: number | null;
   /** The model or voice used, for usage reports. */
   model?: string;
@@ -209,6 +209,6 @@ export function fallbackSTT(targets: Target<STTProvider>[], record: Recorder): S
 export function fallbackEmail(targets: Target<ChannelSender>[], record: Recorder): ChannelSender {
   return {
     kind: "email",
-    send: (message: OutboundMessage) => firstThatWorks(targets, "send", (sender) => sender.send(message), record, { fallbackKinds: EMAIL_FALLBACK_KINDS }),
+    send: (message: OutboundMessage) => firstThatWorks(targets, "send", (sender) => sender.send(message), record, { fallbackKinds: EMAIL_FALLBACK_KINDS, units: () => ({ costUnits: 1 }) }),
   };
 }

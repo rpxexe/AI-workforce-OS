@@ -19,7 +19,11 @@ const outbox: { to: string; subject: string; text: string }[] = [];
 const google: Record<string, { verified: boolean }> = {};
 const lines: string[] = [];
 
+/** What an owner sets on the platform's Settings page. */
+let signupsOpen = true;
+
 const identity = customerIdentity({
+  signupsOpen: () => signupsOpen,
   // The app's own secret where there is one: the token key is kept in this database, sealed with the secret of whoever asked first,
   // and with another one the running app could not sign tokens any more.
   secret: process.env.BETTER_AUTH_SECRET || "test-secret-test-secret-test-secret",
@@ -447,4 +451,25 @@ test("passwords, tokens, cookies and links never reach the log", async () => {
   assert.ok(log.includes("/api/auth/"), "requests are logged");
   for (const [what, secret] of [["password", PASSWORD], ["session", [...ann.jar.values()][0]!], ["token", "eyJ"]] as const) assert.ok(!log.includes(secret), what);
   assert.doesNotMatch(log, /reset-password\/[A-Za-z0-9]{8}/);
+});
+
+test("sign-ups closed: invited people still join; nobody else gets an account or a new organization, and the answer tells nothing", async () => {
+  const guest = mail("closed-guest");
+  assert.equal((await invite(ann, guest)).statusCode, 200);
+  signupsOpen = false;
+  try {
+    const signUp = (email: string) => browser().auth("POST", "/sign-up/email", { name: "N", email, password: PASSWORD, callbackURL: "/" });
+    const stranger = await signUp(mail("closed-stranger"));
+    const existing = await signUp(ann.email);
+    assert.equal(stranger.statusCode, 403, stranger.body);
+    assert.deepEqual([existing.statusCode, existing.body], [stranger.statusCode, stranger.body], "an address with an account gets the same answer");
+    const viaGoogle = mail("closed-google");
+    google[viaGoogle] = { verified: true };
+    assert.equal((await browser().auth("POST", "/sign-in/social", { provider: "google", idToken: { token: viaGoogle } })).statusCode, 403);
+    assert.equal(await prisma.user.count({ where: { email: { in: [mail("closed-stranger"), viaGoogle] } } }), 0);
+    assert.equal((await signUp(guest)).statusCode, 200);
+    assert.equal((await bob.auth("POST", "/organization/create", { name: "Another", slug: randomUUID() })).statusCode, 403);
+  } finally {
+    signupsOpen = true;
+  }
 });

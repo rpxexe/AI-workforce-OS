@@ -4,7 +4,7 @@
 // the session and the membership are read from the database on each request, so removing a member, changing a role or signing
 // out applies to the next one. Platform admins do not sign in here (platform/auth.ts shares no code, table or secret with it).
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import type { EmailProvider } from "@workforce/channels";
+import type { PlatformMail } from "./platform/defaults.ts";
 import { prisma } from "@workforce/database";
 import { orgRoleOf, type SignedIn } from "@workforce/shared";
 import { betterAuth } from "better-auth";
@@ -63,15 +63,23 @@ export type IdentityOptions = {
   send: (mail: { to: string } & RenderedEmail) => Promise<void>;
   google?: GoogleOptions | null;
   log?: FastifyBaseLogger;
+  /** False while an owner has closed sign-ups: only invited people get an account, and nobody creates an organization. */
+  signupsOpen?: () => boolean;
 };
 
-export function customerIdentity({ secret, dashboardOrigin, send, google, log }: IdentityOptions) {
+export function customerIdentity({ secret, dashboardOrigin, send, google, log, signupsOpen = () => true }: IdentityOptions) {
   const post = async (to: string, email: RenderedEmail) => {
     void send({ to, ...email }).catch((err: unknown) => log?.error({ err }, "A sign-in email could not be sent"));
   };
   const organizationName = (name: unknown) => {
     if (typeof name !== "string" || !name.trim() || name.length > 100) throw new APIError("BAD_REQUEST", { message: "Give the organization a name of at most 100 characters" });
     return name.trim();
+  };
+
+  const assertMayJoin = async (email: string) => {
+    if (signupsOpen()) return;
+    const invited = await prisma.invitation.count({ where: { email: { equals: email, mode: "insensitive" }, status: "pending", expiresAt: { gt: new Date() } } });
+    if (!invited) throw new APIError("FORBIDDEN", { code: "SIGNUPS_CLOSED", message: "New sign-ups are closed for now. Ask your team for an invitation, or try again later." });
   };
 
   /** The page that asks for the password before the address counts as confirmed (POST /confirm-email). */
@@ -119,6 +127,8 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
       before: createAuthMiddleware(async (ctx) => {
         const body = (ctx.body ?? {}) as { email?: unknown; organizationId?: unknown };
         if (ctx.path in PER_EMAIL && typeof body.email === "string") await limitPerEmail(ctx.path, body.email);
+        // Before the library looks the address up, so the answer is the same whether or not it has an account.
+        if (ctx.path === "/sign-up/email" && typeof body.email === "string") await assertMayJoin(body.email);
         if (ORGANIZATION_WRITES.has(ctx.path)) {
           const id = body.organizationId ?? (await getSessionFromCtx(ctx))?.session.activeOrganizationId;
           if (typeof id === "string" && (await suspended(id))) throw new APIError("FORBIDDEN", { message: SUSPENDED_MESSAGE });
@@ -171,6 +181,8 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
     },
     ...(google && { socialProviders: { google: { ...google, requireEmailVerification: true } } }),
     databaseHooks: {
+      // Google sign-in creates accounts too.
+      user: { create: { before: (user) => assertMayJoin(user.email) } },
       session: {
         create: {
           // People start in the organization they joined first; someone without one is asked to create or join one. A new password
@@ -195,7 +207,10 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
         sendInvitationEmail: ({ id, email, organization, inviter }) =>
           post(email, invitationEmail({ organizationName: organization.name, inviterName: inviter.user.name, url: `${dashboardOrigin}/accept-invitation?id=${id}` })),
         organizationHooks: {
-          beforeCreateOrganization: async ({ organization }) => ({ data: { name: organizationName(organization.name) } }),
+          beforeCreateOrganization: async ({ organization }) => {
+            if (!signupsOpen()) throw new APIError("FORBIDDEN", { code: "SIGNUPS_CLOSED", message: "New organizations cannot be created for now. Ask your team for an invitation, or try again later." });
+            return { data: { name: organizationName(organization.name) } };
+          },
           beforeUpdateOrganization: async ({ organization }) => {
             if (organization.name !== undefined) organizationName(organization.name);
           },
@@ -305,8 +320,8 @@ export function customerIdentity({ secret, dashboardOrigin, send, google, log }:
   };
 }
 
-/** Sign-in as configured in .env. Without Resend, the links are in the log on a developer's machine and lost anywhere else. */
-export function identityFromEnv({ dashboardOrigin, resend, emailFrom, log }: { dashboardOrigin: string; resend: EmailProvider | null; emailFrom?: string; log: FastifyBaseLogger }) {
+/** Sign-in as configured in .env. Without an email provider, the links are in the log on a developer's machine and lost anywhere else. */
+export function identityFromEnv({ dashboardOrigin, mail, log, signupsOpen }: { dashboardOrigin: string; mail: () => PlatformMail | null; log: FastifyBaseLogger; signupsOpen?: () => boolean }) {
   const secret = process.env.BETTER_AUTH_SECRET;
   if (!secret || secret.length < 32) throw new Error("BETTER_AUTH_SECRET is missing or shorter than 32 characters in .env (see .env.example)");
   const clientId = process.env.AUTH_GOOGLE_CLIENT_ID;
@@ -317,10 +332,12 @@ export function identityFromEnv({ dashboardOrigin, resend, emailFrom, log }: { d
     dashboardOrigin,
     google: clientId && clientSecret ? { clientId, clientSecret } : null,
     log,
+    signupsOpen,
     async send({ to, subject, text, html }) {
-      if (resend && emailFrom) await resend.send({ address: emailFrom, to, subject, text, html });
-      else if (development) log.warn(`No email provider (RESEND_API_KEY, RESEND_FROM), so this email to ${to} was not sent: ${text}`);
-      else log.error("No email provider (RESEND_API_KEY, RESEND_FROM): nobody can verify an address, reset a password or be invited");
+      const via = mail();
+      if (via) await via.sender.send({ address: via.from, to, subject, text, html });
+      else if (development) log.warn(`No email provider (App settings, or RESEND_API_KEY and RESEND_FROM), so this email to ${to} was not sent: ${text}`);
+      else log.error("No email provider (App settings, or RESEND_API_KEY and RESEND_FROM): nobody can verify an address, reset a password or be invited");
     },
   });
 }

@@ -4,9 +4,32 @@
 //
 //   pnpm --filter @workforce/api platform:create-admin --email you@example.com --name "Your Name"
 //   pnpm --filter @workforce/api platform:reset-2fa --email you@example.com
+//
+// Owners are also named here and nowhere else, so nobody who gets into the website can make themselves one. Keep two.
+//
+//   pnpm --filter @workforce/api platform:make-owner --email you@example.com
+//   pnpm --filter @workforce/api platform:remove-owner --email you@example.com
 import { parseArgs } from "node:util";
 import { prisma } from "@workforce/database";
 import { createEnrollment, platformAudit, platformKeysFromEnv, resetTwoFactor } from "./auth.ts";
+
+/** Makes an admin an owner, or staff again. At least one active owner always stays. */
+export async function setOwner(argv: string[], log: (line: string) => void = console.log) {
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { email: { type: "string" } } });
+  const owner = positionals[0] === "make-owner";
+  const email = values.email?.trim().toLowerCase();
+  if (!email || (!owner && positionals[0] !== "remove-owner")) throw new Error("Usage: make-owner --email <email> | remove-owner --email <email>");
+  await prisma.$transaction(async (tx) => {
+    const admin = await tx.platformAdmin.findUnique({ where: { email } });
+    if (!admin) throw new Error(`${email} is not a platform admin; add them with create-admin first`);
+    if (owner && admin.status !== "ACTIVE") throw new Error(`${email} is disabled; an owner must enable them first`);
+    if ((admin.role === "OWNER") === owner) throw new Error(`${email} is ${owner ? "already" : "not"} an owner`);
+    if (!owner && !(await tx.platformAdmin.count({ where: { role: "OWNER", status: "ACTIVE", id: { not: admin.id } } }))) throw new Error("This is the only owner. Make someone else an owner first.");
+    await tx.platformAdmin.update({ where: { id: admin.id }, data: { role: owner ? "OWNER" : "STAFF" } });
+    await platformAudit(tx, { actorId: "cli", action: owner ? "owner_granted" : "owner_removed", detail: { adminId: admin.id, email } });
+  });
+  log(owner ? `${email} is an owner now.` : `${email} is staff now.`);
+}
 
 export async function runCli(argv: string[], log: (line: string) => void = console.log) {
   const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { email: { type: "string" }, name: { type: "string" } } });
@@ -34,7 +57,7 @@ export async function runCli(argv: string[], log: (line: string) => void = conso
 }
 
 if (import.meta.main)
-  runCli(process.argv.slice(2))
+  (/-owner$/.test(process.argv[2] ?? "") ? setOwner : runCli)(process.argv.slice(2))
     .catch((err: unknown) => {
       console.error(err instanceof Error ? err.message : err);
       process.exitCode = 1;

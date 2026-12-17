@@ -12,7 +12,9 @@
     "load:voice": "node --env-file=../../.env src/voice-load.ts",
     "auth:import-clerk": "node --env-file-if-exists=../../.env src/import-clerk.ts",
     "platform:create-admin": "node --env-file-if-exists=../../.env src/platform/cli.ts create-admin",
-    "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa"
+    "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa",
+    "platform:make-owner": "node --env-file-if-exists=../../.env src/platform/cli.ts make-owner",
+    "platform:remove-owner": "node --env-file-if-exists=../../.env src/platform/cli.ts remove-owner"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

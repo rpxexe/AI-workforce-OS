@@ -705,7 +705,7 @@ const isUrl = (v: string) => {
 };
 
 /** Problems with a connection's fields against its catalog entry, as `issues` paths the form understands. */
-export function checkFields(meta: ProviderMeta, credentials: Record<string, string> | null, configuration: Record<string, unknown>) {
+export function checkFields(meta: Pick<ProviderMeta, "credentialFields" | "configFields">, credentials: Record<string, string> | null, configuration: Record<string, unknown>) {
   const issues: { path: string; message: string }[] = [];
   if (credentials) {
     for (const f of meta.credentialFields) if (f.required && !credentials[f.key]?.trim()) issues.push({ path: `credentials.${f.key}`, message: `${f.label} is required` });

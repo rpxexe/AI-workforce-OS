@@ -275,6 +275,10 @@ export const changeEmailEmail = ({ newEmail, url }: { newEmail: string; url: str
 export const existingAccountEmail = ({ url }: { url: string }) =>
   accountEmail({ subject: "You already have an account", lead: "Someone tried to sign up to Avoxbot with this address, which already has an account.", action: "Sign in", url, note: "Forgot the password? Choose \"Forgot password\" on the sign-in page. If this was not you, ignore this email." });
 
+/** To every owner, after one of them changed a default provider, prices or an app control. */
+export const platformChangeEmail = ({ who, what, url }: { who: string; what: string; url: string }) =>
+  accountEmail({ subject: "Platform settings were changed", lead: `${what} Changed by ${who}.`, action: "Open the audit log", url, note: "You get this because you are an owner of the platform. If nobody on your team did this, reset that person's sign-in on the server at once." });
+
 /** Names are cut short: people type them, and this email goes to someone who does not know them yet. */
 export const invitationEmail = (i: { organizationName: string; inviterName: string; url: string }) =>
   accountEmail({

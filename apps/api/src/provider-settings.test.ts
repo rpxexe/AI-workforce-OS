@@ -590,7 +590,7 @@ test("resolution for speech: employee override, organization default, platform; 
   await call("POST", `/providers/connections/${eleven.id}/default`, adminOf(orgA));
   // Calls resolve speech through the same service (voice/routes.ts speechFor); it is exercised directly here.
   const { providerService } = await import("./providers/service.ts");
-  const service = providerService({ secret: SECRET, platform: { stt: null, tts: null, telephony: [], whatsapp: [], email: null, emailFrom: null }, fetch: vendorFetch, log: app.log });
+  const service = providerService({ secret: SECRET, platform: { stt: null, tts: null, telephony: [], whatsapp: [], email: null }, fetch: vendorFetch, log: app.log });
   const scope = { organizationId: orgA, workspaceId: wsA, employeeId };
   const speak = async () => {
     outside.length = 0;
@@ -737,7 +737,7 @@ test("migration: Phase 13 keys become llm connections with the same ids, still o
     assert.equal(byoBuilt.at(-1)?.settings.apiKey, "sk-phase13-key-5678");
     // Opening a v1 key through the provider service seals it again as v2.
     const { providerService } = await import("./providers/service.ts");
-    const service = providerService({ secret: SECRET, platform: { stt: null, tts: null, telephony: [], whatsapp: [], email: null, emailFrom: null }, log: app.log });
+    const service = providerService({ secret: SECRET, platform: { stt: null, tts: null, telephony: [], whatsapp: [], email: null }, log: app.log });
     service.conn(await prisma.providerConnection.findUniqueOrThrow({ where: { id: "cred_phase13" } }));
     let sealed = "";
     for (let i = 0; i < 50 && !sealed.startsWith("v2:"); i++) {

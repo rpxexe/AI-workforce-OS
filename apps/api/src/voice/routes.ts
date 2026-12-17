@@ -64,7 +64,7 @@ import { demoLinkOfCall } from "../channels/virtual.ts";
 
 /** Everything voice needs from outside. Missing pieces make voice routes answer 503, naming them. */
 export type VoiceConfig = {
-  /** The platform's phone providers (.env). Each number belongs to one, or to an organization's connection. */
+  /** The platform's phone providers, the default first. Each number belongs to one, or to an organization's connection. */
   telephony: TelephonyProvider[];
   /** The platform's speech providers (.env): the last level of resolution. */
   stt: STTProvider | null;
@@ -968,9 +968,9 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
           : null;
         let callId = placed?.id;
         if (!callId) {
-          // Exotel can leave "to" empty (its call log shows no TO): a connection with one number can only mean that one.
+          // Exotel can leave "to" empty (its call log shows no TO): an account with one number can only mean that one.
           let to = event.to ?? "";
-          if (!to && connection) {
+          if (!to) {
             const numbers = await prisma.phoneNumber.findMany({ where: { connectionId: connection, provider: telephony.name }, select: { number: true }, take: 2 });
             if (numbers.length === 1) to = numbers[0]!.number;
           }

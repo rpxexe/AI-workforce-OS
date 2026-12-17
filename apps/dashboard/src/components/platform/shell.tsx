@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlatformMe } from "@workforce/shared";
-import { Activity, BarChart3, CalendarCheck2, Megaphone, Building2, ClipboardCheck, EllipsisVertical, EyeOff, History, LayoutDashboard, LogOut, ShieldCheck, ShieldUser, Timer, UserCog, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, CalendarCheck2, Megaphone, Building2, ClipboardCheck, EllipsisVertical, EyeOff, History, LayoutDashboard, LogOut, ShieldCheck, ShieldUser, SlidersHorizontal, Timer, UserCog, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -66,6 +66,10 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [{ href: "/platform/marketplace", label: "Marketplace review", icon: ClipboardCheck }],
   },
   {
+    label: "Control",
+    items: [{ href: "/platform/settings", label: "App settings", icon: SlidersHorizontal }],
+  },
+  {
     label: "Security",
     items: [
       { href: "/platform/audit", label: "Audit log", icon: History },
@@ -85,6 +89,7 @@ const GO_KEYS: Record<string, string> = {
   "/platform/usage": "u",
   "/platform/health": "h",
   "/platform/marketplace": "m",
+  "/platform/settings": "s",
   "/platform/audit": "l",
   "/platform/admins": "a",
   "/platform/account": "c",
@@ -219,7 +224,7 @@ function PlatformSidebar({ me, onSignOut }: { me: PlatformMe | undefined; onSign
           <Logo className="group-data-[collapsible=icon]:hidden" />
           <LogoMark className="hidden group-data-[collapsible=icon]:block" />
           <Badge variant="outline" className="group-data-[collapsible=icon]:hidden">
-            Platform
+            {me?.admin.role === "OWNER" ? "Owner" : "Platform"}
           </Badge>
         </Link>
       </SidebarHeader>

@@ -13,8 +13,17 @@ const toWorkspace = (w: { id: string; name: string; createdAt: Date }): Workspac
 /** Subscription states that charge, or will. */
 export const PAYING = ["active", "trialing", "past_due"];
 
-/** Deletes an organization and everything in it (every tenant table cascades), with its audit row, for its owner or a platform admin. */
-export async function deleteOrganization(id: string, confirmName: string, by: { actorId: string; ip: string }) {
+/** Deletes files from the platform's own storage. Never fails: what stays is logged. */
+export type DropFiles = (files: { storageConnectionId: string | null; storageKey: string | null }[]) => void;
+
+/**
+ * Deletes an organization and everything in it (every tenant table cascades), with its audit row, for its owner or a platform
+ * admin. Its files in the platform's storage go too; the ones in its own storage are its own to keep.
+ */
+export async function deleteOrganization(id: string, confirmName: string, by: { actorId: string; ip: string }, dropFiles: DropFiles) {
+  const places = (await prisma.platformProvider.findMany({ where: { type: "storage" }, select: { id: true } })).map((p) => p.id);
+  const stored = { where: { organizationId: id, storageConnectionId: { in: places } }, select: { storageConnectionId: true, storageKey: true } } as const;
+  const files = places.length > 0 ? (await Promise.all([prisma.knowledgeDocument.findMany(stored), prisma.callRecording.findMany(stored)])).flat() : [];
   await prisma.$transaction(async (tx) => {
     const org = await tx.organization.findUnique({ where: { id }, include: { billingAccount: true } });
     if (!org) throw httpError(404, "Organization not found");
@@ -26,9 +35,10 @@ export async function deleteOrganization(id: string, confirmName: string, by: { 
     await platformAudit(tx, { ...by, action: "deleted", organizationId: id, detail: { organizationName: org.name, plan: a?.plan ?? "free" } });
     await tx.organization.delete({ where: { id } });
   }, { timeout: 60_000 });
+  dropFiles(files);
 }
 
-export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate) {
+export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate, dropFiles: DropFiles) {
   const { member, admin } = guards(authenticate);
 
   // Phase 19: whether a platform admin suspended this organization (the app shell shows a banner).
@@ -41,7 +51,7 @@ export function workspaceRoutes(app: FastifyInstance, authenticate: Authenticate
   app.delete("/organization", async (req) => {
     const { organizationId, userId } = member(req);
     if (!(await prisma.member.findFirst({ where: { organizationId, userId, role: { contains: "owner" } } }))) throw httpError(403, "Only the owner can delete the organization");
-    await deleteOrganization(organizationId, deleteOrganizationSchema.parse(req.body ?? {}).confirmName, { actorId: userId, ip: req.ip });
+    await deleteOrganization(organizationId, deleteOrganizationSchema.parse(req.body ?? {}).confirmName, { actorId: userId, ip: req.ip }, dropFiles);
     return { ok: true };
   });
 

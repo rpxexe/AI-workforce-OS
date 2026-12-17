@@ -7,6 +7,8 @@ import { Prisma, prisma } from "@workforce/database";
 import { openCredentials, sealKey } from "@workforce/providers";
 import {
   PLATFORM_REQUEST_HEADER,
+  PLATFORM_PERMISSION_IDS,
+  adminPermissionsSchema,
   marketplaceReviewerSchema,
   platformCodeSchema,
   platformEnrollFinishSchema,
@@ -19,6 +21,8 @@ import {
   type PlatformEnrollmentLink,
   type PlatformEnrollmentStart,
   type PlatformMe,
+  type PlatformPermission,
+  type PlatformRole,
   type PlatformSessionInfo,
 } from "@workforce/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -248,7 +252,15 @@ async function startSession(db: Prisma.TransactionClient, adminId: string, req: 
 const setCookie = (reply: FastifyReply, token: string) => reply.header("set-cookie", cookie(token, ABSOLUTE_MS / 1000));
 const clearCookie = (reply: FastifyReply) => reply.header("set-cookie", cookie("", 0));
 
-export type PlatformActor = { adminId: string; email: string; name: string; sessionId: string; marketplaceReviewer: boolean };
+/** What an admin may do: an owner everything, staff what is stored (names this version does not know are dropped). */
+const accessOf = (a: AdminRow): { role: PlatformRole; permissions: PlatformPermission[]; marketplaceReviewer: boolean } =>
+  a.role === "OWNER"
+    ? { role: "OWNER", permissions: [...PLATFORM_PERMISSION_IDS], marketplaceReviewer: true }
+    : { role: "STAFF", permissions: PLATFORM_PERMISSION_IDS.filter((p) => a.permissions.includes(p)), marketplaceReviewer: a.marketplaceReviewer };
+
+const toMe = (a: AdminRow): PlatformMe => ({ admin: { id: a.id, email: a.email, name: a.name, ...accessOf(a) } });
+
+export type PlatformActor = { adminId: string; email: string; name: string; sessionId: string } & ReturnType<typeof accessOf>;
 
 /** The signed-in platform admin (active and enrolled), or 401. Never reads the customers' session. */
 export async function platformAdmin(req: FastifyRequest): Promise<PlatformActor> {
@@ -261,7 +273,31 @@ export async function platformAdmin(req: FastifyRequest): Promise<PlatformActor>
     throw httpError(401, "Sign in required");
   }
   if (now - session.lastSeenAt.getTime() > SEEN_WRITE_MS) await prisma.platformSession.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
-  return { adminId: session.admin.id, email: session.admin.email, name: session.admin.name, sessionId: session.id, marketplaceReviewer: session.admin.marketplaceReviewer };
+  return { adminId: session.admin.id, email: session.admin.email, name: session.admin.name, sessionId: session.id, ...accessOf(session.admin) };
+}
+
+/** A signed-in owner, or 403. */
+export async function platformOwner(req: FastifyRequest): Promise<PlatformActor> {
+  const actor = await platformAdmin(req);
+  if (actor.role !== "OWNER") throw httpError(403, "Only an owner can do this");
+  return actor;
+}
+
+/** A signed-in platform admin an owner gave this permission (owners have them all), or 403. */
+export async function platformPermission(req: FastifyRequest, permission: PlatformPermission): Promise<PlatformActor> {
+  const actor = await platformAdmin(req);
+  if (!actor.permissions.includes(permission)) throw httpError(403, "You do not have permission to do this. Ask an owner.");
+  return actor;
+}
+
+/** The admin row of the session with a fresh authenticator code checked; a wrong one counts towards the lockout. */
+export async function withCode(req: FastifyRequest, actor: PlatformActor, code: string, keys: PlatformKeys) {
+  const admin = await prisma.platformAdmin.findUniqueOrThrow({ where: { id: actor.adminId } });
+  if (!usable(admin) || !(await acceptTotp(admin, code, keys))) {
+    await fail(admin, req.ip, "code");
+    throw httpError(401, CODE_FAILED);
+  }
+  return admin;
 }
 
 /** A signed-in platform admin allowed to review the marketplace (set per admin on the Admins page), or 403. */
@@ -311,7 +347,7 @@ const toAdminInfo = (a: AdminRow): PlatformAdminInfo => ({
   name: a.name,
   status: a.status,
   enrolled: Boolean(a.enrolledAt),
-  marketplaceReviewer: a.marketplaceReviewer,
+  ...accessOf(a),
   lastLoginAt: a.lastLoginAt?.toISOString() ?? null,
   lockedUntil: locked(a) ? a.lockedUntil!.toISOString() : null,
   createdBy: a.createdBy,
@@ -386,7 +422,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       return startSession(tx, admin.id, req);
     });
     setCookie(reply, token);
-    return { admin: { id: admin.id, email: admin.email, name: admin.name, marketplaceReviewer: admin.marketplaceReviewer } };
+    return toMe(admin);
   });
 
   app.post("/platform/auth/logout", async (req, reply) => {
@@ -403,8 +439,8 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
   });
 
   app.get("/platform/auth/me", async (req): Promise<PlatformMe> => {
-    const a = await platformAdmin(req);
-    return { admin: { id: a.adminId, email: a.email, name: a.name, marketplaceReviewer: a.marketplaceReviewer } };
+    const { adminId: id, email, name, role, permissions, marketplaceReviewer } = await platformAdmin(req);
+    return { admin: { id, email, name, role, permissions, marketplaceReviewer } };
   });
 
   // ---- enrollment (a link, not a session) ----
@@ -454,20 +490,10 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       return { recoveryCodes: codes, sessionToken: await startSession(tx, row.adminId, req) };
     });
     setCookie(reply, sessionToken);
-    return { admin: { id: row.admin.id, email: row.admin.email, name: row.admin.name, marketplaceReviewer: row.admin.marketplaceReviewer }, recoveryCodes };
+    return { ...toMe(row.admin), recoveryCodes };
   });
 
   // ---- the signed-in admin's own account ----
-
-  /** The admin row of the session with a fresh authenticator code checked (password change, new recovery codes). */
-  const withCode = async (req: FastifyRequest, actor: PlatformActor, code: string) => {
-    const admin = await prisma.platformAdmin.findUniqueOrThrow({ where: { id: actor.adminId } });
-    if (!usable(admin) || !(await acceptTotp(admin, code, keys()))) {
-      await fail(admin, req.ip, "code");
-      throw httpError(401, CODE_FAILED);
-    }
-    return admin;
-  };
 
   app.post("/platform/auth/password", async (req) => {
     const actor = await platformAdmin(req);
@@ -477,7 +503,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
       await fail(admin, req.ip, "password");
       throw httpError(401, "Current password is incorrect");
     }
-    await withCode(req, actor, code);
+    await withCode(req, actor, code, keys());
     const problem = passwordProblem(newPassword, admin.email);
     if (problem) throw httpError(400, problem);
     const hash = await hashPassword(newPassword);
@@ -492,7 +518,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
   app.post("/platform/auth/recovery-codes", async (req) => {
     const actor = await platformAdmin(req);
     const { code } = platformCodeSchema.parse(req.body);
-    await withCode(req, actor, code);
+    await withCode(req, actor, code, keys());
     const recoveryCodes = await prisma.$transaction(async (tx) => {
       const codes = await replaceRecoveryCodes(tx, actor.adminId);
       await platformAudit(tx, { actorId: actor.adminId, action: "recovery_codes_regenerated", ip: req.ip });
@@ -516,7 +542,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
     return { ok: true };
   });
 
-  // ---- platform admins ----
+  // ---- platform admins: everyone sees them, only owners manage them ----
 
   app.get("/platform/admins", async (req): Promise<PlatformAdminInfo[]> => {
     await platformAdmin(req);
@@ -524,7 +550,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
   });
 
   app.post("/platform/admins", async (req, reply): Promise<PlatformEnrollmentLink> => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { email, name } = platformInviteSchema.parse(req.body);
     const normalized = email.toLowerCase();
     if (await prisma.platformAdmin.count({ where: { email: normalized } })) throw httpError(409, "This person is already a platform admin");
@@ -536,12 +562,17 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
     return reply.code(201).send(link);
   });
 
-  const target = async (id: string) => (await prisma.platformAdmin.findUnique({ where: { id } })) ?? (() => { throw httpError(404, "Admin not found"); })();
+  /** The staff member to change. Owners are changed only on the server, so one stolen owner session cannot lock the others out. */
+  const target = async (id: string) => {
+    const admin = await prisma.platformAdmin.findUnique({ where: { id } });
+    if (!admin) throw httpError(404, "Admin not found");
+    if (admin.role === "OWNER") throw httpError(400, "An owner can only be changed on the server (platform:remove-owner, platform:reset-2fa)");
+    return admin;
+  };
 
   app.post("/platform/admins/:id/reset-2fa", async (req): Promise<PlatformEnrollmentLink> => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
-    if (id === actor.adminId) throw httpError(400, "You cannot reset your own two-factor authentication");
     const admin = await target(id);
     return prisma.$transaction(async (tx) => {
       await platformAudit(tx, { actorId: actor.adminId, action: "two_factor_reset", ip: req.ip, detail: { adminId: id, email: admin.email } });
@@ -550,12 +581,11 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
   });
 
   app.post("/platform/admins/:id/disable", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
     const admin = await target(id);
     if (admin.status === "DISABLED") return { ok: true };
     await prisma.$transaction(async (tx) => {
-      if (!(await tx.platformAdmin.count({ where: { status: "ACTIVE", id: { not: id } } }))) throw httpError(409, "You cannot disable the last active admin");
       await tx.platformAdmin.update({ where: { id }, data: { status: "DISABLED" } });
       await tx.platformSession.deleteMany({ where: { adminId: id } });
       await platformAudit(tx, { actorId: actor.adminId, action: "admin_disabled", ip: req.ip, detail: { adminId: id, email: admin.email } });
@@ -564,7 +594,7 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
   });
 
   app.post("/platform/admins/:id/enable", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
     const admin = await target(id);
     if (admin.status === "ACTIVE") return { ok: true };
@@ -575,9 +605,34 @@ export function platformAuthRoutes(app: FastifyInstance, deps: { keys: PlatformK
     return { ok: true };
   });
 
-  // Any platform admin may grant or revoke it, their own included; every change is audited.
+  app.delete("/platform/admins/:id", async (req) => {
+    const actor = await platformOwner(req);
+    const { id } = idParams.parse(req.params);
+    const admin = await target(id);
+    await prisma.$transaction(async (tx) => {
+      // Sessions, codes and setup links go with the row. Not when they became an owner a moment ago.
+      const { count } = await tx.platformAdmin.deleteMany({ where: { id, role: "STAFF" } });
+      if (!count) throw httpError(409, "This admin was just changed. Reload and try again.");
+      // The activity log reads the email of their past actions from here.
+      await platformAudit(tx, { actorId: actor.adminId, action: "admin_deleted", ip: req.ip, detail: { adminId: id, email: admin.email } });
+    });
+    return { ok: true };
+  });
+
+  app.put("/platform/admins/:id/permissions", async (req) => {
+    const actor = await platformOwner(req);
+    const { id } = idParams.parse(req.params);
+    const permissions = [...new Set(adminPermissionsSchema.parse(req.body).permissions)];
+    const admin = await target(id);
+    await prisma.$transaction(async (tx) => {
+      await tx.platformAdmin.update({ where: { id }, data: { permissions } });
+      await platformAudit(tx, { actorId: actor.adminId, action: "admin_permissions_changed", ip: req.ip, detail: { adminId: id, email: admin.email, before: admin.permissions, after: permissions } });
+    });
+    return { ok: true };
+  });
+
   app.post("/platform/admins/:id/marketplace-reviewer", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
     const { enabled } = marketplaceReviewerSchema.parse(req.body);
     const admin = await target(id);

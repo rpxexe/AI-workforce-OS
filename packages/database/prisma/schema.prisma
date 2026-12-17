@@ -381,7 +381,7 @@ model KnowledgeChunk {
   index          Int // position in the document
   page           Int? // PDF page, when known
   content        String
-  embedding      Embedding?
+  embeddings     Embedding[]
 
   @@unique([documentId, index])
   @@index([organizationId, workspaceId, sourceId])
@@ -391,10 +391,12 @@ model KnowledgeChunk {
 // Prisma cannot read or write the vector column; packages/knowledge uses SQL for it.
 // shortcut: no vector index (exact search); add HNSW in SQL when a workspace nears 50k chunks
 model Embedding {
-  chunkId String                      @id
+  chunkId String
   chunk   KnowledgeChunk              @relation(fields: [chunkId], references: [id], onDelete: Cascade)
   model   String
   vector  Unsupported("vector(1536)")
+
+  @@id([chunkId, model]) // two models at once while the platform changes from one to the other
 }
 
 // Which sources an employee answers from. Not versioned: attaching takes effect immediately.
@@ -1483,7 +1485,7 @@ model AiUsage {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspaceId    String?
-  providerType   String       @default("llm") // Phase 14: llm | stt | tts | telephony | messaging | email | storage
+  providerType   String       @default("llm") // Phase 14: llm | stt | tts | telephony | messaging | email | storage | search | embedding
   operation      String? // e.g. chat, live_transcribe, transcribe, synthesize, call, send, put, get
   employeeId     String?
   workflowId     String?
@@ -1538,7 +1540,7 @@ model UsageEvent {
   workspaceId    String?
   kind           String // USAGE_KINDS
   quantity       Float
-  sourceType     String // ai_usage | conversation | conversation_message | call | tool_execution | workflow_execution
+  sourceType     String // ai_usage | conversation | conversation_message | call | tool_execution | workflow_execution | storage
   sourceId       String
   costUsd        Float? // provider rows: what the provider charged, when known
   amountUsd      Float? // provider rows: what the organization is billed (cost x (1 + markup) on the platform's providers, 0 on its own keys); null when unknown
@@ -1906,6 +1908,13 @@ enum PlatformAdminStatus {
   DISABLED
 }
 
+// OWNER: everything, and the only one who manages admins, default providers, prices and app controls. Given only on the server's
+// command line. STAFF: reads everything; changes only what `permissions` names.
+enum PlatformRole {
+  OWNER
+  STAFF
+}
+
 model PlatformAdmin {
   id               String                   @id @default(cuid())
   email            String                   @unique // lower-case
@@ -1921,11 +1930,41 @@ model PlatformAdmin {
   lastLoginIp      String?
   createdAt        DateTime                 @default(now())
   createdBy        String // an admin's id, or "cli"
+  role             PlatformRole             @default(STAFF)
+  permissions      String[]                 @default(["incidents"]) // PLATFORM_PERMISSIONS ids; ignored for owners
   marketplaceReviewer Boolean              @default(false) // may approve marketplace versions, resolve reports, suspend listings
   sessions         PlatformSession[]
   recoveryCodes    PlatformRecoveryCode[]
   challenges       PlatformLoginChallenge[]
   enrollments      PlatformEnrollment[]
+}
+
+// The platform's own language model, speech to text and text to speech, set by an owner: used by every organization without its
+// own provider. A type without a row uses .env. One row per type.
+model PlatformProvider {
+  id                   String   @id @default(cuid()) // storage: files name it in storageConnectionId
+  type                 String // DEFAULT_PROVIDER_TYPES
+  place                String   @default("") // tells accounts of one type apart (placeOf): the provider, bucket or model
+  providerId           String // PLATFORM_CATALOG id
+  isDefault            Boolean  @default(true) // one per type. The others are ready to switch to, or still serve their numbers and files
+  preparing            Boolean  @default(false) // embedding: becomes the default once every document has its vectors
+  encryptedCredentials String // sealed with AI_CREDENTIALS_KEY
+  credentialHints      Json     @default("{}") // { field: "…abcd" }
+  configuration        Json     @default("{}") // the catalog's non-secret fields, and what it costs (costPerUnit, or models)
+  updatedBy            String // a PlatformAdmin id
+  updatedAt            DateTime @updatedAt
+
+  @@unique([type, place])
+}
+
+// What owners control for the whole app. One row ("app"); without it, the defaults and .env's BILLING_*.
+model PlatformSettings {
+  id          String   @id @default("app")
+  signupsOpen Boolean  @default(true) // false: only invited people can create an account, and nobody a new organization
+  aiPaused    Boolean  @default(false) // true: employees answer nobody and no call, broadcast or tool starts
+  prices      Json? // { markup, sttPerMinute, ... }: replaces .env's BILLING_* as a whole
+  updatedBy   String
+  updatedAt   DateTime @updatedAt
 }
 
 // A signed-in browser: the cookie holds a random token, only its SHA-256 is stored. 30 minutes idle, 8 hours at most.
