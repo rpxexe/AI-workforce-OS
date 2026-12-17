@@ -6,6 +6,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatRate, formatScore } from "@/components/quality/meta";
 import { EmptyState, ErrorState, StatTile } from "@/components/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -115,8 +116,8 @@ export function EmployeeOverview({ workspaceId, employee }: { workspaceId: strin
           </div>
         ) : (
           <>
-            <StatTile label="Open conversations" icon={MessagesSquare} value={counts ? openConversations(counts) : "—"} />
-            <StatTile label="With a human" icon={UserRound} value={counts ? (counts.human_active ?? 0) : "—"} />
+            <StatTile label="Open conversations" icon={MessagesSquare} value={counts ? openConversations(counts) : <Skeleton className="h-8 w-16" />} />
+            <StatTile label="With a human" icon={UserRound} value={counts ? (counts.human_active ?? 0) : <Skeleton className="h-8 w-16" />} />
           </>
         )}
         {quality.error ? (
@@ -128,10 +129,10 @@ export function EmployeeOverview({ workspaceId, employee }: { workspaceId: strin
             <StatTile
               label="Quality score"
               icon={Gauge}
-              value={quality.data ? formatScore(quality.data.averageScore) : "—"}
+              value={quality.data ? formatScore(quality.data.averageScore) : <Skeleton className="h-8 w-16" />}
               hint={quality.data && `${quality.data.evaluations} evaluations, last ${DAYS} days`}
             />
-            <StatTile label="Pass rate" icon={CircleCheck} value={quality.data ? formatRate(quality.data.passRate) : "—"} />
+            <StatTile label="Pass rate" icon={CircleCheck} value={quality.data ? formatRate(quality.data.passRate) : <Skeleton className="h-8 w-16" />} />
           </>
         )}
       </div>

@@ -6,9 +6,10 @@ import { CALL_AUDIT_MAX_BYTES, type CallAudit, type EmployeeSummary } from "@wor
 import { FileAudio, Upload } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { timeAgo } from "@/components/inbox/meta";
 import { formatScore, ResultBadge } from "@/components/quality/meta";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -128,6 +129,21 @@ function NewAudit({ workspaceId, onCreated }: { workspaceId: string; onCreated: 
   );
 }
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: CallAudit[] = Array.from({ length: 4 }, (_, i) => ({
+  id: `sample-${i}`,
+  name: "Sample recording",
+  employeeId: "sample",
+  employeeName: "Sample employee",
+  source: "upload",
+  status: "done",
+  error: null,
+  conversationId: null,
+  score: 84,
+  passed: true,
+  createdAt: "2026-01-01T00:00:00.000Z",
+}));
+
 export function CallAudits({ workspaceId }: { workspaceId: string }) {
   const isAdmin = useIsAdmin();
   const { data, error, reload } = useApiQuery<CallAudit[]>(`/workspaces/${workspaceId}/call-audits`);
@@ -145,45 +161,47 @@ export function CallAudits({ workspaceId }: { workspaceId: string }) {
       {isAdmin && <NewAudit workspaceId={workspaceId} onCreated={reload} />}
       {error && !data ? (
         <ErrorState message={error.message} onRetry={reload} />
-      ) : !data ? (
-        <LoadingState rows={4} />
-      ) : data.length === 0 ? (
+      ) : data?.length === 0 ? (
         <EmptyState icon={FileAudio} title="No audits yet" description="Upload a recording or paste a link to grade a call made outside the platform." />
       ) : (
-        <Card className="gap-0 py-0">
-          <ul className="flex flex-col divide-y">
-            {data.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-                <span className="flex flex-col">
-                  {a.conversationId ? (
-                    <Link href={`/conversations/${a.conversationId}`} className="font-medium hover:underline">
-                      {a.name}
-                    </Link>
-                  ) : (
-                    <span className="font-medium">{a.name}</span>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    {a.employeeName} · {a.source === "upload" ? "uploaded" : "from a link"} · {timeAgo(a.createdAt)}
-                  </span>
-                  {a.error && <span className="text-xs text-destructive">{a.error}</span>}
-                </span>
-                <span className="flex items-center gap-2 text-sm text-muted-foreground">
-                  {a.status === "done" && a.score !== null ? (
-                    <>
-                      score {formatScore(a.score)}
-                      <ResultBadge passed={a.passed} />
-                    </>
-                  ) : (
-                    <Badge variant={a.status === "failed" ? "destructive" : "outline"} className="gap-1 font-normal">
-                      {a.status !== "failed" && <Spinner className="size-3" />}
-                      {a.status === "done" ? "Grading" : STATUS_LABEL[a.status]}
-                    </Badge>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        <Skullet data={data} sample={SAMPLE} id="call-audits" label="Loading audits">
+          {(audits) => (
+            <Card className="gap-0 py-0">
+              <ul className="flex flex-col divide-y">
+                {audits.map((a) => (
+                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                    <span className="flex flex-col">
+                      {a.conversationId ? (
+                        <Link href={`/conversations/${a.conversationId}`} className="font-medium hover:underline">
+                          {a.name}
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{a.name}</span>
+                      )}
+                      <span className="text-xs text-muted-foreground">
+                        {a.employeeName} · {a.source === "upload" ? "uploaded" : "from a link"} · {timeAgo(a.createdAt)}
+                      </span>
+                      {a.error && <span className="text-xs text-destructive">{a.error}</span>}
+                    </span>
+                    <span className="flex items-center gap-2 text-sm text-muted-foreground">
+                      {a.status === "done" && a.score !== null ? (
+                        <>
+                          score {formatScore(a.score)}
+                          <ResultBadge passed={a.passed} />
+                        </>
+                      ) : (
+                        <Badge variant={a.status === "failed" ? "destructive" : "outline"} className="gap-1 font-normal">
+                          {a.status !== "failed" && <Spinner className="size-3" />}
+                          {a.status === "done" ? "Grading" : STATUS_LABEL[a.status]}
+                        </Badge>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+        </Skullet>
       )}
     </div>
   );

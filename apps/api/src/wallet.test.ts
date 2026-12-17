@@ -5,8 +5,9 @@ import { createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, gstOn, PLANS, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type PlatformTax, type TopUpOrder, type TopUpRecord, type WalletEntryPage, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, gstOn, PLANS, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type PlatformTax, type TopUpOrder, type TopUpRecord, type WalletEntryPage, type WalletInvoiceRecord, type Workspace } from "@workforce/shared";
 import { buildApp } from "./app.ts";
+import { meter } from "./billing/meter.ts";
 import { razorpayClient, type RazorpayPayment } from "./billing/razorpay.ts";
 import { walletService } from "./billing/wallet.ts";
 import { adminOf, deleteOrgs, headerAuth, memberOf, newOrg } from "./testing.ts";
@@ -16,16 +17,26 @@ const other = newOrg();
 const RATE = 100;
 const SECRET = "rzp_webhook_secret";
 const orders = new Map<string, { amount: number; receipt: string; capture: string; payments: RazorpayPayment[] }>();
+/** What Razorpay was asked about mandates, and how it answers the next automatic charge. */
+const mandates = { orders: [] as Record<string, unknown>[], charges: [] as Record<string, unknown>[], ended: [] as string[], answer: "ok" as "ok" | "refuse" | "down" };
 const fakeRazorpay = (async (input: string | URL | Request, init?: RequestInit) => {
   const { pathname } = new URL(String(input));
   assert.equal(new Headers(init?.headers).get("authorization"), `Basic ${Buffer.from("rzp_test:secret").toString("base64")}`);
   if (init?.method === "POST" && pathname === "/v1/orders") {
-    const body = JSON.parse(String(init.body)) as { amount: number; currency: string; receipt: string; payment: { capture: string } };
+    const body = JSON.parse(String(init.body)) as { amount: number; currency: string; receipt: string; payment?: { capture: string }; payment_capture?: boolean; customer_id?: string };
+    if (body.customer_id) mandates.orders.push(body);
     assert.equal(body.currency, "INR");
     const id = `order_${randomUUID()}`;
-    orders.set(id, { amount: body.amount, receipt: body.receipt, capture: body.payment.capture, payments: [] });
+    orders.set(id, { amount: body.amount, receipt: body.receipt, capture: body.payment?.capture ?? (body.payment_capture ? "automatic" : "manual"), payments: [] });
     return Response.json({ id });
   }
+  if (pathname === "/v1/customers") return Response.json({ id: "cust_1" });
+  if (pathname === "/v1/payments/create/recurring") {
+    mandates.charges.push(JSON.parse(String(init!.body)));
+    if (mandates.answer === "down") throw new TypeError("network");
+    return mandates.answer === "refuse" ? Response.json({ error: { description: "The mandate was cancelled." } }, { status: 400 }) : Response.json({ razorpay_payment_id: "pay_later" });
+  }
+  if (pathname.includes("/tokens/")) return mandates.ended.push(`${init?.method} ${pathname}`), Response.json({ status: "cancellation_initiated" });
   const order = orders.get(pathname.split("/")[3] ?? "");
   return order ? Response.json({ items: order.payments }) : Response.json({ error: { description: "no such order" } }, { status: 400 });
 }) as typeof fetch;
@@ -56,7 +67,7 @@ const wallet = () =>
     log: app.log,
   });
 
-const call = (method: "GET" | "POST" | "PUT", url: string, headers: Record<string, string>, payload?: object) => app.inject({ method, url, headers, ...(payload && { payload }) });
+const call = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string>, payload?: object) => app.inject({ method, url, headers, ...(payload && { payload }) });
 const overview = async () => (await call("GET", "/billing", memberOf(org))).json<BillingOverview>();
 const balance = async () => Number((await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: org } })).balanceInr);
 const pay = (orderId: string, over: Partial<RazorpayPayment> = {}) =>
@@ -90,7 +101,7 @@ before(async () => {
     provider: fake,
     embedder: { name: "fake", model: "fake-embed", embed: async (texts) => texts.map(() => new Array(1536).fill(0)) },
     logger: false,
-    billing: { razorpay, meter: { markup: 0.2, prices: { sttPerMinute: null, ttsPer1kChars: null, callPerMinute: 0.02, emailPerSend: null, smsPerSend: null, ownCallPerMinute: 0.02, ownMessage: 0.002, usdToInr: RATE } } },
+    billing: { razorpay, meter: { markup: 0.2, prices: { sttPerMinute: null, ttsPer1kChars: null, callPerMinute: 0.02, emailPerSend: null, smsPerSend: null, ownCallPerMinute: 0.02, ownMessage: 0.002, toolCall: 0.001, workflowRun: 0.003, whatsappCarrierPerMessage: 0.005, databaseGbMonth: 30, usdToInr: RATE } } },
   });
   ws = (await call("GET", "/workspaces", adminOf(org))).json<Workspace[]>()[0]!.id;
   await call("GET", "/workspaces", adminOf(other));
@@ -100,6 +111,7 @@ before(async () => {
 });
 after(async () => {
   await prisma.walletTopUp.deleteMany({ where: { organizationId: { in: [org, other] } } });
+  await prisma.walletInvoice.deleteMany({ where: { organizationId: { in: [org, other] } } });
   await deleteOrgs(org, other);
   await app.close();
 });
@@ -170,6 +182,32 @@ test("a reply on the customer's own key costs the platform fee, except in a call
   assert.equal(await amount(`conversation_message:${ids[0]}`), 0.002);
   assert.equal(await amount(`conversation_message:${ids[1]}`), null);
   assert.equal(await amount(`call:${own.id}`), 0.04, "2 started minutes, no markup");
+});
+
+test("tools, workflow runs, WhatsApp carrier fees and files in the database are charged", async () => {
+  const tenant = { organizationId: org, workspaceId: ws };
+  const tool = (status: "SUCCEEDED" | "FAILED") => prisma.toolExecution.create({ data: { id: randomUUID(), ...tenant, employeeId: ava, tool: "x", status, input: {}, attempts: 1, durationMs: 1 } });
+  const [worked, failed] = [await tool("SUCCEEDED"), await tool("FAILED")];
+  const channel = (provider: string, connectionId?: string) =>
+    prisma.employeeChannel.create({ data: { ...tenant, employeeId: ava, /* An employee has one channel of a kind; the meter reads the message's own. */ kind: `whatsapp-${provider}-${connectionId}`, secret: "x", address: `+1555${Math.floor(Math.random() * 1e7)}`, config: { provider, ...(connectionId && { connectionId }) }, createdBy: "t" } });
+  const message = async (c: { id: string }, direction: "INBOUND" | "OUTBOUND", status: "SENT" | "FAILED" = "SENT") =>
+    (await prisma.channelMessage.create({ data: { ...tenant, employeeId: ava, channelId: c.id, channel: "whatsapp", direction, status, text: "x" } })).id;
+  const [ours, meta, own] = [await channel("twilio"), await channel("meta"), await channel("twilio", "own")];
+  const paid = [await message(ours, "OUTBOUND"), await message(ours, "INBOUND")];
+  const free = [await message(ours, "OUTBOUND", "FAILED"), await message(meta, "OUTBOUND"), await message(own, "OUTBOUND")];
+  const source = await prisma.knowledgeSource.create({ data: { ...tenant, name: "Files", createdBy: "t" } });
+  for (const storageConnectionId of [null, "own-storage"]) await prisma.knowledgeDocument.create({ data: { ...tenant, sourceId: source.id, name: "a.txt", kind: "txt", sizeBytes: 100_000_000, storageConnectionId, createdBy: "t" } });
+
+  await overview();
+  const amount = async (id: string) => (await prisma.usageEvent.findUnique({ where: { id } }))?.amountUsd;
+  assert.equal(await amount(`tool_execution:${worked.id}`), 0.001, "a platform fee has no markup");
+  assert.equal(await amount(`tool_execution:${failed.id}`), null);
+  for (const id of paid) assert.equal(await amount(`whatsapp_carrier:${id}`), 0.006);
+  for (const id of free) assert.equal(await amount(`whatsapp_carrier:${id}`), undefined);
+
+  await meter(null, new Date(Date.now() - 60_000), { markup: 0.2, prices: { sttPerMinute: null, ttsPer1kChars: null, callPerMinute: null, emailPerSend: null, smsPerSend: null, databaseGbMonth: 30 } });
+  const files = await amount(`storage:${org}:${new Date().toISOString().slice(0, 10)}`);
+  assert.ok(Math.abs(files! - 0.12) < 1e-9, `a tenth of a GB, one day of thirty, with the markup; files in their own storage are not ours: ${files}`);
 });
 
 test("plans: paid from the wallet, upgraded for the difference, renewed, dropped to Pay as you go without money", async () => {
@@ -244,6 +282,117 @@ test("GST needs billing details, is charged on top, and the receipt keeps both p
   assert.equal(new Set(receipts.map((x) => x.receiptNumber)).size, receipts.length);
   assert.equal(receipts.at(-1)!.tax, null, "earlier receipts keep having none");
   tax = null;
+});
+
+/** An admin with an email address, as the bank needs one. */
+const asUser = async <T>(work: (userId: string) => Promise<T>) => {
+  const userId = randomUUID();
+  await prisma.user.create({ data: { id: userId, name: "Boss", email: `${userId}@example.com`, emailVerified: true } });
+  await prisma.member.create({ data: { id: randomUUID(), organizationId: org, userId, role: "owner" } });
+  try {
+    return await work(userId);
+  } finally {
+    await prisma.user.delete({ where: { id: userId } });
+  }
+};
+
+test("automatic top-ups: allowed by a first payment, one at a time, stopped by a refusal, and ended at the bank", () =>
+  asUser(async (userId) => {
+    const w = wallet();
+    const auto = async () => (await w.overview(org)).autoTopUp;
+    const sweep = () => w.sweep(new Date(), org);
+    const waiting = () => prisma.walletTopUp.findMany({ where: { organizationId: org, automatic: true, status: "CREATED" } });
+    assert.equal((await call("POST", "/billing/wallet/auto", memberOf(org), { method: "upi", contact: "98765 43210", thresholdInr: 1000, amountInr: 2000 })).statusCode, 403);
+    assert.equal((await call("POST", "/billing/wallet/auto", adminOf(org), { method: "upi", contact: "12345", thresholdInr: 1000, amountInr: 2000 })).statusCode, 400);
+    assert.equal((await call("POST", "/billing/wallet/auto", adminOf(org), { method: "upi", contact: "98765 43210", thresholdInr: 1000, amountInr: 12_501 })).statusCode, 400, "over what banks take without asking");
+    assert.equal((await call("PUT", "/billing/wallet/auto", adminOf(org), { thresholdInr: 1000, amountInr: 2000 })).statusCode, 409);
+
+    const threshold = Math.ceil(await balance()) + 10_000;
+    const t = await w.startTopUp(org, userId, 2000, { method: "upi", contact: "+919876543210", thresholdInr: threshold });
+    assert.deepEqual(t.mandate, { customerId: "cust_1", method: "upi" });
+    assert.deepEqual(mandates.orders[0]!.token, { max_amount: 1_500_000, frequency: "as_presented" });
+    assert.equal(await auto(), null, "nothing is allowed before the payment");
+    pay(t.orderId, { token_id: "token_1" });
+    await w.checkTopUp({ orderId: t.orderId });
+    assert.deepEqual(await auto(), { method: "upi", thresholdInr: threshold, amountInr: 2000, failed: null, pending: false });
+
+    // Under the mark: two servers at once ask once, and not again while the bank takes its days.
+    await Promise.all([sweep(), sweep()]);
+    await sweep();
+    assert.equal(mandates.charges.length, 1);
+    const [first] = await waiting();
+    assert.deepEqual([mandates.charges[0]!.token, mandates.charges[0]!.amount, mandates.charges[0]!.contact, mandates.charges[0]!.order_id], ["token_1", 200_000, "+919876543210", first!.orderId]);
+    assert.equal((await auto())!.pending, true);
+    let before = await balance();
+    pay(first!.orderId!);
+    await w.checkTopUp({ orderId: first!.orderId! });
+    assert.equal(await balance(), before + 2000);
+
+    // No answer from Razorpay: it may have been taken, so it is waited for and not asked for twice.
+    mandates.answer = "down";
+    await sweep();
+    await sweep();
+    assert.equal(mandates.charges.length, 2);
+    const [unsure] = await waiting();
+    // The bank refuses: stopped, and the admins hear it once.
+    mails.length = 0;
+    mandates.answer = "ok";
+    pay(unsure!.orderId!, { status: "failed", error_description: "Not enough money in the account" });
+    await sweep();
+    await sweep();
+    assert.match((await auto())!.failed!, /Not enough money/);
+    assert.equal(mandates.charges.length, 2, "stopped");
+    assert.equal(mails.filter((m) => /Automatic top-up/.test(m.subject)).length, 1);
+    // The bank tries again by itself and it works: the money still counts.
+    before = await balance();
+    pay(unsure!.orderId!);
+    await sweep();
+    assert.equal(await balance(), before + 2000);
+
+    // Saving it again starts it; an outright refusal stops it at once.
+    await w.saveAuto(org, { thresholdInr: 100_000, amountInr: 2500 });
+    mandates.answer = "refuse";
+    await sweep();
+    assert.match((await auto())!.failed!, /mandate was cancelled/);
+    assert.equal((await waiting()).length, 0);
+    mandates.answer = "ok";
+    assert.equal((await call("DELETE", "/billing/wallet/auto", adminOf(org))).statusCode, 200);
+    assert.equal(await auto(), null);
+    assert.deepEqual(mandates.ended, ["PUT /v1/customers/cust_1/tokens/token_1/cancel"]);
+  }));
+
+test("the month's tax invoice covers what was used of money that carried GST, once, and its parts add up", async () => {
+  const buyer = { organizationId: other, createdBy: "t", status: "PAID" };
+  const supplier = { name: "Us", address: "1 Road, Mumbai", state: "27", gstin: "27AAPFU0939F1ZV" };
+  const customer = { name: "Buyer", address: "2 Road, Pune", state: "27", gstin: null };
+  const at = (day: string) => new Date(`${day}T06:00:00Z`);
+  const cgst = { cgstPaise: 9_001, sgstPaise: 9_001, totalPaise: 118_002 };
+  await prisma.walletTopUp.createMany({
+    data: [
+      { ...buyer, amountPaise: 50_000, totalPaise: 50_000, receiptNumber: `old-${other}`, paidAt: at("2026-04-02") },
+      { ...buyer, amountPaise: 100_000, ...cgst, supplier, customer, receiptNumber: `a-${other}`, paidAt: at("2026-04-03") },
+      { ...buyer, amountPaise: 100_000, ...cgst, supplier, customer, receiptNumber: `b-${other}`, paidAt: at("2026-05-20") },
+    ],
+  });
+  // April: 800 of which 500 had no GST. May: 1,000, which goes past the first two and into the third.
+  for (const [day, amountInr] of [["2026-04-10", -800], ["2026-05-25", -1000]] as const)
+    await prisma.walletEntry.create({ data: { id: `t:${randomUUID()}`, organizationId: other, kind: "usage", amountInr, description: "x", createdAt: at(day) } });
+  await prisma.billingAccount.upsert({ where: { organizationId: other }, create: { organizationId: other, walletStartedAt: at("2026-04-01") }, update: { walletStartedAt: at("2026-04-01"), invoicedUntil: null } });
+  const w = wallet();
+  // 31 May, 19:00 UTC is June in India.
+  const june = new Date("2026-05-31T19:00:00Z");
+  await w.sweep(new Date("2026-05-31T18:00:00Z"), other);
+  assert.equal((await w.invoices(other)).length, 1, "May is not over in India yet");
+  await Promise.all([w.sweep(june, other), w.sweep(june, other)]);
+  await w.sweep(june, other);
+  const [may, april] = (await call("GET", "/billing/wallet/invoices", adminOf(other))).json<WalletInvoiceRecord[]>() as [WalletInvoiceRecord, WalletInvoiceRecord];
+  assert.equal((await w.invoices(other)).length, 2);
+  assert.deepEqual([april.taxablePaise, april.tax.cgstPaise, april.vouchers], [30_000, 2_700, [{ receiptNumber: `a-${other}`, amountPaise: 30_000 }]]);
+  assert.deepEqual([may.taxablePaise, may.vouchers.map((v) => v.amountPaise)], [100_000, [70_000, 30_000]]);
+  assert.equal(may.tax.cgstPaise, 9_001 - 2_700 + 2_700, "the rest of the first, and the start of the second");
+  assert.match(may.number, /^T2627-\d{6}$/);
+  assert.notEqual(may.number, april.number);
+  assert.equal((await call("GET", "/billing/wallet/invoices", memberOf(other))).statusCode, 403);
 });
 
 test("running low emails the admins once; at zero a call is refused and one in progress is not asked", async () => {

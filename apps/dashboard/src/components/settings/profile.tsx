@@ -2,6 +2,7 @@
 
 // Settings > General > Profile: the signed-in person's name, email, password and devices.
 import { useState, type FormEvent } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { NewPasswordFields } from "@/components/auth/parts";
 import { formatDate } from "@/components/employees/meta";
 import { PasswordInput } from "@/components/platform/auth-parts";
@@ -125,21 +126,21 @@ function PasswordCard({ user, onChanged }: { user: User; onChanged: () => void }
       <CardContent>
         {error ? (
           <ErrorState message={error.message} onRetry={reload} />
-        ) : !accounts ? (
-          <LoadingState rows={2} />
-        ) : hasPassword ? (
-          <form onSubmit={change}>
-            <FieldGroup className="max-w-md">
-              <Field>
-                <FieldLabel htmlFor="current-password">Current password</FieldLabel>
-                <PasswordInput id="current-password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-              </Field>
-              <NewPasswordFields key={changes} label="New password" value={next} onChange={setNext} />
-              <Button type="submit" className="self-start" disabled={busy}>
-                Change password
-              </Button>
-            </FieldGroup>
-          </form>
+        ) : hasPassword !== false ? (
+          <Skullet loading={!accounts} id="profile-password" label="Loading the password form">
+            <form onSubmit={change}>
+              <FieldGroup className="max-w-md">
+                <Field>
+                  <FieldLabel htmlFor="current-password">Current password</FieldLabel>
+                  <PasswordInput id="current-password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+                </Field>
+                <NewPasswordFields key={changes} label="New password" value={next} onChange={setNext} />
+                <Button type="submit" className="self-start" disabled={busy}>
+                  Change password
+                </Button>
+              </FieldGroup>
+            </form>
+          </Skullet>
         ) : (
           <Button
             variant="outline"
@@ -160,6 +161,9 @@ function PasswordCard({ user, onChanged }: { user: User; onChanged: () => void }
 
 type Session = { id: string; token: string; userAgent?: string | null; ipAddress?: string | null; createdAt: string };
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE_SESSIONS: Session[] = [{ id: "sample-1", token: "", createdAt: "2026-01-01T00:00:00.000Z" }, { id: "sample-2", token: "", createdAt: "2026-01-01T00:00:00.000Z" }];
+
 function DevicesCard({ sessions, reload, error }: { sessions?: Session[]; reload: () => void; error?: { message: string } }) {
   const api = useApi();
   const { sessionId } = useAuth();
@@ -174,39 +178,41 @@ function DevicesCard({ sessions, reload, error }: { sessions?: Session[]; reload
       <CardContent className="flex flex-col gap-4">
         {error ? (
           <ErrorState message={error.message} onRetry={reload} />
-        ) : !sessions ? (
-          <LoadingState rows={2} />
         ) : (
-          <>
-            <ItemGroup className="gap-2">
-              {sessions.map((s) => (
-                <Item key={s.id} variant="outline">
-                  <ItemContent>
-                    <ItemTitle>
-                      {deviceName(s.userAgent)}
-                      {s.id === sessionId && <Badge variant="secondary">This device</Badge>}
-                    </ItemTitle>
-                    <ItemDescription>
-                      Signed in {formatDate(s.createdAt)}
-                      {s.ipAddress && `, from ${s.ipAddress}`}
-                    </ItemDescription>
-                  </ItemContent>
-                  {s.id !== sessionId && (
-                    <ItemActions>
-                      <Button variant="outline" size="sm" disabled={busy} onClick={() => end("/auth/revoke-session", { token: s.token }, "Device signed out")}>
-                        Sign out
-                      </Button>
-                    </ItemActions>
-                  )}
-                </Item>
-              ))}
-            </ItemGroup>
-            {sessions.length > 1 && (
-              <Button variant="outline" className="self-start" disabled={busy} onClick={() => end("/auth/revoke-other-sessions", {}, "Every other device is signed out")}>
-                Sign out every other device
-              </Button>
+          <Skullet data={sessions} sample={SAMPLE_SESSIONS} id="profile-devices" label="Loading devices">
+            {(sessions) => (
+              <div className="flex flex-col gap-4">
+                <ItemGroup className="gap-2">
+                  {sessions.map((s) => (
+                    <Item key={s.id} variant="outline">
+                      <ItemContent>
+                        <ItemTitle>
+                          {deviceName(s.userAgent)}
+                          {s.id === sessionId && <Badge variant="secondary">This device</Badge>}
+                        </ItemTitle>
+                        <ItemDescription>
+                          Signed in {formatDate(s.createdAt)}
+                          {s.ipAddress && `, from ${s.ipAddress}`}
+                        </ItemDescription>
+                      </ItemContent>
+                      {s.id !== sessionId && (
+                        <ItemActions>
+                          <Button variant="outline" size="sm" disabled={busy} onClick={() => end("/auth/revoke-session", { token: s.token }, "Device signed out")}>
+                            Sign out
+                          </Button>
+                        </ItemActions>
+                      )}
+                    </Item>
+                  ))}
+                </ItemGroup>
+                {sessions.length > 1 && (
+                  <Button variant="outline" className="self-start" disabled={busy} onClick={() => end("/auth/revoke-other-sessions", {}, "Every other device is signed out")}>
+                    Sign out every other device
+                  </Button>
+                )}
+              </div>
             )}
-          </>
+          </Skullet>
         )}
       </CardContent>
     </Card>

@@ -291,11 +291,18 @@ export const platformPricesSchema = z.object({
   smsPerSend: price,
   /** null: Meta's price for the country. */
   whatsappTemplatePerSend: price,
-  // Added with the wallet; prices saved before it get these values. The two fees are charged as they are, without the markup.
+  // Added with the wallet; prices saved before it get these values. Fees for using the platform are charged as they are, without the markup.
   /** A call minute on the customer's own phone account. */
   ownCallPerMinute: z.number().min(0).max(1000).default(0.02),
   /** An AI reply (calls aside) written with the customer's own AI key. */
   ownMessage: z.number().min(0).max(1000).default(0.002),
+  /** A tool an employee used, and a workflow run. */
+  toolCall: z.number().min(0).max(1000).default(0.001),
+  workflowRun: z.number().min(0).max(1000).default(0.002),
+  /** What Twilio or Telnyx takes for each WhatsApp message, in or out, on the platform's numbers. */
+  whatsappCarrierPerMessage: z.number().min(0).max(1000).default(0.005),
+  /** A GB kept in the database for a month; files in a saved storage have that storage's price. */
+  databaseGbMonth: z.number().min(0).max(1000).default(0.35),
   /** Rupees the wallet pays for a dollar of usage. */
   usdToInr: z.number().min(1).max(1000).default(88),
 });

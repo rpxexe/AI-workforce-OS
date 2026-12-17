@@ -35,6 +35,8 @@ export type EngineDeps = {
   /** Customer memory for a tenant; extraction runs on the tenant's "memory" model. */
   memory: (scope: { organizationId: string; workspaceId: string }) => MemoryService;
   tools: ToolExecutor;
+  /** Why the organization may not start a run now (an empty wallet), or null. */
+  refuse?: (organizationId: string) => Promise<string | null>;
   timeoutMs: number;
   /** Network access for HTTP Request and Webhook nodes: `safeFetch` (public https only) in production. */
   fetch: typeof fetch;

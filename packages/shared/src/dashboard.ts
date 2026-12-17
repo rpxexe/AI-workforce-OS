@@ -64,6 +64,8 @@ export type DashboardSummary = {
     workspaceUsd: number;
     /** Usage billed this period across the organization, which the plan's limits apply to. */
     organizationUsd: number;
+    /** Set with a wallet: show the amounts in rupees. */
+    usdToInr: number | null;
     /** The organization's plan limits; they are shared by every workspace. */
     limits: LimitUsage[];
   };

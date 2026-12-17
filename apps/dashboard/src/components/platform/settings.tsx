@@ -4,6 +4,7 @@
 // and the AI pause. Every change asks an owner for a fresh authenticator code. Staff see only which providers are in use.
 import type { PlatformControls, PlatformDefaultProvider, PlatformDefaults, PlatformPrices } from "@workforce/shared";
 import { PLATFORM_CATALOG, platformTaxSchema, type PlatformTax } from "@workforce/shared";
+import { Skeleton as Skullet } from "skullet/react";
 import { errorsOf, PartyFields, type Party } from "@/components/billing/wallet";
 import { AudioLines, BookOpen, Brain, ChevronDown, CircleAlert, Folder, Globe, Mail, MessageCircle, Mic, Pencil, Phone, Plus, RotateCcw, Trash2, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -13,7 +14,7 @@ import { usePlatformAccess } from "@/components/platform/access";
 import { CodeInput } from "@/components/platform/auth-parts";
 import { customServer, CustomServerWarning } from "@/components/platform/custom-server-warning";
 import { DefaultProviderSheet, platformMeta, type ProviderToSave } from "@/components/platform/default-provider-sheet";
-import { ErrorState, LoadingState, PageHeader } from "@/components/states";
+import { ErrorState, PageHeader } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,9 +58,52 @@ const SWITCHING: Partial<Record<PlatformDefaultProvider["type"], string>> = {
   embedding: "Every document it has not read yet is converted first, at your cost. Searches keep using the current model until that is done.",
 };
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: PlatformDefaults = {
+  canStoreKeys: true,
+  providers: (Object.keys(TYPES) as PlatformDefaultProvider["type"][]).map((type) => ({
+    id: null,
+    isDefault: true,
+    type,
+    source: "env",
+    providerId: "Sample provider",
+    model: null,
+    configuration: {},
+    hints: {},
+    updatedAt: null,
+    updatedBy: null,
+    problem: null,
+    inUse: 0,
+    webhookUrls: null,
+    preparing: null,
+  })),
+  others: [],
+  prices: {
+    markup: 0.2,
+    sttPerMinute: 0.01,
+    ttsPer1kChars: 0.01,
+    callPerMinute: 0.01,
+    webCallPerMinute: 0.01,
+    bridgePerMinute: 0.01,
+    emailPerSend: 0.01,
+    smsPerSend: 0.01,
+    whatsappTemplatePerSend: 0.01,
+    ownCallPerMinute: 0.01,
+    ownMessage: 0.01,
+    toolCall: 0.01,
+    workflowRun: 0.01,
+    whatsappCarrierPerMessage: 0.01,
+    databaseGbMonth: 0.01,
+    usdToInr: 88,
+    source: "env",
+  },
+  controls: { signupsOpen: true, aiPaused: false },
+  tax: null,
+};
+
 export function PlatformSettings() {
   const api = useApi();
-  const { data, error, loading, reload } = useApiQuery<PlatformDefaults>(PATH);
+  const { data, error, reload } = useApiQuery<PlatformDefaults>(PATH);
   const { owner } = usePlatformAccess();
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<ProviderToSave | null>(null);
@@ -100,59 +144,63 @@ export function PlatformSettings() {
       <PageHeader title="App settings" description={owner ? "Providers, prices, and switches for the whole app. Changes apply at once, with no restart." : "The providers the app uses for customers who have not connected their own."} />
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
-      ) : !data ? (
-        loading && <LoadingState rows={6} />
-      ) : !owner || !data.prices || !data.controls ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {data.providers.map((p) => (
-            <DefaultCard key={p.type} provider={p} />
-          ))}
-        </div>
       ) : (
-        <>
-          {data.controls.aiPaused && (
-            <Alert variant="destructive">
-              <CircleAlert aria-hidden />
-              <AlertTitle>AI answers are paused for every customer</AlertTitle>
-              <AlertDescription>No employee replies and no new call, broadcast or tool starts.</AlertDescription>
-            </Alert>
-          )}
-          {!data.canStoreKeys && (
-            <Alert variant="destructive">
-              <CircleAlert aria-hidden />
-              <AlertTitle>Keys cannot be stored</AlertTitle>
-              <AlertDescription>The server has no AI_CREDENTIALS_KEY, the secret it seals keys with. Add it to the server&apos;s environment and restart the API.</AlertDescription>
-            </Alert>
-          )}
+        <Skullet data={data} sample={SAMPLE} id="platform-settings" label="Loading the settings">
+          {(data) =>
+            !owner || !data.prices || !data.controls ? (
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {data.providers.map((p) => (
+                  <DefaultCard key={p.type} provider={p} />
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-6">
+                {data.controls.aiPaused && (
+                  <Alert variant="destructive">
+                    <CircleAlert aria-hidden />
+                    <AlertTitle>AI answers are paused for every customer</AlertTitle>
+                    <AlertDescription>No employee replies and no new call, broadcast or tool starts.</AlertDescription>
+                  </Alert>
+                )}
+                {!data.canStoreKeys && (
+                  <Alert variant="destructive">
+                    <CircleAlert aria-hidden />
+                    <AlertTitle>Keys cannot be stored</AlertTitle>
+                    <AlertDescription>The server has no AI_CREDENTIALS_KEY, the secret it seals keys with. Add it to the server&apos;s environment and restart the API.</AlertDescription>
+                  </Alert>
+                )}
 
-          <section aria-labelledby="providers" className="flex flex-col gap-3">
-            <h2 id="providers" className="text-base font-semibold">
-              Providers
-            </h2>
-            <Tabs defaultValue="llm" className="gap-4">
-              <TabsList className="h-auto! w-full flex-wrap justify-start">
-                {data.providers.map(({ type }) => {
-                  const { title, icon: Icon } = TYPES[type];
-                  return (
-                    <TabsTrigger key={type} value={type} className="h-8 flex-none">
-                      <Icon aria-hidden /> {title}
-                    </TabsTrigger>
-                  );
-                })}
-              </TabsList>
-              {data.providers.map((p) => (
-                <TabsContent key={p.type} value={p.type}>
-                  <ProvidersOf current={p} others={data.others.filter((o) => o.type === p.type)} editable={data.canStoreKeys} onEdit={setEditing} onRemove={askRemove} onDefault={askDefault} />
-                </TabsContent>
-              ))}
-            </Tabs>
-          </section>
+                <section aria-labelledby="providers" className="flex flex-col gap-3">
+                  <h2 id="providers" className="text-base font-semibold">
+                    Providers
+                  </h2>
+                  <Tabs defaultValue="llm" className="gap-4">
+                    <TabsList className="h-auto! w-full flex-wrap justify-start">
+                      {data.providers.map(({ type }) => {
+                        const { title, icon: Icon } = TYPES[type];
+                        return (
+                          <TabsTrigger key={type} value={type} className="h-8 flex-none">
+                            <Icon aria-hidden /> {title}
+                          </TabsTrigger>
+                        );
+                      })}
+                    </TabsList>
+                    {data.providers.map((p) => (
+                      <TabsContent key={p.type} value={p.type}>
+                        <ProvidersOf current={p} others={data.others.filter((o) => o.type === p.type)} editable={data.canStoreKeys} onEdit={setEditing} onRemove={askRemove} onDefault={askDefault} />
+                      </TabsContent>
+                    ))}
+                  </Tabs>
+                </section>
 
-          {/* Remounted after a save, so the fields show what was stored. */}
-          <Prices key={`prices-${JSON.stringify(data.prices)}`} prices={data.prices} ownCost={new Set(data.providers.filter((p) => p.source === "saved").map((p) => p.type))} onSubmit={setPending} />
-          <Gst key={`tax-${JSON.stringify(data.tax)}`} tax={data.tax} onSubmit={setPending} />
-          <Controls key={`controls-${JSON.stringify(data.controls)}`} controls={data.controls} onSubmit={setPending} />
-        </>
+                {/* Remounted after a save, so the fields show what was stored. */}
+                <Prices key={`prices-${JSON.stringify(data.prices)}`} prices={data.prices} ownCost={new Set(data.providers.filter((p) => p.source === "saved").map((p) => p.type))} onSubmit={setPending} />
+                <Gst key={`tax-${JSON.stringify(data.tax)}`} tax={data.tax} onSubmit={setPending} />
+                <Controls key={`controls-${JSON.stringify(data.controls)}`} controls={data.controls} onSubmit={setPending} />
+              </div>
+            )
+          }
+        </Skullet>
       )}
       <CodeDialog
         pending={pending}
@@ -352,6 +400,10 @@ const PRICE_FIELDS: { key: Exclude<keyof PlatformPrices, "markup">; label: strin
   { key: "whatsappTemplatePerSend", label: "WhatsApp template", help: "Empty: Meta's price for the country" },
   { key: "ownCallPerMinute", label: "Fee: call on their own phone account, per minute", help: "Charged as it is, without the markup" },
   { key: "ownMessage", label: "Fee: reply with their own AI key", help: "Charged as it is, without the markup" },
+  { key: "toolCall", label: "Fee: tool used by an employee", help: "Charged as it is, when the tool worked" },
+  { key: "workflowRun", label: "Fee: workflow run", help: "Charged as it is, without the markup" },
+  { key: "whatsappCarrierPerMessage", label: "WhatsApp message through Twilio or Telnyx", help: "Their own fee, for messages in and out" },
+  { key: "databaseGbMonth", label: "Files in the database, per GB a month", help: "Only while no storage is saved above" },
   { key: "usdToInr", label: "Rupees for $1", help: "What the wallet pays for a dollar of usage. Keep it at or above the bank's rate" },
 ];
 /** Empty is a fine answer for these; for the others it means customers are not charged. */
@@ -374,7 +426,7 @@ function Prices({ prices, ownCost, onSubmit }: { prices: NonNullable<PlatformDef
     e.preventDefault();
     if (!valid) return;
     const num = (v: string) => (v.trim() === "" ? null : Number(v));
-    const next: PlatformPrices = { ...(Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, num(values[key])])) as Omit<PlatformPrices, "markup">), webCallPerMinute: num(values.webCallPerMinute) ?? 0, ownCallPerMinute: num(values.ownCallPerMinute) ?? 0, ownMessage: num(values.ownMessage) ?? 0, usdToInr: Number(values.usdToInr), markup: Number(markup) / 100 };
+    const next: PlatformPrices = { ...(Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, num(values[key])])) as Omit<PlatformPrices, "markup">), webCallPerMinute: num(values.webCallPerMinute) ?? 0, ownCallPerMinute: num(values.ownCallPerMinute) ?? 0, ownMessage: num(values.ownMessage) ?? 0, toolCall: num(values.toolCall) ?? 0, workflowRun: num(values.workflowRun) ?? 0, whatsappCarrierPerMessage: num(values.whatsappCarrierPerMessage) ?? 0, databaseGbMonth: num(values.databaseGbMonth) ?? 0, usdToInr: Number(values.usdToInr), markup: Number(markup) / 100 };
     onSubmit({
       title: "Change prices?",
       description: "New usage is charged at these prices from now on. Usage already recorded keeps its price.",
@@ -471,7 +523,7 @@ function Gst({ tax, onSubmit }: { tax: PlatformTax | null; onSubmit: (p: Pending
           </CardAction>
         </CardHeader>
         <CardContent>
-          <PartyFields value={value} onChange={setValue} errors={errors} gstinHelp="The company's 15-character number. It starts with the state's code." />
+          <PartyFields value={value} onChange={setValue} errors={errors} />
         </CardContent>
         <CardFooter className="gap-2">
           <Button type="submit">{tax ? "Save" : "Turn on GST"}</Button>

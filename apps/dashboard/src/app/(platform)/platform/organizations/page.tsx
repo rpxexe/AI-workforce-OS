@@ -12,6 +12,7 @@ import { RelativeTime } from "@/components/customers/meta";
 import { count, PlanBadge, PlatformAvatar, usd } from "@/components/platform/meta";
 import { EmptyState, ErrorState, PageHeader, StatTile } from "@/components/states";
 import { TablePager, useCursorPaged, type Pager } from "@/components/table-pager";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -60,6 +61,7 @@ export default function PlatformOrganizationsPage() {
   const filters = `${status === "all" ? "" : `status=${status}&`}${plan === "all" ? "" : `plan=${plan}&`}${search ? `q=${encodeURIComponent(search)}&` : ""}`;
   const { data, error, loading, reload } = useApiQuery<PlatformOrganizationPage>(`/platform/organizations?${filters}${paged.query}`, { keepPrevious: true });
   const s = summary.data;
+  const noNumber = summary.error ? "—" : <Skeleton className="h-8 w-16" />;
   const pager = paged.pager({
     nextCursor: loading ? null : (data?.nextCursor ?? null), prevCursor: loading ? null : (data?.prevCursor ?? null),
     rows: loading ? 1 : (data?.data.length ?? 1),
@@ -79,13 +81,13 @@ export default function PlatformOrganizationsPage() {
       <PageHeader title="Organizations" description="Every organization on the platform: plan, usage, limits and health. Customer content is never shown here." />
 
       <section aria-label="Summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Organizations" icon={Building2} value={s ? count(s.total) : "—"} hint={s ? `${count(s.newLast30Days)} new in 30 days` : "Loading"} />
-        <StatTile label="Active" icon={CircleCheck} value={s ? count(s.active) : "—"} hint="Working normally" />
-        <StatTile label="Suspended" icon={ShieldAlert} value={s ? count(s.suspended) : "—"} hint="Read-only, no AI replies" />
+        <StatTile label="Organizations" icon={Building2} value={s ? count(s.total) : noNumber} hint={s ? `${count(s.newLast30Days)} new in 30 days` : undefined} />
+        <StatTile label="Active" icon={CircleCheck} value={s ? count(s.active) : noNumber} hint="Working normally" />
+        <StatTile label="Suspended" icon={ShieldAlert} value={s ? count(s.suspended) : noNumber} hint="Read-only, no AI replies" />
         <StatTile
           label="Paying"
           icon={CreditCard}
-          value={s ? count(paying) : "—"}
+          value={s ? count(paying) : noNumber}
           hint={s ? PLAN_IDS.filter((p) => p !== "free").map((p) => `${PLANS[p].name} ${s.byPlan[p]}`).join(" · ") : undefined}
         />
       </section>

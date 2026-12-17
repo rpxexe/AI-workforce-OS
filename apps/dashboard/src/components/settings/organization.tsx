@@ -5,6 +5,7 @@
 import { MailPlus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { formatDate } from "@/components/employees/meta";
 import { initials } from "@/components/nav-user";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -112,6 +113,9 @@ function NameCard({ organization }: { organization: { id: string; name: string }
   );
 }
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE_MEMBERS: Membership[] = Array.from({ length: 3 }, (_, i) => ({ id: `sample-${i}`, userId: `sample-${i}`, role: "member", user: { name: "Sample person", email: "person@example.com" } }));
+
 function MembersCard({ isOwner }: { isOwner: boolean }) {
   const api = useApi();
   const isAdmin = useIsAdmin();
@@ -142,49 +146,51 @@ function MembersCard({ isOwner }: { isOwner: boolean }) {
       <CardContent>
         {error ? (
           <ErrorState message={error.message} onRetry={reload} />
-        ) : !memberships ? (
-          <LoadingState />
         ) : (
-          <ItemGroup className="gap-2">
-            {memberships.map((m) => {
-              const canEdit = isAdmin && (isOwner || m.role !== "owner");
-              return (
-                <Item key={m.id} variant="outline">
-                  <ItemMedia>
-                    <Avatar>
-                      <AvatarImage src={m.user.image ?? undefined} alt="" />
-                      <AvatarFallback>{initials(m.user.name)}</AvatarFallback>
-                    </Avatar>
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>
-                      {m.user.name}
-                      {m.userId === userId && <Badge variant="secondary">You</Badge>}
-                    </ItemTitle>
-                    <ItemDescription>{m.user.email}</ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    {canEdit ? (
-                      <RoleSelect
-                        label={`Role of ${m.user.name}`}
-                        value={m.role}
-                        isOwner={isOwner}
-                        disabled={busy}
-                        onChange={(role) => void act("/auth/organization/update-member-role", { memberId: m.id, role }, "Role changed")}
-                      />
-                    ) : (
-                      <Badge variant="outline">{labelOf(m.role)}</Badge>
-                    )}
-                    {canEdit && m.userId !== userId && (
-                      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${m.user.name}`} disabled={busy} onClick={() => setRemoving(m)}>
-                        <Trash2 aria-hidden />
-                      </Button>
-                    )}
-                  </ItemActions>
-                </Item>
-              );
-            })}
-          </ItemGroup>
+          <Skullet data={memberships} sample={SAMPLE_MEMBERS} id="organization-members" label="Loading members">
+            {(members) => (
+              <ItemGroup className="gap-2">
+                {members.map((m) => {
+                  const canEdit = isAdmin && (isOwner || m.role !== "owner");
+                  return (
+                    <Item key={m.id} variant="outline">
+                      <ItemMedia>
+                        <Avatar>
+                          <AvatarImage src={m.user.image ?? undefined} alt="" />
+                          <AvatarFallback>{initials(m.user.name)}</AvatarFallback>
+                        </Avatar>
+                      </ItemMedia>
+                      <ItemContent>
+                        <ItemTitle>
+                          {m.user.name}
+                          {m.userId === userId && <Badge variant="secondary">You</Badge>}
+                        </ItemTitle>
+                        <ItemDescription>{m.user.email}</ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        {canEdit ? (
+                          <RoleSelect
+                            label={`Role of ${m.user.name}`}
+                            value={m.role}
+                            isOwner={isOwner}
+                            disabled={busy}
+                            onChange={(role) => void act("/auth/organization/update-member-role", { memberId: m.id, role }, "Role changed")}
+                          />
+                        ) : (
+                          <Badge variant="outline">{labelOf(m.role)}</Badge>
+                        )}
+                        {canEdit && m.userId !== userId && (
+                          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${m.user.name}`} disabled={busy} onClick={() => setRemoving(m)}>
+                            <Trash2 aria-hidden />
+                          </Button>
+                        )}
+                      </ItemActions>
+                    </Item>
+                  );
+                })}
+              </ItemGroup>
+            )}
+          </Skullet>
         )}
       </CardContent>
       <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>

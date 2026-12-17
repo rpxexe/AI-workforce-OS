@@ -126,6 +126,7 @@ export function dashboardRoutes(app: FastifyInstance, authenticate: Authenticate
         periodEnd: period.end.toISOString(),
         workspaceUsd: workspaceUsage._sum.amountUsd ?? 0,
         organizationUsd: organizationUsage._sum.amountUsd ?? 0,
+        usdToInr: billing.usdToInr(),
         limits,
       },
     };

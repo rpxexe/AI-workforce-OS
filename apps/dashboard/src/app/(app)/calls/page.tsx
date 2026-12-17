@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { BroadcastList } from "@/components/broadcasts/broadcast-list";
 import { CallLists } from "@/components/calls/call-lists";
 import { CallsTable } from "@/components/calls/calls-table";
-import { LoadingState, PageHeader } from "@/components/states";
+import { PageHeader } from "@/components/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePageTab } from "@/lib/tabs";
 import { withWorkspace } from "@/lib/workspace";
@@ -25,7 +25,7 @@ export default withWorkspace(function CallsPage({ workspace }) {
         </TabsList>
         <TabsContent value="calls">
           {/* The table reads ?employeeId= with useSearchParams, which needs a Suspense boundary to prerender. */}
-          <Suspense fallback={<LoadingState />}>
+          <Suspense>
             <CallsTable workspaceId={workspace.id} />
           </Suspense>
         </TabsContent>

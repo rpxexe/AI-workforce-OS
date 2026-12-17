@@ -336,7 +336,7 @@ export async function buildApp(
   statusRoutes(app, { cacheMs: options.authenticate ? 0 : 30_000 });
   billingRoutes(app, authenticate, { billing, stripe, wallet, dashboardOrigin });
   dashboardRoutes(app, authenticate, billing);
-  reportRoutes(app, authenticate);
+  reportRoutes(app, authenticate, billing.usdToInr);
 
   workspaceRoutes(app, authenticate, dropFiles);
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
@@ -752,6 +752,7 @@ export async function buildApp(
   const engine = createWorkflowEngine(
     {
     ...ai,
+    refuse: refuseUnpaid,
     fetch: options.toolFetch ?? safeFetch,
     async placeCall({ employeeId, to, greeting, idempotencyKey, ...tenant }) {
       const body = placeCallSchema.safeParse({ to, greeting });

@@ -1,7 +1,7 @@
 // Billing routes: the overview (plan, limits, usage, invoices), the usage ledger for a range, the prepaid wallet (Razorpay), and,
 // without a wallet, plans and the customer portal through Stripe. Both webhooks. Every read is scoped to the organization in the session.
 import { prisma } from "@workforce/database";
-import { billingDetailsSchema, checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, topUpSchema, usageEventsQuerySchema, walletEntriesQuerySchema, walletPlanSchema, type BillingOverview, type TopUpOrder, type TopUpRecord, type WalletEntryKind, type WalletEntryPage, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
+import { autoTopUpSchema, autoTopUpSetupSchema, billingDetailsSchema, checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, topUpSchema, usageEventsQuerySchema, walletEntriesQuerySchema, walletPlanSchema, type BillingOverview, type TopUpOrder, type TopUpRecord, type WalletEntryKind, type WalletEntryPage, type WalletInvoiceRecord, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
@@ -86,6 +86,27 @@ export function billingRoutes(
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     return { paid: await needWallet().checkTopUp({ id, organizationId }) };
   });
+
+  /** Sets up automatic top-ups: the first one is paid now, in Razorpay's window, which gives the bank's permission for the next. */
+  app.post("/billing/wallet/auto", async (req): Promise<TopUpOrder> => {
+    const { organizationId, userId } = admin(req);
+    const { amountInr, ...auto } = autoTopUpSetupSchema.parse(req.body);
+    return needWallet().startTopUp(organizationId, userId, amountInr, auto);
+  });
+
+  app.put("/billing/wallet/auto", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().saveAuto(organizationId, autoTopUpSchema.parse(req.body));
+    return { ok: true };
+  });
+
+  app.delete("/billing/wallet/auto", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().stopAuto(organizationId);
+    return { ok: true };
+  });
+
+  app.get("/billing/wallet/invoices", async (req): Promise<WalletInvoiceRecord[]> => needWallet().invoices(admin(req).organizationId));
 
   app.get("/billing/wallet/receipts", async (req): Promise<TopUpRecord[]> => needWallet().receipts(admin(req).organizationId));
 

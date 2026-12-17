@@ -19,13 +19,13 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApi, useApiQuery, type ToastOption } from "@/lib/api";
-import { rupees } from "@/lib/receipt";
+import { moneyIn, rupees } from "@/lib/receipt";
 import { usePageTab } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { useIsAdmin } from "@/lib/workspace";
 import { TablePager, useCursorPaged } from "@/components/table-pager";
 
-const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const usd = moneyIn(null);
 /** Usage is priced in dollars; with a wallet it is shown in the rupees taken for it, at today's rate. */
 const Money = createContext(usd);
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -107,7 +107,7 @@ function Billing() {
 
   const rate = data?.wallet?.usdToInr;
   return (
-    <Money value={rate ? (n) => rupees(n * rate) : usd}>
+    <Money value={moneyIn(rate)}>
     <div className="flex flex-col gap-6">
       <PageHeader title="Billing" description="Your plan, what this period has used, invoices, and the limits that apply.">
         {data?.hasSubscription && isAdmin && (
@@ -195,7 +195,7 @@ function Summary({ data }: { data: BillingOverview }) {
         label={data.wallet ? "Usage this period" : "Usage billed this period"} icon={data.wallet ? IndianRupee : DollarSign} value={money(data.usage.amountUsd)}
         hint={data.usage.daily.length > 0 ? `${money(data.usage.amountUsd / data.usage.daily.length)} a day on average` : "Nothing billed yet"}
       >
-        <SpendSpark rows={data.usage.daily} />
+        <SpendSpark rows={data.usage.daily} money={money} />
       </StatTile>
       <StatTile label="Billing period" icon={CalendarClock} value={`${daysLeft} ${daysLeft === 1 ? "day" : "days"} left`} hint={`${date(data.period.start)} to ${date(data.period.end)}`}>
         <Progress value={elapsed * 100} className="h-2" aria-label="Share of the billing period gone" />
@@ -336,7 +336,7 @@ function BillingTabs({
           </div>
           <p className="text-xs text-muted-foreground">
             {wallet
-              ? "AI, speech, calls and messages are taken from the wallet as you use them, at the same price on every plan. With your own AI or phone account you pay the provider directly, and a small platform fee is taken per reply and call minute."
+              ? "AI, speech, calls, messages, tools, workflow runs and stored files are taken from the wallet as you use them, at the same price on every plan. With your own AI or phone account you pay the provider directly, and a small platform fee is taken per reply and call minute."
               : "Usage of the platform's AI, speech, call and email services is billed on the next invoice. With your own AI or phone account you pay the provider directly, plus a small platform fee per reply and call minute."}
             {wallet?.gst && " Plan fees and usage are before GST, which is added when you put money in the wallet."}
           </p>

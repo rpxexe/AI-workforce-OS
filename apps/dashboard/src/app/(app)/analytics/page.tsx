@@ -20,7 +20,7 @@ import { formatDuration } from "@/components/inbox/meta";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { Skeleton as Skullet } from "skullet/react";
-import { ErrorState, LoadingState, PageHeader, StatTile } from "@/components/states";
+import { ErrorState, PageHeader, StatTile } from "@/components/states";
 import { CallsTab } from "@/components/analytics/calls-tab";
 import { WhatsAppInsights } from "@/components/analytics/whatsapp-insights";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +37,20 @@ import { withWorkspace } from "@/lib/workspace";
 const PERIODS = [7, 30, 90] as const;
 
 const SAMPLE_DURATION: DurationStats = { count: 42, average: 312, median: 245, p90: 840 };
+
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE_TOTALS = { calls: 120, outbound: 80, connected: 90, outboundConnected: 55, conversations: 70, interested: 20, callback: 5, avgTalkSec: 95 };
+const SAMPLE_CALLS: CallAnalytics = {
+  days: 30,
+  now: SAMPLE_TOTALS,
+  before: SAMPLE_TOTALS,
+  leadStatuses: [],
+  heatmap: [],
+  byEmployee: Array.from({ length: 3 }, (_, i) => ({ employeeId: `sample-${i}`, name: "Sample employee", calls: 40, connected: 30, interested: 8, p50Ms: 900, p95Ms: 1800 })),
+  byProvider: [],
+  latencyWeekly: [],
+  lineSpendUsd: null,
+};
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE_HANDOFFS: HandoffAnalytics = {
@@ -607,10 +621,10 @@ export default withWorkspace(function AnalyticsPage({ workspace }) {
         <TabsContent value="calls" className={cn("flex flex-col gap-4 transition-opacity duration-200", stale && "opacity-60")} aria-busy={stale}>
           {calls.error && !calls.data ? (
             <ErrorState message={calls.error.message} onRetry={calls.reload} />
-          ) : calls.data ? (
-            <CallsTab data={calls.data} workspaceId={workspace.id} />
           ) : (
-            <LoadingState rows={6} />
+            <Skullet data={calls.data} sample={SAMPLE_CALLS} id="analytics-calls" label="Loading call analytics">
+              {(data) => <CallsTab data={data} workspaceId={workspace.id} />}
+            </Skullet>
           )}
         </TabsContent>
 

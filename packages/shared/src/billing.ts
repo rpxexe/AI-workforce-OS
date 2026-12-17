@@ -153,7 +153,7 @@ export type AnalyticsReport = {
   humanHandoffs: number;
   latency: { aiReply: DurationStats; provider: DurationStats };
   /** Usage billed in the range (the ledger's amounts); provider cost is never shown to tenants. */
-  cost: { billedUsd: number };
+  cost: { billedUsd: number; /** Set with a wallet: show the amounts in rupees. */ usdToInr: number | null };
   quality: { evaluations: number; averageScore: number | null; passRate: number | null };
   daily: { date: string; conversations: number; messages: number; billedUsd: number }[];
 };
@@ -188,6 +188,24 @@ export type BillingDetails = z.infer<typeof billingDetailsSchema>;
 /** Our own registration. Saved: GST is added to every top-up. */
 export const platformTaxSchema = z.object({ ...party, gstin }).refine(stateMatches, STATE_MISMATCH);
 export type PlatformTax = z.infer<typeof platformTaxSchema>;
+
+/** Banks take up to ₹15,000 without asking the customer each time; this leaves room for 18% GST. */
+export const AUTO_TOP_UP_MAX_INR = 12_500;
+export const AUTO_TOP_UP_LIMIT_PAISE = 1_500_000;
+export const AUTO_TOP_UP_METHODS = ["upi", "card"] as const;
+export type AutoTopUpMethod = (typeof AUTO_TOP_UP_METHODS)[number];
+export const autoTopUpSchema = z.object({
+  /** Below this balance money is added. */
+  thresholdInr: z.number().int("Whole rupees only").min(100, "At least ₹100").max(100_000, "At most ₹1,00,000"),
+  amountInr: z.number().int("Whole rupees only").min(TOP_UP_MIN_INR, `At least ₹${TOP_UP_MIN_INR}`).max(AUTO_TOP_UP_MAX_INR, `At most ₹${AUTO_TOP_UP_MAX_INR.toLocaleString("en-IN")}`),
+});
+/** Razorpay needs a phone number for every automatic payment. */
+const mobile = z
+  .string()
+  .transform((s) => s.replace(/[\s()-]/g, "").replace(/^(?:\+?91|0)?(?=[6-9]\d{9}$)/, "+91"))
+  .refine((s) => /^\+91[6-9]\d{9}$/.test(s), "Enter a 10-digit Indian mobile number");
+/** The first automatic top-up is paid by the customer, which gives the permission for the next ones. */
+export const autoTopUpSetupSchema = autoTopUpSchema.extend({ method: z.enum(AUTO_TOP_UP_METHODS), contact: mobile });
 
 export const topUpSchema = z.object({ amountInr: z.number().int("Whole rupees only").min(TOP_UP_MIN_INR, `At least ₹${TOP_UP_MIN_INR}`).max(TOP_UP_MAX_INR) });
 /** GET /billing/wallet/entries: the statement, newest first. */
@@ -225,6 +243,8 @@ export type WalletOverview = {
   details: BillingDetails | null;
   /** The plan that starts when this period ends, when it differs. */
   nextPlan: PlanId | null;
+  /** `failed`: why the bank refused; it then stops until an admin saves it again. `pending`: a payment is on its way. */
+  autoTopUp: { method: AutoTopUpMethod; thresholdInr: number; amountInr: number; failed: string | null; pending: boolean } | null;
 };
 export type WalletEntryRecord = { id: string; kind: WalletEntryKind; amountInr: number; description: string; createdAt: string };
 export type WalletEntryPage = CursorPage<WalletEntryRecord>;
@@ -241,4 +261,17 @@ export type TopUpRecord = {
   paidAt: string | null;
 };
 /** What the browser needs to open Razorpay's payment window. */
-export type TopUpOrder = { id: string; orderId: string; keyId: string; totalPaise: number };
+export type TopUpOrder = { id: string; orderId: string; keyId: string; totalPaise: number; /** Also asks for permission to take later payments. */ mandate?: { customerId: string; method: AutoTopUpMethod } };
+
+/** The month's tax invoice: what was used, with the GST already collected when the money was added. */
+export type WalletInvoiceRecord = {
+  id: string;
+  number: string;
+  month: string;
+  supplier: PlatformTax;
+  customer: BillingDetails;
+  taxablePaise: number;
+  tax: GstLines;
+  vouchers: { receiptNumber: string; amountPaise: number }[];
+  createdAt: string;
+};

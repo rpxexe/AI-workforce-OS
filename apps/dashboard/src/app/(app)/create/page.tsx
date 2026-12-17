@@ -1,8 +1,9 @@
 "use client";
 
+import { Skeleton as Skullet } from "skullet/react";
 import { useAuth } from "@/lib/auth-client";
 import type { DashboardSummary } from "@workforce/shared";
-import { DASHBOARD_DAYS } from "@workforce/shared";
+import { ATTENTION_DEFAULTS, DASHBOARD_DAYS } from "@workforce/shared";
 import { ArrowRight, Inbox, LayoutDashboard, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,12 +12,42 @@ import { DescribeComposer } from "@/components/employees/describe-composer";
 import { EmployeeAvatar, StatusBadge, formatDate } from "@/components/employees/meta";
 import { TemplateGallery } from "@/components/employees/template-gallery";
 import { GetStarted } from "@/components/get-started";
-import { ErrorState, LoadingState } from "@/components/states";
+import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { useApiQuery } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
+
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: DashboardSummary = {
+  days: DASHBOARD_DAYS,
+  conversations: 0,
+  handoffs: 0,
+  handoffRate: null,
+  previousHandoffRate: null,
+  open: { queue: 0, assigned: 0, humanActive: 0 },
+  setup: { knowledgeSources: 1, testChats: 1, channels: 1 },
+  quality: { evaluations: 0, averageScore: null, passRate: null, failures: 0, topFailure: null },
+  employees: {
+    counts: { ACTIVE: 4, PAUSED: 0, DRAFT: 0, ARCHIVED: 0 },
+    list: Array.from({ length: 4 }, (_, i) => ({
+      id: `sample-${i}`,
+      tags: [],
+      name: "Sample employee",
+      role: "Customer support agent",
+      description: "",
+      avatar: "bot",
+      language: "en",
+      status: "ACTIVE",
+      latestVersion: 1,
+      publishedVersion: 1,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })),
+  },
+  attention: ATTENTION_DEFAULTS,
+  billing: { planName: "", periodEnd: "2026-01-01T00:00:00.000Z", workspaceUsd: 0, organizationUsd: 0, usdToInr: null, limits: [] },
+};
 
 // Quick create: hire the next AI employee by describing it, then the setup checklist and the employees worked on last.
 // The numbers live on the dashboard.
@@ -57,33 +88,35 @@ export default withWorkspace(function QuickCreatePage({ workspace }) {
 
       {error && !data ? (
         <ErrorState message={error.message} onRetry={reload} />
-      ) : !data ? (
-        <LoadingState rows={5} />
       ) : (
-        <>
-          {data.open.queue > 0 && (
-            <Item variant="outline" size="sm" className="border-warning/40 bg-warning/5">
-              <ItemMedia variant="icon">
-                <Inbox className="text-warning" aria-hidden />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>
-                  {data.open.queue} {data.open.queue === 1 ? "conversation is" : "conversations are"} waiting for a person
-                </ItemTitle>
-              </ItemContent>
-              <ItemActions>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/conversations">Open inbox</Link>
-                </Button>
-              </ItemActions>
-            </Item>
+        <Skullet data={data} sample={SAMPLE} id="create-home" label="Loading your team">
+          {(data) => (
+            <div className="flex flex-col gap-10">
+              {data.open.queue > 0 && (
+                <Item variant="outline" size="sm" className="border-warning/40 bg-warning/5">
+                  <ItemMedia variant="icon">
+                    <Inbox className="text-warning" aria-hidden />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>
+                      {data.open.queue} {data.open.queue === 1 ? "conversation is" : "conversations are"} waiting for a person
+                    </ItemTitle>
+                  </ItemContent>
+                  <ItemActions>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href="/conversations">Open inbox</Link>
+                    </Button>
+                  </ItemActions>
+                </Item>
+              )}
+              {/* Side by side on wide screens; either one alone takes the full width. */}
+              <div className="grid items-start gap-6 lg:auto-cols-fr lg:grid-flow-col">
+                <GetStarted data={data} workspaceId={workspace.id} isAdmin={isAdmin} />
+                <RecentEmployees data={data} />
+              </div>
+            </div>
           )}
-          {/* Side by side on wide screens; either one alone takes the full width. */}
-          <div className="grid items-start gap-6 lg:auto-cols-fr lg:grid-flow-col">
-            <GetStarted data={data} workspaceId={workspace.id} isAdmin={isAdmin} />
-            <RecentEmployees data={data} />
-          </div>
-        </>
+        </Skullet>
       )}
     </div>
   );

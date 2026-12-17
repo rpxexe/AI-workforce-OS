@@ -38,8 +38,7 @@ import { ChooseOrganization, OrganizationSwitcher } from "@/components/organizat
 import { NAV_ITEM_CLASS, ThemeToggle } from "@/components/shell-parts";
 import { ErrorState } from "@/components/states";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
-import { Spinner } from "@/components/ui/spinner";
-import { clearApiCache, useApiQuery, useRefreshing } from "@/lib/api";
+import { clearApiCache, useApiQuery } from "@/lib/api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -50,6 +49,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RefreshLine } from "@/components/refresh-line";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -419,7 +419,6 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
   const { isLoaded, orgId, userId } = useAuth();
   const pathname = usePathname();
   const title = NAV.find(({ href }) => isActive(pathname, href))?.label;
-  const refreshing = useRefreshing();
   // Cached responses belong to one user in one organization: drop them when either changes or the user signs out.
   useEffect(() => clearApiCache, [userId, orgId]);
   const fullBleed = FULL_BLEED.some((p) => pathname.startsWith(p));
@@ -444,11 +443,11 @@ export function AppShell({ children, defaultOpen }: { children: ReactNode; defau
               </div>
               <div className="flex justify-center" data-tour="command-menu">{orgId && <CommandMenu pages={COMMAND_PAGES} />}</div>
               <div className="flex items-center justify-end gap-2">
-                {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
                 {orgId && <AvoWindow />}
                 <OrganizationSwitcher />
                 <ThemeToggle />
               </div>
+              <RefreshLine />
             </header>
             <div data-slot="page-scroll" className={cn("flex-1", fullBleed && "min-h-0 overflow-y-auto")}>
               {/* The inbox goes edge to edge, and on desktop fills the height left under any banner. Decided by the URL, not

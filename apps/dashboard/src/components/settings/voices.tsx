@@ -3,8 +3,9 @@
 import { CONSENT_TEXT, VOICE_CLONE_MAX_BYTES, VOICE_CLONE_MAX_FILES, type BillingOverview, type VoiceCloneInfo } from "@workforce/shared";
 import { Mic, Play, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,6 +14,9 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useApi, useApiQuery } from "@/lib/api";
+
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: VoiceCloneInfo[] = Array.from({ length: 2 }, (_, i) => ({ id: `sample-${i}`, name: "Sample voice", provider: "elevenlabs", connectionId: null, providerVoiceId: "", createdAt: "2026-01-01T00:00:00.000Z" }));
 
 export function Voices({ workspaceId }: { workspaceId: string }) {
   const api = useApi();
@@ -29,7 +33,6 @@ export function Voices({ workspaceId }: { workspaceId: string }) {
   const audio = useRef<HTMLAudioElement | null>(null);
 
   if (voices.error) return <ErrorState message={voices.error.message} onRetry={voices.reload} />;
-  if (!voices.data) return <LoadingState />;
 
   const limit = billing.data?.limits.find((l) => l.key === "voiceClones");
   const size = files.reduce((sum, f) => sum + f.size, 0);
@@ -126,29 +129,35 @@ export function Voices({ workspaceId }: { workspaceId: string }) {
           </DialogContent>
         </Dialog>
       </div>
-      {voices.data.length === 0 ? (
+      {voices.data?.length === 0 ? (
         <EmptyState icon={Mic} title="No cloned voices" description="Clone a voice, then pick it on an employee's Providers tab." />
       ) : (
-        voices.data.map((v) => (
-          <Card key={v.id}>
-            <CardHeader>
-              <CardTitle>{v.name}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-muted-foreground">
-                {v.connectionId ? "On your ElevenLabs connection" : "On the platform account"} · added {new Date(v.createdAt).toLocaleDateString()}
-              </p>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => preview(v)} disabled={playing === v.id}>
-                  {playing === v.id ? <Spinner /> : <Play />} Preview
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => remove(v)}>
-                  <Trash2 /> Delete
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ))
+        <Skullet data={voices.data} sample={SAMPLE} id="voice-clones" label="Loading voices">
+          {(list) => (
+            <div className="flex flex-col gap-4">
+              {list.map((v) => (
+                <Card key={v.id}>
+                  <CardHeader>
+                    <CardTitle>{v.name}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-muted-foreground">
+                      {v.connectionId ? "On your ElevenLabs connection" : "On the platform account"} · added {new Date(v.createdAt).toLocaleDateString()}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => preview(v)} disabled={playing === v.id}>
+                        {playing === v.id ? <Spinner /> : <Play />} Preview
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => remove(v)}>
+                        <Trash2 /> Delete
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+        </Skullet>
       )}
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>

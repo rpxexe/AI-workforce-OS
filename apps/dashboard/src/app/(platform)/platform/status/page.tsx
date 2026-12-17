@@ -13,9 +13,10 @@ import {
 import { ExternalLink, Megaphone, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { RelativeTime } from "@/components/customers/meta";
 import { usePlatformAccess } from "@/components/platform/access";
-import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/states";
+import { EmptyState, ErrorState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -50,11 +51,21 @@ const IMPACT_BADGE: Record<IncidentImpact, string> = {
 };
 const componentName = (id: ComponentId) => STATUS_COMPONENTS.find((c) => c.id === id)?.name ?? id;
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: StatusIncident[] = Array.from({ length: 3 }, (_, i) => ({
+  id: `sample-${i}`,
+  title: "Sample incident",
+  impact: "degraded",
+  status: "resolved",
+  components: ["api"],
+  startedAt: "2026-01-01T00:00:00.000Z",
+  resolvedAt: "2026-01-01T00:00:00.000Z",
+  updates: [{ status: "resolved", body: "The issue is fixed and everything works normally.", createdAt: "2026-01-01T00:00:00.000Z" }],
+}));
+
 export default function StatusIncidentsPage() {
   const { can } = usePlatformAccess();
-  const { data, error, loading, reload } = useApiQuery<StatusIncident[]>(PATH);
-  const open = data?.filter((i) => !i.resolvedAt) ?? [];
-  const resolved = data?.filter((i) => i.resolvedAt) ?? [];
+  const { data, error, reload } = useApiQuery<StatusIncident[]>(PATH);
 
   return (
     <div className="flex flex-col gap-6">
@@ -68,15 +79,17 @@ export default function StatusIncidentsPage() {
       </PageHeader>
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
-      ) : !data && loading ? (
-        <LoadingState rows={4} />
-      ) : !data?.length ? (
+      ) : data?.length === 0 ? (
         <EmptyState icon={Megaphone} title="No incidents" description="When something breaks, open an incident so customers see it on the status page." />
       ) : (
-        <>
-          <Section title="Open" incidents={open} onDone={reload} empty="Nothing open. The status page shows only the automatic checks." />
-          <Section title="Resolved" incidents={resolved} onDone={reload} />
-        </>
+        <Skullet data={data} sample={SAMPLE} id="platform-status" label="Loading incidents">
+          {(incidents) => (
+            <div className="flex flex-col gap-6">
+              <Section title="Open" incidents={incidents.filter((i) => !i.resolvedAt)} onDone={reload} empty="Nothing open. The status page shows only the automatic checks." />
+              <Section title="Resolved" incidents={incidents.filter((i) => i.resolvedAt)} onDone={reload} />
+            </div>
+          )}
+        </Skullet>
       )}
     </div>
   );

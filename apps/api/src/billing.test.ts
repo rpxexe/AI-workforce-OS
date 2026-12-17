@@ -348,7 +348,7 @@ test("analytics report: a date range, tenant-scoped, workspace filter checked", 
   assert.ok(r.tokens.input >= 1000);
   assert.ok(r.toolExecutions.total >= 202);
   assert.ok(r.cost.billedUsd > 0);
-  assert.deepEqual(Object.keys(r.cost), ["billedUsd"], "no provider cost in reports");
+  assert.deepEqual(Object.keys(r.cost), ["billedUsd", "usdToInr"], "no provider cost in reports");
   assert.equal(r.daily.length, 2, "one row per UTC day in the range");
   assert.ok(r.latency.provider.count >= 1);
 

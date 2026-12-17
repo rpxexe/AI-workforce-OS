@@ -13,7 +13,7 @@ const toStats = (p: Percentiles | undefined): DurationStats => {
 };
 
 /** The report for one organization, optionally one of its workspaces (the caller checked it is the organization's). */
-export async function analyticsReport(organizationId: string, ws: string | null, from: Date, to: Date): Promise<AnalyticsReport> {
+export async function analyticsReport(organizationId: string, ws: string | null, from: Date, to: Date, usdToInr: number | null = null): Promise<AnalyticsReport> {
   const tenant = { organizationId, ...(ws && { workspaceId: ws }) };
   const range = { gte: from, lt: to };
   const real = { ...tenant, channel: { not: EVALUATION_CHANNEL } };
@@ -94,7 +94,7 @@ export async function analyticsReport(organizationId: string, ws: string | null,
     escalations,
     humanHandoffs,
     latency: { aiReply: toStats(aiLatency), provider: toStats(providerLatency) },
-    cost: { billedUsd: billed._sum.amountUsd ?? 0 },
+    cost: { billedUsd: billed._sum.amountUsd ?? 0, usdToInr },
     quality: {
       evaluations: quality._count._all,
       averageScore: quality._avg.score === null ? null : Math.round(quality._avg.score * 10) / 10,
@@ -104,13 +104,13 @@ export async function analyticsReport(organizationId: string, ws: string | null,
   };
 }
 
-export function reportRoutes(app: FastifyInstance, authenticate: Authenticate) {
+export function reportRoutes(app: FastifyInstance, authenticate: Authenticate, usdToInr: () => number | null) {
   const { member, inWorkspace } = guards(authenticate);
 
   app.get("/analytics/report", async (req): Promise<AnalyticsReport> => {
     const auth = member(req);
     const { from, to, workspaceId } = rangeQuerySchema.parse(req.query);
     const ws = workspaceId ? (await inWorkspace(auth, workspaceId)).workspaceId : null;
-    return analyticsReport(auth.organizationId, ws, from, to);
+    return analyticsReport(auth.organizationId, ws, from, to, usdToInr());
   });
 }

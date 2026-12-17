@@ -214,6 +214,8 @@ export function createWorkflowEngine(deps: EngineDeps, options: { onDue?: (execu
       const definition = workflowDefinitionSchema.parse(workflow.publishedVersion.definition);
       const trigger = definition.nodes.find((n) => n.type === "trigger");
       if (!trigger) throw new WorkflowStartError("The published version has no trigger");
+      const refused = await deps.refuse?.(scope.organizationId);
+      if (refused) throw new WorkflowStartError(refused, 402);
       const execution = await prisma.workflowExecution.create({
         data: {
           ...scope,

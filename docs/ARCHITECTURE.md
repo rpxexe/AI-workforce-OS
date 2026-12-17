@@ -341,6 +341,10 @@ POST  /billing/wallet/top-ups                   admin; { amountInr } 500-500000;
 POST  /billing/wallet/top-ups/:id/check         admin; { paid }; asks Razorpay and adds the money the first time it is captured
 GET   /billing/wallet/entries                   member; cursor paged statement
 GET   /billing/wallet/receipts                  admin; newest 100 paid top-ups with their GST and both parties
+POST  /billing/wallet/auto                      admin; { method: upi|card, contact, thresholdInr, amountInr <= 12500 }; a TopUpOrder with a mandate: the first top-up, which allows the next
+PUT   /billing/wallet/auto                      admin; { thresholdInr, amountInr }; also tries again after a failure
+DELETE /billing/wallet/auto                     admin; stops it and ends the mandate at Razorpay
+GET   /billing/wallet/invoices                  admin; newest 100 monthly tax invoices
 POST  /billing/wallet/plan                      admin; { plan }; a higher plan is paid now (402 when the wallet is short), a lower one starts at the month's end
 PUT   /billing/wallet/details                   admin; { name, address, state, gstin }
 POST  /billing/razorpay/webhook                 public; X-Razorpay-Signature over the raw body; order.paid only names the order, Razorpay's API says whether it is paid
@@ -1085,15 +1089,24 @@ variables say. `GET /billing` has `wallet: null` without it.
 
 ```
 top-up   WalletTopUp -> Razorpay order -> payment window -> webhook, browser check or sweep -> checkTopUp: captured? -> WalletEntry "topup"
-usage    UsageEvent (USD, marked up) -> settle -> x usdToInr -> one WalletEntry "usage" per UTC day, each event stamped with walletEntryId
+usage    UsageEvent (USD, marked up) -> settle -> x usdToInr -> one WalletEntry "usage" per Indian day, each event stamped with walletEntryId
 plan     choosePlan / renew -> WalletEntry "plan_fee"
-sweep    with the meter, every 5 minutes: unpaid top-ups of the last day, settle, renewals, reminders 3 days before, low-balance email
+sweep    with the meter, every 5 minutes: unpaid top-ups, settle, automatic top-ups, tax invoices, renewals, reminders 3 days before, low-balance email
 ```
 
 - `billing/wallet.ts` is the only writer of `BillingAccount.balanceInr`. Each change locks the account row and writes its entry in the same
   transaction, so the balance is the sum of the entries.
 - Price: provider cost x (1 + markup), 20% unless an owner sets another, then x `usdToInr` (88). On a customer's own account: `ownMessage`
   per AI reply and `ownCallPerMinute`, without the markup. A spoken reply is not also charged as a message.
+- Also charged: `toolCall` (successful ones) and `workflowRun`, both without the markup; `whatsappCarrierPerMessage` for WhatsApp in and out
+  through Twilio or Telnyx on our numbers (ledger id `whatsapp_carrier:<message>`, beside a template's own row); `databaseGbMonth` for files
+  kept in the database, once a day. An empty wallet starts no workflow run (402).
+- Automatic top-ups: `BillingAccount.autoTopUp` holds the Razorpay customer, token, amount and mark. Under the mark the sweep makes a
+  `WalletTopUp` with `automatic: true` and charges it; only one waits at a time. Razorpay's answer takes one to two days. Refused: FAILED,
+  stopped and emailed. Unknown (a timeout): waited for, at most 5 days. A FAILED one that is paid after all is still added.
+- `WalletInvoice`: one per Indian month and buyer. Money is used oldest first, so what was used carries the GST of the top-ups that paid for
+  it; money added without GST is left out. `BillingAccount.invoicedUntil` marks the months done. Numbered `T<year>-000001`.
+- `DashboardSummary.billing.usdToInr` and `AnalyticsReport.cost.usdToInr`: set with a wallet; `moneyIn()` then shows rupees.
 - At zero or below: the model router refuses (except tasks `voice` and `post_call`), and so do new calls (402), uploads and voice clones.
   Calls in progress finish, so the balance can go a little below zero.
 - `concurrentCalls`: calls at once per plan. Over it an outgoing call gets 429 (a call list tries that person again), an incoming caller

@@ -5,18 +5,22 @@
 //   topup     once per WalletTopUp, when Razorpay says its order's payment is captured (webhook, browser and sweep all ask it)
 //   usage     UsageEvent rows not settled yet, each stamped with the entry that paid for it
 //   plan_fee  when a plan is chosen, and at each renewal
+// The sweep also adds money by itself where a customer allowed it, and writes each month's GST invoice.
 // Calls in progress finish, so the balance can go a little below zero; the next top-up covers it.
 import { randomUUID } from "node:crypto";
 import { Prisma, prisma } from "@workforce/database";
 import {
+  AUTO_TOP_UP_LIMIT_PAISE,
   billingDetailsSchema,
   gstOn,
   PLANS,
+  type AutoTopUpMethod,
   type BillingDetails,
   type PlanId,
   type PlatformTax,
   type TopUpOrder,
   type TopUpRecord,
+  type WalletInvoiceRecord,
   type WalletOverview,
 } from "@workforce/shared";
 import type { FastifyBaseLogger } from "fastify";
@@ -29,6 +33,14 @@ export const WALLET_EMPTY = "The wallet is empty. An admin can add money in Bill
 /** Admins are warned when this share of the last top-up is left. */
 const LOW_SHARE = 0.2;
 const REMIND_BEFORE_MS = 3 * 86_400_000;
+/** Banks answer an automatic payment within two days; later than this it is given up. */
+const AUTO_AT_MOST_MS = 5 * 86_400_000;
+const INDIA_MS = 5.5 * 3_600_000;
+
+/** BillingAccount.autoTopUp: the mandate and when to use it. */
+type AutoTopUp = { customerId: string; tokenId: string; method: AutoTopUpMethod; email: string; contact: string; thresholdInr: number; amountInr: number; failed?: string };
+/** WalletTopUp.autoSetup: the same before the bank gave its token. */
+type AutoSetup = Omit<AutoTopUp, "tokenId" | "failed">;
 
 type Tx = Prisma.TransactionClient;
 type Account = Prisma.BillingAccountGetPayload<object>;
@@ -53,10 +65,17 @@ const monthAfter = (d: Date) => {
 };
 /** The Indian financial year of a moment, e.g. "2627" for April 2026 to March 2027. */
 const financialYear = (at: Date) => {
-  const india = new Date(at.getTime() + 5.5 * 3_600_000);
+  const india = new Date(at.getTime() + INDIA_MS);
   const start = (india.getUTCFullYear() - (india.getUTCMonth() < 3 ? 1 : 0)) % 100;
   return `${String(start).padStart(2, "0")}${String((start + 1) % 100).padStart(2, "0")}`;
 };
+
+/** The first moment of the Indian month `at` is in, or of one `add` months later. */
+const indianMonth = (at: Date, add = 0) => {
+  const india = new Date(at.getTime() + INDIA_MS);
+  return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth() + add, 1) - INDIA_MS);
+};
+const indianDay = (at: Date) => new Date(at.getTime() + INDIA_MS).toISOString().slice(0, 10);
 
 export type Wallet = ReturnType<typeof walletService>;
 
@@ -72,9 +91,9 @@ export function walletService(deps: WalletDeps) {
   }
 
   /** Adds (or with a minus takes) money; an id that exists already grows. Only under `locked`. Returns the new balance. */
-  async function move(tx: Tx, organizationId: string, id: string, kind: "topup" | "usage" | "plan_fee", amountInr: number, description: string) {
+  async function move(tx: Tx, organizationId: string, id: string, kind: "topup" | "usage" | "plan_fee", amountInr: number, description: string, createdAt = new Date()) {
     const amount = new Prisma.Decimal(amountInr.toFixed(4));
-    await tx.walletEntry.upsert({ where: { id }, create: { id, organizationId, kind, amountInr: amount, description }, update: { amountInr: { increment: amount } } });
+    await tx.walletEntry.upsert({ where: { id }, create: { id, organizationId, kind, amountInr: amount, description, createdAt }, update: { amountInr: { increment: amount } } });
     const { balanceInr } = await tx.billingAccount.update({ where: { organizationId }, data: { balanceInr: { increment: amount } } });
     return Number(balanceInr);
   }
@@ -98,7 +117,9 @@ export function walletService(deps: WalletDeps) {
   async function settle(organizationId: string): Promise<number> {
     const { balance, low } = await prisma.$transaction(async (tx) => {
       const a = await locked(tx, organizationId);
-      const id = `usage:${organizationId}:${new Date().toISOString().slice(0, 10)}`;
+      // One entry per Indian day, so each belongs to one month's tax invoice.
+      const now = new Date();
+      const id = `usage:${organizationId}:${indianDay(now)}`;
       const [row] = await tx.$queryRaw<{ usd: number }[]>`
         WITH taken AS (
           UPDATE "UsageEvent" SET "walletEntryId" = ${id}
@@ -106,7 +127,10 @@ export function walletService(deps: WalletDeps) {
           RETURNING "amountUsd")
         SELECT coalesce(sum("amountUsd"), 0)::float8 AS usd FROM taken`;
       const inr = (row?.usd ?? 0) * deps.usdToInr();
-      const balance = inr > 0 ? await move(tx, organizationId, id, "usage", -inr, "AI, calls and messages") : Number(a.balanceInr);
+      const balance = inr > 0 ? await move(tx, organizationId, id, "usage", -inr, "AI, calls and messages", now) : Number(a.balanceInr);
+      const auto = a.autoTopUp as AutoTopUp | null;
+      // Money comes by itself: no need to worry anyone before zero.
+      if (auto && !auto.failed && balance > 0) return { balance, low: false };
       if (inr <= 0 || a.lowBalanceSentAt || balance >= (await lowMark(tx, organizationId))) return { balance, low: false };
       await tx.billingAccount.update({ where: { organizationId }, data: { lowBalanceSentAt: new Date() } });
       return { balance, low: true };
@@ -128,18 +152,37 @@ export function walletService(deps: WalletDeps) {
 
   // ---- Money in ----
 
-  async function startTopUp(organizationId: string, userId: string, amountInr: number): Promise<TopUpOrder> {
+  /** A top-up's amounts and parties, with the GST as it is now. */
+  function priced(details: unknown, amountInr: number) {
     const supplier = deps.tax();
-    const account = await prisma.billingAccount.findUnique({ where: { organizationId }, select: { details: true } });
-    const customer = billingDetailsSchema.safeParse(account?.details).data ?? null;
+    const customer = billingDetailsSchema.safeParse(details).data ?? null;
     if (supplier && !customer) throw httpError(409, "Save your billing details first: GST depends on your state");
     const amountPaise = amountInr * 100;
     const tax = supplier && customer ? gstOn(amountPaise, supplier.state, customer.state) : { cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
     const totalPaise = amountPaise + tax.cgstPaise + tax.sgstPaise + tax.igstPaise;
-    const topUp = await prisma.walletTopUp.create({
-      data: { organizationId, createdBy: userId, amountPaise, ...tax, totalPaise, ...(supplier && { supplier }), ...(customer && { customer }) },
-    });
+    return { amountPaise, ...tax, totalPaise, ...(supplier && { supplier }), ...(customer && { customer }) };
+  }
+
+  /** `auto`: this payment also gives permission for automatic ones of the same amount. */
+  async function startTopUp(organizationId: string, userId: string, amountInr: number, auto?: { thresholdInr: number; method: AutoTopUpMethod; contact: string }): Promise<TopUpOrder> {
+    const account = await prisma.billingAccount.findUnique({ where: { organizationId }, select: { details: true } });
+    const data = priced(account?.details, amountInr);
+    const { totalPaise } = data;
     try {
+      let setup: AutoSetup | undefined;
+      if (auto) {
+        const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true } });
+        if (!user) throw httpError(409, "Your account has no email address, which the bank needs");
+        const { id: customerId } = await razorpay.customer({ email: user.email, contact: auto.contact, name: user.name });
+        setup = { customerId, method: auto.method, email: user.email, contact: auto.contact, thresholdInr: auto.thresholdInr, amountInr };
+      }
+      const topUp = await prisma.walletTopUp.create({ data: { organizationId, createdBy: userId, ...data, ...(setup && { autoSetup: setup }) } });
+      if (setup) {
+        const { customerId, method } = setup;
+        const order = await razorpay.createMandateOrder({ amountPaise: totalPaise, receipt: topUp.id, customerId, method, maxPaise: AUTO_TOP_UP_LIMIT_PAISE });
+        await prisma.walletTopUp.update({ where: { id: topUp.id }, data: { orderId: order.id } });
+        return { id: topUp.id, orderId: order.id, keyId: razorpay.keyId, totalPaise, mandate: { customerId, method } };
+      }
       const order = await razorpay.createOrder({ amountPaise: totalPaise, receipt: topUp.id, notes: { topUpId: topUp.id } });
       await prisma.walletTopUp.update({ where: { id: topUp.id }, data: { orderId: order.id } });
       return { id: topUp.id, orderId: order.id, keyId: razorpay.keyId, totalPaise };
@@ -163,28 +206,181 @@ export function walletService(deps: WalletDeps) {
       throw err;
     }
     const payment = payments.find((p) => p.status === "captured" && p.currency === "INR" && p.amount === topUp.totalPaise);
-    if (!payment) return false;
     const { organizationId } = topUp;
+    if (!payment) {
+      const refused = payments.length > 0 && payments.every((p) => p.status === "failed");
+      if (topUp.automatic && topUp.status === "CREATED" && (refused || topUp.createdAt.getTime() < Date.now() - AUTO_AT_MOST_MS))
+        await autoFailed(organizationId, topUp.id, payments.at(-1)?.error_description || "The bank did not make the payment");
+      return false;
+    }
     // The organization was deleted while paying: kept for a person to refund.
     if (!(await prisma.organization.findUnique({ where: { id: organizationId }, select: { id: true } }))) {
       log.error({ topUpId: topUp.id, paymentId: payment.id }, "A wallet payment arrived for a deleted organization");
       return false;
     }
-    await prisma.$transaction(async (tx) => {
-      await locked(tx, organizationId);
+    const setup = topUp.autoSetup as AutoSetup | null;
+    let tokenId: string | null | undefined;
+    if (setup) {
+      tokenId = payment.token_id ?? (await razorpay.payment(payment.id)).token_id;
+      if (!tokenId) log.warn({ topUpId: topUp.id }, "A payment that should allow automatic top-ups came without a token");
+    }
+    const replaced = await prisma.$transaction(async (tx) => {
+      const account = await locked(tx, organizationId);
       const paidAt = new Date();
-      const { count } = await tx.walletTopUp.updateMany({ where: { id: topUp.id, status: "CREATED" }, data: { status: "PAID", paymentId: payment.id, paidAt } });
-      if (count === 0) return;
-      // One receipt at a time, so the numbers have no gaps and no repeats.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('wallet-receipt'))`;
+      const { count } = await tx.walletTopUp.updateMany({ where: { id: topUp.id, status: { not: "PAID" } }, data: { status: "PAID", paymentId: payment.id, paidAt } });
+      if (count === 0) return null;
       const prefix = `R${financialYear(paidAt)}-`;
+      await numbering(tx);
       const last = await tx.walletTopUp.findFirst({ where: { receiptNumber: { startsWith: prefix } }, orderBy: { receiptNumber: "desc" }, select: { receiptNumber: true } });
-      const receiptNumber = `${prefix}${String(Number(last?.receiptNumber?.slice(prefix.length) ?? 0) + 1).padStart(6, "0")}`;
+      const receiptNumber = after(prefix, last?.receiptNumber);
       await tx.walletTopUp.update({ where: { id: topUp.id }, data: { receiptNumber } });
       await move(tx, organizationId, `topup:${topUp.id}`, "topup", topUp.amountPaise / 100, `Receipt ${receiptNumber}`);
-      await tx.billingAccount.update({ where: { organizationId }, data: { lowBalanceSentAt: null } });
+      const auto = setup && tokenId ? { ...setup, tokenId } : null;
+      await tx.billingAccount.update({ where: { organizationId }, data: { lowBalanceSentAt: null, ...(auto && { autoTopUp: auto }) } });
+      return auto && (account.autoTopUp as AutoTopUp | null);
     });
+    if (replaced) await endMandate(replaced);
     return true;
+  }
+
+  /** One number at a time, so a series has no gaps and no repeats. */
+  const numbering = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('wallet-receipt'))`;
+  const after = (prefix: string, last: string | null | undefined) => `${prefix}${String(Number(last?.slice(prefix.length) ?? 0) + 1).padStart(6, "0")}`;
+
+  // ---- Automatic top-ups ----
+
+  /** We never use it again from here on, so a failure at Razorpay is only logged. */
+  const endMandate = (auto: AutoTopUp) =>
+    razorpay.endMandate(auto).catch((err: unknown) => log.warn({ err, customerId: auto.customerId, tokenId: auto.tokenId }, "A mandate could not be ended at Razorpay"));
+
+  /** Stops automatic top-ups until an admin saves them again, and tells the admins once. */
+  async function autoFailed(organizationId: string, topUpId: string | null, reason: string) {
+    const told = await prisma.$transaction(async (tx) => {
+      const a = await locked(tx, organizationId);
+      if (topUpId && (await tx.walletTopUp.updateMany({ where: { id: topUpId, status: "CREATED" }, data: { status: "FAILED" } })).count === 0) return false;
+      const auto = a.autoTopUp as AutoTopUp | null;
+      if (!auto || auto.failed) return false;
+      await tx.billingAccount.update({ where: { organizationId }, data: { autoTopUp: { ...auto, failed: reason } } });
+      return true;
+    });
+    if (told) await tellAdmins(organizationId, "Automatic top-up did not work", `${reason.replace(/\.$/, "")}. Automatic top-ups are stopped. Add money by hand, then open Automatic top-up in Billing and save it to try again.`);
+  }
+
+  /** Takes money with the mandate when the balance is under the mark. One payment at a time. */
+  async function autoTopUp(organizationId: string) {
+    const account = await prisma.billingAccount.findUnique({ where: { organizationId }, select: { autoTopUp: true, details: true } });
+    if (!account?.autoTopUp) return;
+    if (deps.tax() && !account.details) return autoFailed(organizationId, null, "GST now applies, and your billing details are missing");
+    const started = await prisma.$transaction(async (tx) => {
+      const a = await locked(tx, organizationId);
+      const auto = a.autoTopUp as AutoTopUp | null;
+      if (!auto || auto.failed || Number(a.balanceInr) >= auto.thresholdInr) return null;
+      if (await tx.walletTopUp.findFirst({ where: { organizationId, automatic: true, status: "CREATED" }, select: { id: true } })) return null;
+      return { auto, topUp: await tx.walletTopUp.create({ data: { organizationId, createdBy: "automatic", automatic: true, ...priced(a.details, auto.amountInr) } }) };
+    });
+    if (!started) return;
+    const { auto, topUp } = started;
+    let orderId: string | null = null;
+    try {
+      orderId = (await razorpay.createChargeOrder({ amountPaise: topUp.totalPaise, receipt: topUp.id })).id;
+      await prisma.walletTopUp.update({ where: { id: topUp.id }, data: { orderId } });
+      await razorpay.charge({ ...auto, orderId, amountPaise: topUp.totalPaise });
+    } catch (err) {
+      if (err instanceof RazorpayError && err.refused) return autoFailed(organizationId, topUp.id, err.message);
+      // Without an order nothing can have been taken: the next sweep tries again. With one it may have been, so it is waited for.
+      if (!orderId) await prisma.walletTopUp.update({ where: { id: topUp.id }, data: { status: "FAILED" } });
+      throw err;
+    }
+  }
+
+  /** New amounts for the mandate there is; also tries again after a failure. */
+  async function saveAuto(organizationId: string, { thresholdInr, amountInr }: { thresholdInr: number; amountInr: number }) {
+    await prisma.$transaction(async (tx) => {
+      const now = (await locked(tx, organizationId)).autoTopUp as AutoTopUp | null;
+      if (!now) throw httpError(409, "Automatic top-up is not set up");
+      const { customerId, tokenId, method, email, contact } = now;
+      await tx.billingAccount.update({ where: { organizationId }, data: { autoTopUp: { customerId, tokenId, method, email, contact, thresholdInr, amountInr } } });
+    });
+  }
+
+  async function stopAuto(organizationId: string) {
+    const auto = await prisma.$transaction(async (tx) => {
+      const a = await locked(tx, organizationId);
+      await tx.billingAccount.update({ where: { organizationId }, data: { autoTopUp: Prisma.DbNull } });
+      return a.autoTopUp as AutoTopUp | null;
+    });
+    if (auto) await endMandate(auto);
+  }
+
+  // ---- The monthly tax invoice ----
+
+  /**
+   * Invoices the months that are over. Money is used in the order it was added, so each rupee used belongs to one top-up and
+   * carries its share of that top-up's GST. Money added without GST is not invoiced.
+   */
+  async function invoice(organizationId: string, now: Date) {
+    const current = indianMonth(now);
+    const due = await prisma.billingAccount.findUnique({ where: { organizationId }, select: { invoicedUntil: true, walletStartedAt: true } });
+    if (!due?.walletStartedAt || (due.invoicedUntil ?? indianMonth(due.walletStartedAt)) >= current) return;
+    await prisma.$transaction(async (tx) => {
+      const a = await locked(tx, organizationId);
+      const topUps = await tx.walletTopUp.findMany({ where: { organizationId, status: "PAID" }, orderBy: [{ paidAt: "asc" }, { id: "asc" }] });
+      const spent = topUps.some((t) => t.supplier) ? await tx.walletEntry.findMany({ where: { organizationId, amountInr: { lt: 0 } }, select: { amountInr: true, createdAt: true } }) : [];
+      /** How much of the money added before `at` was used by then, in paise. What a wallet below zero owes waits for the next top-up. */
+      const usedBy = (at: Date) =>
+        Math.min(
+          Math.round(spent.reduce((s, e) => (e.createdAt < at ? s - Number(e.amountInr) * 100 : s), 0)),
+          topUps.reduce((s, t) => (t.paidAt! < at ? s + t.amountPaise : s), 0),
+        );
+      for (let month = a.invoicedUntil ?? indianMonth(a.walletStartedAt!); month < current; month = indianMonth(month, 1)) {
+        const [from, to] = [usedBy(month), usedBy(indianMonth(month, 1))];
+        type Draft = { supplier: PlatformTax; customer: BillingDetails; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; vouchers: WalletInvoiceRecord["vouchers"] };
+        const drafts = new Map<string, Draft>();
+        let start = 0;
+        for (const t of topUps) {
+          const [first, last] = [Math.max(from - start, 0), Math.min(to - start, t.amountPaise)];
+          start += t.amountPaise;
+          if (last <= first || !t.supplier || !t.customer) continue;
+          const supplier = t.supplier as PlatformTax;
+          const customer = t.customer as BillingDetails;
+          // Rounded as a running total, so a top-up's parts add up to its tax exactly.
+          const share = (tax: number) => Math.round((tax * last) / t.amountPaise) - Math.round((tax * first) / t.amountPaise);
+          const key = [supplier.gstin, customer.gstin, customer.state].join();
+          const d = drafts.get(key);
+          drafts.set(key, {
+            supplier,
+            customer,
+            taxablePaise: (d?.taxablePaise ?? 0) + last - first,
+            cgstPaise: (d?.cgstPaise ?? 0) + share(t.cgstPaise),
+            sgstPaise: (d?.sgstPaise ?? 0) + share(t.sgstPaise),
+            igstPaise: (d?.igstPaise ?? 0) + share(t.igstPaise),
+            vouchers: [...(d?.vouchers ?? []), { receiptNumber: t.receiptNumber ?? "", amountPaise: last - first }],
+          });
+        }
+        if (drafts.size > 0) await numbering(tx);
+        for (const [n, draft] of [...drafts.values()].entries()) {
+          const prefix = `T${financialYear(now)}-`;
+          const last = await tx.walletInvoice.findFirst({ where: { number: { startsWith: prefix } }, orderBy: { number: "desc" }, select: { number: true } });
+          await tx.walletInvoice.create({ data: { ...draft, organizationId, month, id: `${organizationId}:${indianDay(month).slice(0, 7)}:${n + 1}`, number: after(prefix, last?.number), createdAt: now } });
+        }
+      }
+      await tx.billingAccount.update({ where: { organizationId }, data: { invoicedUntil: current } });
+    });
+  }
+
+  async function invoices(organizationId: string): Promise<WalletInvoiceRecord[]> {
+    const rows = await prisma.walletInvoice.findMany({ where: { organizationId }, orderBy: [{ month: "desc" }, { number: "desc" }], take: 100 });
+    return rows.map((i) => ({
+      id: i.id,
+      number: i.number,
+      month: i.month.toISOString(),
+      supplier: i.supplier as PlatformTax,
+      customer: i.customer as BillingDetails,
+      taxablePaise: i.taxablePaise,
+      tax: { cgstPaise: i.cgstPaise, sgstPaise: i.sgstPaise, igstPaise: i.igstPaise },
+      vouchers: i.vouchers as WalletInvoiceRecord["vouchers"],
+      createdAt: i.createdAt.toISOString(),
+    }));
   }
 
   // ---- Plans ----
@@ -240,7 +436,7 @@ export function walletService(deps: WalletDeps) {
       );
   }
 
-  /** Every few minutes: settles every wallet, renews plans, sends reminders, and finds payments whose webhook never came. */
+  /** Every few minutes: settles every wallet, tops up where that is automatic, writes tax invoices, renews plans, sends reminders, and finds payments whose webhook never came. */
   async function sweep(now = new Date(), only?: string) {
     const one = async (id: string, work: () => Promise<unknown>) => {
       try {
@@ -250,15 +446,28 @@ export function walletService(deps: WalletDeps) {
       }
     };
     const mine = only ? { organizationId: only } : {};
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    // The server stopped between writing the row and asking Razorpay: nothing was taken.
+    await prisma.walletTopUp.updateMany({ where: { ...mine, automatic: true, status: "CREATED", orderId: null, createdAt: { lt: ago(10 * 60_000) } }, data: { status: "FAILED" } });
     const unpaid = await prisma.walletTopUp.findMany({
-      where: { ...mine, status: "CREATED", orderId: { not: null }, createdAt: { gte: new Date(now.getTime() - 86_400_000), lt: new Date(now.getTime() - 2 * 60_000) } },
+      where: {
+        ...mine,
+        status: { not: "PAID" },
+        orderId: { not: null },
+        // Banks take days over an automatic payment, and may try again after a refusal.
+        OR: [{ createdAt: { gte: ago(86_400_000), lt: ago(2 * 60_000) } }, { automatic: true, createdAt: { gte: ago(AUTO_AT_MOST_MS + 86_400_000) } }, { automatic: true, status: "CREATED" }],
+      },
       select: { id: true, organizationId: true },
       take: 200,
     });
     for (const t of unpaid) await one(t.id, () => checkTopUp(t));
     // shortcut: one wallet after another; settle only those with new usage when there are thousands of organizations
     const accounts = await prisma.billingAccount.findMany({ where: { ...mine, walletStartedAt: { not: null } }, select: { organizationId: true } });
-    for (const { organizationId: id } of accounts) await one(id, () => settle(id));
+    for (const { organizationId: id } of accounts) {
+      await one(id, () => settle(id));
+      await one(id, () => autoTopUp(id));
+      await one(id, () => invoice(id, now));
+    }
     const paid = { ...mine, plan: { not: "free" }, stripeSubscriptionId: null };
     for (const { organizationId: id } of await prisma.billingAccount.findMany({ where: { ...paid, currentPeriodEnd: { lte: now } }, select: { organizationId: true } })) await one(id, () => renew(id, now));
     const ending = await prisma.billingAccount.findMany({ where: { ...paid, currentPeriodEnd: { gt: now, lte: new Date(now.getTime() + REMIND_BEFORE_MS) } } });
@@ -286,6 +495,8 @@ export function walletService(deps: WalletDeps) {
     const balanceInr = await settle(organizationId);
     const a = await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId } });
     const tax = deps.tax();
+    const auto = a.autoTopUp as AutoTopUp | null;
+    const pending = auto !== null && (await prisma.walletTopUp.count({ where: { organizationId, automatic: true, status: "CREATED" } })) > 0;
     return {
       balanceInr,
       low: balanceInr <= 0 || balanceInr < (await lowMark(prisma, organizationId)),
@@ -294,6 +505,8 @@ export function walletService(deps: WalletDeps) {
       gstState: tax?.state ?? null,
       details: billingDetailsSchema.safeParse(a.details).data ?? null,
       nextPlan: (a.nextPlan as PlanId | null) ?? null,
+      // Who pays and the bank's token stay on the server.
+      autoTopUp: auto && { method: auto.method, thresholdInr: auto.thresholdInr, amountInr: auto.amountInr, failed: auto.failed ?? null, pending },
     };
   }
 
@@ -315,5 +528,5 @@ export function walletService(deps: WalletDeps) {
   const saveDetails = (organizationId: string, details: BillingDetails) =>
     prisma.billingAccount.upsert({ where: { organizationId }, create: { organizationId, details }, update: { details } });
 
-  return { settle, balance, startTopUp, checkTopUp, choosePlan, sweep, overview, receipts, saveDetails, verify: razorpay.verify };
+  return { settle, balance, startTopUp, checkTopUp, choosePlan, sweep, overview, receipts, invoices, saveDetails, saveAuto, stopAuto, verify: razorpay.verify };
 }

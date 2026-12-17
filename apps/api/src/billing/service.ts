@@ -178,5 +178,5 @@ export function billingService(config: MeterConfig & { enforced: boolean; paused
     return { amountUsd: _sum.amountUsd ?? 0, events: _count._all };
   }
 
-  return { account, planOf, periodOf, limits, check, summary, billed, ledger, meter: meterSince, enforced: config.enforced };
+  return { account, planOf, periodOf, limits, check, summary, billed, ledger, meter: meterSince, enforced: config.enforced, /** Rupees for a dollar when usage is shown in rupees (a wallet), else null. */ usdToInr: () => (config.wallet ? (config.prices.usdToInr ?? 88) : null) };
 }

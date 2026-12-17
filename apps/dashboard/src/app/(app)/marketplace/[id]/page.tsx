@@ -5,11 +5,13 @@ import { ArrowLeft, Flag, Star } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { formatDate } from "@/components/employees/meta";
 import { InstallSheet } from "@/components/marketplace/install";
 import { errorText, installsLabel, priceLabel, Rating } from "@/components/marketplace/meta";
+import { SAMPLE_VERSION } from "@/components/marketplace/samples";
 import { Markdown } from "@/components/markdown";
-import { ErrorState, LoadingState, PageHeader } from "@/components/states";
+import { ErrorState, PageHeader } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,6 +22,26 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApi, useApiQuery } from "@/lib/api";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
+
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: ListingDetail = {
+  id: "sample",
+  publisher: "Sample publisher",
+  name: SAMPLE_VERSION.name,
+  description: SAMPLE_VERSION.description,
+  category: SAMPLE_VERSION.category,
+  industry: SAMPLE_VERSION.industry,
+  version: SAMPLE_VERSION.version,
+  pricing: SAMPLE_VERSION.pricing,
+  rating: 4.5,
+  ratingCount: 3,
+  installs: 12,
+  latest: SAMPLE_VERSION,
+  history: [SAMPLE_VERSION],
+  reviews: [],
+  installed: false,
+  connectedIntegrations: [],
+};
 
 const REPORT_REASONS = {
   malicious: "Malicious behavior",
@@ -109,122 +131,125 @@ function ReportDialog({ listingId, open, onOpenChange }: { listingId: string; op
 export default withWorkspace(function ListingPage({ workspace }) {
   const { id } = useParams<{ id: string }>();
   const isAdmin = useIsAdmin();
-  const { data, error, reload } = useApiQuery<ListingDetail>(`/marketplace/listings/${id}`);
+  const { data: listing, error, reload } = useApiQuery<ListingDetail>(`/marketplace/listings/${id}`);
   const [installing, setInstalling] = useState(false);
   const [reporting, setReporting] = useState(false);
   if (error) return <ErrorState message={error.message} onRetry={reload} />;
-  if (!data) return <LoadingState />;
+  const data = listing ?? SAMPLE;
   const v = data.latest;
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/marketplace">
-            <ArrowLeft />
-            Marketplace
-          </Link>
-        </Button>
-      </div>
-      <PageHeader title={data.name} description={`by ${data.publisher} · version ${data.version} · ${priceLabel(data.pricing)} · ${installsLabel(data.installs)}`}>
-        <Button variant="ghost" onClick={() => setReporting(true)}>
-          <Flag />
-          Report
-        </Button>
-        {isAdmin && <Button onClick={() => setInstalling(true)}>{data.installed ? "Install again" : "Install"}</Button>}
-      </PageHeader>
-
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>About</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <p className="text-sm">{data.description}</p>
-              {v.documentation && <Markdown>{v.documentation}</Markdown>}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Reviews</CardTitle>
-              <Rating rating={data.rating} count={data.ratingCount} />
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              {data.reviews.length === 0 && <p className="text-sm text-muted-foreground">No reviews yet.</p>}
-              {data.reviews.map((r, i) => (
-                <div key={i} className="flex flex-col gap-1 border-b pb-3 last:border-0">
-                  <span className="flex items-center gap-0.5" aria-label={`${r.rating} of 5 stars`}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <Star key={n} aria-hidden className={n <= r.rating ? "size-4 fill-warning text-warning" : "size-4 text-muted-foreground"} />
-                    ))}
-                    {r.mine && <Badge variant="secondary" className="ml-2">Yours</Badge>}
-                  </span>
-                  {r.body && <p className="text-sm">{r.body}</p>}
-                  <span className="text-xs text-muted-foreground">{formatDate(r.createdAt)}</span>
-                </div>
-              ))}
-              {isAdmin && data.installed && <ReviewForm listingId={data.id} onDone={reload} />}
-            </CardContent>
-          </Card>
-        </div>
-
+    <>
+      <Skullet loading={!listing} id="marketplace-listing" label="Loading the template">
         <div className="flex flex-col gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Details</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4 text-sm">
-              <div className="flex flex-wrap gap-1.5">
-                <Badge variant="secondary">{MARKETPLACE_CATEGORIES[data.category]}</Badge>
-                <Badge variant="outline">{MARKETPLACE_INDUSTRIES[data.industry]}</Badge>
-              </div>
-              {v.capabilities.length > 0 && (
-                <div>
-                  <p className="font-medium">Capabilities</p>
-                  <ul className="list-disc pl-5 text-muted-foreground">
-                    {v.capabilities.map((c) => (
-                      <li key={c}>{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div>
-                <p className="font-medium">Tools it asks for</p>
-                <p className="text-muted-foreground">{v.requiredPermissions.join(", ") || "None"}</p>
-              </div>
-              <div>
-                <p className="font-medium">Integrations</p>
-                <p className="text-muted-foreground">{v.requiredIntegrations.map((t) => PROVIDER_TYPE_LABELS[t as ProviderType]).join(", ") || "None"}</p>
-              </div>
-              {v.configSchema.length > 0 && (
-                <div>
-                  <p className="font-medium">Settings you fill in</p>
-                  <p className="text-muted-foreground">{v.configSchema.map((f) => f.label).join(", ")}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Versions</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 text-sm">
-              {data.history.map((h) => (
-                <div key={h.id}>
-                  <p className="font-medium">
-                    {h.version} <span className="font-normal text-muted-foreground">· {formatDate(h.createdAt)}</span>
-                  </p>
-                  {h.changelog && <p className="whitespace-pre-wrap text-muted-foreground">{h.changelog}</p>}
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+          <div>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/marketplace">
+                <ArrowLeft />
+                Marketplace
+              </Link>
+            </Button>
+          </div>
+          <PageHeader title={data.name} description={`by ${data.publisher} · version ${data.version} · ${priceLabel(data.pricing)} · ${installsLabel(data.installs)}`}>
+            <Button variant="ghost" onClick={() => setReporting(true)}>
+              <Flag />
+              Report
+            </Button>
+            {isAdmin && <Button onClick={() => setInstalling(true)}>{data.installed ? "Install again" : "Install"}</Button>}
+          </PageHeader>
 
-      {isAdmin && <InstallSheet listing={data} workspaceId={workspace.id} open={installing} onOpenChange={setInstalling} />}
+          <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+            <div className="flex min-w-0 flex-col gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>About</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-4">
+                  <p className="text-sm">{data.description}</p>
+                  {v.documentation && <Markdown>{v.documentation}</Markdown>}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Reviews</CardTitle>
+                  <Rating rating={data.rating} count={data.ratingCount} />
+                </CardHeader>
+                <CardContent className="flex flex-col gap-4">
+                  {data.reviews.length === 0 && <p className="text-sm text-muted-foreground">No reviews yet.</p>}
+                  {data.reviews.map((r, i) => (
+                    <div key={i} className="flex flex-col gap-1 border-b pb-3 last:border-0">
+                      <span className="flex items-center gap-0.5" aria-label={`${r.rating} of 5 stars`}>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star key={n} aria-hidden className={n <= r.rating ? "size-4 fill-warning text-warning" : "size-4 text-muted-foreground"} />
+                        ))}
+                        {r.mine && <Badge variant="secondary" className="ml-2">Yours</Badge>}
+                      </span>
+                      {r.body && <p className="text-sm">{r.body}</p>}
+                      <span className="text-xs text-muted-foreground">{formatDate(r.createdAt)}</span>
+                    </div>
+                  ))}
+                  {isAdmin && data.installed && <ReviewForm listingId={data.id} onDone={reload} />}
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="flex flex-col gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Details</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-4 text-sm">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge variant="secondary">{MARKETPLACE_CATEGORIES[data.category]}</Badge>
+                    <Badge variant="outline">{MARKETPLACE_INDUSTRIES[data.industry]}</Badge>
+                  </div>
+                  {v.capabilities.length > 0 && (
+                    <div>
+                      <p className="font-medium">Capabilities</p>
+                      <ul className="list-disc pl-5 text-muted-foreground">
+                        {v.capabilities.map((c) => (
+                          <li key={c}>{c}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div>
+                    <p className="font-medium">Tools it asks for</p>
+                    <p className="text-muted-foreground">{v.requiredPermissions.join(", ") || "None"}</p>
+                  </div>
+                  <div>
+                    <p className="font-medium">Integrations</p>
+                    <p className="text-muted-foreground">{v.requiredIntegrations.map((t) => PROVIDER_TYPE_LABELS[t as ProviderType]).join(", ") || "None"}</p>
+                  </div>
+                  {v.configSchema.length > 0 && (
+                    <div>
+                      <p className="font-medium">Settings you fill in</p>
+                      <p className="text-muted-foreground">{v.configSchema.map((f) => f.label).join(", ")}</p>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Versions</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3 text-sm">
+                  {data.history.map((h) => (
+                    <div key={h.id}>
+                      <p className="font-medium">
+                        {h.version} <span className="font-normal text-muted-foreground">· {formatDate(h.createdAt)}</span>
+                      </p>
+                      {h.changelog && <p className="whitespace-pre-wrap text-muted-foreground">{h.changelog}</p>}
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </div>
+      </Skullet>
+      {isAdmin && listing && <InstallSheet listing={listing} workspaceId={workspace.id} open={installing} onOpenChange={setInstalling} />}
       <ReportDialog listingId={data.id} open={reporting} onOpenChange={setReporting} />
-    </div>
+    </>
   );
 });

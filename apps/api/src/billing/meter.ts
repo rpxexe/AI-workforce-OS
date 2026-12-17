@@ -6,9 +6,10 @@
 //   ChannelMessage, WhatsApp template, sent             -> provider        whatsapp_template, per country, platform numbers only
 //   ConversationMessage, ASSISTANT                      -> message
 //   Call with its duration, settled 10 minutes          -> voice_minutes   priced per minute on the platform's lines
-//   ToolExecution that ran (succeeded or failed)        -> tool_call
-//   WorkflowExecution                                   -> workflow_run
-//   Files in the platform's storage, once a UTC day     -> provider        a 30th of the price of a GB for a month
+//   ToolExecution that ran (succeeded or failed)        -> tool_call       a fee when it succeeded
+//   WorkflowExecution                                   -> workflow_run    a fee
+//   WhatsApp through Twilio or Telnyx, each message     -> provider        whatsapp_carrier, what they take on top of Meta
+//   Files in our storage or database, once a UTC day    -> provider        a 30th of the price of a GB for a month
 //
 // Each ledger id is "<sourceType>:<sourceId>" and every insert is ON CONFLICT DO NOTHING, so metering the same
 // rows again (a retry, the sweep after a limit check, two API processes) never counts anything twice. Rows are
@@ -17,7 +18,7 @@ import { Prisma, prisma } from "@workforce/database";
 import { estimateBroadcast, EVALUATION_CHANNEL, TEMPLATE_CATEGORIES, type TemplateCategory } from "@workforce/shared";
 
 /** USD unit prices for the platform's own providers when they report no cost; null: unknown (not billed). */
-export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null; /** Flat USD per WhatsApp template send; unset or null: Meta's table price by country. */ whatsappTemplatePerSend?: number | null; /** Platform fees on the customer's own accounts, charged without the markup; unset: none. */ ownCallPerMinute?: number; ownMessage?: number; /** Rupees the wallet pays for a dollar of usage. */ usdToInr?: number };
+export type UnitPrices = { sttPerMinute: number | null; ttsPer1kChars: number | null; callPerMinute: number | null; /** Browser calls (provider "web"); unset: free. */ webCallPerMinute?: number; /** Human bridge minutes (no AI); unset: callPerMinute. */ bridgePerMinute?: number | null; emailPerSend: number | null; smsPerSend: number | null; /** Flat USD per WhatsApp template send; unset or null: Meta's table price by country. */ whatsappTemplatePerSend?: number | null; /** Platform fees on the customer's own accounts, charged without the markup; unset: none. */ ownCallPerMinute?: number; ownMessage?: number; /** Platform fees, charged without the markup; unset: none. */ toolCall?: number; workflowRun?: number; /** The fee of Twilio or Telnyx per WhatsApp message; unset: none. */ whatsappCarrierPerMessage?: number; /** Files kept in the database; unset: free. */ databaseGbMonth?: number; /** Rupees the wallet pays for a dollar of usage. */ usdToInr?: number };
 export type MeterConfig = { markup: number; prices: UnitPrices };
 
 // A call's duration can still change right after it ends (the provider's billed length replaces our estimate).
@@ -95,28 +96,40 @@ export async function meter(organizationId: string | null, since: Date, { markup
       ON CONFLICT ("id") DO NOTHING`,
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
-      SELECT 'tool_execution:' || t.id, t."organizationId", t."workspaceId", 'tool_call', 1, 'tool_execution', t.id, NULL, NULL,
+      SELECT 'tool_execution:' || t.id, t."organizationId", t."workspaceId", 'tool_call', 1, 'tool_execution', t.id, NULL, CASE WHEN t.status = 'SUCCEEDED' THEN ${prices.toolCall ?? null}::float8 END,
              jsonb_build_object('tool', t.tool, 'status', t.status, 'conversationId', t."conversationId", 'employeeId', t."employeeId"), t."createdAt"
       FROM "ToolExecution" t
       WHERE t.status IN ('SUCCEEDED', 'FAILED') AND t."createdAt" >= ${since} ${org(Prisma.sql`t."organizationId"`)}
       ON CONFLICT ("id") DO NOTHING`,
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
-      SELECT 'workflow_execution:' || w.id, w."organizationId", w."workspaceId", 'workflow_run', 1, 'workflow_execution', w.id, NULL, NULL,
+      SELECT 'workflow_execution:' || w.id, w."organizationId", w."workspaceId", 'workflow_run', 1, 'workflow_execution', w.id, NULL, ${prices.workflowRun ?? null}::float8,
              jsonb_build_object('workflowId', w."workflowId", 'startedBy', w."startedBy"), w."createdAt"
       FROM "WorkflowExecution" w
       WHERE w."createdAt" >= ${since} ${org(Prisma.sql`w."organizationId"`)}
       ON CONFLICT ("id") DO NOTHING`,
+    // Besides Meta's price of a template: these two take a fee for every message, in and out. An id of its own, so a template has both.
+    prices.whatsappCarrierPerMessage
+      ? prisma.$executeRaw`
+      INSERT INTO "UsageEvent" ${columns}
+      SELECT 'whatsapp_carrier:' || m.id, m."organizationId", m."workspaceId", 'provider', 1, 'channel_message', m.id,
+             ${prices.whatsappCarrierPerMessage}::float8, ${prices.whatsappCarrierPerMessage}::float8 * ${multiplier}::float8,
+             jsonb_build_object('providerType', 'whatsapp_carrier', 'provider', c.config->>'provider', 'direction', m.direction, 'employeeId', m."employeeId"), m."createdAt"
+      FROM "ChannelMessage" m JOIN "EmployeeChannel" c ON c.id = m."channelId"
+      WHERE m.channel = 'whatsapp' AND c.config->>'provider' IN ('twilio', 'telnyx') AND c.config->>'connectionId' IS NULL
+        AND (m.direction = 'INBOUND' OR m.status NOT IN ('FAILED', 'PENDING')) AND m."createdAt" >= ${since} ${org(Prisma.sql`m."organizationId"`)}
+      ON CONFLICT ("id") DO NOTHING`
+      : 0,
     whatsappTemplates(organizationId, since, multiplier, prices.whatsappTemplatePerSend ?? null),
     // Only the sweep over everyone: it adds up every file, too much to do before each message.
-    organizationId ? 0 : storedFiles(multiplier),
+    organizationId ? 0 : storedFiles(multiplier, prices.databaseGbMonth ?? 0),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
 
-/** Today's share of what each organization keeps in the platform's storage, at the price saved with that storage. */
-async function storedFiles(multiplier: number) {
-  if ((await prisma.platformProvider.count({ where: { type: "storage" } })) === 0) return 0;
+/** Today's share of what each organization keeps in the platform's storage, at the price saved with that storage, or in the database. */
+async function storedFiles(multiplier: number, databaseGbMonth: number) {
+  if (!databaseGbMonth && (await prisma.platformProvider.count({ where: { type: "storage" } })) === 0) return 0;
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
   return prisma.$executeRaw`
@@ -124,10 +137,12 @@ async function storedFiles(multiplier: number) {
     SELECT 'storage:' || f.org || ':' || ${day}, f.org, 'provider', sum(f.gb), 'storage', ${day}, sum(f.gb * f.price) / 30, sum(f.gb * f.price) / 30 * ${multiplier}::float8,
            jsonb_build_object('providerType', 'storage'), ${now}
     FROM (
-      SELECT s.org, s.bytes / 1e9::float8 AS gb, (p.configuration->>'costPerUnit')::float8 AS price
+      SELECT s.org, s.bytes / 1e9::float8 AS gb, CASE WHEN s.place IS NULL THEN ${databaseGbMonth}::float8 ELSE (p.configuration->>'costPerUnit')::float8 END AS price
       FROM (SELECT "organizationId" AS org, "storageConnectionId" AS place, "sizeBytes"::float8 AS bytes FROM "KnowledgeDocument"
             UNION ALL SELECT "organizationId", "storageConnectionId", "sizeBytes"::float8 FROM "CallRecording") s
-      JOIN "PlatformProvider" p ON p.id = s.place AND p.type = 'storage'
+      LEFT JOIN "PlatformProvider" p ON p.id = s.place AND p.type = 'storage'
+      -- Files in the customer's own storage have a place that is not ours.
+      WHERE p.id IS NOT NULL OR (s.place IS NULL AND ${databaseGbMonth}::float8 > 0)
     ) f
     GROUP BY f.org
     ON CONFLICT ("id") DO NOTHING`;
@@ -194,6 +209,10 @@ export function meterConfigFromEnv(env: Record<string, string | undefined> = pro
       whatsappTemplatePerSend: num("BILLING_PRICE_WHATSAPP_TEMPLATE"),
       ownCallPerMinute: num("BILLING_FEE_OWN_CALL_MINUTE") ?? 0.02,
       ownMessage: num("BILLING_FEE_OWN_MESSAGE") ?? 0.002,
+      toolCall: num("BILLING_FEE_TOOL_CALL") ?? 0.001,
+      workflowRun: num("BILLING_FEE_WORKFLOW_RUN") ?? 0.002,
+      whatsappCarrierPerMessage: num("BILLING_PRICE_WHATSAPP_CARRIER") ?? 0.005,
+      databaseGbMonth: num("BILLING_PRICE_DATABASE_GB") ?? 0.35,
       usdToInr: num("BILLING_USD_TO_INR") || 88,
     },
   };
