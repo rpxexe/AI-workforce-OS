@@ -23,7 +23,7 @@ const RESULT_CHARS = 12_000;
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
 const idInput = z.object({ id: z.string().regex(/^[\w-]{1,64}$/) });
 
-/** The headers that carry who is asking (Clerk's bearer token or session cookie; the test headers in tests). */
+/** The headers that carry who is asking (the bearer token; the test headers in tests). */
 const IDENTITY_HEADERS = ["authorization", "cookie", "x-test-user", "x-test-org", "x-test-role"];
 
 type Tool = ToolSpec & { path: (workspaceId: string, input: unknown) => string };

@@ -1,6 +1,5 @@
 "use client";
 
-import { useAuth, useOrganization } from "@clerk/nextjs";
 import type { MemberPhoneInfo } from "@workforce/shared";
 import { useState, type FormEvent } from "react";
 import { LoadingState } from "@/components/states";
@@ -9,24 +8,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { useApi, useApiQuery } from "@/lib/api";
+import { useAuth } from "@/lib/auth-client";
+import { useMemberships } from "@/lib/members";
 import { useIsAdmin } from "@/lib/workspace";
 
 export type TeamMember = { userId: string; name: string; email: string; phone: string | null };
 
-/** The organization's members (from Clerk) with the phones they take bridge calls on; undefined while loading. */
+/** The organization's members with the phones they take bridge calls on; undefined while loading. */
 export function useTeam(enabled = true) {
-  // shortcut: the first 100 members, page when an organization has more
-  const { memberships } = useOrganization({ memberships: enabled ? { pageSize: 100 } : undefined });
+  const { memberships, error } = useMemberships(enabled);
   const phones = useApiQuery<MemberPhoneInfo[]>(enabled ? "/member-phones" : null);
   const team: TeamMember[] | undefined =
-    memberships?.data && phones.data
-      ? memberships.data.flatMap(({ publicUserData: u }) =>
-          u?.userId
-            ? [{ userId: u.userId, name: [u.firstName, u.lastName].filter(Boolean).join(" ") || u.identifier, email: u.identifier, phone: phones.data!.find((p) => p.userId === u.userId)?.phone ?? null }]
-            : [],
-        )
+    memberships && phones.data
+      ? memberships.map((m) => ({ userId: m.userId, name: m.user.name, email: m.user.email, phone: phones.data!.find((p) => p.userId === m.userId)?.phone ?? null }))
       : undefined;
-  return { team, error: phones.error, reload: phones.reload };
+  return { team, error: error ?? phones.error, reload: phones.reload };
 }
 
 function MemberPhone({ person, canEdit, onSaved }: { person: TeamMember; canEdit: boolean; onSaved: () => void }) {

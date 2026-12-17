@@ -1,12 +1,8 @@
 // Phase 19: platform administration. Every organization with its plan, usage, limits and health; suspend and reinstate; custom
-// limits; delete (through Clerk); usage across organizations; platform health; the audit log. These are the only routes allowed
-// to query across organizations, and every one requires a platform admin session (auth.ts, never Clerk). They return counts,
-// metadata, provider connection names and hints, and Clerk members; never messages, customer memory or profiles, document
+// limits; delete; usage across organizations; platform health; the audit log. These are the only routes allowed
+// to query across organizations, and every one requires a platform admin session (auth.ts, never customer sign-in). They return counts,
+// metadata, provider connection names and hints, and members; never messages, customer memory or profiles, document
 // contents, transcripts or decrypted secrets.
-// Deleting goes through Clerk: the platform deletes the organization there, and Clerk's webhook deletes the rows here (so deleting
-// in Clerk's own dashboard works the same way).
-import { createClerkClient } from "@clerk/fastify";
-import { svixVerify } from "@workforce/channels";
 import { Prisma, prisma } from "@workforce/database";
 import {
   deleteOrganizationSchema,
@@ -36,38 +32,9 @@ import { httpError, type Authenticate } from "../auth.ts";
 import type { BillingService } from "../billing/service.ts";
 import { cursorQuery, keysetQuery, pagingContext } from "../cursor.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
-import { platformAdmin, platformAudit, type PlatformActor } from "./auth.ts";
+import { deleteOrganization, PAYING, type DropFiles } from "../workspaces.ts";
+import { platformAdmin, platformAudit, platformOwner, platformPermission, type PlatformActor } from "./auth.ts";
 
-/** What the platform asks Clerk: deleting an organization, and its members. */
-export type ClerkAdmin = {
-  deleteOrganization: (organizationId: string) => Promise<void>;
-  members: (organizationId: string) => Promise<{ name: string | null; email: string | null; role: string }[]>;
-};
-
-export function clerkAdminFromEnv(): ClerkAdmin | null {
-  const secretKey = process.env.CLERK_SECRET_KEY;
-  if (!secretKey) return null;
-  const clerk = createClerkClient({ secretKey });
-  return {
-    async deleteOrganization(id) {
-      // Already gone in Clerk is fine: its webhook (or a retry) removes the rows.
-      await clerk.organizations.deleteOrganization(id).catch((err: { status?: number }) => {
-        if (err?.status !== 404) throw err;
-      });
-    },
-    async members(organizationId) {
-      // shortcut: the first 100 members only; page with offset if an organization ever has more.
-      const { data } = await clerk.organizations.getOrganizationMembershipList({ organizationId, limit: 100 });
-      return data.map((m) => ({
-        name: [m.publicUserData?.firstName, m.publicUserData?.lastName].filter(Boolean).join(" ") || null,
-        email: m.publicUserData?.identifier ?? null,
-        role: m.role,
-      }));
-    },
-  };
-}
-
-const PAYING = ["active", "trialing", "past_due"];
 const DAY_MS = 86_400_000;
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const idParams = z.object({ id: z.string().min(1).max(200) });
@@ -87,9 +54,9 @@ const planWhere = (plan: PlanId): Prisma.OrganizationWhereInput =>
 export function platformRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { clerk: ClerkAdmin | null; clerkWebhookSecret: string | null; billing: BillingService; jobBackend: () => string },
+  deps: { billing: BillingService; jobBackend: () => string; dropFiles: DropFiles },
 ) {
-  const { clerk, billing } = deps;
+  const { billing } = deps;
 
   // A suspended organization's members can sign in and read; every write is refused (the guards' member() and admin() callers).
   app.addHook("preHandler", async (req) => {
@@ -98,11 +65,18 @@ export function platformRoutes(
     if (orgId && (await suspended(orgId))) throw httpError(403, SUSPENDED_MESSAGE);
   });
 
-  const toAudit = async (rows: Prisma.PlatformAuditLogGetPayload<object>[]): Promise<PlatformAuditEntry[]> => {
-    const admins = await prisma.platformAdmin.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId))] } }, select: { id: true, email: true } });
+  const toAudit = async (rows: Prisma.PlatformAuditLogGetPayload<object>[], owner: boolean): Promise<PlatformAuditEntry[]> => {
+    const actors = [...new Set(rows.map((r) => r.actorId))];
+    const admins = await prisma.platformAdmin.findMany({ where: { id: { in: actors } }, select: { id: true, email: true } });
     const emails = new Map(admins.map((a) => [a.id, a.email]));
+    const gone = actors.filter((id) => !emails.has(id));
+    if (gone.length) {
+      const deleted = await prisma.platformAuditLog.findMany({ where: { action: "admin_deleted", OR: gone.map((id) => ({ detail: { path: ["adminId"], equals: id } })) }, select: { detail: true } });
+      for (const { detail } of deleted as { detail: { adminId: string; email: string } }[]) emails.set(detail.adminId, `${detail.email} (deleted)`);
+    }
     return rows.map((r) => {
-      const detail = r.detail as Record<string, unknown> | null;
+      // Prices are for owners only: staff see that they changed, not to what.
+      const detail = r.action === "prices_changed" && !owner ? null : (r.detail as Record<string, unknown> | null);
       return {
         id: r.id,
         actorId: r.actorId,
@@ -235,7 +209,7 @@ export function platformRoutes(
         orderBy: [{ providerType: "asc" }, { displayName: "asc" }],
         select: { id: true, displayName: true, providerType: true, providerId: true, credentialHints: true, status: true, isDefault: true },
       }),
-      clerk ? clerk.members(organizationId).catch((err: unknown) => (req.log.warn({ err, organizationId }, "Listing Clerk members failed"), null)) : null,
+      prisma.member.findMany({ where: { organizationId }, orderBy: { createdAt: "asc" }, select: { role: true, user: { select: { name: true, email: true } } } }),
     ]);
     // The view is audited before the audit list is read, so it shows itself.
     await platformAudit(prisma, { actorId: actor.adminId, action: "viewed_detail", ip: req.ip, organizationId, detail: { organizationName: org.name } });
@@ -283,7 +257,7 @@ export function platformRoutes(
       workspaceList: workspaces.map((w) => ({ id: w.id, name: w.name, employees: w._count.employees, conversations: w._count.conversations })),
       counts: { conversations, customers, knowledgeDocuments, calls, workflows, channels, apiKeys, webhookEndpoints, marketplaceListings },
       failures: { documents, toolCalls, workflowRuns, webhookDeliveries, evaluations },
-      members,
+      members: members.map((m) => ({ ...m.user, role: m.role })),
       providers: connections.map((c) => ({
         id: c.id,
         name: c.displayName,
@@ -293,7 +267,7 @@ export function platformRoutes(
         status: c.status,
         isDefault: c.isDefault,
       })),
-      audit: await toAudit(auditRows),
+      audit: await toAudit(auditRows, actor.role === "OWNER"),
     };
   });
 
@@ -315,7 +289,7 @@ export function platformRoutes(
   };
 
   app.post("/platform/organizations/:id/suspend", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "suspend");
     const { id } = idParams.parse(req.params);
     const { reason } = suspendSchema.parse(req.body);
     return change(req, actor, id, "suspend", async (tx) => {
@@ -329,7 +303,7 @@ export function platformRoutes(
   });
 
   app.post("/platform/organizations/:id/reinstate", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "suspend");
     const { id } = idParams.parse(req.params);
     return change(req, actor, id, "reinstate", async (tx) => {
       const { count } = await tx.organization.updateMany({
@@ -342,7 +316,7 @@ export function platformRoutes(
   });
 
   app.put("/platform/organizations/:id/limits", async (req) => {
-    const actor = await platformAdmin(req);
+    const actor = await platformPermission(req, "limits");
     const { id } = idParams.parse(req.params);
     const { overrides } = limitOverridesSchema.parse(req.body);
     return change(req, actor, id, "set_limits", async (tx) => {
@@ -354,23 +328,12 @@ export function platformRoutes(
     });
   });
 
-  // Deletes the organization in Clerk; Clerk's webhook then deletes the rows here (organization.deleted below).
-  app.delete("/platform/organizations/:id", async (req, reply) => {
-    const actor = await platformAdmin(req);
+  app.delete("/platform/organizations/:id", async (req) => {
+    const actor = await platformOwner(req);
     const { id } = idParams.parse(req.params);
     const { confirmName } = deleteOrganizationSchema.parse(req.body ?? {});
-    const org = await prisma.organization.findUnique({ where: { id }, include: { billingAccount: true } });
-    if (!org) throw httpError(404, "Organization not found");
-    if (confirmName.trim() !== org.name) throw httpError(400, "Type the organization's name to confirm");
-    const a = org.billingAccount;
-    // Deleting would drop the only link to a subscription Stripe keeps charging.
-    if (a?.stripeSubscriptionId && PAYING.includes(a.status) && !a.cancelAtPeriodEnd)
-      throw httpError(409, "This organization has an active subscription. Cancel it in Stripe first.");
-    if (!clerk) throw httpError(503, "Clerk is not configured on this server");
-    // Audited before the Clerk call, so a deletion is recorded even if this process dies after Clerk deleted it.
-    await platformAudit(prisma, { actorId: actor.adminId, action: "delete_requested", ip: req.ip, organizationId: id, detail: { organizationName: org.name, plan: a ? billing.planOf(a) : "free" } });
-    await clerk.deleteOrganization(id);
-    return reply.code(202).send({ ok: true });
+    await deleteOrganization(id, confirmName, { actorId: actor.adminId, ip: req.ip }, deps.dropFiles);
+    return { ok: true };
   });
 
   // ---- across organizations ----
@@ -446,7 +409,7 @@ export function platformRoutes(
   });
 
   app.get("/platform/audit", async (req): Promise<PlatformAuditPage> => {
-    await platformAdmin(req);
+    const actor = await platformAdmin(req);
     const { organizationId, category, ...paging } = z
       .object({ organizationId: z.string().max(200).optional(), category: z.enum(Object.keys(PLATFORM_AUDIT_CATEGORIES) as [PlatformAuditCategory, ...PlatformAuditCategory[]]).optional(), ...cursorQuery })
       .parse(req.query);
@@ -458,35 +421,6 @@ export function platformRoutes(
       take: k.take,
     });
     const { page, nextCursor, prevCursor } = k.page(rows, (r) => r.createdAt);
-    return { data: await toAudit(page), nextCursor, prevCursor };
-  });
-
-  // Clerk's webhook (Svix-signed, 5-minute tolerance): organization names, and the one place an organization's rows are deleted,
-  // whichever side started the deletion. Unknown events are ignored; every event is idempotent.
-  void app.register(async (hooks) => {
-    hooks.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
-    hooks.post("/webhooks/clerk", async (req) => {
-      if (!deps.clerkWebhookSecret) throw httpError(503, "CLERK_WEBHOOK_SIGNING_SECRET is not set");
-      const raw = typeof req.body === "string" ? req.body : "";
-      if (!svixVerify(deps.clerkWebhookSecret, req.headers, raw)) throw httpError(400, "Invalid signature");
-      const event = z.object({ type: z.string(), data: z.object({ id: z.string().optional(), name: z.string().optional() }).loose() }).parse(JSON.parse(raw));
-      const { id, name } = event.data;
-      if (!id) return { ok: true };
-      if (event.type === "organization.deleted") {
-        // Every tenant table cascades from Organization. A retried event finds nothing.
-        await prisma.$transaction(async (tx) => {
-          const org = await tx.organization.findUnique({ where: { id }, select: { name: true } });
-          if (!org) return;
-          await tx.organization.delete({ where: { id } });
-          await platformAudit(tx, { actorId: "clerk-webhook", action: "deleted", organizationId: id, detail: { organizationName: org.name } });
-        });
-      } else if (event.type === "organization.created" && name) {
-        // Same insert as the first signed-in request (workspaces.ts), which then adds the default workspace.
-        await prisma.organization.createMany({ data: [{ id, name }], skipDuplicates: true });
-      } else if (event.type === "organization.updated" && name) {
-        await prisma.organization.updateMany({ where: { id }, data: { name } });
-      }
-      return { ok: true };
-    });
+    return { data: await toAudit(page, actor.role === "OWNER"), nextCursor, prevCursor };
   });
 }

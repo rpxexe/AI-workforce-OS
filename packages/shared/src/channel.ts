@@ -197,7 +197,7 @@ export type EmployeeChannels = {
   /** The WhatsApp providers the server has credentials for; numbers can be saved either way. */
   whatsappProviders: WhatsAppProviderName[];
   /** The email provider that delivers replies; null means test mode (replies are logged, not delivered). */
-  emailProvider: "resend" | null;
+  emailProvider: string | null;
   /** Where to point Resend's webhook (received mail and delivery events), when Resend is configured. */
   emailWebhookUrl: string | null;
 };

@@ -26,7 +26,7 @@ export type ConversationMessage = {
   role: "USER" | "ASSISTANT" | "AGENT";
   content: string;
   createdAt: string;
-  /** AGENT messages: the Clerk user who wrote it. */
+  /** AGENT messages: the user who wrote it. */
   authorId: string | null;
   /** Assistant messages only: the employee version that answered, and what the reply cost. */
   employeeVersion: number | null;

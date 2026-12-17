@@ -1,5 +1,5 @@
+import { randomUUID } from "node:crypto";
 import { recordingLink } from "./voice/bridge.ts";
-import { clerkPlugin } from "@clerk/fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import {
@@ -28,7 +28,8 @@ import { speechTestRoutes } from "./speech-test.ts";
 import { voiceCloneRoutes } from "./voices.ts";
 import { providerRoutes } from "./providers/routes.ts";
 import { providerService } from "./providers/service.ts";
-import { clerkAuthenticate, type Authenticate } from "./auth.ts";
+import type { Authenticate } from "./auth.ts";
+import { identityFromEnv, type CustomerIdentity } from "./identity.ts";
 import { channelRoutes } from "./channels/routes.ts";
 import { smsRoutes } from "./channels/sms.ts";
 import { channelService, whatsappProviderOf, type ChannelRow } from "./channels/service.ts";
@@ -62,7 +63,8 @@ import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-ru
 import { bullmqJobs, inlineJobs, type JobDefinitions, type JobEvents, type JobName, type Jobs, type Schedule, type Steps } from "./jobs.ts";
 import { knowledgeRoutes } from "./knowledge.ts";
 import { deleteExpiredPlatformAuth, platformAuthRoutes, platformKeysFromEnv, type PlatformKeys } from "./platform/auth.ts";
-import { clerkAdminFromEnv, platformRoutes, type ClerkAdmin } from "./platform/routes.ts";
+import { platformDefaults, platformDefaultsRoutes, type PlatformMail } from "./platform/defaults.ts";
+import { platformRoutes } from "./platform/routes.ts";
 import { marketplaceConfigFromEnv, marketplaceRoutes, type MarketplaceConfig } from "./marketplace.ts";
 import { developerRoutes } from "./public/manage.ts";
 import { publicRoutes } from "./public/routes.ts";
@@ -90,7 +92,7 @@ import { broadcastRoutes } from "./broadcasts.ts";
 import { callBus, type CallBus } from "./voice/bus.ts";
 import { voiceRoutes, type VoiceConfig } from "./voice/routes.ts";
 import { workflowRoutes } from "./workflows.ts";
-import { workspaceRoutes } from "./workspaces.ts";
+import { workspaceRoutes, type DropFiles } from "./workspaces.ts";
 import { agentPresence, customerPresence, liveRoutes, type LiveBus } from "./live.ts";
 import { localShared, redisShared } from "./shared.ts";
 
@@ -103,11 +105,13 @@ const WEBHOOK_TICK_MS = 5_000;
 
 /**
  * `authenticate`, `provider`, `embedder`, `memory`, `toolFetch` and `aiTimeoutMs` exist so tests can supply identities, fake models and a fake network;
- * the server always uses Clerk and the provider configured in .env.
+ * the server always uses identity.ts and the provider configured in .env.
  */
 export async function buildApp(
   options: {
     authenticate?: Authenticate;
+    /** Customer sign-in with its routes and request hook, for tests that sign in for real (with its `authenticate`). */
+    identity?: CustomerIdentity;
     provider?: AIProvider;
     embedder?: EmbeddingProvider;
     memory?: (provider: AIProvider, timeoutMs: number) => MemoryService;
@@ -156,8 +160,8 @@ export async function buildApp(
     webhooks?: { fetch?: typeof fetch };
     /** Phase 18: whether listings may be priced; default from .env (MARKETPLACE_MONETIZATION). Reviewers are platform admins. */
     marketplace?: MarketplaceConfig;
-    /** Phase 19: Clerk (delete, members), Clerk's webhook secret and PLATFORM_AUTH_KEY; default from .env (none in test apps). */
-    platform?: { clerk: ClerkAdmin | null; clerkWebhookSecret: string | null; keys: PlatformKeys | null };
+    /** Phase 19: PLATFORM_AUTH_KEY; default from .env (none in test apps). */
+    platform?: { keys: PlatformKeys | null; /** Test apps only: read the saved default providers, prices and controls (the database is shared with development). */ defaults?: boolean };
     /** false: no log. `stream`: log lines go there instead of stdout (tests read them). */
     logger?: boolean | { stream: { write: (line: string) => void } };
   } = {},
@@ -186,15 +190,16 @@ export async function buildApp(
       "*.token",
       "*.qrDataUrl",
       "*.otpauthUri",
+      'req.headers["x-client-ip"]',
       'res.headers["set-cookie"]',
     ],
     censor: "[redacted]",
   };
-  // Tokens that sit in the URL path (platform enrollment links, workflow hook URLs) never reach the log either.
+  // Tokens that sit in the URL (platform enrollment links, workflow hook URLs, sign-in links) never reach the log either.
   const serializers = {
     req: (req: { method: string; url: string; host?: string; ip?: string }) => ({
       method: req.method,
-      url: req.url.replace(/^(\/platform\/auth\/enroll\/|\/hooks\/workflows\/[^/]+\/)[^/?]+/, "$1[redacted]"),
+      url: req.url.replace(/^(\/platform\/auth\/enroll\/|\/hooks\/workflows\/[^/]+\/)[^/?]+/, "$1[redacted]").replace(/^(\/api\/auth\/(?:reset-password\/)?)([^?]*)(\?.*)?$/, (_, base: string, rest: string, query?: string) => `${base}${base.endsWith("reset-password/") ? "[redacted]" : rest}${query ? "?[redacted]" : ""}`),
       host: req.host,
       remoteAddress: req.ip,
     }),
@@ -217,18 +222,34 @@ export async function buildApp(
   });
   await app.register(websocket);
 
-  if (!options.authenticate) {
-    const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-    const secretKey = process.env.CLERK_SECRET_KEY;
-    const missing = [
-      !publishableKey && "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
-      !secretKey && "CLERK_SECRET_KEY",
-    ].filter(Boolean);
-    if (!publishableKey || !secretKey)
-      throw new Error(`Missing in .env: ${missing.join(", ")} (see .env.example)`);
-    await app.register(clerkPlugin, { publishableKey, secretKey });
-  }
-  const authenticate = options.authenticate ?? clerkAuthenticate;
+  // Email: Resend when RESEND_API_KEY is set; otherwise test mode everywhere (logged, not delivered).
+  // Test apps never send real email unless they pass a provider.
+  const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
+  const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
+  const envMail: PlatformMail | null = resend && emailFrom ? { sender: resend, from: emailFrom, name: "resend", cost: null } : null;
+  /** The platform's email now: an owner's saved default, else .env's Resend. */
+  const mail = () => defaults.current.email ?? envMail;
+  const publicUrl = options.publicUrl ?? (process.env.PUBLIC_URL || null);
+
+  // What every API instance must agree on (shared.ts): through Redis when REDIS_URL is set, never for test apps.
+  const shared = !options.authenticate && process.env.REDIS_URL ? redisShared(process.env.REDIS_URL, app.log) : localShared();
+  const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
+  // What owners set in the platform area: default providers, prices, sign-ups, the AI pause. Read when used, so a change needs no restart.
+  const defaults = platformDefaults({
+    enabled: options.platform?.defaults ?? !options.authenticate,
+    secret: credentialsKey,
+    previousSecret: previousSecretFromEnv(),
+    fetch: options.providerFetch?.vendor,
+    userFetch: options.providerFetch?.user,
+    create: options.byoProvider,
+    publicUrl,
+    broadcast: shared.broadcast,
+    log: app.log,
+  });
+  await defaults.refresh();
+
+  const identity = options.identity ?? (options.authenticate ? null : identityFromEnv({ dashboardOrigin, mail, log: app.log, signupsOpen: () => defaults.current.controls.signupsOpen }));
+  const authenticate = options.authenticate ?? identity!.authenticate;
 
   app.setErrorHandler((err: Error & { statusCode?: number; expose?: boolean; retryAfterSec?: number }, req, reply) => {
     if (err.retryAfterSec) reply.header("retry-after", String(err.retryAfterSec));
@@ -244,6 +265,8 @@ export async function buildApp(
     const issues = status === 400 ? (err as { issues?: ApiError["issues"] }).issues : undefined;
     return reply.code(status).send({ error: shown, ...(issues && { issues }) } satisfies ApiError);
   });
+
+  await identity?.register(app);
 
   app.get("/health", async (_req, reply): Promise<HealthResponse> => {
     const db = await prisma.$queryRaw`SELECT 1`.then(
@@ -268,36 +291,46 @@ export async function buildApp(
   // Phase 16: the usage ledger, plan limits and Stripe. Limits apply when billing is on, else nothing is limited.
   const stripeConfig = options.billing ? (options.billing.stripe ?? null) : options.authenticate ? null : stripeFromEnv();
   const stripe = stripeConfig ? stripeClient(stripeConfig) : null;
-  const meterConfig = options.billing?.meter ?? meterConfigFromEnv();
+  const envMeter = options.billing?.meter ?? meterConfigFromEnv();
+  const meterConfig: MeterConfig = {
+    get markup() {
+      return defaults.current.prices?.markup ?? envMeter.markup;
+    },
+    get prices() {
+      return defaults.current.prices ?? envMeter.prices;
+    },
+  };
   // A call minute as billed (with the markup): call-list estimates and budgets; null when no price is set.
-  const minutePriceUsd = meterConfig.prices.callPerMinute === null ? null : meterConfig.prices.callPerMinute * (1 + meterConfig.markup);
-  const billing = billingService({ ...meterConfig, enforced: options.billing?.enforced ?? stripe !== null }, app.log);
+  const minutePrice = () => (meterConfig.prices.callPerMinute === null ? null : meterConfig.prices.callPerMinute * (1 + meterConfig.markup));
+  const aiPaused = () => defaults.current.controls.aiPaused;
+  const billing = billingService(Object.assign(meterConfig, { enforced: options.billing?.enforced ?? stripe !== null, paused: aiPaused }), app.log);
   const planLimits = billing.check;
+  /** A deleted organization's files in the platform's own storage. */
+  const dropFiles: DropFiles = (files) =>
+    void (async () => {
+      for (const { storageConnectionId: id, storageKey: key } of files)
+        if (id && key) await defaults.current.buckets.get(id)?.delete(key).catch((err: unknown) => app.log.error({ err, key }, "Removing a deleted organization's file failed"));
+    })();
   // Phase 19: platform administration. First, so its suspension hook covers every route registered after it.
-  const platformConfig =
-    options.platform ??
-    (options.authenticate
-      ? { clerk: null, clerkWebhookSecret: null, keys: null }
-      : { clerk: clerkAdminFromEnv(), clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || null, keys: platformKeysFromEnv() });
-  platformAuthRoutes(app, { keys: platformConfig.keys, dashboardOrigin });
-  platformRoutes(app, authenticate, { ...platformConfig, billing, jobBackend: () => jobs.current?.backend ?? "inline" });
+  const platformKeys = options.platform ? options.platform.keys : options.authenticate ? null : platformKeysFromEnv();
+  platformAuthRoutes(app, { keys: platformKeys, dashboardOrigin });
+  platformRoutes(app, authenticate, { billing, jobBackend: () => jobs.current?.backend ?? "inline", dropFiles });
   // Test apps read fresh pages; real ones cache for 30 seconds.
   statusRoutes(app, { cacheMs: options.authenticate ? 0 : 30_000 });
   billingRoutes(app, authenticate, { billing, stripe, dashboardOrigin });
   dashboardRoutes(app, authenticate, billing);
   reportRoutes(app, authenticate);
 
-  workspaceRoutes(app, authenticate);
+  workspaceRoutes(app, authenticate, dropFiles);
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
   customerRoutes(app, authenticate);
   callViewRoutes(app, authenticate);
   callAnalyticsRoutes(app, authenticate);
   whatsappInsightsRoutes(app, authenticate);
   calendarRoutes(app, authenticate);
-  const callLists = callListRoutes(app, authenticate, { minutePriceUsd });
+  const callLists = callListRoutes(app, authenticate, { minutePrice });
   sheetRoutes(app, authenticate);
   demoLinkRoutes(app, authenticate);
-  const credentialsKey = options.credentialsKey !== undefined ? options.credentialsKey : credentialsSecretFromEnv();
   toolRoutes(app, authenticate, credentialsKey);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
@@ -314,15 +347,18 @@ export async function buildApp(
   // Built on first use, so a missing AI key fails a chat request and not the whole server.
   let provider = options.provider;
   let embedder = options.embedder;
-  /** The platform's provider: the default for organizations without a model policy, and a target policies may name. */
-  const platform: Platform = {
+  const envPlatform: Platform = {
     kind: options.provider?.name ?? (process.env.AI_PROVIDER || "openrouter"),
     get: (model) => options.provider ?? (model ? providerFromEnv({ ...process.env, AI_MODEL: model }) : (provider ??= providerFromEnv())),
   };
-  // Email: Resend when RESEND_API_KEY is set; otherwise test mode everywhere (logged, not delivered).
-  // Test apps never send real email unless they pass a provider.
-  const resend = options.email ? options.email.resend : options.authenticate ? null : resendFromEnv();
-  const emailFrom = options.email ? options.email.from : process.env.RESEND_FROM;
+  /** The platform's provider: the default for organizations without a model policy, and a target policies may name. */
+  const platform: Platform = {
+    get kind() {
+      return (defaults.current.llm ?? envPlatform).kind;
+    },
+    get: (model) => (defaults.current.llm ?? envPlatform).get(model),
+    info: (model) => defaults.current.llm?.info?.(model),
+  };
   // Workspaces' own Google Calendars (calendar-sync.ts). Google sends people back to the dashboard's Calendar page.
   // Test apps never reach Google unless they pass an OAuth client.
   const googleClient =
@@ -347,27 +383,102 @@ export async function buildApp(
     tts: ttsFromEnv(),
     ...options.voice,
   };
-  const whatsapp = options.whatsapp ?? whatsappProvidersFromEnv();
+  const envWhatsapp = options.whatsapp ?? whatsappProvidersFromEnv();
+  /** The default first, as new numbers try it first: a saved one, else .env's. A saved account replaces .env's of the same vendor. */
+  const withEnv = <T extends { name: string }>(type: "telephony" | "messaging", saved: T[], env: T[]) => {
+    const rest = env.filter((e) => !saved.some((s) => s.name === e.name));
+    return defaults.current.rows.some((r) => r.type === type && r.isDefault) ? [...saved, ...rest] : [...rest, ...saved];
+  };
+  const whatsapp = () => withEnv("messaging", defaults.current.whatsapp, envWhatsapp);
   const providers = providerService({
     secret: credentialsKey,
     previousSecret: previousSecretFromEnv(),
-    platform: { stt: platformVoice.stt, tts: platformVoice.tts, telephony: platformVoice.telephony, whatsapp, email: resend, emailFrom: resend ? (emailFrom ?? null) : null },
+    platform: {
+      get stt() {
+        return defaults.current.stt?.provider ?? platformVoice.stt;
+      },
+      get tts() {
+        return defaults.current.tts?.provider ?? platformVoice.tts;
+      },
+      get sttCost() {
+        return defaults.current.stt?.costPerUnit ?? null;
+      },
+      get ttsCost() {
+        return defaults.current.tts?.costPerUnit ?? null;
+      },
+      get telephony() {
+        return withEnv("telephony", defaults.current.telephony, platformVoice.telephony);
+      },
+      get whatsapp() {
+        return whatsapp();
+      },
+      get email() {
+        return mail();
+      },
+      get search() {
+        return defaults.current.search && { name: "tavily", ...defaults.current.search };
+      },
+      get storage() {
+        return defaults.current.storage;
+      },
+      bucket: (id) => defaults.current.buckets.get(id),
+    },
     fetch: options.providerFetch?.vendor,
     userFetch: options.providerFetch?.user,
     log: app.log,
   });
-  // What every API instance must agree on (shared.ts): through Redis when REDIS_URL is set, never for test apps.
-  const shared = !options.authenticate && process.env.REDIS_URL ? redisShared(process.env.REDIS_URL, app.log) : localShared();
+  /** The embedder in use. With an owner's saved one, what customers' documents and searches use is recorded for billing. */
+  const getEmbedder = () => {
+    const saved = defaults.current.embedding;
+    if (!saved) return (embedder ??= embeddingProviderFromEnv());
+    const { embedder: current, costPerUnit } = saved;
+    return {
+      ...current,
+      used: (scope: { organizationId: string; workspaceId: string }, tokens: number) =>
+        void prisma.aiUsage
+          .create({
+            data: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, providerType: "embedding", task: "knowledge", operation: "embed", requestId: randomUUID(), attempt: 1, provider: current.name, model: current.model, inputTokens: tokens, outputTokens: 0, costUsd: (tokens / 1e6) * costPerUnit, latencyMs: 0, success: true },
+          })
+          .catch((err: unknown) => app.log.warn({ err }, "Recording embedding usage failed")),
+    };
+  };
+  platformDefaultsRoutes(app, {
+    defaults,
+    secret: credentialsKey,
+    keys: platformKeys,
+    env: {
+      llm: envPlatform,
+      stt: platformVoice.stt,
+      tts: platformVoice.tts,
+      telephony: platformVoice.telephony,
+      whatsapp: envWhatsapp,
+      email: envMail && "resend",
+      embedder: () => (embedder ??= embeddingProviderFromEnv()),
+      meter: envMeter,
+      accounts: options.authenticate
+        ? {}
+        : {
+            "telephony/twilio": process.env.TWILIO_ACCOUNT_SID,
+            "telephony/telnyx": process.env.TELNYX_APP_ID,
+            "messaging/twilio_whatsapp": process.env.TWILIO_ACCOUNT_SID,
+            "messaging/telnyx_whatsapp": process.env.TELNYX_PUBLIC_KEY,
+          },
+    },
+    embedder: getEmbedder,
+    count: shared.count,
+    mail,
+    publicUrl,
+    dashboardOrigin,
+  });
   if (process.env.REDIS_URL && backend === "inline")
     app.log.warn("REDIS_URL is set but background jobs run in process: with several API instances, a customer's messages are ordered only per instance.");
   // Every model call in the API goes through the router: the tenant's policy, fallback, usage records.
   const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider, shared.broadcast);
   aiRoutes(app, authenticate, platform, credentialsKey);
-  const getEmbedder = () => (embedder ??= embeddingProviderFromEnv());
   const knowledgeActions = knowledgeRoutes(app, authenticate, getEmbedder, (documentId) => send("knowledge/document.uploaded", { documentId }), providers, planLimits);
   /**
    * The send_email tool's, Message steps' and handoff emails' sender: the provider that serves the request's scope, from
-   * its From address (RESEND_FROM for the platform's Resend). Test mode when none is configured: nothing is delivered.
+   * its From address (the platform's: App settings, else RESEND_FROM). Test mode when none is configured: nothing is delivered.
    */
   const CHANNEL_LABELS: Record<string, string> = { web_chat: "Web chat", whatsapp: "WhatsApp", email: "Email", voice: "Phone call", test: "Test chat", api: "API", workflow: "Workflow" };
   /** What the handover email shows about the conversation: the customer, the channel, their last message. */
@@ -402,7 +513,7 @@ export async function buildApp(
     customerEmail({ subject, body, ...(await senderNames(scope)) });
   const mailer: Mailer = {
     async send({ to, subject, text, html, idempotencyKey }, scope) {
-      const resolved = scope ? await providers.email(scope) : resend ? { sender: resend, from: emailFrom ?? null, provider: "resend" } : null;
+      const resolved = scope ? await providers.email(scope) : mail();
       if (!resolved?.from) return { messageId: idempotencyKey, testMode: true };
       const designed = html ? { text, html } : await customerDesign(subject, text, scope);
       try {
@@ -454,7 +565,7 @@ export async function buildApp(
       sendSms: smsSender((name, connectionId) => providers.telephony(name, connectionId), app.log),
       syncCrm: providers.crm,
       calendar: googleSync,
-      webSearch: webSearch({ apiKeyFor: providers.searchKey }),
+      webSearch: webSearch({ keyFor: providers.searchKey, fetch: options.providerFetch?.vendor }),
       sheetLookup: async (_scope, q) => {
         if (!credentialsKey) throw new ToolError("Sheet lookups are not set up on this server");
         let url: string | undefined;
@@ -550,11 +661,15 @@ export async function buildApp(
     credentialsKey,
     limits: { idleMs: DEFAULT_IDLE_SEC * 1000, maxCallMs: DEFAULT_MAX_CALL_MIN * 60_000, replyWaitMs: Number(process.env.VOICE_REPLY_WAIT_MS) || 8000 },
     ...platformVoice,
+    get telephony() {
+      return providers.platform.telephony;
+    },
     providers,
   };
   const voice = voiceRoutes(app, authenticate, voiceConfig, ai, options.callBus ?? callBus(shared.broadcast));
-  const placeCallbacks = () => placeDueCallbacks(voice.placeCall, app.log);
-  const dialCallLists = () => runCallLists(voice.placeCall, app.log, { minutePriceUsd });
+  // While AI answers are paused these wait instead of running into refusals, which would use up tries.
+  const placeCallbacks = async () => (aiPaused() ? undefined : placeDueCallbacks(voice.placeCall, app.log));
+  const dialCallLists = async () => (aiPaused() ? { placed: 0 } : runCallLists(voice.placeCall, app.log, { minutePriceUsd: minutePrice() }));
 
   // Messaging channels: WhatsApp, web chat and email, all answered through the same runtime.
   const whatsappFor = (channel: ChannelRow) => {
@@ -573,16 +688,31 @@ export async function buildApp(
     enqueue: (job) => send("channel/message.received", job),
   });
   // WhatsApp broadcasts: routes, and the minute sweep that sends them through the channel service.
-  const broadcasts = broadcastRoutes(app, authenticate, { whatsapp: whatsappFor, markup: meterConfig.markup, flatPrice: meterConfig.prices.whatsappTemplatePerSend ?? null });
-  const sendBroadcasts = () => runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log, { planLimits });
-  channelRoutes(app, authenticate, { service: channels, whatsapp, resend, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null), providers, secret: credentialsKey });
+  const broadcasts = broadcastRoutes(app, authenticate, {
+    whatsapp: whatsappFor,
+    get markup() {
+      return meterConfig.markup;
+    },
+    get flatPrice() {
+      return meterConfig.prices.whatsappTemplatePerSend ?? null;
+    },
+  });
+  const sendBroadcasts = async () => aiPaused() ? undefined : runBroadcasts(channelSend(channels, (scope, phone) => ai.memory(scope).identify(scope, phone)), app.log, { planLimits });
+  channelRoutes(app, authenticate, {
+    service: channels,
+    whatsapp,
+    receivers: () => [...defaults.current.receivers, ...(resend ? [resend] : [])],
+    emailProvider: () => mail()?.name ?? (resend ? "resend" : null),
+    publicUrl,
+    providers,
+    secret: credentialsKey });
   whatsappSandboxRoutes(app, authenticate);
-  smsRoutes(app, { service: channels, providers, publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null) });
+  smsRoutes(app, { service: channels, providers, publicUrl });
   providerRoutes(app, authenticate, {
     service: providers,
     secret: credentialsKey,
-    platform: { ...providers.platform, llm: platform.kind },
-    publicUrl: options.publicUrl ?? (process.env.PUBLIC_URL || null),
+    platform: () => ({ ...providers.platform, llm: platform.kind }),
+    publicUrl,
     count: shared.count,
   });
   webChatRoutes(app, channels, presence, visitors, voice.webCall);
@@ -880,6 +1010,7 @@ export async function buildApp(
       ping: () => shared.ping(),
       redis: !!process.env.REDIS_URL,
       jobs: queued(),
+      saved: defaults.saved(),
     });
     await runChecks(probes, now, { prisma, log: app.log });
     return true;
@@ -920,6 +1051,8 @@ export async function buildApp(
     { id: "call-list-sweep", cron: "* * * * *", handler: (step) => step.run("dial", dialCallLists) },
     // WhatsApp broadcasts: the next recipients within each number's tier (claimed per number).
     { id: "broadcast-sweep", cron: "* * * * *", handler: (step) => step.run("send", sendBroadcasts) },
+    // Knowledge: vectors for a newly chosen embedding model, which becomes the default when none is missing.
+    { id: "embedding-sweep", cron: "* * * * *", handler: (step) => step.run("embed", () => defaults.prepareEmbeddings(getEmbedder)) },
   ];
   jobs.current =
     typeof options.jobs === "function"
@@ -955,6 +1088,7 @@ export async function buildApp(
         void sendMeetingReminders().catch((err: unknown) => app.log.error({ err }, "Meeting reminders failed"));
         void placeCallbacks().catch((err: unknown) => app.log.error({ err }, "Callback sweep failed"));
         void dialCallLists().catch((err: unknown) => app.log.error({ err }, "Call list sweep failed"));
+        void defaults.prepareEmbeddings(getEmbedder);
         void sendBroadcasts().catch((err: unknown) => app.log.error({ err }, "Broadcast sweep failed"));
       }, 60_000)
     : undefined;
@@ -991,6 +1125,7 @@ export async function buildApp(
     await sweep;
     await jobs.current?.close?.();
     await stopRunner();
+    defaults.close();
     await shared.close();
     await prisma.$disconnect();
   });

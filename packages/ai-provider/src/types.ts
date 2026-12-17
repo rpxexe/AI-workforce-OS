@@ -82,6 +82,8 @@ export type ProviderSettings = {
 export interface EmbeddingProvider {
   readonly name: string;
   readonly model: string;
-  /** One vector per text, in the same order. */
-  embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
+  /** One vector per text, in the same order. `onTokens`: what the service says it counted. */
+  embed(texts: string[], signal?: AbortSignal, onTokens?: (tokens: number) => void): Promise<number[][]>;
+  /** Told what a tenant's documents and searches used, for billing. */
+  used?(scope: { organizationId: string; workspaceId: string }, tokens: number): void;
 }

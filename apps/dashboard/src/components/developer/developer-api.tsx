@@ -2,7 +2,7 @@
 
 // Phase 17: Settings > API Keys and Settings > Webhooks. Secrets (keys, signing secrets) arrive once, in the answer to
 // create or rotate, and are shown once here; the server cannot show them again.
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import {
   API_SCOPE_LABELS,
   API_SCOPES,

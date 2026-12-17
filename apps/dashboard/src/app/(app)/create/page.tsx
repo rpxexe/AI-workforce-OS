@@ -1,6 +1,6 @@
 "use client";
 
-import { useUser } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import type { DashboardSummary } from "@workforce/shared";
 import { DASHBOARD_DAYS } from "@workforce/shared";
 import { ArrowRight, Inbox, LayoutDashboard, Users } from "lucide-react";
@@ -23,7 +23,7 @@ import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 
 export default withWorkspace(function QuickCreatePage({ workspace }) {
   const isAdmin = useIsAdmin();
-  const firstName = useUser().user?.firstName;
+  const firstName = useAuth().user?.name.split(" ")[0];
   const { data, error, reload } = useApiQuery<DashboardSummary>(`/workspaces/${workspace.id}/dashboard?days=${DASHBOARD_DAYS}`);
 
   return (

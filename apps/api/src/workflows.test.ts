@@ -244,7 +244,7 @@ test("the example takes the no path when the lead is not interested", async () =
   const done = await settle(started.id);
   assert.equal(done.status, "COMPLETED");
   assert.deepEqual(done.steps.map((s) => s.nodeId), ["new_lead", "ai_call", "interested", "not_interested"]);
-  assert.equal(await prisma.calendarEvent.count({ where: { attendeeEmail: "priya@example.com" } }), 0);
+  assert.equal(await prisma.calendarEvent.count({ where: { organizationId: orgA, attendeeEmail: "priya@example.com" } }), 0);
 });
 
 test("validation: what blocks publishing, shown per node", () => {

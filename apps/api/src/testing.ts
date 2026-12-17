@@ -6,7 +6,7 @@ import type { Authenticate } from "./auth.ts";
 
 const header = (value: string | string[] | undefined) => (typeof value === "string" ? value : null);
 
-/** Stands in for Clerk: the identity is whatever the test's headers say. */
+/** Stands in for the real sign-in (identity.ts): the identity is whatever the test's headers say. */
 export const headerAuth: Authenticate = (req) => ({
   userId: header(req.headers["x-test-user"]),
   orgId: header(req.headers["x-test-org"]),

@@ -10,11 +10,13 @@
     "test:file": "node --env-file=../../.env --test",
     "try-call": "node --env-file=../../.env src/try-call.ts",
     "load:voice": "node --env-file=../../.env src/voice-load.ts",
+    "auth:import-clerk": "node --env-file-if-exists=../../.env src/import-clerk.ts",
     "platform:create-admin": "node --env-file-if-exists=../../.env src/platform/cli.ts create-admin",
-    "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa"
+    "platform:reset-2fa": "node --env-file-if-exists=../../.env src/platform/cli.ts reset-2fa",
+    "platform:make-owner": "node --env-file-if-exists=../../.env src/platform/cli.ts make-owner",
+    "platform:remove-owner": "node --env-file-if-exists=../../.env src/platform/cli.ts remove-owner"
   },
   "dependencies": {
-    "@clerk/fastify": "^3.1.100",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.9",
     "@fastify/websocket": "^11.3.7",
@@ -32,6 +34,7 @@
     "@workforce/tools": "workspace:*",
     "@workforce/tts": "workspace:*",
     "@workforce/workflows": "workspace:*",
+    "better-auth": "1.7.30",
     "bullmq": "^6.7.13",
     "fastify": "^5.12.8",
     "ioredis": "^6.1.0",

@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 19: one organization as platform admins see it: plan, limits with use, counts, recent failures, Clerk members, provider
+// Phase 19: one organization as platform admins see it: plan, limits with use, counts, recent failures, members, provider
 // connection names and hints, and the actions (suspend/reinstate, custom limits, delete). Never messages, memory, documents or secrets.
 import { LIMIT_KEYS, LIMIT_LABELS, PLANS, type LimitKey, type OrganizationHealth, type PlatformOrganizationDetail } from "@workforce/shared";
 import {
@@ -40,6 +40,7 @@ import { Skeleton as Skullet } from "skullet/react";
 import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { RelativeTime } from "@/components/customers/meta";
+import { usePlatformAccess } from "@/components/platform/access";
 import { AuditLog } from "@/components/platform/audit-table";
 import { count, PlanBadge, PlatformAvatar, usd } from "@/components/platform/meta";
 import { EmptyState, ErrorState, StatTile } from "@/components/states";
@@ -205,6 +206,7 @@ export default function PlatformOrganizationPage() {
 
 /** Who the organization is (avatar, name, plan, health, id) and what can be done to it. */
 function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: PlatformOrganizationDetail; onLimits: () => void; onSuspend: () => void; onReinstate: () => void; onDelete: () => void }) {
+  const { owner, can } = usePlatformAccess();
   const health = HEALTH[data.health];
   const copy = () => navigator.clipboard.writeText(data.id).then(() => toast.success("Organization id copied"));
   return (
@@ -227,10 +229,12 @@ function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: Pl
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={onLimits}>
-          <Gauge aria-hidden /> Edit limits
-        </Button>
-        {data.suspended ? (
+        {can("limits") && (
+          <Button variant="outline" onClick={onLimits}>
+            <Gauge aria-hidden /> Edit limits
+          </Button>
+        )}
+        {!can("suspend") ? null : data.suspended ? (
           <Button onClick={onReinstate}>
             <RotateCcw aria-hidden /> Reinstate
           </Button>
@@ -249,10 +253,14 @@ function Header({ data, onLimits, onSuspend, onReinstate, onDelete }: { data: Pl
             <DropdownMenuItem onSelect={copy}>
               <Copy aria-hidden /> Copy organization id
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-              <Trash2 aria-hidden /> Delete organization
-            </DropdownMenuItem>
+            {owner && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash2 aria-hidden /> Delete organization
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -365,8 +373,7 @@ function Overview({ data }: { data: PlatformOrganizationDetail }) {
 }
 
 function Members({ members }: { members: PlatformOrganizationDetail["members"] }) {
-  if (members === null) return <EmptyState icon={Users} title="Members unavailable" description="Clerk could not be asked. Check CLERK_SECRET_KEY on the API server." />;
-  if (members.length === 0) return <EmptyState icon={Users} title="No members" description="Clerk lists nobody in this organization." />;
+  if (members.length === 0) return <EmptyState icon={Users} title="No members" description="Nobody belongs to this organization." />;
   return (
     <Card className="gap-0 py-0">
       <Table>
@@ -378,8 +385,8 @@ function Members({ members }: { members: PlatformOrganizationDetail["members"] }
         </TableHeader>
         <TableBody>
           {members.map((m, i) => {
-            const name = m.name ?? m.email ?? "Unknown";
-            const role = m.role.replace(/^org:/, "");
+            const name = m.name || m.email;
+            const role = m.role;
             return (
               <TableRow key={`${m.email}-${i}`}>
                 <TableCell>
@@ -392,7 +399,7 @@ function Members({ members }: { members: PlatformOrganizationDetail["members"] }
                   </span>
                 </TableCell>
                 <TableCell className="text-right">
-                  <Badge variant={role === "admin" ? "secondary" : "outline"}>{role}</Badge>
+                  <Badge variant={role !== "member" ? "secondary" : "outline"}>{role}</Badge>
                 </TableCell>
               </TableRow>
             );
@@ -415,6 +422,7 @@ const TOTALS: { key: keyof PlatformOrganizationDetail["counts"]; label: string; 
 ];
 
 function UsageLimits({ data, onEdit }: { data: PlatformOrganizationDetail; onEdit: () => void }) {
+  const { can } = usePlatformAccess();
   return (
     <div className="flex flex-col gap-4">
       {!data.limitsEnforced && (
@@ -431,9 +439,11 @@ function UsageLimits({ data, onEdit }: { data: PlatformOrganizationDetail; onEdi
             {day(data.billing.periodStart)} to {day(data.billing.periodEnd)} · {usd(data.billedUsd)} billed so far
           </CardDescription>
           <CardAction>
-            <Button variant="outline" size="sm" onClick={onEdit}>
-              <Gauge aria-hidden /> Edit limits
-            </Button>
+            {can("limits") && (
+              <Button variant="outline" size="sm" onClick={onEdit}>
+                <Gauge aria-hidden /> Edit limits
+              </Button>
+            )}
           </CardAction>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -635,7 +645,7 @@ function DeleteDialog({ open, path, data, onClose }: Omit<DialogProps, "onDone">
       await api(path, {
         method: "DELETE",
         body: { confirmName: confirm },
-        toast: { success: "Deleted in Clerk", description: "Its data here is removed when Clerk's webhook arrives, usually within seconds." },
+        toast: `${data.name} deleted`,
       });
       router.push("/platform/organizations");
     } catch {
@@ -648,7 +658,7 @@ function DeleteDialog({ open, path, data, onClose }: Omit<DialogProps, "onDone">
         <DialogHeader>
           <DialogTitle>Delete {data.name}?</DialogTitle>
           <DialogDescription>
-            This deletes the organization in Clerk; Clerk&apos;s webhook then deletes every row it owns here: employees, conversations, customers, knowledge,
+            This deletes the organization and everything it owns: employees, conversations, customers, knowledge,
             workflows, usage and invoices. It cannot be undone. An organization with an active subscription must have it cancelled in Stripe first.
           </DialogDescription>
         </DialogHeader>

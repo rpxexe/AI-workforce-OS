@@ -6,7 +6,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   // Same cookie the sidebar writes when it is toggled, so a reload keeps it collapsed or expanded.
   const sidebarOpen = (await cookies()).get("sidebar_state")?.value !== "false";
   return (
-    <AuthProvider>
+    <AuthProvider required>
       <AppShell defaultOpen={sidebarOpen}>{children}</AppShell>
     </AuthProvider>
   );

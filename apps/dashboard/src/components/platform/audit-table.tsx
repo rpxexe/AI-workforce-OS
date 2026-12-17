@@ -1,7 +1,7 @@
 "use client";
 
 import { PLATFORM_AUDIT_CATEGORIES, type PlatformAuditCategory, type PlatformAuditEntry, type PlatformAuditPage } from "@workforce/shared";
-import { Building2, ClipboardCheck, History, LogIn, ShieldUser, type LucideIcon } from "lucide-react";
+import { Building2, ClipboardCheck, History, LogIn, ShieldUser, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { RelativeTime } from "@/components/customers/meta";
@@ -27,6 +27,7 @@ const ACTIONS: Record<string, string> = {
   admin_invited: "Invited an admin",
   two_factor_reset: "Reset an admin's 2FA",
   admin_disabled: "Disabled an admin",
+  admin_deleted: "Deleted an admin",
   admin_enabled: "Enabled an admin",
   suspend: "Suspended",
   reinstate: "Reinstated",
@@ -36,6 +37,13 @@ const ACTIONS: Record<string, string> = {
   viewed_detail: "Viewed",
   marketplace_reviewer_granted: "Made a marketplace reviewer",
   marketplace_reviewer_revoked: "Removed a marketplace reviewer",
+  admin_permissions_changed: "Changed what an admin may do",
+  owner_granted: "Made an owner",
+  owner_removed: "Removed an owner",
+  default_provider_changed: "Changed a default provider",
+  default_provider_removed: "Removed a default provider",
+  prices_changed: "Changed prices",
+  app_controls_changed: "Changed app controls",
   marketplace_version_approved: "Approved a marketplace version",
   marketplace_version_rejected: "Rejected a marketplace version",
   marketplace_listing_suspended: "Suspended a marketplace listing",
@@ -47,13 +55,14 @@ const CATEGORIES: Record<PlatformAuditCategory, { label: string; icon: LucideIco
   signins: { label: "Sign-ins", icon: LogIn },
   organizations: { label: "Organizations", icon: Building2 },
   admins: { label: "Admins", icon: ShieldUser },
+  settings: { label: "App settings", icon: SlidersHorizontal },
   marketplace: { label: "Marketplace", icon: ClipboardCheck },
 };
 const categoryOf = (action: string) =>
   (Object.keys(PLATFORM_AUDIT_CATEGORIES) as PlatformAuditCategory[]).find((c) => (PLATFORM_AUDIT_CATEGORIES[c] as readonly string[]).includes(action));
 
 /** Actions that took something away or went wrong are red; ones that restored or approved something are green. */
-const DANGER = new Set(["login_failed", "locked", "suspend", "delete_requested", "deleted", "admin_disabled", "two_factor_reset", "marketplace_listing_suspended", "marketplace_version_rejected", "marketplace_reviewer_revoked"]);
+const DANGER = new Set(["login_failed", "locked", "suspend", "delete_requested", "deleted", "admin_disabled", "admin_deleted", "two_factor_reset", "marketplace_listing_suspended", "marketplace_version_rejected", "marketplace_reviewer_revoked", "owner_removed", "default_provider_removed"]);
 const GOOD = new Set(["reinstate", "admin_enabled", "enrolled", "marketplace_version_approved", "marketplace_listing_reinstated", "marketplace_reviewer_granted"]);
 const toneOf = (action: string) => (DANGER.has(action) ? "bg-destructive/10 text-destructive" : GOOD.has(action) ? "bg-success/10 text-success" : "bg-muted text-muted-foreground");
 
@@ -73,7 +82,7 @@ export function AuditTable({ rows, showOrganization = false }: { rows: PlatformA
         {rows.map((r) => {
           const Icon = CATEGORIES[categoryOf(r.action) ?? "admins"].icon;
           const detail = describe(r);
-          const actor = r.actorEmail ?? (r.actorId === "cli" ? "Server command line" : r.actorId === "clerk-webhook" ? "Clerk" : r.actorId);
+          const actor = r.actorEmail ?? (r.actorId === "cli" ? "Server command line" : r.actorId === "clerk-webhook" ? "Clerk" : r.actorId.startsWith("user_") ? "The organization's owner" : r.actorId);
           return (
             <TableRow key={r.id}>
               <TableCell className="max-w-80">
@@ -123,8 +132,15 @@ function describe(r: PlatformAuditEntry) {
     const after = Object.entries((d.after ?? {}) as Record<string, number>);
     return after.length ? after.map(([k, v]) => `${k} ${v}`).join(", ") : "Back to the plan's limits";
   }
-  if (r.action === "deleted") return "Rows removed after Clerk's deletion";
-  if (["admin_invited", "two_factor_reset", "admin_disabled", "admin_enabled", "marketplace_reviewer_granted", "marketplace_reviewer_revoked"].includes(r.action)) return String(d.email ?? "");
+  if (r.action === "deleted") return "All its data was removed";
+  if (["admin_invited", "two_factor_reset", "admin_disabled", "admin_enabled", "admin_deleted", "marketplace_reviewer_granted", "marketplace_reviewer_revoked", "owner_granted", "owner_removed"].includes(r.action)) return String(d.email ?? "");
+  if (r.action === "admin_permissions_changed") return `${String(d.email ?? "")}: ${(d.after as string[] | undefined)?.join(", ") || "view only"}`;
+  if (r.action.startsWith("default_provider_")) return [d.type, d.after ?? "back to .env", d.model].filter(Boolean).join(" · ");
+  if (r.action === "prices_changed") return !r.detail ? "" : d.after ? `Markup ${Math.round((d.after as { markup: number }).markup * 1000) / 10}%` : "Back to the server's .env";
+  if (r.action === "app_controls_changed") {
+    const c = d.after as { signupsOpen: boolean; aiPaused: boolean };
+    return `Sign-ups ${c.signupsOpen ? "open" : "closed"}, AI answers ${c.aiPaused ? "paused" : "on"}`;
+  }
   if (r.action === "marketplace_version_approved" || r.action === "marketplace_version_rejected") return [d.version, d.notes].filter(Boolean).join(" · ");
   if (r.action === "marketplace_report_resolved") return String(d.resolution ?? "");
   if (r.action === "login_failed") return `At the ${String(d.stage ?? "")} step`;

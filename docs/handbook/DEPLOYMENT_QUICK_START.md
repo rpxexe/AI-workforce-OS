@@ -45,8 +45,9 @@ DIRECT_DATABASE_URL=<neon direct url>   # only for the pre-deploy command
 DASHBOARD_ORIGIN=https://app.example.com
 PUBLIC_URL=https://api.example.com      # or https://<service>.onrender.com
 TRUST_PROXY=true
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_xxxx
-CLERK_SECRET_KEY=sk_live_xxxx
+BETTER_AUTH_SECRET=<openssl rand -base64 32>   # customer sign-in
+RESEND_API_KEY=re_xxxx                        # sign-in emails
+RESEND_FROM=Name <hello@example.com>
 OPENROUTER_API_KEY=sk-or-v1-xxxx
 AI_CREDENTIALS_KEY=<openssl rand -base64 32>   # keep forever, back it up
 INNGEST_EVENT_KEY=xxxx
@@ -67,13 +68,13 @@ Add New > Project > import the repo:
 | Framework | Next.js |
 | Install / Build / Output | defaults (pnpm workspace install, `next build`, `.next`) |
 | Node.js | 24.x |
-| Env | `NEXT_PUBLIC_API_URL=https://api.example.com`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
+| Env | `NEXT_PUBLIC_API_URL=https://api.example.com` |
 
 Then set the API's `DASHBOARD_ORIGIN` to the dashboard URL (no trailing slash) and restart the API.
 
-## 4. Clerk
+## 4. Sign-in
 
-Production instance > add your domain and DNS records > **enable Organizations** > use the `pk_live_`/`sk_live_` keys on both Vercel and the API.
+Nothing to set up outside the API: customers' accounts are in the database. Verify your sending domain in Resend, or nobody can confirm an address or reset a password. Optional "Continue with Google": an OAuth client (type Web application) with the redirect address `https://app.example.com/api/auth/callback/google`, then `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET` on the API.
 
 ## 5. Inngest
 

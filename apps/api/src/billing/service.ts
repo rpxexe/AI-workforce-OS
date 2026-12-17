@@ -24,8 +24,11 @@ type Account = Awaited<ReturnType<typeof prisma.billingAccount.findUniqueOrThrow
 
 export type BillingService = ReturnType<typeof billingService>;
 
-/** `enforced`: limits apply (Stripe configured, or asked for). */
-export function billingService(config: MeterConfig & { enforced: boolean }, log: FastifyBaseLogger) {
+/** What a customer sees while an owner has paused AI answers. */
+export const PAUSED_MESSAGE = "AI answers are paused for a short time. Try again soon.";
+
+/** `enforced`: limits apply (Stripe configured, or asked for). `paused`: an owner stopped AI answers everywhere. */
+export function billingService(config: MeterConfig & { enforced: boolean; paused?: () => boolean }, log: FastifyBaseLogger) {
   /** The organization's billing account, created on first use (Free). */
   async function account(organizationId: string): Promise<Account> {
     await prisma.billingAccount.createMany({ data: [{ organizationId }], skipDuplicates: true });
@@ -102,6 +105,8 @@ export function billingService(config: MeterConfig & { enforced: boolean }, log:
   const check: UsageLimiter = async (organizationId, keys, adding = {}) => {
     // Suspension (Phase 19) applies whether billing is on or not: every channel, call and tool asks here first.
     if (await suspended(organizationId)) return SUSPENDED_MESSAGE;
+    // Replies, calls and tools ask about what they use; creating an employee or uploading a file goes on.
+    if (config.paused?.() && keys.some((k) => LEDGER_KIND[k])) return PAUSED_MESSAGE;
     if (!config.enforced) return null;
     try {
       const a = await account(organizationId);

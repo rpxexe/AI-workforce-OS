@@ -8,7 +8,7 @@ Phase status and open items: [docs/STATUS.md](docs/STATUS.md). Structure, data m
 
 ## What is built
 
-- **Accounts**: sign-in, organizations, workspaces and roles (Clerk).
+- **Accounts**: sign-in, organizations, workspaces and roles.
 - **AI employees** with immutable versions; publishing picks the live version.
 - **Agent runtime** on OpenRouter (default) or Anthropic, with streamed test chat.
 - **Knowledge base**: PDF, DOCX, TXT and CSV upload, pgvector search, cited sources.
@@ -32,11 +32,11 @@ workers/         stubs for later phases
 
 ## Setup
 
-Needs Node 22.18+ (the API runs TypeScript directly on Node), pnpm 10, Docker, a Clerk application
-with **Organizations enabled** (https://dashboard.clerk.com) and an OpenRouter API key.
+Needs Node 22.18+ (the API runs TypeScript directly on Node), pnpm 10, Docker and an OpenRouter API key. Sign-in emails
+go through Resend; without its key, development prints the links in the API log.
 
 ```bash
-cp .env.example .env   # fill in the Clerk keys and OPENROUTER_API_KEY
+cp .env.example .env   # fill in BETTER_AUTH_SECRET and OPENROUTER_API_KEY
 pnpm install
 pnpm infra:up          # PostgreSQL (pgvector image) + Redis
 pnpm db:migrate        # apply migrations
@@ -63,7 +63,7 @@ PUBLIC_URL=<ngrok url> CALL_TO=<your number> pnpm --filter @workforce/api try-ca
 
 ## How access works
 
-- Clerk owns users, organizations, members and roles. The API takes the organization from the
+- People, organizations, members and roles are in our own database (Better Auth). The API takes the organization from the
   verified session, never from the request.
 - Every row belongs to an organization and a workspace; anything outside the caller's own
   answers 404.

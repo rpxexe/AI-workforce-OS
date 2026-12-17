@@ -3,7 +3,7 @@
 // Live chat notifications: one event stream per signed-in tab (GET /workspaces/:id/events), turned into
 // toasts with an Open button, a short sound, desktop notifications while the tab is in the background,
 // the waiting count on Conversations in the sidebar, and that count in the browser tab title.
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import type { InboxCounts, LiveEvent } from "@workforce/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";

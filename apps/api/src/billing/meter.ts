@@ -8,6 +8,7 @@
 //   Call with its duration, settled 10 minutes          -> voice_minutes   priced per minute on the platform's lines
 //   ToolExecution that ran (succeeded or failed)        -> tool_call
 //   WorkflowExecution                                   -> workflow_run
+//   Files in the platform's storage, once a UTC day     -> provider        a 30th of the price of a GB for a month
 //
 // Each ledger id is "<sourceType>:<sourceId>" and every insert is ON CONFLICT DO NOTHING, so metering the same
 // rows again (a retry, the sweep after a limit check, two API processes) never counts anything twice. Rows are
@@ -37,8 +38,8 @@ export async function meter(organizationId: string | null, since: Date, { markup
     prisma.$executeRaw`
       INSERT INTO "UsageEvent" ${columns}
       SELECT 'ai_usage:' || u.id, u."organizationId", u."workspaceId", 'provider',
-             CASE u."providerType" WHEN 'llm' THEN u."inputTokens" + u."outputTokens" WHEN 'tts' THEN COALESCE(u.characters, 0)
-                  WHEN 'email' THEN 1 ELSE COALESCE(u.seconds, 0) END,
+             CASE WHEN u."providerType" IN ('llm', 'embedding') THEN u."inputTokens" + u."outputTokens" WHEN u."providerType" = 'tts' THEN COALESCE(u.characters, 0)
+                  WHEN u."providerType" IN ('email', 'search') THEN 1 ELSE COALESCE(u.seconds, 0) END,
              'ai_usage', u.id, p.cost,
              -- Own keys are paid to the vendor directly; telephony is billed on the call's minutes instead.
              CASE WHEN u."credentialId" IS NOT NULL OR u."providerType" = 'telephony' THEN 0 ELSE p.cost * ${multiplier}::float8 END,
@@ -105,8 +106,29 @@ export async function meter(organizationId: string | null, since: Date, { markup
       WHERE w."createdAt" >= ${since} ${org(Prisma.sql`w."organizationId"`)}
       ON CONFLICT ("id") DO NOTHING`,
     whatsappTemplates(organizationId, since, multiplier, prices.whatsappTemplatePerSend ?? null),
+    // Only the sweep over everyone: it adds up every file, too much to do before each message.
+    organizationId ? 0 : storedFiles(multiplier),
   ]);
   return counts.reduce((a, b) => a + b, 0);
+}
+
+/** Today's share of what each organization keeps in the platform's storage, at the price saved with that storage. */
+async function storedFiles(multiplier: number) {
+  if ((await prisma.platformProvider.count({ where: { type: "storage" } })) === 0) return 0;
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  return prisma.$executeRaw`
+    INSERT INTO "UsageEvent" ("id", "organizationId", "kind", "quantity", "sourceType", "sourceId", "costUsd", "amountUsd", "detail", "occurredAt")
+    SELECT 'storage:' || f.org || ':' || ${day}, f.org, 'provider', sum(f.gb), 'storage', ${day}, sum(f.gb * f.price) / 30, sum(f.gb * f.price) / 30 * ${multiplier}::float8,
+           jsonb_build_object('providerType', 'storage'), ${now}
+    FROM (
+      SELECT s.org, s.bytes / 1e9::float8 AS gb, (p.configuration->>'costPerUnit')::float8 AS price
+      FROM (SELECT "organizationId" AS org, "storageConnectionId" AS place, "sizeBytes"::float8 AS bytes FROM "KnowledgeDocument"
+            UNION ALL SELECT "organizationId", "storageConnectionId", "sizeBytes"::float8 FROM "CallRecording") s
+      JOIN "PlatformProvider" p ON p.id = s.place AND p.type = 'storage'
+    ) f
+    GROUP BY f.org
+    ON CONFLICT ("id") DO NOTHING`;
 }
 
 /**

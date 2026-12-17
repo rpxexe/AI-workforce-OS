@@ -85,9 +85,10 @@ export async function runBroadcasts(send: BroadcastSend, log: Log, { now = new D
         const used = await tx.broadcastRecipient.count({ where: { broadcast: { employeeId: b.employeeId }, status: { notIn: NOT_SENT }, sentAt: { gte: dayAgo } } });
         const limit = Math.min(PER_TICK, b.dailyLimit - used);
         if (limit <= 0) return [];
+        // ARRAY, not IN: with IN, Postgres may run the subquery once per row and claim more than the limit.
         return tx.$queryRaw<{ id: string; phone: string; data: Prisma.JsonValue }[]>`
           UPDATE "BroadcastRecipient" SET status = 'SENDING', "sentAt" = ${now}
-          WHERE id IN (SELECT id FROM "BroadcastRecipient" WHERE "broadcastId" = ${b.id} AND status = 'QUEUED' ORDER BY id LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+          WHERE id = ANY(ARRAY(SELECT id FROM "BroadcastRecipient" WHERE "broadcastId" = ${b.id} AND status = 'QUEUED' ORDER BY id LIMIT ${limit} FOR UPDATE SKIP LOCKED))
           RETURNING id, phone, data`;
       });
 

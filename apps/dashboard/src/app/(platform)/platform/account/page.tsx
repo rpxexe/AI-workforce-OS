@@ -67,7 +67,7 @@ function Profile({ sessions }: { sessions: PlatformSessionInfo[] | undefined }) 
             )}
             <div className="flex flex-wrap gap-1.5 pt-1">
               <Badge variant="outline" className="border-success/40 text-success">
-                <ShieldCheck aria-hidden /> Platform admin
+                <ShieldCheck aria-hidden /> {me?.admin.role === "OWNER" ? "Owner" : "Staff"}
               </Badge>
               {me?.admin.marketplaceReviewer && (
                 <Badge variant="secondary">

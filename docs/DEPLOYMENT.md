@@ -10,7 +10,7 @@ cheapest). Pick one.
 | Dashboard (`apps/dashboard`, Next.js 16) | Any Next.js host | Plain web app. |
 | API (`apps/api`, Fastify) | A server that **stays running** and allows **WebSockets** | Phone calls hold a WebSocket for the whole call; the workflow runner runs inside the process. Serverless (Vercel functions, Lambda) will not work. |
 | PostgreSQL 17 | The **pgvector** extension | Knowledge search uses vectors. |
-| Clerk | A **production** instance | Sign-in. Needs your own domain. |
+| Resend | A verified sending domain | Confirmation, password and invitation emails. Without it nobody can sign up. |
 | Redis | Yes in production | `REDIS_URL`: durable background jobs on BullMQ (memory learning, WhatsApp/email answers, workflow sleeps, schedules), plus live dashboard events, rate limits, widget presence and model cooldowns shared across instances. Must keep its data (persistence on) and use `maxmemory-policy noeviction`; queued jobs live there. Without it, jobs run in the API process and a restart loses work in flight. |
 
 Requirements: Node **22.18 or newer** (the API runs TypeScript directly), pnpm **10.32.1**.
@@ -23,7 +23,8 @@ Requirements: Node **22.18 or newer** (the API runs TypeScript directly), pnpm *
 2. **Buy or pick a domain**, e.g. `yourdomain.com`. You will use:
    - `app.yourdomain.com` for the dashboard
    - `api.yourdomain.com` for the API
-3. **Generate the credentials key** (seals organizations' provider keys; keep it safe, losing it loses every saved
+3. **Generate two keys** with the command below, one each for `BETTER_AUTH_SECRET` (customer sign-in; to change it,
+   also run `DELETE FROM "AuthKey";`, or nobody can use the app; everyone signs in again) and `AI_CREDENTIALS_KEY` (seals organizations' provider keys; keep it safe, losing it loses every saved
    connection):
    ```bash
    openssl rand -base64 32
@@ -46,12 +47,12 @@ Postgres).
    ```
    Run this again after every release that adds a migration (`packages/database/prisma/migrations`).
 
-### 2. Clerk
+### 2. Sign-in
 
-1. In the Clerk dashboard, create a **production** instance and add your domain.
-2. Add the DNS records Clerk shows.
-3. Turn on Organizations (the app relies on them).
-4. Copy `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` (they start with `pk_live_` / `sk_live_`).
+1. In Resend, verify your domain and copy the API key (`RESEND_API_KEY`); choose the sender (`RESEND_FROM`).
+2. Optional, for "Continue with Google": in Google Cloud create an OAuth client of type Web application with the redirect
+   address `https://app.yourdomain.com/api/auth/callback/google`, and copy its id and secret (`AUTH_GOOGLE_CLIENT_ID`,
+   `AUTH_GOOGLE_CLIENT_SECRET`).
 
 ### 3. API on Railway
 
@@ -71,7 +72,6 @@ Postgres).
 2. Root directory: `apps/dashboard`. Vercel detects Next.js and pnpm.
 3. Environment variables:
    - `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`
 4. Add the domain `app.yourdomain.com`.
 5. Deploy.
 
@@ -139,8 +139,10 @@ Names are in `.env.example`. Production values:
 | `DASHBOARD_ORIGIN` | `https://app.yourdomain.com` (CORS: the API only accepts the dashboard from here) |
 | `PUBLIC_URL` | `https://api.yourdomain.com` (used in webhook and call stream URLs) |
 | `NEXT_PUBLIC_API_URL` | `https://api.yourdomain.com` (dashboard) |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk production keys |
-| `AI_CREDENTIALS_KEY` | The key generated above |
+| `BETTER_AUTH_SECRET` | The sign-in key generated above |
+| `RESEND_API_KEY`, `RESEND_FROM` | Sign-in emails |
+| `TRUST_PROXY` | `true` behind Vercel, Railway or Caddy: sign-in limits count the visitor's address |
+| `AI_CREDENTIALS_KEY` | The credentials key generated above |
 | `AI_PROVIDER`, `AI_MODEL`, `OPENROUTER_API_KEY` | The platform's default AI model |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Knowledge embeddings |
 | `REDIS_URL` | Redis for background jobs (step 5) |
@@ -152,7 +154,8 @@ Names are in `.env.example`. Production values:
 | Several API instances | `REDIS_URL` (a real Redis; `rediss://` for TLS). Never `redis://localhost` on a host that has no Redis: live notifications would be lost |
 | Phone calls | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` or `TELNYX_*`; `DEEPGRAM_API_KEY`; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`; `VOICE_NUMBER` |
 | WhatsApp (Meta) | `META_WHATSAPP_ACCESS_TOKEN`, `META_APP_SECRET`, `META_WHATSAPP_VERIFY_TOKEN` |
-| Email | `RESEND_API_KEY`, `RESEND_FROM`, `RESEND_WEBHOOK_SECRET` |
+| Email channel | `RESEND_WEBHOOK_SECRET` |
+| "Continue with Google" | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` |
 | Other AI providers | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ... |
 
 Organizations can also connect their own providers in Settings; those keys are stored sealed in the database, not in

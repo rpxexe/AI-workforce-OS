@@ -3,6 +3,7 @@
 // The first level that exists serves the request; the levels after it that the organization set up are its fallbacks.
 // The platform is a fallback only when chosen explicitly (an override naming it), as in Phase 13: an organization that
 // brought its own account may not want its data sent elsewhere, nor the platform to pay.
+import { randomUUID } from "node:crypto";
 import type { WhatsAppProvider } from "@workforce/channels";
 import type { ChannelSender } from "@workforce/channels";
 import { prisma, type Prisma } from "@workforce/database";
@@ -25,20 +26,27 @@ import { safeFetch } from "@workforce/tools";
 import type { TTSProvider } from "@workforce/tts";
 import type { FastifyBaseLogger } from "fastify";
 import { httpError } from "../auth.ts";
+import type { PlatformMail } from "../platform/defaults.ts";
 
 export type ConnectionRow = Prisma.ProviderConnectionGetPayload<object>;
 
 /** Who is asking: the tenant, and the employee and workflow whose overrides apply. */
 export type ProviderScope = { organizationId: string; workspaceId?: string | null; employeeId?: string | null; workflowId?: string | null };
 
-/** What the server's .env provides when an organization has nothing of its own. */
+/** What the platform provides when an organization has nothing of its own: an owner's saved default, or the server's .env. */
 export type PlatformProviders = {
   stt: STTProvider | null;
   tts: TTSProvider | null;
+  /** US dollars per minute of audio and per 1,000 characters; null: BILLING_PRICE_* applies. */
+  sttCost?: number | null;
+  ttsCost?: number | null;
   telephony: TelephonyProvider[];
   whatsapp: WhatsAppProvider[];
-  email: ChannelSender | null;
-  emailFrom: string | null;
+  email: PlatformMail | null;
+  search?: { name: string; apiKey: string; costPerUnit: number } | null;
+  /** Where the platform keeps new files, and any of its buckets by id. */
+  storage?: { id: string; storage: ObjectStorage } | null;
+  bucket?(id: string): ObjectStorage | undefined;
 };
 
 export type ProviderServiceDeps = {
@@ -176,7 +184,7 @@ export function providerService(deps: ProviderServiceDeps) {
       const targets: Target<STTProvider>[] = [];
       for (const { row } of await levels("stt", scope)) {
         if (!row) {
-          if (deps.platform.stt) targets.push({ key: "platform", provider: deps.platform.stt.name, connectionId: null, value: deps.platform.stt });
+          if (deps.platform.stt) targets.push({ key: "platform", provider: deps.platform.stt.name, connectionId: null, value: deps.platform.stt, costPerUnit: deps.platform.sttCost });
           continue;
         }
         const entry = registryEntry("stt", row.providerId);
@@ -189,7 +197,7 @@ export function providerService(deps: ProviderServiceDeps) {
     async sttById(scope: ProviderScope, id: string, task: string): Promise<{ label: string; providerId: string; stt: STTProvider } | null> {
       if (id === "platform") {
         const p = deps.platform.stt;
-        return p && { label: "Platform default", providerId: p.name, stt: fallbackSTT([{ key: "platform", provider: p.name, connectionId: null, value: p }], recorder(scope, "stt", task)) };
+        return p && { label: "Platform default", providerId: p.name, stt: fallbackSTT([{ key: "platform", provider: p.name, connectionId: null, value: p, costPerUnit: deps.platform.sttCost }], recorder(scope, "stt", task)) };
       }
       const row = await active(scope.organizationId, "stt", id);
       const entry = row && registryEntry("stt", row.providerId);
@@ -201,7 +209,7 @@ export function providerService(deps: ProviderServiceDeps) {
     async ttsById(scope: ProviderScope, id: string, voice: string | undefined, task: string): Promise<{ label: string; tts: TTSProvider } | null> {
       if (id === "platform") {
         const p = deps.platform.tts;
-        return p && { label: "Platform default", tts: fallbackTTS([{ key: "platform", provider: p.name, connectionId: null, value: p }], recorder(scope, "tts", task)) };
+        return p && { label: "Platform default", tts: fallbackTTS([{ key: "platform", provider: p.name, connectionId: null, value: p, costPerUnit: deps.platform.ttsCost }], recorder(scope, "tts", task)) };
       }
       const row = await active(scope.organizationId, "tts", id);
       const entry = row && registryEntry("tts", row.providerId);
@@ -215,7 +223,7 @@ export function providerService(deps: ProviderServiceDeps) {
       for (const { row, override } of await levels("tts", scope)) {
         const voice = (override as { voice?: string } | undefined)?.voice;
         if (!row) {
-          if (deps.platform.tts) targets.push({ key: "platform", provider: deps.platform.tts.name, connectionId: null, value: deps.platform.tts });
+          if (deps.platform.tts) targets.push({ key: "platform", provider: deps.platform.tts.name, connectionId: null, value: deps.platform.tts, costPerUnit: deps.platform.ttsCost });
           continue;
         }
         const entry = registryEntry("tts", row.providerId);
@@ -231,8 +239,9 @@ export function providerService(deps: ProviderServiceDeps) {
       for (const { row } of await levels("email", scope)) {
         if (!row) {
           if (deps.platform.email) {
-            targets.push({ key: "platform", provider: "resend", connectionId: null, value: deps.platform.email });
-            from ??= deps.platform.emailFrom;
+            const { sender, name, cost, from: address } = deps.platform.email;
+            targets.push({ key: "platform", provider: name, connectionId: null, value: sender, costPerUnit: cost });
+            from ??= address;
           }
           continue;
         }
@@ -245,15 +254,33 @@ export function providerService(deps: ProviderServiceDeps) {
       return { sender: fallbackEmail(targets, recorder(scope, "email", task)), from, provider: targets[0]!.provider };
     },
 
-    /** The organization's default storage. Not overridable and no fallback: files must stay where they were written. */
+    /** The organization's default storage, else the platform's. Not overridable and no fallback: files must stay where they were written. */
     async storage(organizationId: string): Promise<{ connectionId: string; storage: ObjectStorage } | null> {
       const row = await defaultOf(organizationId, "storage");
       const entry = row && registryEntry("storage", row.providerId);
-      return row && entry ? { connectionId: row.id, storage: entry.build(conn(row)) } : null;
+      if (row && entry) return { connectionId: row.id, storage: entry.build(conn(row)) };
+      const platform = deps.platform.storage;
+      if (!platform) return null;
+      const { storage } = platform;
+      return {
+        connectionId: platform.id,
+        storage: {
+          ...storage,
+          name: "our storage",
+          // The vendor's words are about our bucket, not the customer's: for the log only.
+          put: (key, data, contentType) =>
+            storage.put(key, data, contentType).catch((err: unknown) => {
+              deps.log.error({ err, storage: storage.name }, "The platform's storage refused a file");
+              throw new Error("try again in a moment");
+            }),
+        },
+      };
     },
 
     /** A storage connection by id (reading a file written there before the default changed). Disabled ones still read. */
     async storageById(organizationId: string, id: string): Promise<ObjectStorage> {
+      const platform = deps.platform.bucket?.(id);
+      if (platform) return platform;
       const row = await prisma.providerConnection.findFirst({ where: { id, organizationId, providerType: "storage" } });
       const entry = row && registryEntry("storage", row.providerId);
       if (!row || !entry) throw httpError(409, "The storage connection holding this file was deleted");
@@ -277,13 +304,39 @@ export function providerService(deps: ProviderServiceDeps) {
       return { provider: row.providerId, id, created };
     }) satisfies CrmSync,
 
-    /** The organization's own Tavily key (its default `search` connection, else any active one); null without one. No platform key. */
-    async searchKey(organizationId: string): Promise<string | null> {
+    /**
+     * The organization's own Tavily key (its default `search` connection, else any active one), else the platform's, which
+     * records each search for billing (`used`); null without either.
+     */
+    async searchKey({ organizationId, workspaceId }: { organizationId: string; workspaceId?: string }): Promise<{ apiKey: string; used?: (latencyMs: number) => void } | null> {
       const row =
         (await defaultOf(organizationId, "search")) ??
         (await prisma.providerConnection.findFirst({ where: { organizationId, providerType: "search", status: "active" }, orderBy: { createdAt: "asc" } }));
       const entry = row && registryEntry("search", row.providerId);
-      return row && entry ? entry.build(conn(row)).apiKey || null : null;
+      if (row && entry) {
+        const { apiKey } = entry.build(conn(row));
+        return apiKey ? { apiKey } : null;
+      }
+      const platform = deps.platform.search ?? null;
+      return (
+        platform && {
+          apiKey: platform.apiKey,
+          used: (latencyMs) =>
+            recorder({ organizationId, workspaceId }, "search", "tools")({
+              requestId: randomUUID(),
+              attempt: 1,
+              provider: platform.name,
+              model: "",
+              connectionId: null,
+              operation: "search",
+              latencyMs,
+              success: true,
+              errorKind: null,
+              error: null,
+              costUsd: platform.costPerUnit,
+            }),
+        }
+      );
     },
 
     /**

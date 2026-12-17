@@ -6,9 +6,9 @@ import { useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-// The landing page stays static and skips Clerk, so whether someone is signed in comes from Clerk's own cookie:
-// __client_uat (suffixed per instance) holds the last sign-in time, and "0" once signed out. Readable by scripts.
-const signedIn = () => document.cookie.split("; ").some((c) => c.startsWith("__client_uat") && !/=0?$/.test(c));
+// The landing page stays static and loads no sign-in code, so this reads a cookie the API sets beside the session
+// (apps/api/src/identity.ts). It says only that someone is signed in, and opens nothing.
+const signedIn = () => document.cookie.split("; ").includes("signed_in=1");
 const never = () => () => {};
 
 /** Signed in: one Dashboard button. Otherwise Sign in and Get started. The server render shows the signed-out pair. */

@@ -1,6 +1,5 @@
 "use client";
 
-import { OrganizationProfile, UserProfile } from "@clerk/nextjs";
 import {
   PROVIDER_TYPE_LABELS,
   PROVIDER_TYPES,
@@ -38,6 +37,8 @@ import { ApiKeys, Webhooks } from "@/components/developer/developer-api";
 import { formatDate } from "@/components/employees/meta";
 import { AuditLog, ProviderMetrics } from "@/components/providers/provider-activity";
 import { ProviderList, platformNames } from "@/components/providers/provider-list";
+import { OrganizationSettings } from "@/components/settings/organization";
+import { ProfileSettings } from "@/components/settings/profile";
 import { TeamPhones } from "@/components/settings/team-phones";
 import { Voices } from "@/components/settings/voices";
 import { Skeleton as Skullet } from "skullet/react";
@@ -160,12 +161,11 @@ function AccountTabs({ initial }: { initial: string | null }) {
       <TabsContent value="workspaces">
         <Workspaces />
       </TabsContent>
-      {/* Clerk's own screens: organization details, members, invitations and roles; and the user's account. */}
-      <TabsContent value="organization" className="overflow-x-auto">
-        <OrganizationProfile routing="hash" />
+      <TabsContent value="organization">
+        <OrganizationSettings />
       </TabsContent>
-      <TabsContent value="profile" className="overflow-x-auto">
-        <UserProfile routing="hash" />
+      <TabsContent value="profile">
+        <ProfileSettings />
       </TabsContent>
     </Tabs>
   );
@@ -666,7 +666,7 @@ function SettingsSections() {
         </Select>
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-6">
-        <SectionBody key={section} section={section} providers={providers} accountTab={params.get("tab")} />
+        <SectionBody key={`${section}:${params.get("tab") ?? ""}`} section={section} providers={providers} accountTab={params.get("tab")} />
       </div>
     </div>
   );

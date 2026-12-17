@@ -342,7 +342,7 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
     return reply.code(201).send((await publisherListings(auth.organizationId, id))[0]);
   });
 
-  // ---- platform review: platform admins marked as marketplace reviewers (platform sign-in, never Clerk) ----
+  // ---- platform review: platform admins marked as marketplace reviewers (platform sign-in, never the customers') ----
 
   /** Recorded in the platform audit log against the publishing organization, so it shows on that organization's page. */
   const reviewAudit = (tx: Prisma.TransactionClient, req: FastifyRequest, adminId: string, action: string, listingId: string, detail: Record<string, unknown>) =>

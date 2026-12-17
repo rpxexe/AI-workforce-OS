@@ -1,13 +1,20 @@
 # Status
 
-Last updated: 2026-12-16, developer tools and numbers (Phase G2) built on `feat/developer-tools`, database tests pass, not tried live; buying numbers left out until the owner decides who pays the carrier. Before that: 2026-12-15, agent builder (Phase G1) built on `feat/agent-builder` (based on `feat/integrations`), database tests pass, not tried live. Before that: 2026-12-14, channels (Phase F1) built on `feat/channels`, database tests pass, not tried live. Before that: 2026-12-14, campaigns (Phase E of the OmniDimension parity roadmap) built on `feat/campaigns`, database tests not yet run. Before that: 2026-12-12, call analysis (Phase D of the OmniDimension parity roadmap) built on `feat/call-analysis` (branched from `feat/call-quality`), not yet merged or run against a database. Before that the same day, call quality (Phase C of the OmniDimension parity roadmap) built on `feat/call-quality` (branched from `feat/post-call`), not yet merged or run against a database. Before that the same day, post-call intelligence and deliveries (Phase B of the OmniDimension parity roadmap) built on `feat/post-call` (branched from `feat/human-bridge`), not yet merged or run against a database. Before that the same day, human bridge (Phase A of the OmniDimension parity roadmap) built on `feat/human-bridge`, not yet merged or run against a database. Before that: 2026-12-10, employee page crash and browser-call escalation wording and inbox note fixed (PRs #37, #38, #41); before that the same day, calling and speech parity (call settings, voicemail detection, call list retries, speech comparison, voice cloning, ambient sound, browser calls, live monitoring, SIP numbers, Vonage, self-hosted Indic STT). Before that: 2026-12-09, Google Calendar for workspaces (connect on the Calendar page; busy times block slots, bookings copied with a Meet link). Before that (2026-12-08), Book a demo page with its own booking form. Before that (2026-12-07), Quick create page (describe box with modes, effort, saved prompts), the dashboard back at `/dashboard`, guided tours removed, landing page for everyone, new theme. Before that (2026-12-05), call lists, the Calls page and the call view built. Before that (2026-12-04), integrations built (WhatsApp templates, HubSpot and Salesforce, Plivo and Exotel, Stripe Tax; Google/Outlook calendar postponed). Before that, Phase 21 built: 13 new agent tools (calendar manage, customer, leads, SMS, WhatsApp, run workflow, callbacks, end call) with their Tools card settings. Phase 20 before it: the public landing page and status page.
+Last updated: 2026-12-17, platform owners, default providers, prices and app controls built on `feat/platform-owner` (from `feat/better-auth`), tests pass on a database, not tried in a browser or with a real provider. Before that: 2026-12-16, developer tools and numbers (Phase G2) built on `feat/developer-tools`, database tests pass, not tried live; buying numbers left out until the owner decides who pays the carrier. Before that: 2026-12-15, agent builder (Phase G1) built on `feat/agent-builder` (based on `feat/integrations`), database tests pass, not tried live. Before that: 2026-12-14, channels (Phase F1) built on `feat/channels`, database tests pass, not tried live. Before that: 2026-12-14, campaigns (Phase E of the OmniDimension parity roadmap) built on `feat/campaigns`, database tests not yet run. Before that: 2026-12-12, call analysis (Phase D of the OmniDimension parity roadmap) built on `feat/call-analysis` (branched from `feat/call-quality`), not yet merged or run against a database. Before that the same day, call quality (Phase C of the OmniDimension parity roadmap) built on `feat/call-quality` (branched from `feat/post-call`), not yet merged or run against a database. Before that the same day, post-call intelligence and deliveries (Phase B of the OmniDimension parity roadmap) built on `feat/post-call` (branched from `feat/human-bridge`), not yet merged or run against a database. Before that the same day, human bridge (Phase A of the OmniDimension parity roadmap) built on `feat/human-bridge`, not yet merged or run against a database. Before that: 2026-12-10, employee page crash and browser-call escalation wording and inbox note fixed (PRs #37, #38, #41); before that the same day, calling and speech parity (call settings, voicemail detection, call list retries, speech comparison, voice cloning, ambient sound, browser calls, live monitoring, SIP numbers, Vonage, self-hosted Indic STT). Before that: 2026-12-09, Google Calendar for workspaces (connect on the Calendar page; busy times block slots, bookings copied with a Meet link). Before that (2026-12-08), Book a demo page with its own booking form. Before that (2026-12-07), Quick create page (describe box with modes, effort, saved prompts), the dashboard back at `/dashboard`, guided tours removed, landing page for everyone, new theme. Before that (2026-12-05), call lists, the Calls page and the call view built. Before that (2026-12-04), integrations built (WhatsApp templates, HubSpot and Salesforce, Plivo and Exotel, Stripe Tax; Google/Outlook calendar postponed). Before that, Phase 21 built: 13 new agent tools (calendar manage, customer, leads, SMS, WhatsApp, run workflow, callbacks, end call) with their Tools card settings. Phase 20 before it: the public landing page and status page.
+
+**Now (2026-12-16):** customers sign in with Better Auth instead of Clerk, built on `feat/better-auth` (plan
+`docs/superpowers/plans/2026-12-16-better-auth.md`), not tried in a browser. The `@clerk/*` packages and
+`CLERK_*` variables are gone. Open: the owner's browser check (plan, task 8) and the one-time `auth:import-clerk` on production (done
+on the development database); it takes `CLERK_SECRET_KEY` from the shell. After it, delete `import-clerk.ts`, its test and script.
+Production needs `prisma migrate deploy` for `20261219090000_better_auth` and `20261219100000_organization_slug_default`, and `BETTER_AUTH_SECRET`, `RESEND_*` and `TRUST_PROXY`
+on the API. After it: Phase H (wallet and referrals only; resellers and own domains moved to future updates on 2026-12-17), then the wider public API and SDKs, see `docs/superpowers/plans/2026-12-16-after-better-auth.md`.
 
 ## Phases
 
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Monorepo foundation, tooling, database connection | Done |
-| 1 | Clerk auth, organizations, workspaces, roles, dashboard shell | Built; real sign-in flow not yet confirmed by a person |
+| 1 | Sign-in (Better Auth since 2026-12-16, Clerk before), organizations, workspaces, roles, dashboard shell | Built; real sign-in flow not yet confirmed by a person |
 | 2 | AI Employee CRUD with versioning | Built; verified with Clerk stubbed |
 | 3 | Agent runtime, AI provider abstraction (OpenRouter default, Anthropic), conversations, test chat | Built; a real OpenRouter reply confirmed through the API, chat page not yet tried in a browser |
 | 4 | Knowledge base and RAG: sources, PDF/DOCX/TXT/CSV upload, pgvector search, retrieval in the runtime, source tracing | Built; confirmed end to end through the API with real OpenRouter models, dashboard pages not yet tried in a browser |
@@ -68,7 +75,23 @@ migration `20261201090102_platform_marketplace_reviewer`), a **platform Dashboar
 (grouped sidebar, Ctrl+K search, theme toggle), audit log category filter (`?category=`), a daily series on `/platform/usage` (`daily`),
 and a redesign of every platform page and the sign-in/setup screens with Skullet skeletons. **Not tried in a browser end to end.**
 
+Also done after Phase 19 (2026-12-17, `feat/platform-owner`): **owners and staff** (`PlatformAdmin.role`, `permissions`) and the owners'
+**App settings** page (`/platform/settings`): the platform's default language model, speech to text, text to speech, phone calls, WhatsApp,
+email, web search, file storage and knowledge search (embeddings) without `.env` or a restart, prices and markup, closing sign-ups, pausing AI answers. Owners save
+several providers per type and switch the default; staff see only what is in use. Migrations `20261220090000_platform_owner` and
+`20261221090000_platform_provider_accounts`. Tests: `platform-owner.test.ts`.
+
 ## Open items
+
+- **Platform owners for real (2026-12-17).** Run the migration, then on the server name two owners:
+  `pnpm --filter @workforce/api platform:make-owner --email you@example.com`. **Until then every admin is staff** and nobody can invite
+  admins, delete organizations or change settings. Then, as an owner: App settings > set a language model, press Test, save with a code,
+  send a test chat; set the markup and prices (a notice lists what is still free); close and open sign-ups.
+  Each saved phone, WhatsApp and email account shows the webhook addresses to enter at the vendor. The status page checks the saved ones.
+  Known gaps: WhatsApp session messages through Twilio or Telnyx are not charged; files kept in the database are not charged; use of
+  embeddings is charged only once an embedding default is saved. Voice cloning, SIP and the WhatsApp sandbox still read `.env`.
+- Wallet, Razorpay, GST and the removal of the Free plan come next (owner's decisions of 2026-12-17: nothing free, no referrals,
+  no refunds of wallet money).
 
 - **Quick create, dashboard and theme (2026-12-07, PR #33 merged, then routes swapped; not tried in a browser).**
   Routes: `/dashboard` is the numbers page (stat tiles, Needs attention, calendar, recent, billing, workforce; was
@@ -87,7 +110,7 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
   (`components/tour/`, `lib/tours.ts`); `data-tour` attributes remain and do nothing.
   Sidebar: inset variant; advanced pages under a "More" row (closed on every load) with pins into the menu (localStorage
   `nav-pinned`). The landing page is shown to everyone at `/` (no redirect in `proxy.ts`); its header shows Dashboard for
-  signed-in visitors (Clerk's `__client_uat` cookie, `components/marketing/account-buttons.tsx`) and a theme toggle.
+  signed-in visitors (the `signed_in` cookie, `components/marketing/account-buttons.tsx`) and a theme toggle.
   Theme: a tweakcn theme (blue primary, radius 1.5rem) with foregrounds and the sidebar derived from the base tokens,
   Inter (behind the SF Pro system stack on Apple devices) and JetBrains Mono, card padding from `--radius`, rounded inbox
   panes, the logo mark and favicon in the primary color, Clerk's radius capped at 0.75rem. The original black-and-white
@@ -131,20 +154,18 @@ and a redesign of every platform page and the sign-in/setup screens with Skullet
   Then: send a real SMS (India needs a DLT-approved template and a 6-letter sender id), a real WhatsApp message, and let a `schedule_callback`
   call ring a real phone; check `leads.csv` opens in a spreadsheet; click the new Tools card settings in a browser.
 - **Phase 20 for real.** Production needs `prisma migrate deploy` for `20261202085347_status_page`. Set on Vercel:
-  `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/dashboard`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/dashboard`,
-  `NEXT_PUBLIC_SITE_URL` (the landing page's public address). Point the apex domain at the dashboard's Vercel project if the landing page lives there, and add it to
-  Clerk's allowed origins. Set `PUBLIC_URL` on the API (the Web chat probe fetches `PUBLIC_URL/widget.js`). Then: open `/` signed out
+  `NEXT_PUBLIC_SITE_URL` (the landing page's public address). Point the apex domain at the dashboard's Vercel project if the landing page lives there.
+  Set `PUBLIC_URL` on the API (the Web chat probe fetches `PUBLIC_URL/widget.js`). Then: open `/` signed out
   and signed in, click every header dropdown and anchor, open `/status` after a few minutes of checks, open an incident in
   `/platform/status` and watch it appear on `/status` and in the footer badge, run Lighthouse on the production URL.
 - **Phase 19 for real.** Production needs `prisma migrate deploy` for `20261130102014_platform_admin`. Set `PLATFORM_AUTH_KEY`
   (`openssl rand -base64 32`; without it every `/platform/auth` route answers 503). Serve the dashboard and the API on custom domains
   under one registrable domain (app.example.com and api.example.com); on *.vercel.app / *.onrender.com the browser drops the
-  SameSite=Strict cookie. In Clerk, add a webhook endpoint at `PUBLIC_URL/webhooks/clerk` for organization.created, organization.updated
-  and organization.deleted and put its secret in `CLERK_WEBHOOK_SIGNING_SECRET`. Then on the server:
+  SameSite=Strict cookie. Then on the server:
   `pnpm --filter @workforce/api platform:create-admin --email you@example.com --name "Your Name"`, open the link, enroll a real
   authenticator app, save the recovery codes. As that admin: open an organization (members and providers listed), set a custom limit of
   0 employees and try to create one (402; only when billing is on), suspend it and check its members can read but not save and the
-  employee does not answer, reinstate; delete a throwaway organization (its name typed) and check it is gone in Clerk and here; invite a
+  employee does not answer, reinstate; delete a throwaway organization (its name typed) and check it is gone; invite a
   second admin, reset their 2FA, disable and enable them.
   Verified 2026-12-01: `pnpm typecheck` and the dashboard production build pass; `pnpm test` ran 231 passing, 3 failing in new
   `platform.test.ts` tests (a test bug, fixed, not yet re-run). `pnpm lint` fails only on the untracked
@@ -546,7 +567,7 @@ runs, availability lookup and cancelling or moving meetings, a page for the cust
 memories (all of a customer's facts are recalled, newest 50), merging one person's identities across
 channels, a queue for memory extraction (it runs in the API process after the reply), embedding providers other than OpenRouter, providers other than OpenRouter and Anthropic, summarizing long conversations (the runtime
 sends the last 40 messages), deleting or renaming conversations, workspace rename/delete, hard delete of employees, list pagination (capped
-at 200 per workspace), avatar image upload (icons only), mirroring Clerk users into our database.
+at 200 per workspace), avatar image upload (icons only).
 
 Channels, skipped: outbound WhatsApp templates (needed to write first, or after 24 hours of silence; the error is
 logged), sending media from the employee, images and videos seen by the model (described only), email attachments,
@@ -628,7 +649,7 @@ role), emailing invitations (the link is handed
 over), password change or reset other than a 2FA reset (which sets a new password), WebAuthn/passkeys, rate limits per IP on sign-in
 (per-account lockout only), editing plans or subscriptions (Stripe's dashboard), cancelling a Stripe subscription on delete (refused
 while one is active), stopping a call or workflow run already in progress at suspension, `POST /v1/knowledge/search` for suspended
-organizations (refused with the other non-GET API routes), notifying the organization, Clerk members beyond the first 100, a shared
+organizations (refused with the other non-GET API routes), notifying the organization, members beyond the first 100, a shared
 suspension cache across API processes.
 
 Not installed: Cloudflare R2, Prettier, Turborepo. Redis (`ioredis`) is optional, used only when `REDIS_URL` is set (`apps/api/src/shared.ts`).

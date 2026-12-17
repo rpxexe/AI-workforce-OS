@@ -2,6 +2,7 @@
 //   customerEmail: what an AI employee writes to a customer (send_email tool, workflow Message steps).
 //   handoffEmail: tells the escalation contact a conversation was handed to people, and reminds them when nobody took it.
 //   meetingReminderEmail: reminds the attendee of a meeting an employee booked.
+//   verifyEmailEmail, resetPasswordEmail, changeEmailEmail, existingAccountEmail, invitationEmail: customer sign-in (identity.ts).
 //   demoTeamEmail, demoConfirmationEmail: a demo booked on the public /demo page, to the team and to the visitor.
 // Email clients ignore <style> blocks and much of modern CSS, so the layout is tables with inline styles, 560px wide,
 // light only. Inside style="…" attributes only single quotes: a double quote ends the attribute and Gmail drops the rest.
@@ -244,6 +245,49 @@ ${details(rows)}${quote}${button(h.inboxUrl, reminder ? "Take it now" : "Open in
     }),
   };
 }
+
+/** Sign-in emails: one sentence, one button, the same link in plain text, and what to do when it was not you. */
+function accountEmail({ subject, lead, action, url, note }: { subject: string; lead: string; action: string; url: string; note: string }): RenderedEmail {
+  return {
+    subject,
+    text: `${lead}\n\n${action}: ${url}\n\n${note}`,
+    html: layout({
+      preheader: lead,
+      accent: C.ink,
+      header: brand("Avoxbot"),
+      content: `<h1 style="margin:0 0 8px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;color:${C.ink};">${escape(subject)}</h1>
+<p style="margin:0 0 20px;">${escape(lead)}</p>
+${button(url, action)}<p style="margin:0 0 14px;font-size:13px;color:${C.muted};">${escape(note)}</p>`,
+      footer: "Sent by Avoxbot.",
+    }),
+  };
+}
+
+export const verifyEmailEmail = ({ url }: { url: string }) =>
+  accountEmail({ subject: "Confirm your email address", lead: "Confirm this address to finish signing in to Avoxbot.", action: "Confirm email", url, note: "The link works for 1 hour. If this was not you, ignore this email." });
+
+export const resetPasswordEmail = ({ url }: { url: string }) =>
+  accountEmail({ subject: "Set a new password", lead: "Someone asked to set a new password for your Avoxbot account.", action: "Set new password", url, note: "The link works once, for 1 hour, and signs you out everywhere else. If this was not you, ignore this email: your password stays the same." });
+
+export const changeEmailEmail = ({ newEmail, url }: { newEmail: string; url: string }) =>
+  accountEmail({ subject: "Confirm your new email address", lead: `Someone asked to change your Avoxbot sign-in address to ${newEmail}.`, action: "Change address", url, note: "The link works for 1 hour. We then ask the new address to confirm. If this was not you, ignore this email and change your password." });
+
+export const existingAccountEmail = ({ url }: { url: string }) =>
+  accountEmail({ subject: "You already have an account", lead: "Someone tried to sign up to Avoxbot with this address, which already has an account.", action: "Sign in", url, note: "Forgot the password? Choose \"Forgot password\" on the sign-in page. If this was not you, ignore this email." });
+
+/** To every owner, after one of them changed a default provider, prices or an app control. */
+export const platformChangeEmail = ({ who, what, url }: { who: string; what: string; url: string }) =>
+  accountEmail({ subject: "Platform settings were changed", lead: `${what} Changed by ${who}.`, action: "Open the audit log", url, note: "You get this because you are an owner of the platform. If nobody on your team did this, reset that person's sign-in on the server at once." });
+
+/** Names are cut short: people type them, and this email goes to someone who does not know them yet. */
+export const invitationEmail = (i: { organizationName: string; inviterName: string; url: string }) =>
+  accountEmail({
+    subject: `Join ${i.organizationName.slice(0, 100)} on Avoxbot`,
+    lead: `${i.inviterName.slice(0, 80)} invited you to ${i.organizationName.slice(0, 100)}.`,
+    action: "Accept invitation",
+    url: i.url,
+    note: "The invitation works for 7 days, and only for this email address. If you do not know the sender, ignore this email.",
+  });
 
 /** "Thursday, 4 December 2026 at 15:00" in the meeting's own time zone (the one it was booked in). */
 const meetingTime = (at: Date, timeZone: string) =>

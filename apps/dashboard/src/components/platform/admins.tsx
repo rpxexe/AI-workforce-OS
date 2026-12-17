@@ -1,9 +1,10 @@
 "use client";
 
-// Phase 19: platform admins. One role, plus a per-admin "Marketplace reviewer" switch (review moved here from Clerk user ids). New admins are invited (a one-time enrollment link to hand over); an admin who lost the
+// Phase 19: platform admins. Owners do everything and are named on the server only; staff read, and change what an owner switched on for them. New admins are invited (a one-time enrollment link to hand over); an admin who lost the
 // authenticator and the recovery codes gets a 2FA reset (sessions end, re-enrollment through a new link).
-import type { PlatformAdminInfo, PlatformEnrollmentLink, PlatformMe } from "@workforce/shared";
-import { Check, CircleCheck, ClipboardCheck, Clock, Copy, EllipsisVertical, KeyRound, LinkIcon, Lock, Mail, ShieldUser, UserCheck, UserPlus, UserRound, UserX } from "lucide-react";
+import type { PlatformAdminInfo, PlatformEnrollmentLink, PlatformMe, PlatformPermission } from "@workforce/shared";
+import { PLATFORM_PERMISSION_IDS, PLATFORM_PERMISSIONS } from "@workforce/shared";
+import { Check, CircleCheck, ClipboardCheck, Clock, Copy, Crown, EllipsisVertical, KeyRound, LinkIcon, Lock, Mail, ShieldUser, SlidersHorizontal, UserCheck, UserPlus, UserRound, Trash2, UserX } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
@@ -17,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -30,6 +31,8 @@ const ADMINS_SAMPLE: PlatformAdminInfo[] = Array.from({ length: 3 }, (_, i) => (
   email: "admin@example.com",
   name: "Sample admin",
   status: "ACTIVE",
+  role: i === 0 ? "OWNER" : "STAFF",
+  permissions: ["incidents"],
   enrolled: true,
   marketplaceReviewer: i === 0,
   lastLoginAt: "2026-01-01T00:00:00.000Z",
@@ -45,7 +48,8 @@ export function PlatformAdmins() {
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<{ email: string; link: PlatformEnrollmentLink } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
-
+  const [access, setAccess] = useState<PlatformAdminInfo | null>(null);
+  const owner = me?.admin.role === "OWNER";
 
   const reset = (a: PlatformAdminInfo) =>
     setConfirm({
@@ -70,21 +74,30 @@ export function PlatformAdmins() {
         reload();
       },
     });
+  const remove = (a: PlatformAdminInfo) =>
+    setConfirm({
+      title: `Delete ${a.email}?`,
+      description: "They are signed out and their account is gone for good. Their past actions stay in the activity log. To let them back in, invite them again.",
+      confirmLabel: "Delete admin",
+      onConfirm: async () => {
+        setConfirm(null);
+        await api(`/platform/admins/${a.id}`, { method: "DELETE", toast: "Admin deleted" }).catch(() => {});
+        reload();
+      },
+    });
   const enable = async (a: PlatformAdminInfo) => {
     await api(`/platform/admins/${a.id}/enable`, { method: "POST", toast: "Admin enabled" }).catch(() => {});
-    reload();
-  };
-  const setReviewer = async (a: PlatformAdminInfo, enabled: boolean) => {
-    await api(`/platform/admins/${a.id}/marketplace-reviewer`, { method: "POST", body: { enabled }, toast: enabled ? `${a.email} can review the marketplace` : `${a.email} can no longer review the marketplace` }).catch(() => {});
     reload();
   };
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Admins" description="People who can sign in to the platform area. Every admin has full access; marketplace reviewers can also approve listings and act on reports.">
-        <Button onClick={() => setInviting(true)}>
-          <UserPlus aria-hidden /> Invite admin
-        </Button>
+      <PageHeader title="Admins" description="People who can sign in to the platform area. Staff can see everything; what they can change is up to the owners.">
+        {owner && (
+          <Button onClick={() => setInviting(true)}>
+            <UserPlus aria-hidden /> Invite admin
+          </Button>
+        )}
       </PageHeader>
 
       {error ? (
@@ -94,6 +107,7 @@ export function PlatformAdmins() {
         {({ data, myId }) => {
           // Waits for the signed-in admin too: the list draws once, when both are in, so the "You" row is always marked.
           const active = data.filter((a) => a.status === "ACTIVE");
+          const owners = active.filter((a) => a.role === "OWNER").length;
           const reviewers = active.filter((a) => a.marketplaceReviewer).length;
           const pending = active.filter((a) => !a.enrolled).length;
           const locked = data.filter((a) => a.lockedUntil).length;
@@ -101,16 +115,23 @@ export function PlatformAdmins() {
       <div className="flex flex-col gap-6">
       <section aria-label="Summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile label="Admins" icon={ShieldUser} value={active.length} hint={data.length > active.length ? `${data.length - active.length} disabled` : "All active"} />
-        <StatTile label="Marketplace reviewers" icon={ClipboardCheck} value={reviewers} hint={reviewers === 0 ? "Nothing can be approved" : "Can approve listings"} />
+        <StatTile label="Owners" icon={Crown} value={owners} hint={owners < 2 ? "Keep two, in case one is locked out" : "Control everything"} />
         <StatTile label="Setup pending" icon={KeyRound} value={pending} hint="Invited, not enrolled yet" />
         <StatTile label="Locked" icon={Lock} value={locked} hint="Too many failed sign-ins" />
       </section>
 
+      {owners === 0 && (
+        <Alert variant="destructive">
+          <Crown aria-hidden />
+          <AlertTitle>No owner yet</AlertTitle>
+          <AlertDescription>Nobody can manage admins, providers or prices. On the server, run: pnpm --filter @workforce/api platform:make-owner --email you@example.com</AlertDescription>
+        </Alert>
+      )}
       {reviewers === 0 && (
         <Alert>
           <ClipboardCheck aria-hidden />
           <AlertTitle>No marketplace reviewers</AlertTitle>
-          <AlertDescription>Turn on “Marketplace reviewer” for at least one admin, or submitted listings can never be approved.</AlertDescription>
+          <AlertDescription>Turn on “Marketplace review” for at least one admin, or submitted listings can never be approved.</AlertDescription>
         </Alert>
       )}
 
@@ -120,7 +141,7 @@ export function PlatformAdmins() {
             <TableRow>
               <TableHead>Admin</TableHead>
               <TableHead className="hidden sm:table-cell">Status</TableHead>
-              <TableHead>Marketplace reviewer</TableHead>
+              <TableHead>Can change</TableHead>
               <TableHead className="hidden text-right md:table-cell">Last sign-in</TableHead>
               <TableHead className="w-12">
                 <span className="sr-only">Actions</span>
@@ -141,6 +162,11 @@ export function PlatformAdmins() {
                             You
                           </Badge>
                         )}
+                        {a.role === "OWNER" && (
+                          <Badge variant="secondary">
+                            <Crown aria-hidden /> Owner
+                          </Badge>
+                        )}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">{a.email}</span>
                     </span>
@@ -150,7 +176,7 @@ export function PlatformAdmins() {
                   <StatusBadge admin={a} />
                 </TableCell>
                 <TableCell>
-                  <Switch checked={a.marketplaceReviewer} onCheckedChange={(on) => setReviewer(a, on)} aria-label={`Marketplace reviewer: ${a.email}`} />
+                  <span className="text-sm text-muted-foreground">{accessText(a)}</span>
                 </TableCell>
                 <TableCell className="hidden text-right text-muted-foreground md:table-cell">{a.lastLoginAt ? <RelativeTime iso={a.lastLoginAt} /> : "Never"}</TableCell>
                 <TableCell>
@@ -165,10 +191,14 @@ export function PlatformAdmins() {
                         <Copy aria-hidden />
                         Copy email
                       </DropdownMenuItem>
-                      {/* Your own 2FA and account are changed on the Account page, never from here. */}
-                      {a.id !== myId && (
+                      {/* Owners (you included) are changed on the server only. */}
+                      {owner && a.role !== "OWNER" && (
                         <>
                           <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => setAccess(a)}>
+                            <SlidersHorizontal aria-hidden />
+                            Permissions
+                          </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => reset(a)}>
                             <KeyRound aria-hidden />
                             Reset 2FA
@@ -184,6 +214,10 @@ export function PlatformAdmins() {
                               Enable
                             </DropdownMenuItem>
                           )}
+                          <DropdownMenuItem variant="destructive" onSelect={() => remove(a)}>
+                            <Trash2 aria-hidden />
+                            Delete
+                          </DropdownMenuItem>
                         </>
                       )}
                     </DropdownMenuContent>
@@ -209,9 +243,75 @@ export function PlatformAdmins() {
           reload();
         }}
       />
+      {access && (
+        <PermissionsDialog
+          key={access.id}
+          admin={access}
+          onClose={() => {
+            setAccess(null);
+            reload();
+          }}
+        />
+      )}
       <LinkDialog shown={link} onClose={() => setLink(null)} />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
+  );
+}
+
+const accessText = (a: PlatformAdminInfo) =>
+  a.role === "OWNER" ? "Everything" : [...a.permissions.map((p) => PLATFORM_PERMISSIONS[p].label), ...(a.marketplaceReviewer ? ["Marketplace review"] : [])].join(", ") || "View only";
+
+/** What one staff member may change. Each switch saves by itself and applies to their next click. */
+function PermissionsDialog({ admin, onClose }: { admin: PlatformAdminInfo; onClose: () => void }) {
+  const api = useApi();
+  const [permissions, setPermissions] = useState(admin.permissions);
+  const [reviewer, setReviewer] = useState(admin.marketplaceReviewer);
+  const [busy, setBusy] = useState(false);
+  const save = async (request: Promise<unknown>, done: () => void) => {
+    setBusy(true);
+    await request.then(done, () => {}); // the toast says why it failed
+    setBusy(false);
+  };
+  const toggle = (p: PlatformPermission, on: boolean) => {
+    const next = on ? [...permissions, p] : permissions.filter((x) => x !== p);
+    void save(api(`/platform/admins/${admin.id}/permissions`, { method: "PUT", body: { permissions: next }, toast: false }), () => setPermissions(next));
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>What {admin.name || admin.email} can change</DialogTitle>
+          <DialogDescription>They can see everything in the platform area. Admins, default providers, prices, app controls and deleting a customer stay with owners.</DialogDescription>
+        </DialogHeader>
+        <FieldGroup className="gap-4">
+          {PLATFORM_PERMISSION_IDS.map((p) => (
+            <Field key={p} orientation="horizontal">
+              <FieldContent>
+                <FieldLabel htmlFor={`can-${p}`}>{PLATFORM_PERMISSIONS[p].label}</FieldLabel>
+                <FieldDescription>{PLATFORM_PERMISSIONS[p].help}</FieldDescription>
+              </FieldContent>
+              <Switch id={`can-${p}`} checked={permissions.includes(p)} disabled={busy} onCheckedChange={(on) => toggle(p, on)} />
+            </Field>
+          ))}
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor="can-review">Marketplace review</FieldLabel>
+              <FieldDescription>Approve listings, act on reports and suspend listings</FieldDescription>
+            </FieldContent>
+            <Switch
+              id="can-review"
+              checked={reviewer}
+              disabled={busy}
+              onCheckedChange={(enabled) => void save(api(`/platform/admins/${admin.id}/marketplace-reviewer`, { method: "POST", body: { enabled }, toast: false }), () => setReviewer(enabled))}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -262,7 +362,7 @@ function InviteDialog({ open, onClose, onInvited }: { open: boolean; onClose: ()
             </span>
             <div className="flex flex-col gap-1 text-left">
               <DialogTitle>Invite a platform admin</DialogTitle>
-              <DialogDescription>They get full access to every organization&apos;s plan, usage, limits and the audit log.</DialogDescription>
+              <DialogDescription>They join as staff: they see every organization&apos;s plan, usage, limits and the audit log, and can post status incidents.</DialogDescription>
             </div>
           </DialogHeader>
           <FieldGroup className="gap-4">
@@ -283,7 +383,7 @@ function InviteDialog({ open, onClose, onInvited }: { open: boolean; onClose: ()
                 </InputGroupAddon>
                 <InputGroupInput id="invite-email" type="email" placeholder="asha@company.com" maxLength={320} value={email} onChange={(e) => setEmail(e.target.value)} />
               </InputGroup>
-              <FieldDescription>They sign in with this email. Marketplace reviewer can be turned on after they join.</FieldDescription>
+              <FieldDescription>They sign in with this email. You choose what else they can change under Permissions.</FieldDescription>
             </Field>
           </FieldGroup>
           <ol className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-4 text-sm">

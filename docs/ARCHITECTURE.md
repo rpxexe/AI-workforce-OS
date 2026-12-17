@@ -4,7 +4,7 @@
 
 ```
 apps/api          Fastify 5 + WebSocket, port 4000. Runs TypeScript directly on Node 24.
-apps/dashboard    Next.js 16 (App Router), Tailwind 4, shadcn/ui (radix-nova), Clerk. Port 3000.
+apps/dashboard    Next.js 16 (App Router), Tailwind 4, shadcn/ui (radix-nova). Port 3000.
 packages/database Prisma 7 schema, migrations, generated client, exported `prisma`.
 packages/shared   Zod schemas and types used by both API and dashboard.
 packages/ai-provider   `AIProvider` interface, providers (OpenRouter default, Anthropic, OpenAI, Gemini, any OpenAI-compatible), the model catalog and the model router (`createRouter`).
@@ -32,8 +32,10 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
 
 ## Data model (`packages/database/prisma/schema.prisma`)
 
-- `Organization`: `id` is the Clerk organization id. Created lazily on the organization's first
-  `GET /workspaces`, together with a "Default" workspace.
+- `Organization`: created by sign-in (`org_` ids; `slug`, `logo` and `metadata` exist for Better Auth only). Its first
+  `GET /workspaces` adds a "Default" workspace.
+- `User`, `AuthSession`, `AuthAccount`, `AuthVerification`, `AuthKey`, `AuthRateLimit`, `Member` (role owner, admin or
+  member), `Invitation`: customer sign-in, written by Better Auth (see Auth). Deleting a user does not touch tenant data.
 - `Workspace`: belongs to an organization; name unique per organization.
 - `AiEmployee` (table `AIEmployee`): `organizationId`, `workspaceId`, `status`
   (DRAFT, ACTIVE, PAUSED, ARCHIVED), `publishedVersionId` (the live version, nullable).
@@ -42,7 +44,7 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
   language, avatar, workingHours (JSON), escalation (JSON).
 
 - `Conversation`: `organizationId`, `workspaceId`, `employeeId`, `channel`, `title`, `status` (AI_ACTIVE,
-  WAITING_FOR_HUMAN, HUMAN_ACTIVE, RESOLVED, REOPENED), `assignedTo` (Clerk user id; null = unassigned queue),
+  WAITING_FOR_HUMAN, HUMAN_ACTIVE, RESOLVED, REOPENED), `assignedTo` (user id; null = unassigned queue),
   `failedTurns` (consecutive failed turns), `resolvedAt`.
 - `ConversationInsight`: the analyzer's output for one conversation (unique per conversation, and per organization + workspace +
   conversation): `primaryLanguage`, `codeSwitchedMessages`, `switches`, `sentiment`, `intent`, `entityTypes` (one per entity),
@@ -174,19 +176,31 @@ no build step. One `.env` at the repo root is read by the API (`--env-file`), Pr
   pending/succeeded/failed, `attempts`, `nextAttemptAt`, `lockedUntil`, `log` of every attempt), `ApiIdempotency` (the first answer to
   a request with an `Idempotency-Key`, per workspace, 24 hours).
 
-Deleting an organization cascades to everything under it. Clerk owns users, members and roles;
-we store only Clerk user ids (`createdBy`).
+Deleting an organization cascades to everything under it. Tenant rows keep plain user ids (`createdBy`), without a
+foreign key.
 
 ## Auth and authorization (`apps/api/src/auth.ts`)
 
-- The API registers `@clerk/fastify`; the dashboard sends the Clerk session token as a Bearer token.
+- Customers sign in with Better Auth inside the API (`identity.ts`, `/api/auth/*`): email and password (12 to 128
+  characters, email confirmed first), Google when `AUTH_GOOGLE_*` is set, organizations, roles and invitations.
+- The dashboard forwards `/api/auth/*` (`next.config.ts`), so the 7-day session cookie is HttpOnly on the dashboard's own
+  origin. `lib/auth-client.ts` swaps it at `/api/auth/token` for a 5-minute token, kept in memory, and sends that as a
+  Bearer token. `GET /api/auth/me` returns the person and their organizations.
+- A request hook checks the token, then reads the session and the membership from the database, so signing out, removing a
+  member or changing a role applies on the next request. Owner and admin both become `org:admin`.
+- `DELETE /organization { confirmName }`: owner only, refused with an active subscription, audited in `PlatformAuditLog`.
+  The library's own delete route is off. A suspended organization cannot invite, rename or change members.
+- `GET /workspaces/:id/events` ends after 5 minutes and the dashboard reconnects, so a removed member stops hearing events.
+- `/v1`, `/mcp`, web chat, webhooks and `/platform` do not use this sign-in.
+- `pnpm --filter @workforce/api auth:import-clerk` copies accounts from Clerk once, with their ids (`import-clerk.ts`).
+  It needs no Clerk package; give it `CLERK_SECRET_KEY` in the shell. Delete it once production is copied.
 - `guards(authenticate)` gives three helpers used by every tenant route:
   - `member(req)`: 401 if signed out, 403 if no organization is active.
   - `admin(req)`: also 403 unless the role is `org:admin`.
   - `inWorkspace(auth, workspaceId)`: 404 unless the workspace belongs to the caller's organization.
 - Members read; admins write. Anything outside the caller's organization or workspace answers 404.
 - `buildApp({ authenticate })` lets tests inject identities (`apps/api/src/testing.ts`); the real
-  server always uses Clerk.
+  server always uses `identity.ts`.
 
 ## API routes
 
@@ -854,7 +868,7 @@ workflow Human Handoff step: optional conversationId -> startHandoff(trigger wor
   reply time from SQL (`LAG` over messages: a customer message to the next ASSISTANT or AGENT message).
 - Dashboard: `/conversations` (inbox views with counts, refreshed every 5 s), `/conversations/[id]` (timeline with
   handoff events, take over / assign / return to AI / resolve / reopen, reply box, Copilot card), `/analytics`; agent
-  names from Clerk members (`lib/members.ts`). Test chat shows agent messages and the handoff state; the employee form
+  names from the organization's members (`lib/members.ts`). Test chat shows agent messages and the handoff state; the employee form
   has the new escalation settings.
 
 ## Quality control (Phase 11)
@@ -1115,7 +1129,7 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
 publisher  POST /marketplace/publisher/listings | /:id/versions (admin) -> marketplaceVersionSchema (strict: data only) -> pricing policy
            (MARKETPLACE_MONETIZATION) -> scanVersion (block: injection, invisible/bidi chars, secrets, unknown {{settings}};
            warn: links, data-sharing phrases, code-like text, network tools) -> MarketplaceVersion PENDING_REVIEW (semver above every earlier one)
-reviewer   platform admin with PlatformAdmin.marketplaceReviewer (platform session; Clerk 401, other admins 403) -> GET /platform/marketplace/review
+reviewer   platform admin with PlatformAdmin.marketplaceReviewer (platform session; a customer session 401, other admins 403) -> GET /platform/marketplace/review
            -> POST /platform/marketplace/versions/:id approve | reject (notes required) -> only a PENDING_REVIEW row changes;
            /reports/:id/resolve; /listings/:id/status suspend/reinstate (hidden, not installable, no upgrades); each decision in
            PlatformAuditLog against the publishing organization. Granted/revoked per admin: POST /platform/admins/:id/marketplace-reviewer
@@ -1142,12 +1156,12 @@ upgrade    newer approved version shown on the install (update.newPermissions) -
 
 ## Platform administration (Phase 19)
 
-`apps/api/src/platform/`: `auth.ts` (sign-in, sessions, admins), `routes.ts` (organizations, usage, health, audit, Clerk webhook),
+`apps/api/src/platform/`: `auth.ts` (sign-in, sessions, admins), `routes.ts` (organizations, usage, health, audit),
 `cli.ts` (first admin, break-glass 2FA reset). The only code allowed to query across organizations.
 
 ```
 accounts   PlatformAdmin (email, name, scrypt N=2^15 password, TOTP secret sealed AES-256-GCM under PLATFORM_AUTH_KEY, status
-           ACTIVE|DISABLED); PlatformRecoveryCode (SHA-256), PlatformLoginChallenge, PlatformEnrollment, PlatformSession. Never Clerk
+           ACTIVE|DISABLED); PlatformRecoveryCode (SHA-256), PlatformLoginChallenge, PlatformEnrollment, PlatformSession. Never the customer sign-in
 create     CLI platform:create-admin --email --name | POST /platform/admins { email, name } -> PlatformEnrollment (24 h, SHA-256 token)
            -> DASHBOARD_ORIGIN/platform/enroll/<token> -> GET /platform/auth/enroll/:token { email }
            -> POST .../start { password } (rules; secret held sealed, pending) -> { otpauthUri, qrDataUrl, secret }
@@ -1163,16 +1177,39 @@ csrf       every non-GET /platform/* needs X-Platform-Request: 1 (403); CORS cre
 proxy      the dashboard calls /api/platform/* on its own origin; next.config.ts rewrites it to NEXT_PUBLIC_API_URL/platform/* (same-site cookie)
 account    POST /platform/auth/password { currentPassword, newPassword, code } (ends other sessions) | /recovery-codes { code } |
            GET/DELETE /platform/auth/sessions[/:id] | /logout | GET /me
-admins     GET/POST /platform/admins | POST /:id/reset-2fa (not yourself) | /:id/disable (not the last active) | /:id/enable
+roles      PlatformAdmin.role OWNER | STAFF, permissions (limits, suspend, incidents). platformOwner(req) / platformPermission(req, p): 403.
+           Staff read everything but prices and provider settings. Owners only: admins, deleting an organization, /platform/defaults writes. Owners are named and removed
+           by the CLI only (platform:make-owner | remove-owner, one always stays); the routes below refuse an owner as their target
+admins     GET /platform/admins (all) | owners: POST /platform/admins | POST /:id/reset-2fa | /:id/disable | /:id/enable | DELETE /:id |
+           PUT /:id/permissions { permissions } | POST /:id/marketplace-reviewer
+defaults   GET /platform/defaults (owners: everything, hints, never keys; staff: the name and model in use per type, no prices or controls) | owners: POST /providers/:type/test | PUT /providers/:type { providerId,
+           credentials?, configuration, asDefault?, code } (tested before it is saved) | DELETE /providers/:type { id?, code } | PUT /prices | PUT /controls
 read       GET /platform/organizations?q&status&plan&limit&cursor | /summary | /:id (writes viewed_detail) | /platform/usage?from&to
            (<= 366 days, UsageEvent) | /platform/health | /platform/audit?organizationId
 change     POST /:id/suspend { reason } (409 twice) | /:id/reinstate (409 if not) | PUT /:id/limits { overrides: { key: n | null } }
            (merged; null clears) -> one transaction with its audit row
-delete     DELETE /:id { confirmName } -> 409 with an active Stripe subscription -> audit delete_requested -> Clerk -> 202;
-           rows go only through POST /webhooks/clerk (Svix, CLERK_WEBHOOK_SIGNING_SECRET, 5 min): organization.deleted -> cascade +
-           audit "deleted" (actor clerk-webhook); organization.created/updated store the name
+delete     DELETE /:id { confirmName } -> 409 with an active Stripe subscription -> cascade + audit "deleted" in
+           one transaction -> 200 (`deleteOrganization`, shared with the owner's own delete)
 limits     Organization.limitOverrides (partial PlanLimits) over PLANS[plan].limits in billing.limits / check (enforced only when billing is on)
 ```
+
+Default providers, prices and controls (`platform/defaults.ts`; tables `PlatformProvider`, unique on type and place, and `PlatformSettings`, one row):
+- Types: llm, stt, tts, telephony, messaging (WhatsApp), email, search, storage, embedding. Not CRM: it would mix every customer's contacts.
+- `place` tells accounts of a type apart: the bucket (storage), the model (embedding), the provider (every other type).
+  Owners save any number of them; one per type is `isDefault`. "Make default" is the same PUT with `asDefault` and no key. Without a
+  saved default `.env` serves, also when others are saved. The default serves new numbers and files only; existing ones stay on their account, which cannot be removed while in use (409).
+- Storage: `storageConnectionId` on a document or recording may be a `PlatformProvider` id. Charged once a day by `meter`.
+- Embeddings: key `(chunkId, model)`. A new model is `preparing` until `embedding-sweep` (every minute) has converted every document; only
+  then do searches use it. The old model's vectors are kept.
+- The status page (`status/checks.ts`) checks saved providers in place of `.env`'s, through the provider's own test. Not checked: Google
+  and custom speech (the test is paid), SMTP (a login every minute).
+- Resolution: the organization's own -> `PlatformProvider` -> `.env`. A snapshot in memory, read through getters in `app.ts` on every use;
+  reloaded after a save, on the `platform-defaults` broadcast (Redis) and every 30 seconds.
+- Each must have a cost (`costPerUnit` for speech; input and output price of the model, except OpenRouter, which reports it), so use is never free.
+- A customer's policy naming a platform model the saved provider has no price for is answered by the default model.
+- Saved prices replace `BILLING_*` as a whole. `aiPaused`: `billing.check` refuses conversations, messages, voice minutes and tool calls;
+  the call-list, callback and broadcast sweeps wait. `signupsOpen` false: `identity.ts` lets only invited addresses sign up.
+- Test apps ignore the tables unless they pass `platform: { defaults: true }`.
 
 Suspension (`Organization.status`, read uncached by `suspension.ts`, so it applies on the next request everywhere):
 - `platformRoutes`' preHandler (registered before every tenant route): non-GET from the organization's members/admins -> 403.
@@ -1184,12 +1221,12 @@ Suspension (`Organization.status`, read uncached by `suspension.ts`, so it appli
   meter still runs. The 5-minute sweep also deletes expired platform sessions, challenges and enrollments.
 
 - `PlatformAuditLog`: no relation to `Organization` (outlives it; name in `detail.organizationName`); `actorId` is an admin id, "cli",
-  "clerk-webhook" or "unknown"; sign-in events carry the IP.
+  the owner's user id when an owner deletes the organization, or "unknown"; sign-in events carry the IP.
 - Logs: Fastify's redact paths cover passwords, codes, recovery codes, challenges, tokens, the QR/otpauth values and cookies;
   the `req` serializer replaces the token in `/platform/auth/enroll/<token>` and `/hooks/workflows/<id>/<token>` URLs with `[redacted]`.
 - `PLATFORM_AUTH_KEY_PREVIOUS`: a TOTP secret that opens only with the old key is sealed again with the current one when its code is
   accepted (`acceptTotp`), like `AI_CREDENTIALS_KEY_PREVIOUS`.
-- Dashboard: route group `(platform)` outside the Clerk app shell (`/platform` is public in `proxy.ts`), its own sidebar
+- Dashboard: route group `(platform)` outside the customer app shell (`/platform` is public in `proxy.ts`), its own sidebar
   (`components/platform/shell.tsx`, Sign out calls logout). `useApi` sends `credentials: "include"` and `X-Platform-Request: 1` on every
   `/platform/*` request; a 401 "Sign in required" does a full load of `/platform/login?next=<path>` (only `/platform/*` paths are
   followed back). Pages: `/platform/login` -> `/platform/login/verify` (the challenge passes in sessionStorage, never the URL; OTP or
@@ -1201,9 +1238,9 @@ Suspension (`Organization.status`, read uncached by `suspension.ts`, so it appli
 ## Landing page and status page (Phase 20)
 
 Dashboard routes: `app/(marketing)` serves `/` (landing) and `/status`; the signed-in home moved from `/` to `/dashboard`.
-`lib/public-paths.ts` lists what signed-out visitors may open (`isPublicPath`) and when `proxy.ts` skips Clerk altogether
-(`skipsClerk`: a marketing path and no `__client_uat`/`__session` cookie). Signed-in visitors to `/` go to `/dashboard` in the proxy.
-`ClerkProvider` lives in `components/auth-provider.tsx`, used by the `(app)`, `(auth)` and `(platform)/platform` layouts only.
+`lib/public-paths.ts` lists what signed-out visitors may open (`isPublicPath`) and which cookie means someone may be signed in
+(`hasSessionCookie`; it only decides where to send them, the API checks the session). Signed-in visitors to `/` go to `/dashboard` in the proxy.
+The session is loaded by `components/auth-provider.tsx`, used by the `(app)`, `(auth)` and `(platform)/platform` layouts only.
 
 ```
 components/marketing/   site-header (NavigationMenu panels: nav-menus.tsx), site-footer (+ status-badge), smooth-scroll (Lenis on
@@ -1305,10 +1342,10 @@ Request bodies are validated with the Zod schemas in `packages/shared/src/employ
   those are merged onto `base` and validated as a whole, `changed` lists them, and the steps are `UPDATE_STEPS`. The new-employee
   page applies only `changed` config fields over the form's current values (`EmployeeForm` `onEdit(form)`). The plain `POST .../employees/generate` stays for the API and tests.
 
-- `src/proxy.ts`: Clerk middleware; every route except `/sign-in` and `/sign-up` needs a session.
-- `src/app/layout.tsx`: `ClerkProvider` inside `<Suspense>` (required with `cacheComponents`).
-- `src/app/(auth)/`: sign-in and sign-up pages. `src/app/(app)/`: everything else, inside `AppShell`.
-- `src/components/app-shell.tsx`: sidebar, organization switcher, workspace switcher, user button.
+- `src/proxy.ts`: without a session cookie, every path not in `lib/public-paths.ts` goes to `/sign-in?next=`.
+- `src/lib/auth-client.ts`: the session store, `useAuth()`, `refreshSession()`, `signOut()`. No auth package in the browser.
+- `src/app/(auth)/`: sign in, sign up, verify email, forgot and reset password, accept invitation. `src/app/(app)/`: everything else, inside `AppShell`.
+- `src/components/app-shell.tsx`: sidebar, organization switcher (`components/organization/switcher.tsx`), workspace switcher, user button.
   Shows "Choose an organization" when none is active.
 - `src/lib/api.ts`: `useApi()` (authenticated fetch), `useApiQuery(path)` (load, reload, setData)
   and `useApiStream()` (POST that reads server-sent events).
@@ -1408,4 +1445,4 @@ schedulers). There are no dashboard tests in the repo.
 - **Consent** (`apps/api/src/call-consents.ts`): `CallConsent` per organization and phone. `assertConsent` runs in `placeCall` and
   `placeBridgeCall` for +91 140 numbers.
 - **Number health** (`apps/api/src/number-health.ts`): outbound AI calls of 30 days that rang, unknown below 20 calls.
-- **Team phones** (`apps/api/src/member-phones.ts`): `MemberPhone` per organization and Clerk user; names come from Clerk.
+- **Team phones** (`apps/api/src/member-phones.ts`): `MemberPhone` per organization and user; names come from `lib/members.ts`.

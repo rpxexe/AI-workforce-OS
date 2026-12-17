@@ -7,11 +7,17 @@ datasource db {
   provider = "postgresql"
 }
 
-// Tenant root. `id` is the Clerk organization id: Clerk owns the organization's profile,
-// members and roles, and this row exists so tenant data has something to hang off.
+// Tenant root. Also Better Auth's organization: its members, roles and invitations hang off this row.
 model Organization {
   id         String      @id
   name       String
+  // Better Auth's organization fields. The slug is required and unique there, but the app never shows or asks for it.
+  slug       String      @unique @default(dbgenerated("(gen_random_uuid())::text"))
+  logo       String?
+  metadata   String?
+  members    Member[]
+  invitations Invitation[]
+  activeSessions AuthSession[]
   // Phase 19: set by a platform admin. A suspended organization can sign in and read; every write and every AI answer is refused.
   status          OrganizationStatus @default(ACTIVE)
   suspendedAt     DateTime?
@@ -141,7 +147,7 @@ model AiEmployee {
   regressionSuite  EvalDataset?
   // Set when the employee was installed from the marketplace (Phase 18).
   marketplaceInstall MarketplaceInstall?
-  createdBy String // Clerk user id
+  createdBy String // User id
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
 
@@ -178,7 +184,7 @@ model AiEmployeeVersion {
   proposedBy          ImprovementSuggestion?  @relation("SuggestionProposed")
   rolloutsAsControl   EmployeeRollout[]       @relation("RolloutControl")
   rolloutsAsCandidate EmployeeRollout[]       @relation("RolloutCandidate")
-  createdBy String // Clerk user id
+  createdBy String // User id
   createdAt DateTime @default(now())
 
   @@unique([employeeId, number])
@@ -202,7 +208,7 @@ model Conversation {
 
   // Who answers the customer. The runtime replies only in AI_ACTIVE and REOPENED.
   status         ConversationStatus @default(AI_ACTIVE)
-  // The human agent handling it (Clerk user id); null while it waits in the unassigned queue.
+  // The human agent handling it (user id); null while it waits in the unassigned queue.
   assignedTo     String?
   // Consecutive turns that failed; reset by a reply. Reaching the employee's limit hands off.
   failedTurns    Int                @default(0)
@@ -219,7 +225,7 @@ model Conversation {
   evaluations Evaluation[]
   insight     ConversationInsight?
   reads       ConversationRead[]
-  createdBy String // Clerk user id, or "voice" for conversations started by a phone call
+  createdBy String // User id, or "voice" for conversations started by a phone call
   createdAt DateTime              @default(now())
   updatedAt DateTime              @updatedAt
 
@@ -292,7 +298,7 @@ model ConversationMessage {
   sources         Json?
   // Tools called while writing the reply: [{ executionId, tool, status }]
   tools           Json?
-  // AGENT messages: the Clerk user who wrote it.
+  // AGENT messages: the user who wrote it.
   authorId        String?
   // The conversation's tenant, copied on insert (conversations never move): per-workspace analytics read a period's
   // messages through their own index instead of probing every conversation of the workspace.
@@ -322,7 +328,7 @@ model KnowledgeSource {
   documents KnowledgeDocument[]
   chunks    KnowledgeChunk[]
   employees EmployeeKnowledgeSource[]
-  createdBy String // Clerk user id
+  createdBy String // User id
   createdAt DateTime                  @default(now())
   updatedAt DateTime                  @updatedAt
 
@@ -356,7 +362,7 @@ model KnowledgeDocument {
   chunkCount     Int             @default(0)
 
   chunks      KnowledgeChunk[]
-  createdBy   String // Clerk user id
+  createdBy   String // User id
   createdAt   DateTime         @default(now())
   processedAt DateTime?
 
@@ -375,7 +381,7 @@ model KnowledgeChunk {
   index          Int // position in the document
   page           Int? // PDF page, when known
   content        String
-  embedding      Embedding?
+  embeddings     Embedding[]
 
   @@unique([documentId, index])
   @@index([organizationId, workspaceId, sourceId])
@@ -385,10 +391,12 @@ model KnowledgeChunk {
 // Prisma cannot read or write the vector column; packages/knowledge uses SQL for it.
 // shortcut: no vector index (exact search); add HNSW in SQL when a workspace nears 50k chunks
 model Embedding {
-  chunkId String                      @id
+  chunkId String
   chunk   KnowledgeChunk              @relation(fields: [chunkId], references: [id], onDelete: Cascade)
   model   String
   vector  Unsupported("vector(1536)")
+
+  @@id([chunkId, model]) // two models at once while the platform changes from one to the other
 }
 
 // Which sources an employee answers from. Not versioned: attaching takes effect immediately.
@@ -477,7 +485,7 @@ model CustomerAuditLog {
   workspaceId    String
   customerId     String
   action         String // memory_edit | memory_delete | memory_clear | export
-  actorId        String // Clerk user id
+  actorId        String // User id
   detail         Json         @default("{}")
   createdAt      DateTime     @default(now())
 
@@ -493,7 +501,7 @@ model ToolPermission {
   tool        String
   config      Json
   permissions String[]
-  grantedBy   String // Clerk user id
+  grantedBy   String // User id
   createdAt   DateTime   @default(now())
 
   @@id([employeeId, tool])
@@ -583,7 +591,7 @@ model PhoneNumber {
   providerNumberId String // Twilio's PN... sid
   // What the employee says when it picks up. A template, since the model only speaks after the caller.
   greeting         String
-  createdBy        String // Clerk user id
+  createdBy        String // User id
   createdAt        DateTime     @default(now())
   // "sip": the number lives on the customer's own carrier and reaches us through a SIP trunk; it works once verified.
   via              String       @default("account")
@@ -643,7 +651,7 @@ model Call {
   streamId        String?
   greeting        String
   error           String?
-  createdBy       String? // Clerk user id of whoever placed an outbound call
+  createdBy       String? // User id of whoever placed an outbound call
   // Set by workflow Voice Call steps (execution:node:attempt), so a step that runs again finds its call instead of dialing twice.
   idempotencyKey  String?          @unique
   createdAt       DateTime         @default(now())
@@ -817,7 +825,7 @@ model Workflow {
 
   versions   WorkflowVersion[]   @relation("WorkflowVersions")
   executions WorkflowExecution[]
-  createdBy  String // Clerk user id
+  createdBy  String // User id
   createdAt  DateTime            @default(now())
   updatedAt  DateTime            @updatedAt
 
@@ -836,7 +844,7 @@ model WorkflowVersion {
 
   executions  WorkflowExecution[]
   evaluations Evaluation[]
-  createdBy   String // Clerk user id
+  createdBy   String // User id
   createdAt   DateTime            @default(now())
 
   @@unique([workflowId, number])
@@ -868,7 +876,7 @@ model WorkflowExecution {
   runAt          DateTime?               @default(now())
   lockedUntil    DateTime?
   error          String?
-  startedBy      String // Clerk user id, or "webhook"
+  startedBy      String // User id, or "webhook"
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
   finishedAt     DateTime?
@@ -927,7 +935,7 @@ model EmployeeChannel {
   secret         String
   // WhatsApp calling: the SIP password Meta generated for the number, sealed (AI_CREDENTIALS_KEY); never returned.
   secretsSealed  String?
-  createdBy      String // Clerk user id
+  createdBy      String // User id
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -1004,7 +1012,7 @@ model Handoff {
   // HANDOFF_TRIGGERS (packages/shared/src/inbox.ts)
   trigger         String
   reason          String
-  assignedTo      String? // Clerk user id
+  assignedTo      String? // User id
   requestedAt     DateTime     @default(now())
   acceptedAt      DateTime? // a person took it over
   firstResponseAt DateTime? // a person's first message
@@ -1020,7 +1028,7 @@ model Handoff {
 model ConversationRead {
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  userId         String // Clerk user id
+  userId         String // User id
   organizationId String
   workspaceId    String
   readAt         DateTime
@@ -1036,7 +1044,7 @@ model CopilotSuggestion {
   workspaceId    String
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  requestedBy    String // Clerk user id
+  requestedBy    String // User id
   reply          String
   summary        String
   nextAction     String
@@ -1105,7 +1113,7 @@ model Evaluator {
 
   versions  EvaluatorVersion[] @relation("EvaluatorVersions")
   results   EvaluationResult[]
-  createdBy String // Clerk user id, or "system" for the built-in ones
+  createdBy String // User id, or "system" for the built-in ones
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
@@ -1169,7 +1177,7 @@ model Evaluation {
   messageCount      Int
   lastMessageAt     DateTime
   error             String?
-  requestedBy       String // Clerk user id, or "system"
+  requestedBy       String // User id, or "system"
   createdAt         DateTime           @default(now())
   completedAt       DateTime?
 
@@ -1311,7 +1319,7 @@ model ImprovementSuggestion {
   decidedAt         DateTime?
   decisionNote      String                @default("")
   rollouts          EmployeeRollout[]
-  createdBy         String // "system" (the analysis job) or a Clerk user id
+  createdBy         String // "system" (the analysis job) or a user id
   createdAt         DateTime              @default(now())
   updatedAt         DateTime              @updatedAt
 
@@ -1477,7 +1485,7 @@ model AiUsage {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   workspaceId    String?
-  providerType   String       @default("llm") // Phase 14: llm | stt | tts | telephony | messaging | email | storage
+  providerType   String       @default("llm") // Phase 14: llm | stt | tts | telephony | messaging | email | storage | search | embedding
   operation      String? // e.g. chat, live_transcribe, transcribe, synthesize, call, send, put, get
   employeeId     String?
   workflowId     String?
@@ -1532,7 +1540,7 @@ model UsageEvent {
   workspaceId    String?
   kind           String // USAGE_KINDS
   quantity       Float
-  sourceType     String // ai_usage | conversation | conversation_message | call | tool_execution | workflow_execution
+  sourceType     String // ai_usage | conversation | conversation_message | call | tool_execution | workflow_execution | storage
   sourceId       String
   costUsd        Float? // provider rows: what the provider charged, when known
   amountUsd      Float? // provider rows: what the organization is billed (cost x (1 + markup) on the platform's providers, 0 on its own keys); null when unknown
@@ -1596,7 +1604,7 @@ model ApiKey {
   prefix         String       @unique
   hash           String
   scopes         String[]
-  createdBy      String // Clerk user id
+  createdBy      String // User id
   createdAt      DateTime     @default(now())
   lastUsedAt     DateTime?
   lastUsedIp     String?
@@ -1747,7 +1755,7 @@ model DeveloperAuditLog {
   id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  actorId        String // Clerk user id, or "api:<key id>"
+  actorId        String // User id, or "api:<key id>"
   action         String // api_key.create | api_key.rotate | api_key.revoke | webhook.create | webhook.update | webhook.delete | webhook.rotate_secret | webhook.test | webhook.redeliver
   targetId       String
   detail         Json         @default("{}")
@@ -1873,7 +1881,7 @@ model MarketplaceAuditLog {
   id             String       @id @default(cuid())
   organizationId String // the actor's organization
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  actorId        String // Clerk user id
+  actorId        String // User id
   // listing.create | version.submit | version.approve | version.reject | listing.suspend | listing.reinstate | install | upgrade
   // | review.save | report.create | report.resolve
   action         String
@@ -1887,7 +1895,7 @@ model MarketplaceAuditLog {
 }
 
 // ---- Phase 19: platform administration ----
-// Platform admins sign in here, never through Clerk: email + password + TOTP (mandatory). Nobody registers: the first admin comes
+// Platform admins sign in here, never through the customers' sign-in: email + password + TOTP (mandatory). Nobody registers: the first admin comes
 // from the CLI (apps/api/src/platform/cli.ts), later ones are invited; both get a one-time enrollment link (24 h).
 
 enum OrganizationStatus {
@@ -1898,6 +1906,13 @@ enum OrganizationStatus {
 enum PlatformAdminStatus {
   ACTIVE
   DISABLED
+}
+
+// OWNER: everything, and the only one who manages admins, default providers, prices and app controls. Given only on the server's
+// command line. STAFF: reads everything; changes only what `permissions` names.
+enum PlatformRole {
+  OWNER
+  STAFF
 }
 
 model PlatformAdmin {
@@ -1915,11 +1930,41 @@ model PlatformAdmin {
   lastLoginIp      String?
   createdAt        DateTime                 @default(now())
   createdBy        String // an admin's id, or "cli"
+  role             PlatformRole             @default(STAFF)
+  permissions      String[]                 @default(["incidents"]) // PLATFORM_PERMISSIONS ids; ignored for owners
   marketplaceReviewer Boolean              @default(false) // may approve marketplace versions, resolve reports, suspend listings
   sessions         PlatformSession[]
   recoveryCodes    PlatformRecoveryCode[]
   challenges       PlatformLoginChallenge[]
   enrollments      PlatformEnrollment[]
+}
+
+// The platform's own language model, speech to text and text to speech, set by an owner: used by every organization without its
+// own provider. A type without a row uses .env. One row per type.
+model PlatformProvider {
+  id                   String   @id @default(cuid()) // storage: files name it in storageConnectionId
+  type                 String // DEFAULT_PROVIDER_TYPES
+  place                String   @default("") // tells accounts of one type apart (placeOf): the provider, bucket or model
+  providerId           String // PLATFORM_CATALOG id
+  isDefault            Boolean  @default(true) // one per type. The others are ready to switch to, or still serve their numbers and files
+  preparing            Boolean  @default(false) // embedding: becomes the default once every document has its vectors
+  encryptedCredentials String // sealed with AI_CREDENTIALS_KEY
+  credentialHints      Json     @default("{}") // { field: "…abcd" }
+  configuration        Json     @default("{}") // the catalog's non-secret fields, and what it costs (costPerUnit, or models)
+  updatedBy            String // a PlatformAdmin id
+  updatedAt            DateTime @updatedAt
+
+  @@unique([type, place])
+}
+
+// What owners control for the whole app. One row ("app"); without it, the defaults and .env's BILLING_*.
+model PlatformSettings {
+  id          String   @id @default("app")
+  signupsOpen Boolean  @default(true) // false: only invited people can create an account, and nobody a new organization
+  aiPaused    Boolean  @default(false) // true: employees answer nobody and no call, broadcast or tool starts
+  prices      Json? // { markup, sttPerMinute, ... }: replaces .env's BILLING_* as a whole
+  updatedBy   String
+  updatedAt   DateTime @updatedAt
 }
 
 // A signed-in browser: the cookie holds a random token, only its SHA-256 is stored. 30 minutes idle, 8 hours at most.
@@ -1971,7 +2016,7 @@ model PlatformEnrollment {
 // What platform admins did, and sign-in events. No relation to Organization: rows outlive deleted organizations.
 model PlatformAuditLog {
   id             String   @id @default(cuid())
-  actorId        String // a PlatformAdmin id, "cli", "clerk-webhook", or "unknown" for a sign-in with an unknown email
+  actorId        String // a PlatformAdmin id, "cli", "clerk-webhook" (old rows), or "unknown" for a sign-in with an unknown email
   action         String // login_succeeded | login_failed | locked | logout | enrolled | password_changed | recovery_codes_regenerated | recovery_code_used | admin_invited | two_factor_reset | admin_disabled | admin_enabled | suspend | reinstate | set_limits | delete_requested | deleted | viewed_detail
   ip             String?
   organizationId String?
@@ -2161,7 +2206,7 @@ model OAuthCode {
   redirectUri    String
   codeChallenge  String // PKCE, S256
   scopes         String[]
-  createdBy      String // Clerk user id of the admin who approved
+  createdBy      String // User id of the admin who approved
   expiresAt      DateTime
 
   @@index([expiresAt])
@@ -2171,7 +2216,7 @@ model OAuthCode {
 model MemberPhone {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  userId         String // Clerk user id
+  userId         String // User id
   phone          String
   updatedAt      DateTime     @updatedAt
 
@@ -2184,7 +2229,7 @@ model CallConsent {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   phone          String
   source         String // how consent was given, in the organization's words
-  createdBy      String // Clerk user id, or "api:<key id>"
+  createdBy      String // User id, or "api:<key id>"
   createdAt      DateTime     @default(now())
   revokedAt      DateTime?
 
@@ -2262,7 +2307,7 @@ model SavedCallView {
   name           String
   /// The calls page's filter controls (CALL_VIEW_KEYS): { leadStatus: "interested", range: "7" }.
   filters        Json
-  createdBy      String // Clerk user id
+  createdBy      String // User id
   createdAt      DateTime     @default(now())
 
   @@index([organizationId, workspaceId])
@@ -2335,7 +2380,7 @@ model DemoLink {
   maxConversationsPerDay Int        @default(50)
   maxCallMinutesPerDay   Int        @default(30)
   revokedAt              DateTime?
-  createdBy              String // Clerk user id, or "api:<key id>"
+  createdBy              String // User id, or "api:<key id>"
   createdAt              DateTime   @default(now())
   conversations          Conversation[]
 
@@ -2374,4 +2419,120 @@ model WebSearchCache {
   createdAt      DateTime     @default(now())
 
   @@unique([organizationId, queryHash])
+}
+
+// ---- Customer sign-in (Better Auth, apps/api/src/identity.ts) ----
+// Platform admins are not here: they have their own accounts and sessions (PlatformAdmin, PlatformSession).
+// Other tables keep user ids as plain strings, so a removed user's name stays on what they did.
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique // always lower case
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  sessions      AuthSession[]
+  accounts      AuthAccount[]
+  members       Member[]
+  invitationsSent Invitation[]
+}
+
+model AuthSession {
+  id        String   @id
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  // The organization this session is working in; signed into each API token.
+  activeOrganizationId String?
+  activeOrganization   Organization? @relation(fields: [activeOrganizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([activeOrganizationId])
+}
+
+// How a user signs in: "credential" (scrypt password hash) or "google".
+model AuthAccount {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+// Password reset links and the state of a Google sign-in in progress.
+model AuthVerification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+// The key pair that signs API tokens; the private key is encrypted under BETTER_AUTH_SECRET.
+model AuthKey {
+  id         String    @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime
+  expiresAt  DateTime?
+  alg        String?
+  crv        String?
+}
+
+model AuthRateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member") // "owner", "admin" or "member"
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String // always lower case
+  role           String?
+  status         String       @default("pending") // "pending", "accepted", "rejected" or "canceled"
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
 }

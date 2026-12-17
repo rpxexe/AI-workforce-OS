@@ -142,6 +142,7 @@ test("the queue serves one function per job, the workflow sweep, the evaluation 
     ["callback-sweep", "* * * * *"],
     ["call-list-sweep", "* * * * *"],
     ["broadcast-sweep", "* * * * *"],
+    ["embedding-sweep", "* * * * *"],
   ]);
 });
 
@@ -317,7 +318,7 @@ test("meeting reminders: a due reminder is claimed and sent once; past meetings 
   assert.deepEqual(await sentAt(due.id), first, "not sent a second time");
 });
 
-test("with BullMQ itself (Redis from REDIS_URL or localhost): ordered per key through a retry, sleeps re-queue, schedules registered and restored", async () => {
+test("with BullMQ itself (Redis from REDIS_URL or localhost): ordered per key through a retry, sleeps re-queue, schedules registered and restored", { skip: process.env.REDIS_URL === "" && "REDIS_URL is empty" }, async () => {
   const url = process.env.REDIS_URL ?? "redis://localhost:6379";
   const queue = `test-jobs-${Date.now()}`;
   const answered: string[] = [];

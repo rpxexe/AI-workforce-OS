@@ -1,20 +1,24 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
 import type { ApiError } from "@workforce/shared";
 import { keepPreviousData, QueryCache, QueryClient, useIsFetching, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { toast } from "sonner";
+import { refreshSession, useAuth } from "@/lib/auth-client";
+import { SessionError } from "@/lib/session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 export class ApiRequestError extends Error {
   status: number;
   issues: NonNullable<ApiError["issues"]>;
+  /** Better Auth's name for the problem ("EMAIL_NOT_VERIFIED"); only its routes send one. */
+  code: string | undefined;
 
-  constructor(status: number, body: ApiError | null) {
-    super(body?.error ?? `Request failed (${status})`);
+  constructor(status: number, body: (Partial<ApiError> & { message?: string; code?: string }) | null) {
+    super(body?.error ?? body?.message ?? `Request failed (${status})`);
     this.status = status;
+    this.code = body?.code;
     this.issues = body?.issues ?? [];
   }
 }
@@ -52,7 +56,7 @@ const errorToast = (err: unknown) => {
 /** `form` sends multipart; `blob` returns the response body as a Blob (audio) instead of JSON. */
 type Init = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; file?: File; form?: FormData; blob?: boolean; toast?: ToastOption };
 
-/** Calls the API as the signed-in user. The Clerk session token carries the active organization. */
+/** Calls the API as the signed-in user. The token carries the active organization. `/auth/...` is the sign-in API. */
 export function useApi() {
   const request = useRequest();
   return useCallback(
@@ -80,13 +84,14 @@ function useRequest() {
   const { getToken } = useAuth();
   return useCallback(
     async <T>(path: string, { method = "GET", body, file, form, blob }: Init = {}): Promise<T> => {
-      // The platform area (Phase 19) signs in with its own cookie, never Clerk; every write carries the CSRF header.
-      // Its calls go through the dashboard's own origin (next.config.ts rewrites), so the cookie stays same-site.
+      // The platform area (Phase 19) signs in with its own cookie; every write carries the CSRF header.
+      // Its calls, and those of customer sign-in (/auth/), go through the dashboard's own origin (next.config.ts rewrites), so the cookies stay same-site.
       const platform = path.startsWith("/platform/");
-      const token = platform ? null : await getToken();
+      const cookie = platform || path.startsWith("/auth/");
       let res: Response;
       try {
-        res = await fetch(platform ? `/api${path}` : `${API_URL}${path}`, {
+        const token = cookie ? null : await getToken();
+        res = await fetch(cookie ? `/api${path}` : `${API_URL}${path}`, {
           method,
           headers: {
             ...(token && { authorization: `Bearer ${token}` }),
@@ -95,8 +100,8 @@ function useRequest() {
           },
           body: form ?? file ?? (body === undefined ? undefined : JSON.stringify(body)),
         });
-      } catch {
-        throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
+      } catch (err) {
+        throw new ApiRequestError(0, { error: err instanceof SessionError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (blob && res.ok) return (await res.blob()) as T;
       const data: unknown = await res.json().catch(() => null);
@@ -107,6 +112,8 @@ function useRequest() {
           // A full load on purpose: it also drops every in-memory response of the ended session.
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination
           window.location.assign(`/platform/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        // Signed out on another device or in another window: look again, and AuthProvider takes the person to the sign-in page.
+        if (!cookie && res.status === 401) void refreshSession();
         throw error;
       }
       return data as T;
@@ -126,17 +133,17 @@ export function useApiStream() {
   const { getToken } = useAuth();
   return useCallback(
     async <E>(path: string, body: unknown, onEvent: (event: E) => void, signal?: AbortSignal) => {
-      const token = await getToken();
       let res: Response;
       try {
+        const token = await getToken();
         res = await fetch(`${API_URL}${path}`, {
           method: "POST",
           headers: { ...(token && { authorization: `Bearer ${token}` }), "content-type": "application/json" },
           body: JSON.stringify(body),
           signal,
         });
-      } catch {
-        throw new ApiRequestError(0, { error: "Cannot reach the server. Check your connection and try again." });
+      } catch (err) {
+        throw new ApiRequestError(0, { error: err instanceof SessionError ? err.message : "Cannot reach the server. Check your connection and try again." });
       }
       if (!res.ok || !res.body) throw new ApiRequestError(res.status, (await res.json().catch(() => null)) as ApiError | null);
 

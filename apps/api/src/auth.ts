@@ -1,17 +1,14 @@
-import { getAuth } from "@clerk/fastify";
 import { prisma } from "@workforce/database";
 import { ADMIN_ROLE } from "@workforce/shared";
 import type { FastifyRequest } from "fastify";
 
-/** Who is calling, as established by the identity provider. Tests substitute their own. */
+/** Who is calling, as resolved by the request hook in identity.ts. Tests substitute their own. `orgSlug` carries the organization's name. */
 export type Authenticate = (req: FastifyRequest) => {
   userId?: string | null;
   orgId?: string | null;
   orgRole?: string | null;
   orgSlug?: string | null;
 };
-
-export const clerkAuthenticate: Authenticate = (req) => getAuth(req);
 
 /** An error meant for the client: its message is shown whatever the status, 5xx included. */
 export const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode, expose: true });

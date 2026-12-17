@@ -16,10 +16,10 @@ const INSERT_BATCH = 50;
 /** pgvector's text form of a vector. */
 const literal = (vector: number[]) => `[${vector.join(",")}]`;
 
-async function embedAll(embedder: EmbeddingProvider, texts: string[], signal?: AbortSignal) {
+async function embedAll(embedder: EmbeddingProvider, texts: string[], signal?: AbortSignal, scope?: { organizationId: string; workspaceId: string }) {
   const vectors: number[][] = [];
   for (let i = 0; i < texts.length; i += EMBED_BATCH)
-    vectors.push(...(await embedder.embed(texts.slice(i, i + EMBED_BATCH), signal)));
+    vectors.push(...(await embedder.embed(texts.slice(i, i + EMBED_BATCH), signal, (tokens) => scope && embedder.used?.(scope, tokens))));
   const wrong = vectors.find((v) => v.length !== EMBEDDING_DIMENSIONS);
   if (wrong)
     throw new AIProviderError(
@@ -72,6 +72,8 @@ export async function processDocument(
       const vectors = await embedAll(
         embedder,
         chunks.map((c) => c.content),
+        undefined,
+        doc,
       );
 
       const embeddingRows = chunks.map((c, i) => Prisma.sql`(${c.id}, ${embedder.model}, ${literal(vectors[i] ?? [])}::vector)`);
@@ -108,6 +110,36 @@ export async function processDocument(
   }
 }
 
+/** How many stored chunks have a vector of `model`, of how many. */
+export async function embeddingProgress(model: string): Promise<{ done: number; total: number }> {
+  const [row] = await prisma.$queryRaw<{ done: number; total: number }[]>`
+    SELECT count(e."chunkId")::int AS done, count(*)::int AS total
+    FROM "KnowledgeChunk" c LEFT JOIN "Embedding" e ON e."chunkId" = c."id" AND e."model" = ${model}`;
+  return row ?? { done: 0, total: 0 };
+}
+
+/**
+ * Gives chunks that have no vector of this embedder's model one, next to the vectors they have. Returns true when none is
+ * left, false when `untilMs` came first. Two processes at once do some work twice but store it once. The platform pays.
+ */
+export async function embedMissing(embedder: EmbeddingProvider, untilMs: number): Promise<boolean> {
+  for (;;) {
+    const chunks = await prisma.$queryRaw<{ id: string; content: string }[]>`
+      SELECT c."id", c."content" FROM "KnowledgeChunk" c
+      WHERE NOT EXISTS (SELECT 1 FROM "Embedding" e WHERE e."chunkId" = c."id" AND e."model" = ${embedder.model})
+      LIMIT ${EMBED_BATCH}`;
+    if (chunks.length === 0) return true;
+    if (Date.now() >= untilMs) return false;
+    const vectors = await embedAll(embedder, chunks.map((c) => c.content));
+    const rows = chunks.map((c, i) => Prisma.sql`(${c.id}, ${embedder.model}, ${literal(vectors[i] ?? [])}::vector)`);
+    // Joined to the chunks, so one deleted meanwhile is left out rather than failing the batch.
+    await prisma.$executeRaw`
+      INSERT INTO "Embedding" ("chunkId", "model", "vector")
+      SELECT v.id, v.model, v.vector FROM (VALUES ${Prisma.join(rows)}) AS v(id, model, vector) JOIN "KnowledgeChunk" c ON c."id" = v.id
+      ON CONFLICT DO NOTHING`;
+  }
+}
+
 export type RetrieveInput = {
   /** Tenant scope, from the verified session. Chunks outside it are never returned. */
   organizationId: string;
@@ -123,7 +155,7 @@ export type RetrieveInput = {
 export async function retrieve(input: RetrieveInput): Promise<KnowledgeMatch[]> {
   const { organizationId, workspaceId, sourceIds, embedder } = input;
   if (sourceIds.length === 0) return [];
-  const [vector] = await embedAll(embedder, [input.query], input.signal);
+  const [vector] = await embedAll(embedder, [input.query], input.signal, { organizationId, workspaceId });
   const query = literal(vector ?? []);
   // shortcut: every match is returned however weak; add a score floor once real usage shows a sensible one
   return prisma.$queryRaw<KnowledgeMatch[]>`

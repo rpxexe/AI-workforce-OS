@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 19: platform sign-in, step 1 (email and password). Not Clerk. Step 2 is /platform/login/verify.
+// Phase 19: platform sign-in, step 1 (email and password), separate from customer sign-in. Step 2 is /platform/login/verify.
 import { ArrowRight, LockKeyhole, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";

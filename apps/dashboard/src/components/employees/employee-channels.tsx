@@ -83,7 +83,8 @@ type Draft = {
   callNumberId: string;
 };
 
-const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
+/** `provider`: who carries a new WhatsApp number, the platform's default. */
+const draftFrom = (c: EmployeeChannelInfo | undefined, provider: WhatsAppProviderName = "meta"): Draft => {
   const config = (c?.config ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof config[key] === "string" ? (config[key] as string) : "");
   const calling = config.calling as { enabled?: boolean; sipProvider?: "twilio" | "telnyx"; phoneNumberId?: string } | undefined;
@@ -97,7 +98,7 @@ const draftFrom = (c: EmployeeChannelInfo | undefined): Draft => {
     calls: config.calls === true,
     appearance: (config.appearance ?? {}) as WidgetAppearance,
     starters: ((config.appearance as WidgetAppearance | undefined)?.suggestions ?? []).join("\n"),
-    provider: (text("provider") || "meta") as WhatsAppProviderName,
+    provider: (text("provider") || (c ? "meta" : provider)) as WhatsAppProviderName,
     phoneNumberId: text("phoneNumberId"),
     number: text("number"),
     displayNumber: text("displayNumber"),
@@ -290,7 +291,7 @@ function ChannelForm({
   onSaved: () => void;
 }) {
   const api = useApi();
-  const initial = draftFrom(channel);
+  const initial = draftFrom(channel, whatsappProviders[0]);
   const [draft, setDraft] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -743,7 +744,7 @@ export function SwitchRow({
 
 /** How to connect the saved channel: the embed code, the webhook to give Meta, the inbound email hook. */
 /** How the server sends and receives email: Resend, or test mode. */
-type EmailSetup = { provider: "resend" | null; webhookUrl: string | null };
+type EmailSetup = { provider: string | null; webhookUrl: string | null };
 
 function Connect({ channel, email }: { channel: EmployeeChannelInfo; email: EmailSetup }) {
   if (channel.kind === "web_chat")

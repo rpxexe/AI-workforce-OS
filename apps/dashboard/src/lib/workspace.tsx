@@ -1,7 +1,7 @@
 "use client";
 
 import { ADMIN_ROLE, type Workspace } from "@workforce/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { LoadingState } from "@/components/states";
 import { useApiQuery, type ApiRequestError } from "@/lib/api";

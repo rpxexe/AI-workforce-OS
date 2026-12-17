@@ -79,7 +79,10 @@ export function customerPresence(bus: LiveBus, broadcast: Broadcast = localShare
   };
 }
 
-export function liveRoutes(app: FastifyInstance, authenticate: Authenticate, bus: LiveBus) {
+/** A stream ends after this long and the dashboard opens a new one, so someone removed or signed out stops hearing events. */
+const STREAM_MS = 5 * 60_000;
+
+export function liveRoutes(app: FastifyInstance, authenticate: Authenticate, bus: LiveBus, streamMs = STREAM_MS) {
   const { member, inWorkspace } = guards(authenticate);
 
   app.get("/workspaces/:workspaceId/events", async (req, reply) => {
@@ -91,8 +94,10 @@ export function liveRoutes(app: FastifyInstance, authenticate: Authenticate, bus
     send(": connected\n\n");
     const unsubscribe = bus.subscribe(scope.workspaceId, (event) => send(`data: ${JSON.stringify(event)}\n\n`));
     const heartbeat = setInterval(() => send(": ping\n\n"), HEARTBEAT_MS);
+    const end = setTimeout(() => stop(), streamMs);
     const stop = () => {
       clearInterval(heartbeat);
+      clearTimeout(end);
       unsubscribe();
       stream.push(null);
     };

@@ -1,7 +1,7 @@
 # Deployment on Cloudflare
 
 How to host AI Workforce OS with Cloudflare. Read [DEPLOYMENT.md](DEPLOYMENT.md) first: environment variables,
-webhooks, Clerk, Redis and the checks after deploying are the same and are not repeated here.
+webhooks, sign-in, Redis and the checks after deploying are the same and are not repeated here.
 
 ## What Cloudflare can and cannot run
 
@@ -69,7 +69,7 @@ Set on the API: `PUBLIC_URL=https://api.yourdomain.com`, `DASHBOARD_ORIGIN=https
 
 ## 3. Dashboard on Cloudflare Workers
 
-**Check first:** the dashboard uses Next.js 16 and Clerk. Confirm on the
+**Check first:** the dashboard uses Next.js 16. Confirm on the
 [OpenNext Cloudflare docs](https://opennext.js.org/cloudflare) that your Next.js version is supported before
 starting. If it is not, put the dashboard on Vercel ([DEPLOYMENT.md, Option A step 4](DEPLOYMENT.md#4-dashboard-on-vercel))
 and keep everything else here.
@@ -101,8 +101,6 @@ and keep everything else here.
    ```
 5. Set the variables. `NEXT_PUBLIC_*` are baked in at build time, so they must be set where the build runs:
    - `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-   - `CLERK_SECRET_KEY` as a secret: `pnpm --filter @workforce/dashboard exec wrangler secret put CLERK_SECRET_KEY`
 6. Try it locally with `pnpm --filter @workforce/dashboard preview:cf`, sign in, open a few pages.
 7. Deploy: `pnpm --filter @workforce/dashboard deploy:cf`.
 8. In Workers > your worker > Settings > Domains, add `app.yourdomain.com`.

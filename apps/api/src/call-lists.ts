@@ -197,7 +197,7 @@ async function estimateOf(scope: Tenant, calls: number, maxAttempts: number, min
   return { usdPerMinute: minutePriceUsd, minutesPerCall, usd: minutePriceUsd === null ? null : Math.round(effectiveCalls * minutesPerCall * minutePriceUsd * 100) / 100 };
 }
 
-export function callListRoutes(app: FastifyInstance, authenticate: Authenticate, { minutePriceUsd = null }: { minutePriceUsd?: number | null } = {}) {
+export function callListRoutes(app: FastifyInstance, authenticate: Authenticate, { minutePrice = () => null }: { /** What a call minute is billed at now; null: no price is set. */ minutePrice?: () => number | null } = {}) {
   const { member, admin, inWorkspace } = guards(authenticate);
 
   const findList = async (scope: Tenant, id: string) => {
@@ -211,7 +211,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const entries = await prisma.callListEntry.findMany({ where: { callListId: id }, orderBy: { row: "asc" } });
     const previousIds = entries.flatMap((e) => (e.previousCallId ? [e.previousCallId] : []));
     const [[summary], previous, hours] = await Promise.all([
-      summariesOf(scope, [list], minutePriceUsd),
+      summariesOf(scope, [list], minutePrice()),
       previousIds.length > 0 ? prisma.call.findMany({ where: { id: { in: previousIds }, ...within(scope) }, select: { id: true, createdAt: true } }) : [],
       list.status === "RUNNING" ? ((list.window as WorkingHours | null) ?? publishedHours(list.employeeId)) : null,
     ]);
@@ -267,7 +267,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
   });
 
   const create = async (scope: Tenant, body: CreateCallList, createdBy: string): Promise<CallListDetail> => {
-    if (body.budgetUsd !== null && minutePriceUsd === null) throw httpError(400, NO_PRICE);
+    if (body.budgetUsd !== null && minutePrice() === null) throw httpError(400, NO_PRICE);
     if (!(await prisma.aiEmployee.findFirst({ where: { id: body.employeeId, ...scope }, select: { id: true } }))) throw httpError(404, "Employee not found");
     const phoneNumberIds = [...new Set(body.phoneNumberIds)];
     if (phoneNumberIds.length > 0 && (await prisma.phoneNumber.count({ where: { id: { in: phoneNumberIds }, employeeId: body.employeeId, ...scope } })) !== phoneNumberIds.length)
@@ -309,14 +309,14 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const scope = within(await inWorkspace(member(req), workspaceId));
     // shortcut: newest 100 lists only, add a cursor when a workspace keeps more
     const lists = await prisma.callList.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: 100 });
-    return summariesOf(scope, lists, minutePriceUsd);
+    return summariesOf(scope, lists, minutePrice());
   });
 
   app.post("/workspaces/:workspaceId/call-lists/estimate", async (req): Promise<CallListEstimate> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
     const { calls, maxAttempts } = estimateCallListSchema.parse(req.body);
-    return estimateOf(scope, calls, maxAttempts, minutePriceUsd);
+    return estimateOf(scope, calls, maxAttempts, minutePrice());
   });
 
   app.post("/workspaces/:workspaceId/call-lists/:id/entries", async (req, reply): Promise<AddCallListRowsResult> => {
@@ -330,7 +330,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const { workspaceId, id } = listParams.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
     const body = updateCallListSchema.parse(req.body);
-    if (body.budgetUsd != null && minutePriceUsd === null) throw httpError(400, NO_PRICE);
+    if (body.budgetUsd != null && minutePrice() === null) throw httpError(400, NO_PRICE);
     await findList(scope, id);
     if (body.budgetUsd !== undefined) await prisma.callList.updateMany({ where: { id, ...scope }, data: { budgetUsd: body.budgetUsd } });
     return detailOf(scope, id);

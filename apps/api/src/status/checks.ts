@@ -1,8 +1,11 @@
 // Phase 20: the status page's checks. One probe per monitored component, run every minute (queue schedule or timer).
 import type { Prisma as PrismaTypes, prisma as Prisma } from "@workforce/database";
-import type { ComponentId } from "@workforce/shared";
+import { registryEntry, type Conn } from "@workforce/providers";
+import type { ComponentId, DefaultProviderType } from "@workforce/shared";
 
 export type Probe = { id: ComponentId; run: (signal: AbortSignal) => Promise<void> };
+/** A provider an owner saved in App settings. */
+export type SavedProvider = { type: DefaultProviderType; providerId: string; conn: Conn };
 type Db = typeof Prisma;
 type Log = { warn: (obj: object, msg: string) => void };
 
@@ -19,6 +22,21 @@ async function reach(fetcher: typeof fetch, url: string, headers: Record<string,
   if (strict ? !res.ok : res.status >= 500) throw new Error(`HTTP ${res.status}`);
 }
 
+/** Saved providers with no check fit for every minute: a paid request, or a mailbox login that hosts may block. Not monitored. */
+const NO_CHECK = new Set(["stt/google_stt", "stt/custom_stt", "tts/custom_tts", "email/smtp"]);
+
+/** The provider's own connection test, judged like `reach`: only no answer, a timeout or a 5xx means it is down. */
+const savedCheck = ({ type, providerId, conn }: SavedProvider) => async (signal: AbortSignal) => {
+  // ElevenLabs' speech-to-text test transcribes, which costs; its voice list is free and on the same servers.
+  const entry = type === "stt" && providerId === "elevenlabs" ? registryEntry("tts", providerId) : type === "embedding" ? undefined : registryEntry(type, providerId);
+  try {
+    await entry?.test(conn, signal);
+  } catch (err) {
+    const kind = (err as { kind?: string }).kind ?? "unavailable";
+    if (kind === "unavailable" || kind === "timeout") throw new Error(`${providerId}: ${kind}`);
+  }
+};
+
 /** Runs `query` with a server-side time limit, so a slow database cannot pile up probes holding pool connections. */
 const bounded = <T>(db: Db, query: (tx: PrismaTypes.TransactionClient) => Promise<T>) =>
   db.$transaction(async (tx) => {
@@ -29,10 +47,12 @@ const bounded = <T>(db: Db, query: (tx: PrismaTypes.TransactionClient) => Promis
 /**
  * The probes for what this deployment runs. A component whose provider is not configured is left out (not monitored),
  * so the page never shows it as up or down. Every call is a cheap authenticated GET: no message is sent, nothing changes.
+ * A provider saved in App settings is checked in place of .env's, as it is the one in use; phone and WhatsApp accounts
+ * of .env stay in use beside saved ones of another provider.
  */
 export function probesFromEnv(
   env: NodeJS.ProcessEnv,
-  deps: { prisma: Db; ping: () => Promise<boolean | "off">; redis: boolean; jobs: boolean; fetch?: typeof fetch },
+  deps: { prisma: Db; ping: () => Promise<boolean | "off">; redis: boolean; jobs: boolean; fetch?: typeof fetch; saved?: SavedProvider[] },
 ): Probe[] {
   const f = deps.fetch ?? fetch;
   // The API's own address for the widget probe: PUBLIC_URL may be empty (.env.example ships it that way) or end in "/".
@@ -41,31 +61,41 @@ export function probesFromEnv(
     const live = gets.filter((g) => g !== false);
     return live.length ? async (s: AbortSignal) => void (await Promise.all(live.map((g) => g(s)))) : null;
   };
+  const saved = deps.saved ?? [];
+  const has = (type: DefaultProviderType, providerId?: string) => saved.some((s) => s.type === type && (!providerId || s.providerId === providerId));
+  const ours = (type: DefaultProviderType) => saved.filter((s) => s.type === type && !NO_CHECK.has(`${type}/${s.providerId}`)).map(savedCheck);
   const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
 
   const ai = all(
-    !!env.OPENROUTER_API_KEY && ((s) => reach(f, "https://openrouter.ai/api/v1/key", { authorization: `Bearer ${env.OPENROUTER_API_KEY}` }, s)),
-    !env.OPENROUTER_API_KEY &&
+    ...ours("llm"),
+    !has("llm") && !!env.OPENROUTER_API_KEY && ((s) => reach(f, "https://openrouter.ai/api/v1/key", { authorization: `Bearer ${env.OPENROUTER_API_KEY}` }, s)),
+    !has("llm") &&
+      !env.OPENROUTER_API_KEY &&
       !!env.ANTHROPIC_API_KEY &&
       ((s) => reach(f, "https://api.anthropic.com/v1/models?limit=1", { "x-api-key": env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01" }, s)),
   );
   const telephony = all(
-    !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) &&
+    ...ours("telephony"),
+    !has("telephony", "twilio") &&
+      !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) &&
       ((s) => reach(f, `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}.json`, { authorization: basic(env.TWILIO_ACCOUNT_SID!, env.TWILIO_AUTH_TOKEN!) }, s)),
-    !!env.TELNYX_API_KEY && ((s) => reach(f, "https://api.telnyx.com/v2/balance", { authorization: `Bearer ${env.TELNYX_API_KEY}` }, s)),
+    !has("telephony", "telnyx") && !!env.TELNYX_API_KEY && ((s) => reach(f, "https://api.telnyx.com/v2/balance", { authorization: `Bearer ${env.TELNYX_API_KEY}` }, s)),
   );
   // Voice is monitored when calls can happen at all (a telephony account); speech providers join the check when set.
   const voice =
     telephony &&
     all(
       telephony,
-      !!env.DEEPGRAM_API_KEY && ((s) => reach(f, "https://api.deepgram.com/v1/projects", { authorization: `Token ${env.DEEPGRAM_API_KEY}` }, s)),
-      !!env.ELEVENLABS_API_KEY && ((s) => reach(f, "https://api.elevenlabs.io/v1/user", { "xi-api-key": env.ELEVENLABS_API_KEY! }, s)),
+      ...ours("stt"),
+      ...ours("tts"),
+      !has("stt") && !!env.DEEPGRAM_API_KEY && ((s) => reach(f, "https://api.deepgram.com/v1/projects", { authorization: `Token ${env.DEEPGRAM_API_KEY}` }, s)),
+      !has("tts") && !!env.ELEVENLABS_API_KEY && ((s) => reach(f, "https://api.elevenlabs.io/v1/user", { "xi-api-key": env.ELEVENLABS_API_KEY! }, s)),
     );
   const whatsapp = all(
-    !!env.META_WHATSAPP_ACCESS_TOKEN && ((s) => reach(f, "https://graph.facebook.com/v21.0/me", { authorization: `Bearer ${env.META_WHATSAPP_ACCESS_TOKEN}` }, s)),
+    ...ours("messaging"),
+    !has("messaging", "meta_whatsapp") && !!env.META_WHATSAPP_ACCESS_TOKEN && ((s) => reach(f, "https://graph.facebook.com/v21.0/me", { authorization: `Bearer ${env.META_WHATSAPP_ACCESS_TOKEN}` }, s)),
   );
-  const email = all(!!env.RESEND_API_KEY && ((s) => reach(f, "https://api.resend.com/domains", { authorization: `Bearer ${env.RESEND_API_KEY}` }, s)));
+  const email = all(...ours("email"), !has("email") && !!env.RESEND_API_KEY && ((s) => reach(f, "https://api.resend.com/domains", { authorization: `Bearer ${env.RESEND_API_KEY}` }, s)));
 
   const probes: (Probe | null)[] = [
     // The checks run inside the API process, so running at all means the API is up.

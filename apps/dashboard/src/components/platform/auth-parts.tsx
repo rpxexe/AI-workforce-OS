@@ -105,18 +105,17 @@ export function PasswordInput({ icon: Icon = LockKeyhole, ...props }: Omit<Compo
   );
 }
 
-/** Title block for the sign-in and setup screens: an icon tile, the title and what to do. */
+/** Title block for the sign-in and setup screens: what it is and what to do, with an icon at its side. */
 export function AuthHeader({ icon: Icon, title, description }: { icon: LucideIcon; title: string; description: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3">
-      {/* Dropped on short screens (laptops), where every line counts against scrolling. */}
-      <span className="flex size-10 items-center justify-center rounded-lg border bg-muted text-foreground [@media(max-height:800px)]:hidden">
+    <div className="flex items-start justify-between gap-4">
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+        <p className="text-sm text-pretty text-muted-foreground">{description}</p>
+      </div>
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
         <Icon className="size-5" aria-hidden />
       </span>
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
     </div>
   );
 }
