@@ -10,10 +10,11 @@ import {
   type IncidentStatus,
   type StatusIncident,
 } from "@workforce/shared";
-import { ExternalLink, Megaphone, Plus } from "lucide-react";
+import { ExternalLink, Megaphone, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Skeleton as Skullet } from "skullet/react";
+import { ConfirmDialog, type Confirmation } from "@/components/confirm-dialog";
 import { RelativeTime } from "@/components/customers/meta";
 import { usePlatformAccess } from "@/components/platform/access";
 import { EmptyState, ErrorState, PageHeader } from "@/components/states";
@@ -107,9 +108,24 @@ function Section({ title, incidents, onDone, empty }: { title: string; incidents
 
 function IncidentCard({ incident, onDone }: { incident: StatusIncident; onDone: () => void }) {
   const { can } = usePlatformAccess();
+  const api = useApi();
+  const [confirming, setConfirming] = useState<Confirmation | null>(null);
   const latest = incident.updates[0];
+  const askDelete = () =>
+    setConfirming({
+      title: "Delete this incident?",
+      description: `"${incident.title}" and all its updates leave the status page and its history. This cannot be undone.`,
+      confirmLabel: "Delete incident",
+      onConfirm: () => {
+        setConfirming(null);
+        void api(`${PATH}/${incident.id}`, { method: "DELETE", toast: "Incident deleted" })
+          .then(onDone)
+          .catch(() => {});
+      },
+    });
   return (
     <Card>
+      <ConfirmDialog request={confirming} onClose={() => setConfirming(null)} />
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           {incident.title}
@@ -127,10 +143,18 @@ function IncidentCard({ incident, onDone }: { incident: StatusIncident; onDone: 
             </>
           )}
         </CardDescription>
-        {can("incidents") && !incident.resolvedAt && (
+        {can("incidents") && (
           <CardAction className="flex gap-2">
-            <UpdateDialog incident={incident} onDone={onDone} />
-            <UpdateDialog incident={incident} onDone={onDone} resolve />
+            {!incident.resolvedAt && (
+              <>
+                <UpdateDialog incident={incident} onDone={onDone} />
+                <UpdateDialog incident={incident} onDone={onDone} resolve />
+              </>
+            )}
+            <Button size="sm" variant="ghost" onClick={askDelete} aria-label={`Delete ${incident.title}`}>
+              <Trash2 />
+              Delete
+            </Button>
           </CardAction>
         )}
       </CardHeader>

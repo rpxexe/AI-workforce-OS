@@ -193,5 +193,18 @@ export function statusRoutes(app: FastifyInstance, { cacheMs }: { cacheMs: numbe
     changed();
     return toIncident(row);
   });
+
+  // Removes an incident and its updates from the status page and its history (test incidents, mistakes, old ones).
+  app.delete("/platform/status/incidents/:id", async (req, reply) => {
+    const actor = await platformPermission(req, "incidents");
+    const { id } = idParams.parse(req.params);
+    const current = await load(id);
+    await prisma.$transaction(async (tx) => {
+      await tx.statusIncident.delete({ where: { id } });
+      await platformAudit(tx, { actorId: actor.adminId, action: "status_incident_deleted", ip: req.ip, detail: { incidentId: id, title: current.title } });
+    });
+    changed();
+    return reply.code(204).send();
+  });
 }
 
