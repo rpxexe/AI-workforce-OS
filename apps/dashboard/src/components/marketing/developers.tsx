@@ -103,6 +103,11 @@ export function Developers() {
               Send messages, stream replies, read conversations and customers, and react to events from your own code.
             </p>
             <div className="flex flex-wrap gap-2">
+              <Button className="rounded-full" asChild>
+                <Link href="/docs">
+                  Read the docs <ArrowRight />
+                </Link>
+              </Button>
               <Button variant="outline" className="rounded-full" asChild>
                 <a href={`${apiUrl}/v1/openapi.json`} target="_blank" rel="noreferrer">
                   OpenAPI document <ArrowUpRight />
