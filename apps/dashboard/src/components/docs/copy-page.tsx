@@ -20,7 +20,7 @@ export function CopyPage({ markdownPath }: { markdownPath: string }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-      toast.success("Page copied as Markdown");
+      toast.success("Page copied");
     } catch {
       toast.error("The page could not be copied");
     }
@@ -46,11 +46,11 @@ export function CopyPage({ markdownPath }: { markdownPath: string }) {
         <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuItem onSelect={copyMarkdown}>
             <Copy aria-hidden />
-            Copy page as Markdown
+            Copy page
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open(markdownPath)}>
             <FileText aria-hidden />
-            View as Markdown
+            View page
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={copyLink}>
             <Link2 aria-hidden />
