@@ -43,13 +43,14 @@ function Links({ groups, onPick }: { groups: Groups; onPick?: () => void }) {
 }
 
 /** The docs' page list: a column on wide screens, a sheet behind a Menu button on small ones. */
+// data-lenis-prevent: the marketing layout's Lenis smooth scroll would otherwise take the wheel and scroll the page, not the list.
 export function DocsSidebar({ groups, entries }: { groups: Groups; entries: SearchEntry[] }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <aside className="hidden lg:sticky lg:top-24 lg:flex lg:h-[calc(100svh-7rem)] lg:flex-col lg:gap-4">
         <DocsSearch entries={entries} />
-        <ScrollArea type="always" className="min-h-0 flex-1 pr-4">
+        <ScrollArea type="always" data-lenis-prevent className="min-h-0 flex-1 pr-4">
           <Links groups={groups} />
         </ScrollArea>
       </aside>
@@ -68,7 +69,7 @@ export function DocsSidebar({ groups, entries }: { groups: Groups; entries: Sear
             <SheetHeader>
               <SheetTitle>Docs</SheetTitle>
             </SheetHeader>
-            <ScrollArea className="h-[calc(100svh-5rem)] px-4">
+            <ScrollArea data-lenis-prevent className="h-[calc(100svh-5rem)] px-4">
               <Links groups={groups} onPick={() => setOpen(false)} />
             </ScrollArea>
           </SheetContent>

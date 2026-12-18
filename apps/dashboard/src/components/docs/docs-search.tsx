@@ -38,7 +38,7 @@ export function DocsSearch({ entries, hotkey = true }: { entries: SearchEntry[];
       </Button>
       <CommandDialog open={open} onOpenChange={setOpen} title="Search the docs" description="Pages, sections, endpoints and webhook events">
         <CommandInput placeholder="Search pages, endpoints, events..." />
-        <CommandList>
+        <CommandList data-lenis-prevent>
           <CommandEmpty>Nothing found.</CommandEmpty>
           {groups.map((group) => (
             <CommandGroup key={group} heading={group}>
