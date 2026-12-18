@@ -831,7 +831,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
   ];
 }
 
-export const DOC_GROUPS = ["Get started", "Core concepts", "Webhooks", "Guides", "Tools"] as const;
+export const DOC_GROUPS = ["Get started", "Core concepts", "Tools", "Webhooks", "Guides"] as const;
 
 /** Every section of every page, in order: for the Word document. */
 export const apiGuide = (base = API_PLACEHOLDER): DocSection[] =>

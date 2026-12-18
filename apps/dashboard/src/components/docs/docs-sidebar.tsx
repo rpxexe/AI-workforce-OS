@@ -49,7 +49,7 @@ export function DocsSidebar({ groups, entries }: { groups: Groups; entries: Sear
     <>
       <aside className="hidden lg:sticky lg:top-24 lg:flex lg:h-[calc(100svh-7rem)] lg:flex-col lg:gap-4">
         <DocsSearch entries={entries} />
-        <ScrollArea className="min-h-0 flex-1 pr-4">
+        <ScrollArea type="always" className="min-h-0 flex-1 pr-4">
           <Links groups={groups} />
         </ScrollArea>
       </aside>

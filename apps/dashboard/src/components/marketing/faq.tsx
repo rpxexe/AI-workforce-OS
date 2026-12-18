@@ -8,7 +8,7 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Do I need to write code?",
-    a: "No. You build employees, follow-up journeys and tools from the dashboard. Developers can also use the REST API, webhooks and a TypeScript SDK (coming to npm) to put employees inside their own product.",
+    a: "No. You build employees, follow-up journeys and tools from the dashboard. Developers can also use the REST API, webhooks, TypeScript and Python SDKs and an MCP server to put employees inside their own product.",
   },
   {
     q: "How much does it cost?",

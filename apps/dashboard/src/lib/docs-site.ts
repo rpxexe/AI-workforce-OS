@@ -8,7 +8,9 @@ export type SiteLink = { slug: string; title: string; group: string };
 export type SitePage = { kind: "guide"; page: DocPage } | { kind: "reference"; slug: string; title: string; tag: string | null };
 
 export function docsSite() {
-  const guide = docPages(API_URL);
+  // Reading order follows DOC_GROUPS, so the sidebar and the Previous/Next links agree.
+  const order: readonly string[] = DOC_GROUPS;
+  const guide = docPages(API_URL).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const ref = apiReference(API_URL);
   const reference: SitePage[] = [
     ...ref.groups.map((g) => ({ kind: "reference" as const, slug: `api/${anchor(g.tag)}`, title: g.tag, tag: g.tag })),

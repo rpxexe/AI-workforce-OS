@@ -61,9 +61,10 @@ const INCLUDED: { group: string; rows: [name: string, detail: string][] }[] = [
   {
     group: "Developers",
     rows: [
-      ["API and SDK", "Public REST API and a TypeScript SDK"],
-      ["Webhooks", "Signed event delivery to your endpoints"],
-      ["OpenAPI", "An OpenAPI 3.1 description of the API"],
+      ["API and SDKs", "Public REST API with 88 endpoints, TypeScript and Python SDKs"],
+      ["Webhooks", "16 signed events delivered to your endpoints"],
+      ["MCP server", "Connect Claude, ChatGPT, Cursor and other AI tools to your workspace"],
+      ["OpenAPI file", "A machine-readable list of every endpoint, to generate clients or import into Postman"],
     ],
   },
 ];
@@ -147,13 +148,23 @@ export default function PricingPage() {
         <div className="mx-auto flex max-w-6xl flex-col items-start gap-4 px-4 py-20">
           <h2 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">Building AI employees into your own product?</h2>
           <p className="max-w-2xl text-muted-foreground text-pretty">
-            Every plan includes the public API, the TypeScript SDK and signed webhooks. Start conversations, read
-            transcripts and react to events from your own code.
+            Every plan includes the public API, TypeScript and Python SDKs, signed webhooks and an MCP server. Start
+            conversations, place calls, read transcripts and react to events from your own code or AI tools.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button variant="outline" className="rounded-full" asChild>
+              <Link href="/docs">
+                Read the docs <ArrowRight />
+              </Link>
+            </Button>
+            <Button variant="outline" className="rounded-full" asChild>
+              <Link href="/docs/mcp">
+                MCP server <ArrowRight />
+              </Link>
+            </Button>
+            <Button variant="ghost" className="rounded-full" asChild>
               <a href={`${API}/v1/openapi.json`} target="_blank" rel="noreferrer">
-                See the API reference <ArrowUpRight />
+                OpenAPI file <ArrowUpRight />
               </a>
             </Button>
             <Button variant="ghost" className="rounded-full" asChild>
