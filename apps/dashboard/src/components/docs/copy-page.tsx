@@ -43,7 +43,7 @@ export function CopyPage({ markdownPath }: { markdownPath: string }) {
             <ChevronDown aria-hidden />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuItem onSelect={copyMarkdown}>
             <Copy aria-hidden />
             Copy page
