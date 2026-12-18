@@ -1569,7 +1569,7 @@ model UsageEvent {
 
 /** The wallet's statement. Usage is one row per organization and UTC day that grows; `id` names the cause, so nothing counts twice. */
 model WalletEntry {
-  id             String       @id // topup:<top-up> | usage:<org>:<day> | plan_fee:<uuid>
+  id             String       @id // topup:<top-up> | usage:<org>:<day> | plan_fee:<uuid> | market:<install>:<period> | sale:<install>:<period>
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   kind           String // WALLET_ENTRY_KINDS
@@ -1911,11 +1911,21 @@ model MarketplaceInstall {
   config         Json // ConfigValues
   permissions    String[] // tools approved by the installer
   installedBy    String
+  // Paid listings: the price in rupees at install (null: free), "one_time" or "monthly".
+  priceInr       Decimal?            @db.Decimal(14, 4)
+  billing        String?
+  // Monthly: paid up to here; the wallet sweep renews it.
+  paidUntil      DateTime?
+  // A renewal the wallet could not pay; the employee stays paused until one is paid.
+  lapsedAt       DateTime?
+  // The lapse paused an active employee, so a paid renewal starts it again.
+  pausedForPayment Boolean           @default(false)
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
 
   @@index([organizationId, workspaceId])
   @@index([listingId])
+  @@index([paidUntil])
 }
 
 // One rating per organization per listing, only from organizations that installed it.

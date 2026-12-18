@@ -5,6 +5,8 @@
 //   topup     once per WalletTopUp, when Razorpay says its order's payment is captured (webhook, browser and sweep all ask it)
 //   usage     UsageEvent rows not settled yet, each stamped with the entry that paid for it
 //   plan_fee  when a plan is chosen, and at each renewal
+//   market    a paid marketplace listing, at install and each month for monthly ones; the seller's wallet gets
+//             the price less MARKETPLACE_CUT as a `sale` entry in the same transaction
 // The sweep also adds money by itself where a customer allowed it, and writes each month's GST invoice.
 // Calls in progress finish, so the balance can go a little below zero; the next top-up covers it.
 import { randomUUID } from "node:crypto";
@@ -21,6 +23,7 @@ import {
   type TopUpOrder,
   type TopUpRecord,
   type WalletInvoiceRecord,
+  type WalletEntryKind,
   type WalletOverview,
 } from "@workforce/shared";
 import type { FastifyBaseLogger } from "fastify";
@@ -36,6 +39,8 @@ const REMIND_BEFORE_MS = 3 * 86_400_000;
 /** Banks answer an automatic payment within two days; later than this it is given up. */
 const AUTO_AT_MOST_MS = 5 * 86_400_000;
 const INDIA_MS = 5.5 * 3_600_000;
+/** The platform's share of a paid marketplace listing (owner's decision, 2026-12-18). */
+export const MARKETPLACE_CUT = 0.2;
 
 /** BillingAccount.autoTopUp: the mandate and when to use it. */
 type AutoTopUp = { customerId: string; tokenId: string; method: AutoTopUpMethod; email: string; contact: string; thresholdInr: number; amountInr: number; failed?: string };
@@ -56,7 +61,7 @@ export type WalletDeps = {
 
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const planOf = (a: Account): PlanId => (a.plan in PLANS ? (a.plan as PlanId) : "free");
-const monthAfter = (d: Date) => {
+export const monthAfter = (d: Date) => {
   const next = new Date(d);
   next.setUTCMonth(next.getUTCMonth() + 1);
   // The 31st of a shorter month is its last day, not the 1st of the one after.
@@ -91,7 +96,7 @@ export function walletService(deps: WalletDeps) {
   }
 
   /** Adds (or with a minus takes) money; an id that exists already grows. Only under `locked`. Returns the new balance. */
-  async function move(tx: Tx, organizationId: string, id: string, kind: "topup" | "usage" | "plan_fee", amountInr: number, description: string, createdAt = new Date()) {
+  async function move(tx: Tx, organizationId: string, id: string, kind: WalletEntryKind, amountInr: number, description: string, createdAt = new Date()) {
     const amount = new Prisma.Decimal(amountInr.toFixed(4));
     await tx.walletEntry.upsert({ where: { id }, create: { id, organizationId, kind, amountInr: amount, description, createdAt }, update: { amountInr: { increment: amount } } });
     const { balanceInr } = await tx.billingAccount.update({ where: { organizationId }, data: { balanceInr: { increment: amount } } });
@@ -409,6 +414,77 @@ export function walletService(deps: WalletDeps) {
     });
   }
 
+  // ---- Paid marketplace listings ----
+
+  /**
+   * Takes a listing's price from the buyer and gives the seller its share, inside the caller's transaction (the install's,
+   * so a refused payment leaves no employee). Both wallets locked, lower id first, so two sales the other way never wait on
+   * each other. `id` names the period paid for: the same period is never charged twice. Throws 402 when the buyer lacks it.
+   */
+  async function sale(tx: Tx, input: { id: string; buyerOrgId: string; sellerOrgId: string | null; priceInr: number; name: string }) {
+    const { id, buyerOrgId, priceInr, name } = input;
+    const { sellerOrgId } = input;
+    // A listing bought by its own publisher costs nothing: the money would go round, less our cut.
+    if (priceInr <= 0 || sellerOrgId === buyerOrgId) return;
+    if (await tx.walletEntry.findUnique({ where: { id: `market:${id}` }, select: { id: true } })) return;
+    const ids = [buyerOrgId, ...(sellerOrgId ? [sellerOrgId] : [])].sort();
+    const accounts = new Map<string, Account>();
+    for (const org of ids) accounts.set(org, await locked(tx, org));
+    const missing = priceInr - Number(accounts.get(buyerOrgId)!.balanceInr);
+    if (missing > 0) throw httpError(402, `${name} costs ${rupees(priceInr)}. Add ${rupees(Math.ceil(missing))} to the wallet first.`);
+    await move(tx, buyerOrgId, `market:${id}`, "market", -priceInr, `Marketplace: ${name}`);
+    if (sellerOrgId) await move(tx, sellerOrgId, `sale:${id}`, "sale", Math.round(priceInr * (1 - MARKETPLACE_CUT) * 10_000) / 10_000, `Sold on the marketplace: ${name}, less the ${MARKETPLACE_CUT * 100}% platform share`);
+  }
+
+  /**
+   * Monthly listings whose month is over: the next one is paid from the wallet, or the employee is paused until it is.
+   * A lapsed install keeps being tried, so adding money starts the employee again within a sweep.
+   */
+  async function renewListings(now: Date, only?: string) {
+    const due = await prisma.marketplaceInstall.findMany({
+      where: { ...(only && { organizationId: only }), billing: "monthly", paidUntil: { lte: now } },
+      select: { id: true, organizationId: true },
+      take: 500,
+    });
+    for (const { id, organizationId } of due)
+      await renewListing(id, organizationId, now).catch((err: unknown) => log.error({ err, installId: id }, "A marketplace renewal failed"));
+  }
+
+  async function renewListing(id: string, organizationId: string, now: Date) {
+    await settle(organizationId);
+    const lapsed = await prisma.$transaction(async (tx) => {
+      // One renewal at a time per install: a second sweep waits here, then finds the month paid.
+      await tx.$queryRaw`SELECT 1 FROM "MarketplaceInstall" WHERE "id" = ${id} FOR UPDATE`;
+      const i = await tx.marketplaceInstall.findUnique({
+        where: { id },
+        include: { listing: { select: { publisherOrgId: true } }, employee: { select: { status: true, publishedVersionId: true } } },
+      });
+      if (!i?.paidUntil || i.paidUntil > now || !i.priceInr) return null;
+      // A month counts from when it is paid, so the months a paused employee did not work are not charged.
+      const from = i.lapsedAt ? now : i.paidUntil;
+      try {
+        await sale(tx, { id: `${id}:${(i.lapsedAt ?? i.paidUntil).toISOString()}`, buyerOrgId: organizationId, sellerOrgId: i.listing?.publisherOrgId ?? null, priceInr: Number(i.priceInr), name: i.listingName });
+      } catch (err) {
+        if (!(err instanceof Error && "statusCode" in err && err.statusCode === 402)) throw err;
+        if (i.lapsedAt) return null;
+        const pause = i.employee.status === "ACTIVE";
+        if (pause) await tx.aiEmployee.update({ where: { id: i.employeeId }, data: { status: "PAUSED" } });
+        await tx.marketplaceInstall.update({ where: { id }, data: { lapsedAt: now, pausedForPayment: pause } });
+        return i.listingName;
+      }
+      if (i.pausedForPayment && i.employee.status === "PAUSED" && i.employee.publishedVersionId)
+        await tx.aiEmployee.update({ where: { id: i.employeeId }, data: { status: "ACTIVE" } });
+      await tx.marketplaceInstall.update({ where: { id }, data: { paidUntil: monthAfter(from), lapsedAt: null, pausedForPayment: false } });
+      return null;
+    });
+    if (lapsed)
+      await tellAdmins(
+        organizationId,
+        `${lapsed} is paused`,
+        `The wallet did not have enough for another month of ${lapsed}, a marketplace template, so its employee has stopped answering. Nothing was deleted. Add money and it starts again within a few minutes.`,
+      );
+  }
+
   /** The month is over: the next one is paid from the wallet, or the organization moves to Pay as you go. */
   async function renew(organizationId: string, now: Date) {
     await settle(organizationId);
@@ -463,6 +539,7 @@ export function walletService(deps: WalletDeps) {
     for (const t of unpaid) await one(t.id, () => checkTopUp(t));
     // shortcut: one wallet after another; settle only those with new usage when there are thousands of organizations
     const accounts = await prisma.billingAccount.findMany({ where: { ...mine, walletStartedAt: { not: null } }, select: { organizationId: true } });
+    await one("marketplace", () => renewListings(now, only));
     for (const { organizationId: id } of accounts) {
       await one(id, () => settle(id));
       await one(id, () => autoTopUp(id));
@@ -528,5 +605,5 @@ export function walletService(deps: WalletDeps) {
   const saveDetails = (organizationId: string, details: BillingDetails) =>
     prisma.billingAccount.upsert({ where: { organizationId }, create: { organizationId, details }, update: { details } });
 
-  return { settle, balance, startTopUp, checkTopUp, choosePlan, sweep, overview, receipts, invoices, saveDetails, saveAuto, stopAuto, verify: razorpay.verify };
+  return { settle, balance, sale, renewListings, startTopUp, checkTopUp, choosePlan, sweep, overview, receipts, invoices, saveDetails, saveAuto, stopAuto, verify: razorpay.verify };
 }

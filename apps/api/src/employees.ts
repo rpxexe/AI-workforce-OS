@@ -260,6 +260,8 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
     if (employee.status === "ARCHIVED" && status !== "ARCHIVED") await roomForOneMore(scope.organizationId);
     const published = employee.publishedVersionId !== null;
     if (status === "ACTIVE" && !published) throw httpError(409, "Publish a version before activating this employee");
+    if (status === "ACTIVE" && (await prisma.marketplaceInstall.count({ where: { employeeId: id, lapsedAt: { not: null } } })))
+      throw httpError(402, "This marketplace template's monthly fee is unpaid. Add money to the wallet and it starts again within a few minutes.");
     // An employee with nothing published has no live state to pause: restoring it returns it to draft.
     const next = status === "PAUSED" && !published ? "DRAFT" : status;
     await prisma.aiEmployee.update({ where: { id }, data: { status: next } });

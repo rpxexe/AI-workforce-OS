@@ -84,6 +84,12 @@ several providers per type and switch the default; staff see only what is in use
 
 ## Open items
 
+- **Paid marketplace listings (2026-12-18, `feat/marketplace-api`, tests pass on the dev database, not tried in a browser).**
+  Production needs `prisma migrate deploy` for `20261224090000_marketplace_charging`, `MARKETPLACE_MONETIZATION=true` and the
+  Razorpay keys. Then: publish a listing at ₹500 a month, approve it, install it from another organization with too little in the
+  wallet (refused), then with enough (buyer -500, seller +400 in Billing), and let a renewal fail and succeed. Ask the accountant how
+  sellers' marketplace income and the platform's 20% are invoiced and taxed: today seller credits are wallet money without GST.
+
 - **Platform owners for real (2026-12-17).** Run the migration, then on the server name two owners:
   `pnpm --filter @workforce/api platform:make-owner --email you@example.com`. **Until then every admin is staff** and nobody can invite
   admins, delete organizations or change settings. Then, as an owner: App settings > set a language model, press Test, save with a code,
@@ -177,8 +183,8 @@ several providers per type and switch the default; staff see only what is in use
   or nothing can be approved and the catalog stays empty. Then: as an admin of one organization,
   Marketplace > Publishing > New listing (try "Start from an employee"), submit; as a reviewer, Platform > Marketplace review, approve; as an admin of
   another organization, Browse, open the listing, Install (approve the tools, fill the settings), test and publish the new employee; submit
-  1.0.1 with one more tool, approve it, and upgrade from Installed. `MARKETPLACE_MONETIZATION=true` only allows a price on listings:
-  charging for them is not built.
+  1.0.1 with one more tool, approve it, and upgrade from Installed. `MARKETPLACE_MONETIZATION=true` allows a price on listings, paid
+  from the buyer's wallet since 2026-12-18 (see below).
 
 - **Phase 17 for real.** Production needs `prisma migrate deploy` for `20261124200000_developer_api` and `20261125090000_developer_api_more`
   (not applied to Neon yet). Behind a proxy or load balancer set `TRUST_PROXY` (see `.env.example`) or key IP allowlists see the proxy's

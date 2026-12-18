@@ -65,6 +65,7 @@ const SAMPLE_INSTALLS: InstalledTemplate[] = Array.from({ length: 4 }, (_, i) =>
   updatedAt: "2026-01-01T00:00:00.000Z",
   update: null,
   suspended: false,
+  payment: null,
 }));
 const SAMPLE_ACTIVITY: MarketplaceAuditPage = {
   data: Array.from({ length: 8 }, (_, i) => ({ id: `sample-${i}`, actorId: "sample_user_id_0001", action: "install", listingId: null, targetId: "", detail: { version: "1.0.0" }, createdAt: "2026-01-01T00:00:00.000Z" })),
@@ -180,6 +181,14 @@ export function Installed({ workspaceId, isAdmin }: { workspaceId: string; isAdm
                           <Badge variant="destructive" className="ml-2">
                             Suspended
                           </Badge>
+                        )}
+                        {i.payment?.lapsed && (
+                          <Badge variant="destructive" className="ml-2">
+                            Unpaid, paused
+                          </Badge>
+                        )}
+                        {i.payment?.model === "monthly" && !i.payment.lapsed && i.payment.paidUntil && (
+                          <div className="text-xs text-muted-foreground">Paid until {formatDate(i.payment.paidUntil)}</div>
                         )}
                       </TableCell>
                       <TableCell>{i.version}</TableCell>

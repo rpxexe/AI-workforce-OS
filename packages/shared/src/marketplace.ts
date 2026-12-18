@@ -248,6 +248,8 @@ export type InstalledTemplate = {
   update: { versionId: string; version: string; changelog: string; newPermissions: ToolName[]; configSchema: ConfigField[] } | null;
   /** Set when the platform suspended the listing. */
   suspended: boolean;
+  /** A paid listing: what was paid at install, and for monthly ones the month paid up to. Null when free. */
+  payment: { model: "one_time" | "monthly"; priceInr: number; paidUntil: string | null; lapsed: boolean } | null;
 };
 
 export type ReviewQueue = {

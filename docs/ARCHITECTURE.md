@@ -1188,6 +1188,13 @@ upgrade    newer approved version shown on the install (update.newPermissions) -
            template over the employee's latest version (name, hours, escalation kept) -> new grants -> install moves to the version
 ```
 
+- Paid listings (2026-12-18, `MARKETPLACE_MONETIZATION=true` and the wallet): the price (INR, or USD at the wallet's rate) is taken
+  from the buyer's wallet inside the install's transaction (`wallet.sale`, entry `market:<install>:<period>`; 402 and no employee
+  when short); the seller's wallet gets it less `MARKETPLACE_CUT` (20%) as `sale:<...>`. Both accounts locked lower id first. A
+  publisher installing its own listing pays nothing. Monthly: `MarketplaceInstall.paidUntil`; the wallet sweep (`renewListings`,
+  install row locked) charges the next month or sets `lapsedAt`, pauses an ACTIVE employee (`pausedForPayment`) and emails the
+  admins once; paid again, it starts it and the month counts from then. While lapsed, PATCH status ACTIVE answers 402 and a first
+  publish leaves it PAUSED. Upgrades cost nothing more. Refunds: none (the wallet is not refundable).
 - Models: `MarketplaceListing` (publisher organization, ACTIVE/SUSPENDED), `MarketplaceVersion` (manifest JSON, scan `findings`, review
   outcome; never edited otherwise), `MarketplaceInstall` (consumer organization + workspace, the employee (unique), listing/version (SetNull
   when the publisher's listing goes), the approved tools and settings), `MarketplaceReview` (one per listing per organization, installs only),

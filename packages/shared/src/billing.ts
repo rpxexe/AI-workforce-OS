@@ -226,9 +226,9 @@ export function gstOn(amountPaise: number, ourState: string, customerState: stri
   return { cgstPaise: 0, sgstPaise: 0, igstPaise: Math.round(amountPaise * GST_RATE) };
 }
 
-export const WALLET_ENTRY_KINDS = ["topup", "usage", "plan_fee"] as const;
+export const WALLET_ENTRY_KINDS = ["topup", "usage", "plan_fee", "market", "sale"] as const;
 export type WalletEntryKind = (typeof WALLET_ENTRY_KINDS)[number];
-export const WALLET_ENTRY_LABELS: Record<WalletEntryKind, string> = { topup: "Money added", usage: "Usage", plan_fee: "Plan fee" };
+export const WALLET_ENTRY_LABELS: Record<WalletEntryKind, string> = { topup: "Money added", usage: "Usage", plan_fee: "Plan fee", market: "Marketplace", sale: "Marketplace sale" };
 
 export type WalletOverview = {
   balanceInr: number;

@@ -26,6 +26,7 @@ import {
   type MarketplaceManifest,
   type MarketplaceSettings,
   type MarketplaceVersion,
+  type Pricing,
   type PublisherListing,
   type ReviewQueue,
   type ScanFinding,
@@ -37,12 +38,13 @@ import { toolRegistry } from "@workforce/tools";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate, type Member } from "./auth.ts";
+import { monthAfter, type Wallet } from "./billing/wallet.ts";
 import { keysetQuery, pagingContext } from "./cursor.ts";
 import { within, type EmployeeActions, type Scope } from "./employees.ts";
 import { marketplaceReviewer, platformAudit } from "./platform/auth.ts";
 
 export type MarketplaceConfig = {
-  /** Whether listings may carry a price (MARKETPLACE_MONETIZATION=true). Payments themselves are not built. */
+  /** Whether listings may carry a price (MARKETPLACE_MONETIZATION=true). Buyers pay from their wallet; see billing/wallet.ts `sale`. */
   monetization: boolean;
 };
 
@@ -189,14 +191,28 @@ const installParams = workspaceParams.extend({ id: z.string().min(1) });
 const visible = { status: "ACTIVE", versions: { some: { status: "APPROVED" } } } satisfies Prisma.MarketplaceListingWhereInput;
 const latestApproved = { where: { status: "APPROVED" }, orderBy: { createdAt: "desc" }, take: 1 } as const;
 
-export function marketplaceRoutes(app: FastifyInstance, authenticate: Authenticate, deps: { employees: EmployeeActions; config: MarketplaceConfig }) {
+export function marketplaceRoutes(
+  app: FastifyInstance,
+  authenticate: Authenticate,
+  deps: { employees: EmployeeActions; config: MarketplaceConfig; wallet?: Wallet | null; usdToInr?: () => number },
+) {
   const { member, admin, inWorkspace } = guards(authenticate);
-  const { employees, config } = deps;
+  const { employees, config, wallet = null } = deps;
+
+  /** A paid listing's price in rupees, which the wallet holds. Null when free. */
+  const priceInr = (p: Pricing) => {
+    if (p.model === "free") return null;
+    if (p.currency === "inr") return p.amount / 100;
+    if (p.currency === "usd") return Math.round((p.amount / 100) * (deps.usdToInr?.() ?? 88) * 100) / 100;
+    throw httpError(409, "This template is priced in a currency the wallet cannot pay");
+  };
 
   /** Validates a submission: schema, pricing policy, and the scan's blocking findings. */
   const submission = (body: unknown) => {
     const manifest = marketplaceVersionSchema.parse(body);
     if (!config.monetization && manifest.pricing.model !== "free") throw httpError(400, "Paid listings are not enabled on this platform");
+    if (manifest.pricing.model !== "free" && !["inr", "usd"].includes(manifest.pricing.currency))
+      throw Object.assign(httpError(400, "Paid listings are priced in rupees or US dollars"), { issues: [{ path: "pricing.currency", message: "Use INR or USD" }] });
     const findings = scanVersion(manifest);
     const blocking = findings.filter((f) => f.severity === "block");
     // Issues carry the field paths, so the form marks each refused field.
@@ -457,13 +473,17 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
           ? { versionId: latest.id, version: m.version, changelog: m.changelog, newPermissions: m.requiredPermissions.filter((p) => !r.permissions.includes(p)), configSchema: m.configSchema }
           : null,
         suspended: r.listing?.status === "SUSPENDED",
+        payment:
+          r.priceInr && (r.billing === "one_time" || r.billing === "monthly")
+            ? { model: r.billing, priceInr: Number(r.priceInr), paidUntil: r.paidUntil?.toISOString() ?? null, lapsed: r.lapsedAt !== null }
+            : null,
       };
     });
   };
 
   /** An approved version of a listing that is not suspended: the only versions that can be installed. */
   const installable = async (versionId: string) => {
-    const v = await prisma.marketplaceVersion.findFirst({ where: { id: versionId, status: "APPROVED", listing: { status: "ACTIVE" } } });
+    const v = await prisma.marketplaceVersion.findFirst({ where: { id: versionId, status: "APPROVED", listing: { status: "ACTIVE" } }, include: { listing: { select: { publisherOrgId: true } } } });
     if (!v) throw httpError(404, "Version not found or not available");
     return { row: v, manifest: manifestOf(v) };
   };
@@ -481,6 +501,10 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
     const grants = approvedGrants(manifest.requiredPermissions, body.approvedTools);
     const values = checkedValues(manifest, body.config);
     const employeeConfig = applyTemplate({ ...defaultEmployeeConfig(), name: body.name ?? manifest.name }, manifest, values);
+    const price = priceInr(manifest.pricing);
+    const paid = price !== null && row.listing.publisherOrgId !== scope.organizationId;
+    if (paid && !wallet) throw httpError(409, "Paid templates are paid from the wallet, which this platform has not set up");
+    if (paid) await wallet!.settle(scope.organizationId);
 
     // A tenant-owned copy: a normal employee (plan limits apply) whose versions the publisher never sees.
     const employee = await employees.create(scope, employeeConfig);
@@ -498,8 +522,14 @@ export function marketplaceRoutes(app: FastifyInstance, authenticate: Authentica
             config: values,
             permissions: manifest.requiredPermissions,
             installedBy: scope.userId,
+            ...(paid && {
+              priceInr: price,
+              billing: manifest.pricing.model,
+              ...(manifest.pricing.model === "monthly" && { paidUntil: monthAfter(new Date()) }),
+            }),
           },
         });
+        if (paid) await wallet!.sale(tx, { id: `${install.id}:install`, buyerOrgId: scope.organizationId, sellerOrgId: row.listing.publisherOrgId, priceInr: price, name: manifest.name });
         await audit(tx, { auth: scope, action: "install", listingId: row.listingId, targetId: install.id, detail: { version: manifest.version, employeeId: employee.id, permissions: manifest.requiredPermissions } });
         return install;
       });

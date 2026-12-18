@@ -30,10 +30,13 @@ export async function release(db: Prisma.TransactionClient, input: {
   rolloutId?: string;
 }) {
   const { employee, version } = input;
+  // A marketplace template with an unpaid month stays paused when first published.
+  const unpaid = employee.status === "DRAFT" && (await db.marketplaceInstall.count({ where: { employeeId: employee.id, lapsedAt: { not: null } } })) > 0;
   await db.aiEmployee.update({
     where: { id: employee.id },
-    data: { publishedVersionId: version.id, ...(employee.status === "DRAFT" && { status: "ACTIVE" }) },
+    data: { publishedVersionId: version.id, ...(employee.status === "DRAFT" && { status: unpaid ? "PAUSED" : "ACTIVE" }) },
   });
+  if (unpaid) await db.marketplaceInstall.update({ where: { employeeId: employee.id }, data: { pausedForPayment: true } });
   await db.employeeRelease.create({
     data: {
       organizationId: input.scope.organizationId,

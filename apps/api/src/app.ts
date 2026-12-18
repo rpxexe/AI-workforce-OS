@@ -850,7 +850,7 @@ export async function buildApp(
   const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
 
   // Phase 18: the AI Employee Marketplace.
-  marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv() });
+  marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv(), wallet, usdToInr: () => meterConfig.prices.usdToInr ?? 88 });
 
   const definitions: JobDefinitions = {
     "knowledge/document.uploaded": {
