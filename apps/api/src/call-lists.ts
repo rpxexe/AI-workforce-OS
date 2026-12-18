@@ -97,7 +97,8 @@ type ListRow = Awaited<ReturnType<typeof prisma.callList.findFirstOrThrow>>;
 
 const emptyCounts = () => Object.fromEntries(CALL_ENTRY_STATUSES.map((s) => [s, 0])) as Record<CallEntryStatus, number>;
 
-async function summariesOf(scope: Tenant, lists: ListRow[], minutePriceUsd: number | null): Promise<CallListSummary[]> {
+/** Lists with their contacts counted per status (and the call-list.completed webhook's data). */
+export async function callListSummaries(scope: Tenant, lists: ListRow[], minutePriceUsd: number | null): Promise<CallListSummary[]> {
   const [nameOf, groups, spend] = await Promise.all([
     employeeNames(scope, lists.map((l) => l.employeeId)),
     prisma.callListEntry.groupBy({ by: ["callListId", "status"], where: { callListId: { in: lists.map((l) => l.id) } }, _count: { _all: true } }),
@@ -211,7 +212,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const entries = await prisma.callListEntry.findMany({ where: { callListId: id }, orderBy: { row: "asc" } });
     const previousIds = entries.flatMap((e) => (e.previousCallId ? [e.previousCallId] : []));
     const [[summary], previous, hours] = await Promise.all([
-      summariesOf(scope, [list], minutePrice()),
+      callListSummaries(scope, [list], minutePrice()),
       previousIds.length > 0 ? prisma.call.findMany({ where: { id: { in: previousIds }, ...within(scope) }, select: { id: true, createdAt: true } }) : [],
       list.status === "RUNNING" ? ((list.window as WorkingHours | null) ?? publishedHours(list.employeeId)) : null,
     ]);
@@ -309,7 +310,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const scope = within(await inWorkspace(member(req), workspaceId));
     // shortcut: newest 100 lists only, add a cursor when a workspace keeps more
     const lists = await prisma.callList.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: 100 });
-    return summariesOf(scope, lists, minutePrice());
+    return callListSummaries(scope, lists, minutePrice());
   });
 
   app.post("/workspaces/:workspaceId/call-lists/estimate", async (req): Promise<CallListEstimate> => {

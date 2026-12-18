@@ -73,6 +73,8 @@ class Client:
         self.call_consents = _CallConsents(self)
         self.broadcasts = _Broadcasts(self)
         self.demo_links = _DemoLinks(self)
+        self.voices = _Voices(self)
+        self.webhooks = _Webhooks(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -171,6 +173,26 @@ class _Employees(_Namespace):
         body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer, "variables": variables})
         return self._c._events("POST", f"/v1/employees/{_id(employee_id)}/messages/stream", body)
 
+    def get_settings(self, employee_id: str, version: Optional[int] = None) -> dict:
+        """A version's settings (default: the latest). Change them with save_version(working_hours=..., escalation=..., calls=..., post_call=...)."""
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/settings", query={"version": version})
+
+    def list_tools(self, employee_id: str) -> dict:
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/tools")
+
+    def set_tools(self, employee_id: str, tools: list) -> dict:
+        """Replaces the tools the employee may use: [{"name": "web_search", "config": {}}]. Applies at once (not per version)."""
+        return self._c._request("PUT", f"/v1/employees/{_id(employee_id)}/tools", body={"tools": tools}, idempotent=True)
+
+    def get_providers(self, employee_id: str) -> dict:
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/providers")
+
+    def set_providers(self, employee_id: str, llm: Optional[dict] = None, stt: Optional[dict] = None, tts: Optional[dict] = None,
+                      email: Optional[dict] = None) -> dict:
+        """The AI model (llm={"connectionId": None, "model": "..."}) and voice (tts={"connectionId": ..., "voice": "..."}). Applies at once."""
+        return self._c._request("PUT", f"/v1/employees/{_id(employee_id)}/providers", body=_clean({"llm": llm, "stt": stt, "tts": tts, "email": email}),
+                                idempotent=True)
+
 
 class _Conversations(_Namespace):
     def list(self, limit: Optional[int] = None, cursor: Optional[str] = None, employee_id: Optional[str] = None, customer_id: Optional[str] = None,
@@ -183,6 +205,11 @@ class _Conversations(_Namespace):
 
     def resolve(self, conversation_id: str) -> dict:
         return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/resolve", idempotent=True)
+
+    def reply(self, conversation_id: str, text: str, idempotency_key: Optional[str] = None) -> dict:
+        """Replies to the customer as a person (needs conversations:reply); the AI stays silent from then on."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/messages", body={"text": text}, idempotent=True,
+                                idempotency_key=idempotency_key)
 
 
 class _Customers(_Namespace):
@@ -217,6 +244,16 @@ class _Knowledge(_Namespace):
 
     def search(self, query: str, source_ids: Optional[list] = None, limit: Optional[int] = None) -> dict:
         return self._c._request("POST", "/v1/knowledge/search", body=_clean({"query": query, "source_ids": source_ids, "limit": limit}))
+
+    def list_documents(self, source_id: str, limit: Optional[int] = None, cursor: Optional[str] = None, status: Optional[str] = None) -> dict:
+        return self._c._request("GET", f"/v1/knowledge/sources/{_id(source_id)}/documents", query={"limit": limit, "cursor": cursor, "status": status})
+
+    def delete_document(self, document_id: str) -> dict:
+        return self._c._request("DELETE", f"/v1/knowledge/documents/{_id(document_id)}")
+
+    def delete_source(self, source_id: str) -> dict:
+        """Deletes the source with all its documents."""
+        return self._c._request("DELETE", f"/v1/knowledge/sources/{_id(source_id)}")
 
 
 class _Workflows(_Namespace):
@@ -254,6 +291,40 @@ class _Analytics(_Namespace):
     def get(self, from_date: str, to_date: str) -> dict:
         """Dates as YYYY-MM-DD; `to_date` is exclusive."""
         return self._c._request("GET", "/v1/analytics", query={"from": from_date, "to": to_date})
+
+    def whatsapp_insights(self, from_date: str, to_date: str, employee_id: Optional[str] = None) -> dict:
+        """WhatsApp delivery, read and reply rates, top errors and a split by template; dates as YYYY-MM-DD, `to_date` exclusive."""
+        return self._c._request("GET", "/v1/whatsapp/insights", query={"from": from_date, "to": to_date, "employee_id": employee_id})
+
+
+class _Voices(_Namespace):
+    def list(self) -> dict:
+        """Voices cloned in the workspace; give `voiceId` as the employee's tts voice."""
+        return self._c._request("GET", "/v1/voices")
+
+
+class _Webhooks(_Namespace):
+    def list(self) -> dict:
+        return self._c._request("GET", "/v1/webhooks")
+
+    def get(self, endpoint_id: str) -> dict:
+        return self._c._request("GET", f"/v1/webhooks/{_id(endpoint_id)}")
+
+    def create(self, url: str, events: list, description: str = "") -> dict:
+        """Not retried. The signing secret is in this answer only."""
+        return self._c._request("POST", "/v1/webhooks", body={"url": url, "events": events, "description": description})
+
+    def update(self, endpoint_id: str, url: Optional[str] = None, events: Optional[list] = None, description: Optional[str] = None,
+               enabled: Optional[bool] = None) -> dict:
+        body = _clean({"url": url, "events": events, "description": description, "enabled": enabled})
+        return self._c._request("PATCH", f"/v1/webhooks/{_id(endpoint_id)}", body=body)
+
+    def delete(self, endpoint_id: str) -> dict:
+        return self._c._request("DELETE", f"/v1/webhooks/{_id(endpoint_id)}")
+
+    def test(self, endpoint_id: str) -> dict:
+        """Sends a webhook.test event now; answers with the delivery and its first attempt."""
+        return self._c._request("POST", f"/v1/webhooks/{_id(endpoint_id)}/test")
 
 
 class _DemoLinks(_Namespace):

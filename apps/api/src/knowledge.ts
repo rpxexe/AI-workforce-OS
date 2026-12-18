@@ -21,7 +21,7 @@ import {
   type KnowledgeSourcePage,
   type UsageLimiter,
 } from "@workforce/shared";
-import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import { cursorQuery, keysetQuery, pagingContext } from "./cursor.ts";
@@ -80,13 +80,28 @@ export function knowledgeRoutes(
   const { member, admin, inWorkspace } = guards(authenticate);
   const base = "/workspaces/:workspaceId/knowledge";
   /** Removes a deleted document's file from object storage; a failure leaves an orphan object, logged, never a failed delete. */
-  const removeStored = (req: FastifyRequest, organizationId: string, doc: { storageConnectionId: string | null; storageKey: string | null }) => {
+  const removeStored = (log: FastifyBaseLogger, organizationId: string, doc: { storageConnectionId: string | null; storageKey: string | null }) => {
     if (!files || !doc.storageConnectionId || !doc.storageKey) return;
     const key = doc.storageKey;
     files
       .storageById(organizationId, doc.storageConnectionId)
       .then((storage) => storage.delete(key))
-      .catch((err: unknown) => req.log.warn({ err, key }, "Removing a stored file failed"));
+      .catch((err: unknown) => log.warn({ err, key }, "Removing a stored file failed"));
+  };
+
+  /** Deleting a source removes its documents, chunks and embeddings, and detaches it from employees. */
+  const deleteSource = async (scope: { organizationId: string; workspaceId: string }, sourceId: string, log: FastifyBaseLogger) => {
+    const stored = await prisma.knowledgeDocument.findMany({ where: { sourceId, ...within(scope), storageKey: { not: null } }, select: { storageConnectionId: true, storageKey: true } });
+    const { count } = await prisma.knowledgeSource.deleteMany({ where: { id: sourceId, ...within(scope) } });
+    if (count === 0) throw httpError(404, "Knowledge source not found");
+    for (const doc of stored) removeStored(log, scope.organizationId, doc);
+  };
+
+  const deleteDocument = async (scope: { organizationId: string; workspaceId: string }, documentId: string, log: FastifyBaseLogger) => {
+    const doc = await prisma.knowledgeDocument.findFirst({ where: { id: documentId, ...within(scope) }, select: { storageConnectionId: true, storageKey: true } });
+    const { count } = await prisma.knowledgeDocument.deleteMany({ where: { id: documentId, ...within(scope) } });
+    if (count === 0 || !doc) throw httpError(404, "Document not found");
+    removeStored(log, scope.organizationId, doc);
   };
 
   /** 503 with a plain message when the embedding provider is misconfigured; details go to the log. */
@@ -261,14 +276,9 @@ export function knowledgeRoutes(
     return { data: page.map(toDocument), nextCursor, prevCursor };
   });
 
-  // Deleting a source removes its documents, chunks and embeddings, and detaches it from employees.
   app.delete(`${base}/sources/:sourceId`, async (req, reply) => {
     const { workspaceId, sourceId } = sourceParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
-    const stored = await prisma.knowledgeDocument.findMany({ where: { sourceId, ...within(scope), storageKey: { not: null } }, select: { storageConnectionId: true, storageKey: true } });
-    const { count } = await prisma.knowledgeSource.deleteMany({ where: { id: sourceId, ...within(scope) } });
-    if (count === 0) throw httpError(404, "Knowledge source not found");
-    for (const doc of stored) removeStored(req, scope.organizationId, doc);
+    await deleteSource(await inWorkspace(admin(req), workspaceId), sourceId, req.log);
     return reply.code(204).send();
   });
 
@@ -290,11 +300,7 @@ export function knowledgeRoutes(
 
   app.delete(`${base}/documents/:documentId`, async (req, reply) => {
     const { workspaceId, documentId } = documentParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
-    const doc = await prisma.knowledgeDocument.findFirst({ where: { id: documentId, ...within(scope) }, select: { storageConnectionId: true, storageKey: true } });
-    const { count } = await prisma.knowledgeDocument.deleteMany({ where: { id: documentId, ...within(scope) } });
-    if (count === 0 || !doc) throw httpError(404, "Document not found");
-    removeStored(req, scope.organizationId, doc);
+    await deleteDocument(await inWorkspace(admin(req), workspaceId), documentId, req.log);
     return reply.code(204).send();
   });
 
@@ -364,5 +370,5 @@ export function knowledgeRoutes(
     return attached(employee.id);
   });
 
-  return { uploadDocument };
+  return { uploadDocument, deleteSource, deleteDocument };
 }

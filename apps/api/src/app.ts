@@ -348,7 +348,7 @@ export async function buildApp(
   const callLists = callListRoutes(app, authenticate, { minutePrice });
   sheetRoutes(app, authenticate);
   demoLinkRoutes(app, authenticate);
-  toolRoutes(app, authenticate, credentialsKey);
+  const employeeTools = toolRoutes(app, authenticate, credentialsKey);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
   const durable = !options.authenticate && Boolean(process.env.REDIS_URL);
@@ -734,7 +734,7 @@ export async function buildApp(
     count: shared.count,
   });
   webChatRoutes(app, channels, presence, visitors, voice.webCall);
-  inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
+  const inbox = inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
   simulationRoutes(app, authenticate, ai, send, shared.count);
@@ -829,6 +829,9 @@ export async function buildApp(
     broadcasts,
     callLists,
     destinations,
+    employeeTools,
+    inbox,
+    webhooks: { secret: credentialsKey, sendTest: webhooks.sendTest },
   });
   // Phase G2: the hosted MCP server over /v1, and how AI tools sign in to it.
   const apiUrl = voiceConfig.publicUrl?.replace(/\/+$/, "") || null;

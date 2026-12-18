@@ -38,7 +38,7 @@ export class WorkforceError extends Error {
 
 type Page<Item> = { data: Item[]; nextCursor: string | null };
 export type RequestOptions = { idempotencyKey?: string; signal?: AbortSignal };
-type Method = "GET" | "POST" | "PUT" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Init = { query?: object; body?: unknown; idempotent?: boolean } & RequestOptions;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,12 +134,31 @@ export function createClient(options: ClientOptions) {
       /** The reply as it is written: `text` pieces, then `done` (or `error`). Not retried: a turn that started may have acted. */
       streamMessage: (employeeId: string, body: T.StreamMessageBody, opts?: Omit<RequestOptions, "idempotencyKey">) =>
         events<T.StreamEvent>("POST", `/v1/employees/${id(employeeId)}/messages/stream`, { body, ...opts }),
+      /** A version's settings (default: the latest): instructions, working hours, escalation, call and post-call settings. */
+      getSettings: (employeeId: string, query: T.GetEmployeeSettingsQuery = {}, opts?: RequestOptions) =>
+        request<T.GetEmployeeSettingsResult>("GET", `/v1/employees/${id(employeeId)}/settings`, { query, ...opts }),
+      listTools: (employeeId: string, opts?: RequestOptions) => request<T.ListEmployeeToolsResult>("GET", `/v1/employees/${id(employeeId)}/tools`, opts),
+      /** Replaces the tools the employee may use; applies at once (not per version). */
+      setTools: (employeeId: string, body: T.SetEmployeeToolsBody, opts?: RequestOptions) =>
+        request<T.SetEmployeeToolsResult>("PUT", `/v1/employees/${id(employeeId)}/tools`, { body, idempotent: true, ...opts }),
+      /** The employee's own AI model, voice and other providers. */
+      getProviders: (employeeId: string, opts?: RequestOptions) => request<T.GetEmployeeProvidersResult>("GET", `/v1/employees/${id(employeeId)}/providers`, opts),
+      /** Sets the AI model (`llm.model`), voice (`tts.voice`) and other providers; applies at once (not per version). */
+      setProviders: (employeeId: string, body: T.SetEmployeeProvidersBody, opts?: RequestOptions) =>
+        request<T.SetEmployeeProvidersResult>("PUT", `/v1/employees/${id(employeeId)}/providers`, { body, idempotent: true, ...opts }),
+    },
+    voices: {
+      /** Voices cloned in the workspace; give `voiceId` as the employee's `tts.voice`. */
+      list: (opts?: RequestOptions) => request<T.ListVoicesResult>("GET", "/v1/voices", opts),
     },
     conversations: {
       list: (query: T.ListConversationsQuery = {}, opts?: RequestOptions) => request<T.ListConversationsResult>("GET", "/v1/conversations", { query, ...opts }),
       get: (conversationId: string, opts?: RequestOptions) => request<T.GetConversationResult>("GET", `/v1/conversations/${id(conversationId)}`, opts),
       resolve: (conversationId: string, opts?: RequestOptions) =>
         request<T.ResolveConversationResult>("POST", `/v1/conversations/${id(conversationId)}/resolve`, { idempotent: true, ...opts }),
+      /** Replies to the customer as a person (needs `conversations:reply`); the AI stays silent from then on. */
+      reply: (conversationId: string, body: T.ReplyToConversationBody, opts?: RequestOptions) =>
+        request<T.ReplyToConversationResult>("POST", `/v1/conversations/${id(conversationId)}/messages`, { body, idempotent: true, ...opts }),
     },
     customers: {
       list: (query: T.ListCustomersQuery = {}, opts?: RequestOptions) => request<T.ListCustomersResult>("GET", "/v1/customers", { query, ...opts }),
@@ -164,6 +183,12 @@ export function createClient(options: ClientOptions) {
           ...opts,
         }),
       search: (body: T.SearchKnowledgeBody, opts?: RequestOptions) => request<T.SearchKnowledgeResult>("POST", "/v1/knowledge/search", { body, ...opts }),
+      listDocuments: (sourceId: string, query: T.ListKnowledgeDocumentsQuery = {}, opts?: RequestOptions) =>
+        request<T.ListKnowledgeDocumentsResult>("GET", `/v1/knowledge/sources/${id(sourceId)}/documents`, { query, ...opts }),
+      deleteDocument: (documentId: string, opts?: RequestOptions) =>
+        request<T.DeleteKnowledgeDocumentResult>("DELETE", `/v1/knowledge/documents/${id(documentId)}`, opts),
+      /** Deletes the source with all its documents. */
+      deleteSource: (sourceId: string, opts?: RequestOptions) => request<T.DeleteKnowledgeSourceResult>("DELETE", `/v1/knowledge/sources/${id(sourceId)}`, opts),
     },
     workflows: {
       list: (query: T.ListWorkflowsQuery = {}, opts?: RequestOptions) => request<T.ListWorkflowsResult>("GET", "/v1/workflows", { query, ...opts }),
@@ -183,6 +208,20 @@ export function createClient(options: ClientOptions) {
     },
     analytics: {
       get: (query: T.GetAnalyticsQuery, opts?: RequestOptions) => request<T.GetAnalyticsResult>("GET", "/v1/analytics", { query, ...opts }),
+      /** WhatsApp delivery, read and reply rates, top errors and a split by template. */
+      whatsappInsights: (query: T.GetWhatsAppInsightsQuery, opts?: RequestOptions) =>
+        request<T.GetWhatsAppInsightsResult>("GET", "/v1/whatsapp/insights", { query, ...opts }),
+    },
+    webhooks: {
+      list: (opts?: RequestOptions) => request<T.ListWebhookEndpointsResult>("GET", "/v1/webhooks", opts),
+      get: (endpointId: string, opts?: RequestOptions) => request<T.GetWebhookEndpointResult>("GET", `/v1/webhooks/${id(endpointId)}`, opts),
+      /** Not retried. The signing secret is in this answer only. */
+      create: (body: T.CreateWebhookEndpointBody, opts?: RequestOptions) => request<T.CreateWebhookEndpointResult>("POST", "/v1/webhooks", { body, ...opts }),
+      update: (endpointId: string, body: T.UpdateWebhookEndpointBody, opts?: RequestOptions) =>
+        request<T.UpdateWebhookEndpointResult>("PATCH", `/v1/webhooks/${id(endpointId)}`, { body, ...opts }),
+      delete: (endpointId: string, opts?: RequestOptions) => request<T.DeleteWebhookEndpointResult>("DELETE", `/v1/webhooks/${id(endpointId)}`, opts),
+      /** Sends a webhook.test event now; answers with the delivery and its first attempt. */
+      test: (endpointId: string, opts?: RequestOptions) => request<T.TestWebhookEndpointResult>("POST", `/v1/webhooks/${id(endpointId)}/test`, opts),
     },
     demoLinks: {
       /** A public page where anyone can chat with (and call) the published employee, until it expires or is revoked. */

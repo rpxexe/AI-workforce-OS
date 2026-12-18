@@ -471,6 +471,18 @@ export function inboxRoutes(
   app.post(`${conversationPath}/messages`, async (req) => {
     const { scope, conversation } = await scoped(req);
     const { text, suggestionId, name } = agentMessageSchema.parse(req.body);
+    await reply(scope, conversation, text, suggestionId);
+    presence.touch(conversation.id, name ?? "", false);
+    return detail(conversation.id);
+  });
+
+  /** Sends a person's message on the conversation's channel and stores it; the inbox and /v1 (as `api:<key id>`) both use it. */
+  const reply = async (
+    scope: { organizationId: string; workspaceId: string; userId: string },
+    conversation: Prisma.ConversationGetPayload<{ include: typeof listInclude }>,
+    text: string,
+    suggestionId?: string,
+  ) => {
     if (!REPLY_CHANNELS.includes(conversation.channel))
       throw httpError(409, conversation.channel === "voice" ? "Phone calls cannot be continued by text. Call the customer back." : "This conversation has no customer to write to.");
     const customer = conversation.customer?.customer;
@@ -496,7 +508,7 @@ export function inboxRoutes(
     if (error) throw httpError(502, `The message could not be sent: ${error}`);
 
     const now = new Date();
-    await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
       const message = await tx.conversationMessage.create({ data: { ...within(scope), conversationId: conversation.id, role: "AGENT", content: text, authorId: scope.userId, createdAt: now } });
       await tx.conversation.update({ where: { id: conversation.id }, data: { status: "HUMAN_ACTIVE", updatedAt: now } });
       await tx.conversation.updateMany({ where: { id: conversation.id, assignedTo: null }, data: { assignedTo: scope.userId } });
@@ -509,12 +521,19 @@ export function inboxRoutes(
         if (suggestion)
           await tx.copilotSuggestion.update({ where: { id: suggestionId }, data: { usedInMessageId: message.id, edited: suggestion.reply.trim() !== text } });
       }
+      return message;
     });
-    presence.touch(conversation.id, name ?? "", false);
     live.publish(scope.workspaceId, { type: "inbox_changed" });
     live.publish(scope.workspaceId, { type: "conversation_updated", conversationId: conversation.id });
-    return detail(conversation.id);
-  });
+    return created;
+  };
+
+  /** For /v1: the conversation in the caller's workspace (never a regression replay), then the same reply as the inbox. */
+  const replyById = async (scope: { organizationId: string; workspaceId: string; userId: string }, conversationId: string, text: string) => {
+    const conversation = await prisma.conversation.findFirst({ where: { id: conversationId, ...within(scope), ...REAL }, include: listInclude });
+    if (!conversation) throw httpError(404, "Conversation not found");
+    return reply(scope, conversation, text);
+  };
 
   // The agent is typing: the web chat widget shows their name and "typing" for a few seconds.
   app.post(`${conversationPath}/typing`, async (req, reply) => {
@@ -733,7 +752,10 @@ export function inboxRoutes(
       }),
     };
   });
+
+  return { reply: replyById };
 }
+export type InboxActions = ReturnType<typeof inboxRoutes>;
 
 type HandoffGroup = {
   agentId: string | null;

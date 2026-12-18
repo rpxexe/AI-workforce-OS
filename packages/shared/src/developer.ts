@@ -22,6 +22,9 @@ export const API_SCOPES = [
   "numbers:read",
   "messages:read",
   "messages:write",
+  "conversations:reply",
+  "webhooks:read",
+  "webhooks:write",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 
@@ -44,6 +47,9 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "numbers:read": "Read phone numbers and their health",
   "messages:read": "Read WhatsApp broadcasts",
   "messages:write": "Create and launch WhatsApp broadcasts",
+  "conversations:reply": "Reply to customers as a person (takes the conversation over from the AI)",
+  "webhooks:read": "Read webhook endpoints",
+  "webhooks:write": "Create, change, delete and test webhook endpoints",
 };
 
 /** Phase G2: how long an app connected through OAuth keeps its access (an API key with this expiry). */
@@ -72,6 +78,10 @@ export const WEBHOOK_EVENTS = [
   "call.completed",
   "employee.published",
   "customer.updated",
+  "call.started",
+  "call_list.completed",
+  "broadcast.completed",
+  "knowledge.document.processed",
 ] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
 
@@ -87,6 +97,10 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
   "call.completed": "A phone call ended",
   "employee.published": "A version went live (publish, promote or rollback)",
   "customer.updated": "What employees remember about a customer changed",
+  "call.started": "A phone call was placed or came in",
+  "call_list.completed": "A call list finished calling everyone",
+  "broadcast.completed": "A WhatsApp broadcast finished sending (or was canceled)",
+  "knowledge.document.processed": "A knowledge document finished processing (ready or failed)",
 };
 
 /** Sent by "Send test event"; not subscribable. */

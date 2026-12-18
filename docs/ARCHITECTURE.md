@@ -1137,7 +1137,10 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
            scan: one SQL from each endpoint's cursor (`scannedAt` - 10 min, at most 7 days back, never before the endpoint existed) over
                  Conversation (started, resolved), ConversationMessage (received = USER, sent = ASSISTANT/AGENT), WorkflowExecution
                  (started, finished COMPLETED/FAILED), Handoff, Call (ended), EmployeeRelease (employee.published), CustomerMemory and
-                 CustomerProfile (customer.updated, one per customer per scan), in workspaces with an enabled endpoint subscribed,
+                 CustomerProfile (customer.updated, one per customer per scan), Call (call.started on createdAt), CallList
+                 (call_list.completed: COMPLETED, completedAt), Broadcast (broadcast.completed: DONE or CANCELED, finishedAt),
+                 KnowledgeDocument (knowledge.document.processed: READY or FAILED, processedAt, which a failure now sets too),
+                 in workspaces with an enabled endpoint subscribed,
                  without a delivery yet -> objects mapped with serialize.ts -> WebhookDelivery per endpoint (createMany skipDuplicates
                  on endpoint + event id); the cursors move when a scan found fewer than 500 (else the next scan continues)
            deliver: claim due rows (lockedUntil, SKIP LOCKED) -> POST via safeFetch, 10 s, headers webhook-id (= event id),
@@ -1156,6 +1159,16 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   `GET /v1/workflows[/{id}]`, `POST /v1/workflows/{id}/executions` (202), `GET /v1/executions[/{id}]`, `GET /v1/tools`,
   `GET /v1/tools/executions`, `GET /v1/analytics?from&to`. Lists: `limit` (1-100) and
   `cursor` -> `{ data, nextCursor }`, newest first by creation.
+- Added 2026-12-18: `POST /v1/employees/{id}/versions` also takes `workingHours`, `escalation`, `calls`, `postCall` (only the
+  fields sent inside each change; the whole config is checked with `employeeConfigSchema`), `GET /v1/employees/{id}/settings[?version]`,
+  `GET|PUT /v1/employees/{id}/tools` (toolRoutes' `set`: each tool's own schema; not versioned), `GET|PUT /v1/employees/{id}/providers`
+  (AI model `llm.model`, voice `tts.voice`; `assertOverrides`; not versioned), `GET /v1/voices` (the workspace's clones),
+  `POST /v1/conversations/{id}/messages` (scope `conversations:reply`: the inbox's own reply, author `api:<key id>`),
+  `GET /v1/knowledge/sources/{id}/documents`, `DELETE /v1/knowledge/documents/{id}`, `DELETE /v1/knowledge/sources/{id}`
+  (knowledgeRoutes' `deleteDocument`/`deleteSource`), and webhook endpoints of the key's workspace: `GET|POST /v1/webhooks`,
+  `GET|PATCH|DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` (scopes `webhooks:read`/`webhooks:write`; manage.ts's
+  helpers; secret only in the create answer; developer audit log with actor `api:<key id>`). New scopes are never added to
+  existing keys. The SDKs also gained `analytics.whatsappInsights`.
 - Conversations started through the API have channel `api`: in the inbox like any other; agents' replies are not sent anywhere (the
   integration reads them, or gets `message.sent`). API customers are keyed with `normalizeCustomerId`, so they are the same customers
   as on calls, WhatsApp and web chat.

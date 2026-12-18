@@ -102,7 +102,7 @@ export async function processDocument(
       ]);
     } catch (err) {
       onError(err);
-      await prisma.knowledgeDocument.update({ where: { id: documentId }, data: { status: "FAILED", error: reason(err) } });
+      await prisma.knowledgeDocument.update({ where: { id: documentId }, data: { status: "FAILED", error: reason(err), processedAt: new Date() } });
     }
   } catch (err) {
     // The document was deleted while it was being processed: nothing left to record.

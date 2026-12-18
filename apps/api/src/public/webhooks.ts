@@ -15,7 +15,21 @@ import { Prisma, prisma } from "@workforce/database";
 import { openCredentials } from "@workforce/providers";
 import { EVALUATION_CHANNEL, WEBHOOK_EVENT_DATA, WEBHOOK_TEST_EVENT, type WebhookAttempt, type WebhookEventType } from "@workforce/shared";
 import type { FastifyBaseLogger } from "fastify";
-import { conversationInclude, executionInclude, toCall, toConversation, toCustomer, toExecution, toHandoff, toMessage } from "./serialize.ts";
+import { broadcastSummary } from "../broadcasts.ts";
+import { callListSummaries } from "../call-lists.ts";
+import {
+  conversationInclude,
+  executionInclude,
+  toCall,
+  toCallListDetail,
+  toConversation,
+  toCustomer,
+  toExecution,
+  toHandoff,
+  toKnowledgeDocument,
+  toMessage,
+  toPlacedCall,
+} from "./serialize.ts";
 
 /** Seconds to wait after attempt n (1-based) failed; one more attempt than entries, about 3 days in all. */
 const BACKOFF_S = [60, 5 * 60, 30 * 60, 2 * 3600, 5 * 3600, 10 * 3600, 24 * 3600];
@@ -118,6 +132,26 @@ export function webhookService(deps: {
         JOIN "Customer" cu ON cu.id = u."customerId" JOIN ws ON ws."organizationId" = cu."organizationId" AND ws."workspaceId" = cu."workspaceId"
         WHERE u.at >= ws.since
         GROUP BY u."customerId", cu."organizationId", cu."workspaceId"
+        UNION ALL
+        SELECT 'call.started', c.id, 'call.started:' || c.id, c."organizationId", c."workspaceId", c."createdAt"
+        FROM "Call" c JOIN ws USING ("organizationId", "workspaceId")
+        WHERE c."createdAt" >= ws.since
+        UNION ALL
+        -- A list given more contacts runs again: its new completion time makes it a new event.
+        SELECT 'call_list.completed', l.id, 'call_list.completed:' || l.id || ':' || floor(extract(epoch FROM l."completedAt") * 1000)::text,
+               l."organizationId", l."workspaceId", l."completedAt"
+        FROM "CallList" l JOIN ws USING ("organizationId", "workspaceId")
+        WHERE l.status = 'COMPLETED' AND l."completedAt" >= ws.since
+        UNION ALL
+        SELECT 'broadcast.completed', b.id, 'broadcast.completed:' || b.id, b."organizationId", b."workspaceId", b."finishedAt"
+        FROM "Broadcast" b JOIN ws USING ("organizationId", "workspaceId")
+        WHERE b.status IN ('DONE', 'CANCELED') AND b."finishedAt" >= ws.since
+        UNION ALL
+        -- Reprocessing a document finishes it again: a new event.
+        SELECT 'knowledge.document.processed', d.id, 'knowledge.document.processed:' || d.id || ':' || floor(extract(epoch FROM d."processedAt") * 1000)::text,
+               d."organizationId", d."workspaceId", d."processedAt"
+        FROM "KnowledgeDocument" d JOIN ws USING ("organizationId", "workspaceId")
+        WHERE d.status IN ('READY', 'FAILED') AND d."processedAt" >= ws.since
       )
       SELECT e.id AS "endpointId", ev.*
       FROM ev JOIN e ON e."organizationId" = ev.org AND e."workspaceId" = ev.ws AND ev.type = ANY (e.events) AND ev.at >= e.since
@@ -128,7 +162,8 @@ export function webhookService(deps: {
     let count = 0;
     if (rows.length > 0) {
       const ids = (types: WebhookEventType[]) => [...new Set(rows.filter((r) => types.includes(r.type)).map((r) => r.sourceId))];
-      const [conversations, messages, executions, handoffs, calls, releases, customers] = await Promise.all([
+      const tenantOf = (type: WebhookEventType) => [...new Map(rows.filter((r) => r.type === type).map((r) => [r.sourceId, { organizationId: r.org, workspaceId: r.ws }])).entries()];
+      const [conversations, messages, executions, handoffs, calls, releases, customers, placed, callLists, broadcasts, documents] = await Promise.all([
         prisma.conversation.findMany({ where: { id: { in: ids(["conversation.started", "conversation.completed"]) } }, include: conversationInclude }),
         prisma.conversationMessage.findMany({ where: { id: { in: ids(["message.received", "message.sent"]) } } }),
         prisma.workflowExecution.findMany({ where: { id: { in: ids(["workflow.started", "workflow.completed", "workflow.failed"]) } }, include: executionInclude }),
@@ -139,6 +174,13 @@ export function webhookService(deps: {
         }),
         prisma.employeeRelease.findMany({ where: { id: { in: ids(["employee.published"]) } } }),
         prisma.customer.findMany({ where: { id: { in: ids(["customer.updated"]) } }, include: { profile: true } }),
+        prisma.call.findMany({ where: { id: { in: ids(["call.started"]) } } }),
+        Promise.all(
+          tenantOf("call_list.completed").map(async ([id, tenant]) => (await callListSummaries(tenant, await prisma.callList.findMany({ where: { id, ...tenant } }), null))[0]),
+        ),
+        // A broadcast deleted since is left out.
+        Promise.all(tenantOf("broadcast.completed").map(([id, tenant]) => broadcastSummary(tenant, id).catch(() => null))),
+        prisma.knowledgeDocument.findMany({ where: { id: { in: ids(["knowledge.document.processed"]) } }, omit: { content: true } }),
       ]);
       const data = new Map<string, unknown>([
         ...conversations.map((c) => [c.id, toConversation(c)] as const),
@@ -159,9 +201,14 @@ export function webhookService(deps: {
             [r.id, { employeeId: r.employeeId, version: r.version, previousVersion: r.previousVersion, action: r.action, releasedAt: r.createdAt.toISOString() }] as const,
         ),
         ...customers.map((c) => [c.id, toCustomer(c)] as const),
+        ...placed.map((c) => [`call.started:${c.id}`, toPlacedCall(c)] as const),
+        ...callLists.flatMap((l) => (l ? [[l.id, toCallListDetail(l)] as const] : [])),
+        ...broadcasts.flatMap((b) => (b ? [[b.id, b] as const] : [])),
+        ...documents.map((d) => [d.id, { ...toKnowledgeDocument(d), sourceId: d.sourceId }] as const),
       ]);
       const deliveries = rows.flatMap((r) => {
-        const object = data.get(r.sourceId);
+        // A call is both call.started and call.completed, in two shapes.
+        const object = data.get(r.type === "call.started" ? `call.started:${r.sourceId}` : r.sourceId);
         if (!object) return []; // deleted since
         // A workflow.started of a run that already finished still says what it was when it started.
         const shaped = r.type === "workflow.started" ? { ...(object as object), status: "queued", error: null, finishedAt: null } : object;

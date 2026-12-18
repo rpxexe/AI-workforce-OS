@@ -230,7 +230,7 @@ test("MCP: handshake, tools by scope, calls through the API's own checks", async
 
   const reader = await keyWith(["employees:read"]);
   const tools = ((await rpc("tools/list", {}, reader)).json<Rpc>().result as { tools: { name: string }[] }).tools.map((t) => t.name);
-  assert.deepEqual(tools.sort(), ["get_employee", "list_demo_links", "list_destinations", "list_employees"]);
+  assert.deepEqual(tools.sort(), ["get_employee", "get_employee_providers", "get_employee_settings", "list_demo_links", "list_destinations", "list_employee_tools", "list_employees", "list_voices"]);
 
   const found = await tool("get_employee", { id: ava });
   assert.equal(found.structuredContent?.name, "Ava");

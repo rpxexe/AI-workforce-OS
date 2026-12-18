@@ -2,7 +2,16 @@
 // knows both sides: internal refactors change these functions, never what customers receive.
 import type { Prisma } from "@workforce/database";
 import type {
-  CallListDetail,
+  CallListSummary,
+  EmployeeConfig,
+  EmployeeTool,
+  PublicEmployeeSettings,
+  PublicEmployeeTool,
+  PublicKnowledgeDocument,
+  PublicWebhookDelivery,
+  PublicWebhookEndpoint,
+  WebhookDeliveryRecord,
+  WebhookEndpointInfo,
   DestinationInfo,
   PublicCall,
   PublicCallListDetail,
@@ -156,7 +165,7 @@ export const toCallRecord = (c: Prisma.CallGetPayload<{ include: { recording: { 
   return { ...call, status: lower(c.status), recorded: !!c.recording };
 };
 
-export const toCallListDetail = (l: CallListDetail): PublicCallListDetail => ({
+export const toCallListDetail = (l: CallListSummary): PublicCallListDetail => ({
   id: l.id,
   name: l.name,
   employeeId: l.employeeId,
@@ -207,4 +216,68 @@ export const toCall = (
   sentiment: (c.sentiment as PublicCall["sentiment"]) ?? null,
   sentimentTrend: (c.sentimentTrend as PublicCall["sentimentTrend"]) ?? null,
   variables: (c.variables as PublicCall["variables"]) ?? null,
+});
+
+export const toKnowledgeDocument = (d: { id: string; name: string; kind: string; status: string; error: string | null; chunkCount: number; createdAt: Date }): PublicKnowledgeDocument => ({
+  id: d.id,
+  name: d.name,
+  kind: d.kind,
+  status: lower(d.status),
+  error: d.error,
+  chunkCount: d.chunkCount,
+  createdAt: iso(d.createdAt),
+});
+
+/** A version's config with the public names POST /versions takes (instructions, timeZone). */
+export const toEmployeeSettings = (employeeId: string, version: number, c: EmployeeConfig): PublicEmployeeSettings => ({
+  employeeId,
+  version,
+  name: c.name,
+  role: c.role,
+  description: c.description,
+  personality: c.personality,
+  instructions: c.systemInstructions,
+  goals: c.goals,
+  language: c.language,
+  timeZone: c.workingHours.timezone,
+  workingHours: c.workingHours,
+  escalation: c.escalation,
+  calls: c.calls,
+  postCall: c.postCall,
+});
+
+export const toEmployeeTool = (t: EmployeeTool): PublicEmployeeTool => ({ name: t.name, config: t.config, grantedAt: t.grantedAt });
+
+export const toVoice = (v: { id: string; name: string; provider: string; connectionId: string | null; providerVoiceId: string; createdAt: Date }) => ({
+  id: v.id,
+  name: v.name,
+  provider: v.provider,
+  voiceId: v.providerVoiceId,
+  connectionId: v.connectionId,
+  createdAt: iso(v.createdAt),
+});
+
+export const toWebhookEndpoint = (e: WebhookEndpointInfo): PublicWebhookEndpoint => ({
+  id: e.id,
+  url: e.url,
+  description: e.description,
+  events: e.events,
+  enabled: e.enabled,
+  createdAt: e.createdAt,
+  pending: e.pending,
+  failed: e.failed,
+  previousSecretUntil: e.previousSecretUntil,
+});
+
+export const toWebhookDelivery = (d: WebhookDeliveryRecord): PublicWebhookDelivery => ({
+  id: d.id,
+  endpointId: d.endpointId,
+  eventId: d.eventId,
+  event: d.event,
+  status: d.status,
+  attempts: d.attempts,
+  nextAttemptAt: d.nextAttemptAt,
+  deliveredAt: d.deliveredAt,
+  createdAt: d.createdAt,
+  log: d.log,
 });

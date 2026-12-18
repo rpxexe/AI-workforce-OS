@@ -12,6 +12,8 @@ import {
   publicCustomer,
   publicCustomerDetail,
   publicEmployee,
+  publicEmployeeSettings,
+  publicEmployeeTool,
   publicError,
   publicExecution,
   publicExecutionDetail,
@@ -25,6 +27,9 @@ import {
   publicRelease,
   publicTool,
   publicToolExecution,
+  publicVoice,
+  publicWebhookDelivery,
+  publicWebhookEndpoint,
   publicWorkflow,
   streamEvent,
   WEBHOOK_EVENT_DATA,
@@ -106,6 +111,11 @@ const NAMED: Record<string, z.ZodType> = {
   PublicRelease: publicRelease,
   PublicErrorBody: publicError,
   StreamEvent: streamEvent,
+  PublicEmployeeSettings: publicEmployeeSettings,
+  PublicEmployeeTool: publicEmployeeTool,
+  PublicVoice: publicVoice,
+  PublicWebhookEndpoint: publicWebhookEndpoint,
+  PublicWebhookDelivery: publicWebhookDelivery,
 };
 
 export function renderTypes() {

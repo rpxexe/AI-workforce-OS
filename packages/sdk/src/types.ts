@@ -329,6 +329,139 @@ export type StreamEvent = {
   };
 };
 
+export type PublicEmployeeSettings = {
+  employeeId: string;
+  version: number;
+  name: string;
+  role: string;
+  description: string;
+  personality: string;
+  instructions: string;
+  goals: string[];
+  language: string;
+  timeZone: string;
+  workingHours: {
+    timezone: string;
+    days: ({
+      day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+      enabled: boolean;
+      start: string;
+      end: string;
+    })[];
+  };
+  escalation: {
+    enabled: boolean;
+    contactEmail: "" | string;
+    onCustomerRequest: boolean;
+    onLowConfidence: boolean;
+    onPolicyRisk: boolean;
+    onToolFailure: boolean;
+    afterFailedAttempts: number;
+    highValueKey: "" | string;
+    highValueMinimum: number;
+    rules: ({
+      field: "message" | "memory";
+      key: string;
+      operator: "contains" | "equals" | "at_least" | "at_most";
+      value: string;
+    })[];
+    handoffMessage: string;
+    transferNumber: "" | string;
+    reminderMinutes: number;
+  };
+  calls: {
+    silencePromptSec: number;
+    silenceHangUpSec: number;
+    maxCallMinutes: number;
+    ambient: "none" | "room" | "office" | "custom";
+    ambientVolume: number;
+    voicemail: {
+      action: "continue" | "hang_up" | "leave_message";
+      message: string;
+    };
+    keyterms: unknown;
+    listening: {
+      preset: "default" | "quiet_office" | "noisy_street" | "elderly" | "custom";
+      endpointingMs: number;
+      minWordsToInterrupt: number;
+      confidence: number;
+      minSpeechMs: number;
+    };
+    languages: ("en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh")[];
+    languageSwitch: "fixed" | "first_turn" | "any_time";
+    idleMode: "fixed" | "ai";
+    idleMessages: string[];
+    endCallWhen: string;
+    fillers: boolean;
+    hesitations: boolean;
+    ringSeconds: number;
+    screener: {
+      enabled: boolean;
+      message: string;
+    };
+    welcomeInterruptible: boolean;
+    voiceSpeed: number;
+    knowledgeTerms: boolean;
+    keypad: boolean;
+    noiseReduction: boolean;
+    backchannel: boolean;
+    expressiveness: "voice" | "steady" | "natural" | "lively";
+  };
+  postCall: {
+    variables: ({
+      key: string;
+      type: "text" | "number" | "boolean" | "date" | "choice";
+      description: string;
+      options: string[];
+    })[];
+  };
+};
+
+export type PublicEmployeeTool = {
+  name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+  config: Record<string, unknown>;
+  grantedAt: string;
+};
+
+export type PublicVoice = {
+  id: string;
+  name: string;
+  provider: string;
+  voiceId: string;
+  connectionId: string | null;
+  createdAt: string;
+};
+
+export type PublicWebhookEndpoint = {
+  id: string;
+  url: string;
+  description: string;
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  enabled: boolean;
+  createdAt: string;
+  pending: number;
+  failed: number;
+  previousSecretUntil: string | null;
+};
+
+export type PublicWebhookDelivery = {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  event: string;
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  log: ({
+    at: string;
+    statusCode: number | null;
+    error: string | null;
+    durationMs: number;
+  })[];
+};
+
 export type ListEmployeesQuery = {
   limit?: number;
   cursor?: string;
@@ -400,6 +533,81 @@ export type SaveEmployeeVersionBody = {
   goals?: string[];
   language?: "en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh";
   timeZone?: string;
+  workingHours?: {
+    timezone?: string;
+    days?: ({
+      day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+      enabled: boolean;
+      start: string;
+      end: string;
+    })[];
+  };
+  escalation?: {
+    enabled?: boolean;
+    contactEmail?: "" | string;
+    onCustomerRequest?: boolean;
+    onLowConfidence?: boolean;
+    onPolicyRisk?: boolean;
+    onToolFailure?: boolean;
+    afterFailedAttempts?: number;
+    highValueKey?: "" | string;
+    highValueMinimum?: number;
+    rules?: ({
+      field: "message" | "memory";
+      key: string;
+      operator: "contains" | "equals" | "at_least" | "at_most";
+      value: string;
+    })[];
+    handoffMessage?: string;
+    transferNumber?: "" | string;
+    reminderMinutes?: number;
+  };
+  calls?: {
+    silencePromptSec?: number;
+    silenceHangUpSec?: number;
+    maxCallMinutes?: number;
+    ambient?: "none" | "room" | "office" | "custom";
+    ambientVolume?: number;
+    voicemail?: {
+      action: "continue" | "hang_up" | "leave_message";
+      message: string;
+    };
+    keyterms?: string[];
+    listening?: {
+      preset: "default" | "quiet_office" | "noisy_street" | "elderly" | "custom";
+      endpointingMs: number;
+      minWordsToInterrupt: number;
+      confidence?: number;
+      minSpeechMs?: number;
+    };
+    languages?: ("en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh")[];
+    languageSwitch?: "fixed" | "first_turn" | "any_time";
+    idleMode?: "fixed" | "ai";
+    idleMessages?: string[];
+    endCallWhen?: string;
+    fillers?: boolean;
+    hesitations?: boolean;
+    ringSeconds?: number;
+    screener?: {
+      enabled: boolean;
+      message: string;
+    };
+    welcomeInterruptible?: boolean;
+    voiceSpeed?: number;
+    knowledgeTerms?: boolean;
+    keypad?: boolean;
+    noiseReduction?: boolean;
+    backchannel?: boolean;
+    expressiveness?: "voice" | "steady" | "natural" | "lively";
+  };
+  postCall?: {
+    variables?: ({
+      key: string;
+      type: "text" | "number" | "boolean" | "date" | "choice";
+      description?: string;
+      options?: string[];
+    })[];
+  };
 };
 
 export type SaveEmployeeVersionResult = {
@@ -1418,6 +1626,310 @@ export type GetBroadcastResult = {
   finishedAt: string | null;
 };
 
+export type GetEmployeeSettingsQuery = {
+  version?: number;
+};
+
+export type GetEmployeeSettingsResult = {
+  employeeId: string;
+  version: number;
+  name: string;
+  role: string;
+  description: string;
+  personality: string;
+  instructions: string;
+  goals: string[];
+  language: string;
+  timeZone: string;
+  workingHours: {
+    timezone: string;
+    days: ({
+      day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+      enabled: boolean;
+      start: string;
+      end: string;
+    })[];
+  };
+  escalation: {
+    enabled: boolean;
+    contactEmail: "" | string;
+    onCustomerRequest: boolean;
+    onLowConfidence: boolean;
+    onPolicyRisk: boolean;
+    onToolFailure: boolean;
+    afterFailedAttempts: number;
+    highValueKey: "" | string;
+    highValueMinimum: number;
+    rules: ({
+      field: "message" | "memory";
+      key: string;
+      operator: "contains" | "equals" | "at_least" | "at_most";
+      value: string;
+    })[];
+    handoffMessage: string;
+    transferNumber: "" | string;
+    reminderMinutes: number;
+  };
+  calls: {
+    silencePromptSec: number;
+    silenceHangUpSec: number;
+    maxCallMinutes: number;
+    ambient: "none" | "room" | "office" | "custom";
+    ambientVolume: number;
+    voicemail: {
+      action: "continue" | "hang_up" | "leave_message";
+      message: string;
+    };
+    keyterms: unknown;
+    listening: {
+      preset: "default" | "quiet_office" | "noisy_street" | "elderly" | "custom";
+      endpointingMs: number;
+      minWordsToInterrupt: number;
+      confidence: number;
+      minSpeechMs: number;
+    };
+    languages: ("en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh")[];
+    languageSwitch: "fixed" | "first_turn" | "any_time";
+    idleMode: "fixed" | "ai";
+    idleMessages: string[];
+    endCallWhen: string;
+    fillers: boolean;
+    hesitations: boolean;
+    ringSeconds: number;
+    screener: {
+      enabled: boolean;
+      message: string;
+    };
+    welcomeInterruptible: boolean;
+    voiceSpeed: number;
+    knowledgeTerms: boolean;
+    keypad: boolean;
+    noiseReduction: boolean;
+    backchannel: boolean;
+    expressiveness: "voice" | "steady" | "natural" | "lively";
+  };
+  postCall: {
+    variables: ({
+      key: string;
+      type: "text" | "number" | "boolean" | "date" | "choice";
+      description: string;
+      options: string[];
+    })[];
+  };
+};
+
+export type ListEmployeeToolsResult = {
+  data: ({
+    name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+    config: Record<string, unknown>;
+    grantedAt: string;
+  })[];
+};
+
+export type SetEmployeeToolsBody = {
+  tools: ({
+    name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+    config?: Record<string, unknown>;
+  })[];
+};
+
+export type SetEmployeeToolsResult = {
+  data: ({
+    name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+    config: Record<string, unknown>;
+    grantedAt: string;
+  })[];
+};
+
+export type GetEmployeeProvidersResult = {
+  llm?: {
+    connectionId: string | null;
+    model: string;
+  };
+  stt?: {
+    connectionId: string | null;
+  };
+  tts?: {
+    connectionId: string | null;
+    voice?: string;
+  };
+  email?: {
+    connectionId: string | null;
+  };
+};
+
+export type SetEmployeeProvidersBody = {
+  llm?: {
+    connectionId: string | null;
+    model: string;
+  };
+  stt?: {
+    connectionId: string | null;
+  };
+  tts?: {
+    connectionId: string | null;
+    voice?: string;
+  };
+  email?: {
+    connectionId: string | null;
+  };
+};
+
+export type SetEmployeeProvidersResult = {
+  llm?: {
+    connectionId: string | null;
+    model: string;
+  };
+  stt?: {
+    connectionId: string | null;
+  };
+  tts?: {
+    connectionId: string | null;
+    voice?: string;
+  };
+  email?: {
+    connectionId: string | null;
+  };
+};
+
+export type ListVoicesResult = {
+  data: ({
+    id: string;
+    name: string;
+    provider: string;
+    voiceId: string;
+    connectionId: string | null;
+    createdAt: string;
+  })[];
+};
+
+export type ReplyToConversationBody = {
+  text: string;
+};
+
+export type ReplyToConversationResult = {
+  id: string;
+  conversationId: string;
+  role: "customer" | "employee" | "agent";
+  text: string;
+  createdAt: string;
+};
+
+export type ListKnowledgeDocumentsQuery = {
+  limit?: number;
+  cursor?: string;
+  status?: "pending" | "processing" | "ready" | "failed";
+};
+
+export type ListKnowledgeDocumentsResult = {
+  data: ({
+    id: string;
+    name: string;
+    kind: string;
+    status: "pending" | "processing" | "ready" | "failed";
+    error: string | null;
+    chunkCount: number;
+    createdAt: string;
+  })[];
+  nextCursor: string | null;
+};
+
+export type DeleteKnowledgeDocumentResult = {
+  deleted: true;
+};
+
+export type DeleteKnowledgeSourceResult = {
+  deleted: true;
+};
+
+export type ListWebhookEndpointsResult = {
+  data: ({
+    id: string;
+    url: string;
+    description: string;
+    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+    enabled: boolean;
+    createdAt: string;
+    pending: number;
+    failed: number;
+    previousSecretUntil: string | null;
+  })[];
+};
+
+export type GetWebhookEndpointResult = {
+  id: string;
+  url: string;
+  description: string;
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  enabled: boolean;
+  createdAt: string;
+  pending: number;
+  failed: number;
+  previousSecretUntil: string | null;
+};
+
+export type CreateWebhookEndpointBody = {
+  url: string;
+  description?: string;
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+};
+
+export type CreateWebhookEndpointResult = {
+  endpoint: {
+    id: string;
+    url: string;
+    description: string;
+    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+    enabled: boolean;
+    createdAt: string;
+    pending: number;
+    failed: number;
+    previousSecretUntil: string | null;
+  };
+  secret: string;
+};
+
+export type UpdateWebhookEndpointBody = {
+  url?: string;
+  description?: string;
+  events?: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  enabled?: boolean;
+};
+
+export type UpdateWebhookEndpointResult = {
+  id: string;
+  url: string;
+  description: string;
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  enabled: boolean;
+  createdAt: string;
+  pending: number;
+  failed: number;
+  previousSecretUntil: string | null;
+};
+
+export type DeleteWebhookEndpointResult = {
+  deleted: true;
+};
+
+export type TestWebhookEndpointResult = {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  event: string;
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  log: ({
+    at: string;
+    statusCode: number | null;
+    error: string | null;
+    durationMs: number;
+  })[];
+};
+
 export type BridgeCallBody = {
   phoneNumberId: string;
   salesperson: string;
@@ -1630,6 +2142,91 @@ export type WebhookEvent =
         company: string | null;
         createdAt: string;
         lastSeenAt: string;
+      };
+    }
+  | {
+      id: string;
+      type: "call.started";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        id: string;
+        employeeId: string;
+        direction: "inbound" | "outbound";
+        status: "queued" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "canceled";
+        from: string;
+        to: string;
+        mode: "ai" | "bridge";
+        metadata: Record<string, unknown> | null;
+        createdAt: string;
+      };
+    }
+  | {
+      id: string;
+      type: "call_list.completed";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        id: string;
+        name: string;
+        employeeId: string;
+        status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+        total: number;
+        pending: number;
+        createdAt: string;
+        counts: {
+          PENDING: number;
+          SKIPPED: number;
+          CALLING: number;
+          REACHED: number;
+          MESSAGE_LEFT: number;
+          NOT_REACHED: number;
+          FAILED: number;
+        };
+        pauseReason: string | null;
+        startedAt: string | null;
+        completedAt: string | null;
+      };
+    }
+  | {
+      id: string;
+      type: "broadcast.completed";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        id: string;
+        name: string;
+        employeeId: string;
+        template: {
+          name: string;
+          language: string;
+          category: "marketing" | "utility" | "authentication";
+        };
+        status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+        pauseReason: string | null;
+        estimatedCostUsd: number;
+        dailyLimit: number;
+        counts: Record<string, number>;
+        total: number;
+        createdAt: string;
+        startedAt: string | null;
+        finishedAt: string | null;
+      };
+    }
+  | {
+      id: string;
+      type: "knowledge.document.processed";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        id: string;
+        name: string;
+        kind: string;
+        status: "pending" | "processing" | "ready" | "failed";
+        error: string | null;
+        chunkCount: number;
+        createdAt: string;
+        sourceId: string;
       };
     }
   | {

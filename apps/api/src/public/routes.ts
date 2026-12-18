@@ -33,6 +33,7 @@ import {
   MAX_VARIABLES,
   type Variables,
 } from "@workforce/shared";
+import { sealCredentials } from "@workforce/providers";
 import { toolRegistry, type ToolExecutor } from "@workforce/tools";
 import { WorkflowStartError, type WorkflowEngine } from "@workforce/workflows";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -41,7 +42,11 @@ import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-ru
 import { httpError } from "../auth.ts";
 import { createDemoLink, listDemoLinks, revokeDemoLink } from "../demo-links.ts";
 import type { EmployeeActions, Scope } from "../employees.ts";
-import { resolveConversation } from "../inbox.ts";
+import { resolveConversation, type InboxActions } from "../inbox.ts";
+import { assertOverrides } from "../providers/routes.ts";
+import type { EmployeeToolActions } from "../tools.ts";
+import { checkUrl, endpointInclude, endpointInfo, toDelivery } from "./manage.ts";
+import { newWebhookSecret, type WebhookService } from "./webhooks.ts";
 import { liveEmployee } from "../channels/service.ts";
 import { analyticsReport } from "../reports.ts";
 import { insightRange, whatsappInsights } from "../whatsapp-insights.ts";
@@ -70,6 +75,12 @@ import {
   toCallListDetail,
   toCallRecord,
   toDestination,
+  toEmployeeSettings,
+  toEmployeeTool,
+  toKnowledgeDocument,
+  toVoice,
+  toWebhookDelivery,
+  toWebhookEndpoint,
 } from "./serialize.ts";
 
 /** The channel name of conversations started through the API. */
@@ -90,7 +101,11 @@ type Deps = {
   };
   engine: Pick<WorkflowEngine, "start">;
   employees: Pick<EmployeeActions, "create" | "saveVersion" | "publish" | "latestVersion">;
-  knowledge: { uploadDocument: (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyRequest["log"]) => Promise<{ id: string }> };
+  knowledge: {
+    uploadDocument: (scope: Scope, sourceId: string, name: string, bytes: Buffer, log: FastifyRequest["log"]) => Promise<{ id: string }>;
+    deleteSource: (scope: { organizationId: string; workspaceId: string }, sourceId: string, log: FastifyRequest["log"]) => Promise<void>;
+    deleteDocument: (scope: { organizationId: string; workspaceId: string }, documentId: string, log: FastifyRequest["log"]) => Promise<void>;
+  };
   /** Per-key request counts, shared by every API instance. */
   count: Counter;
   calls: {
@@ -104,6 +119,12 @@ type Deps = {
   callLists: CallListActions;
   destinations: DestinationActions;
   /** WhatsApp broadcasts (broadcastRoutes): create and launch. */
+  /** An employee's tool grants (toolRoutes). */
+  employeeTools: Pick<EmployeeToolActions, "list" | "set">;
+  /** A person's reply in a conversation (inboxRoutes). */
+  inbox: Pick<InboxActions, "reply">;
+  /** Webhook endpoints: sealing their secrets (AI_CREDENTIALS_KEY) and sending a test event. */
+  webhooks: { secret: string | null; sendTest: WebhookService["sendTest"] };
   broadcasts?: { createAndLaunch: (scope: { organizationId: string; workspaceId: string }, body: CreateBroadcast, createdBy: string) => Promise<BroadcastSummary> };
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
@@ -151,6 +172,9 @@ const checkConfig = (config: EmployeeConfig) => {
   throw Object.assign(httpError(400, "Validation failed"), { issues });
 };
 
+/** The fields of a partial settings object that were sent. */
+const defined = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
 const isUniqueViolation = (err: unknown) => (err as { code?: string }).code === "P2002";
 
 function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers {
@@ -159,6 +183,20 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
     if (!employee) throw notFound("Employee");
     return employee;
   };
+
+  /** An endpoint of the key's workspace. */
+  const findWebhook = async (id: string, tenant: Context["tenant"]) => {
+    const endpoint = await prisma.webhookEndpoint.findFirst({ where: { id, ...tenant }, include: endpointInclude });
+    if (!endpoint) throw notFound("Webhook endpoint");
+    return endpoint;
+  };
+  const webhookSecretKey = () => {
+    if (!deps.webhooks.secret) throw httpError(503, "Webhook secrets cannot be stored on this server");
+    return deps.webhooks.secret;
+  };
+  /** The developer audit log, as the dashboard writes it; the key is the actor. */
+  const webhookAudit = (keyId: string, tenant: Context["tenant"], action: string, targetId: string, detail: Prisma.InputJsonObject = {}) =>
+    prisma.developerAuditLog.create({ data: { organizationId: tenant.organizationId, actorId: `api:${keyId}`, action, targetId, detail: { ...detail, via: "api" } } });
 
   /**
    * Like a channel: the published version (or a rollout's candidate for this customer) answers, with its knowledge, tools,
@@ -286,7 +324,14 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
         ...(body.instructions !== undefined && { systemInstructions: body.instructions }),
         ...(body.goals !== undefined && { goals: body.goals }),
         ...(body.language !== undefined && { language: body.language }),
-        ...(body.timeZone !== undefined && { workingHours: { ...latest.workingHours, timezone: body.timeZone } }),
+        // Settings objects: only the fields sent change; the whole config is checked below like the dashboard's form.
+        // timeZone (the older field) wins over workingHours.timezone when both are sent.
+        ...((body.workingHours || body.timeZone !== undefined) && {
+          workingHours: { ...latest.workingHours, ...defined(body.workingHours ?? {}), ...(body.timeZone !== undefined && { timezone: body.timeZone }) },
+        }),
+        ...(body.escalation && { escalation: { ...latest.escalation, ...defined(body.escalation) } }),
+        ...(body.calls && { calls: { ...latest.calls, ...defined(body.calls) } }),
+        ...(body.postCall && { postCall: { ...latest.postCall, ...defined(body.postCall) } }),
       } as EmployeeConfig);
       await employees.saveVersion(actorOf(ctx), params.id, config);
       return toEmployee(await findEmployee(params.id, ctx.tenant));
@@ -654,6 +699,110 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
         ...paged(query),
       });
       return pageOf(rows, query.limit, toToolExecution);
+    },
+
+    async getEmployeeSettings({ params, query }, ctx) {
+      const version = query.version
+        ? await prisma.aiEmployeeVersion.findFirst({ where: { number: query.version, employee: { id: params.id, ...ctx.tenant } } })
+        : await employees.latestVersion(actorOf(ctx), params.id);
+      if (!version) throw notFound("Version");
+      return toEmployeeSettings(params.id, version.number, configOf(version));
+    },
+
+    async listEmployeeTools({ params }, { tenant }) {
+      return { data: (await deps.employeeTools.list(tenant, params.id)).map(toEmployeeTool) };
+    },
+
+    async setEmployeeTools({ params, body }, ctx) {
+      return { data: (await deps.employeeTools.set(actorOf(ctx), params.id, body.tools)).map(toEmployeeTool) };
+    },
+
+    async getEmployeeProviders({ params }, { tenant }) {
+      return (await findEmployee(params.id, tenant)).providerOverrides as OperationResult<"getEmployeeProviders">;
+    },
+
+    async setEmployeeProviders({ params, body }, { tenant }) {
+      await findEmployee(params.id, tenant);
+      await assertOverrides(tenant.organizationId, body);
+      await prisma.aiEmployee.updateMany({ where: { id: params.id, ...tenant }, data: { providerOverrides: body as Prisma.InputJsonValue } });
+      return body;
+    },
+
+    async listVoices(_input, { tenant }) {
+      return { data: (await prisma.voiceClone.findMany({ where: tenant, orderBy: { createdAt: "desc" } })).map(toVoice) };
+    },
+
+    async replyToConversation({ params, body }, ctx) {
+      return toMessage(await deps.inbox.reply({ ...ctx.tenant, userId: `api:${ctx.key.id}` }, params.id, body.text));
+    },
+
+    async listKnowledgeDocuments({ params, query }, { tenant }) {
+      const source = await prisma.knowledgeSource.findFirst({ where: { id: params.id, ...tenant }, select: { id: true } });
+      if (!source) throw notFound("Knowledge source");
+      const rows = await prisma.knowledgeDocument.findMany({
+        where: { sourceId: source.id, ...tenant, ...(query.status && { status: query.status.toUpperCase() as "READY" }) },
+        omit: { content: true },
+        ...paged(query),
+      });
+      return pageOf(rows, query.limit, toKnowledgeDocument);
+    },
+
+    async deleteKnowledgeDocument({ params }, { tenant, req }) {
+      await knowledge.deleteDocument(tenant, params.id, req.log);
+      return { deleted: true as const };
+    },
+
+    async deleteKnowledgeSource({ params }, { tenant, req }) {
+      await knowledge.deleteSource(tenant, params.id, req.log);
+      return { deleted: true as const };
+    },
+
+    async listWebhookEndpoints(_input, { tenant }) {
+      const rows = await prisma.webhookEndpoint.findMany({ where: tenant, include: endpointInclude, orderBy: { createdAt: "asc" } });
+      return { data: (await endpointInfo(rows)).map(toWebhookEndpoint) };
+    },
+
+    async getWebhookEndpoint({ params }, { tenant }) {
+      return toWebhookEndpoint((await endpointInfo([await findWebhook(params.id, tenant)]))[0]!);
+    },
+
+    async createWebhookEndpoint({ body }, { key, tenant }) {
+      const sealKey = webhookSecretKey();
+      await checkUrl(body.url);
+      const plain = newWebhookSecret();
+      const endpoint = await prisma.webhookEndpoint.create({
+        data: { ...tenant, url: body.url, description: body.description, events: [...new Set(body.events)], encryptedSecret: sealCredentials({ secret: plain }, sealKey), createdBy: `api:${key.id}` },
+        include: endpointInclude,
+      });
+      await webhookAudit(key.id, tenant, "webhook.create", endpoint.id, { url: endpoint.url, workspaceId: tenant.workspaceId, events: endpoint.events });
+      return { endpoint: toWebhookEndpoint((await endpointInfo([endpoint]))[0]!), secret: plain };
+    },
+
+    async updateWebhookEndpoint({ params, body }, { key, tenant }) {
+      const endpoint = await findWebhook(params.id, tenant);
+      if (body.url) await checkUrl(body.url);
+      const updated = await prisma.webhookEndpoint.update({
+        where: { id: endpoint.id },
+        data: { ...body, ...(body.events && { events: [...new Set(body.events)] }) },
+        include: endpointInclude,
+      });
+      await webhookAudit(key.id, tenant, "webhook.update", endpoint.id, body);
+      return toWebhookEndpoint((await endpointInfo([updated]))[0]!);
+    },
+
+    async deleteWebhookEndpoint({ params }, { key, tenant }) {
+      const endpoint = await findWebhook(params.id, tenant);
+      await prisma.webhookEndpoint.delete({ where: { id: endpoint.id } }); // its deliveries go with it
+      await webhookAudit(key.id, tenant, "webhook.delete", endpoint.id, { url: endpoint.url });
+      return { deleted: true as const };
+    },
+
+    async testWebhookEndpoint({ params }, { key, tenant }) {
+      const endpoint = await findWebhook(params.id, tenant);
+      webhookSecretKey();
+      const id = await deps.webhooks.sendTest(endpoint);
+      await webhookAudit(key.id, tenant, "webhook.test", endpoint.id);
+      return toWebhookDelivery(toDelivery(await prisma.webhookDelivery.findUniqueOrThrow({ where: { id } })));
     },
 
     async getWhatsAppInsights({ query }, { tenant }) {
