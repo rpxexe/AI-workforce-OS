@@ -1,4 +1,5 @@
-import { Info, Link as LinkIcon } from "lucide-react";
+import { ArrowRight, Info, Link as LinkIcon } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -104,16 +105,28 @@ function Block({ block }: { block: DocBlock }) {
     case "cards":
       return (
         <div className="grid gap-3 sm:grid-cols-2">
-          {block.items.map((item) => (
-            <Card key={item.title} size="sm">
-              <CardHeader>
-                <CardTitle className="text-sm">{item.title}</CardTitle>
-                <CardDescription className="leading-6">
-                  <Inline text={item.text} />
-                </CardDescription>
-              </CardHeader>
-            </Card>
-          ))}
+          {block.items.map((item) => {
+            const card = (
+              <Card size="sm" className={item.href ? "h-full transition-colors group-hover:bg-muted/50" : "h-full"}>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-1 text-sm">
+                    {item.title}
+                    {item.href && <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />}
+                  </CardTitle>
+                  <CardDescription className="leading-6">
+                    <Inline text={item.text} />
+                  </CardDescription>
+                </CardHeader>
+              </Card>
+            );
+            return item.href ? (
+              <Link key={item.title} href={item.href} className="group rounded-xl focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
+                {card}
+              </Link>
+            ) : (
+              <div key={item.title}>{card}</div>
+            );
+          })}
         </div>
       );
     case "steps":

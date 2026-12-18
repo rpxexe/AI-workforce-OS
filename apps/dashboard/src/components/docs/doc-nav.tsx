@@ -22,7 +22,7 @@ export function DocNav({ items }: { items: { id: string; title: string }[] }) {
   }, [items]);
 
   return (
-    <nav aria-label="On this page" className="hidden lg:sticky lg:top-28 lg:block lg:self-start">
+    <nav aria-label="On this page" className="hidden xl:sticky xl:top-24 xl:block xl:self-start">
       <p className="mb-3 px-3 text-xs font-medium text-muted-foreground">On this page</p>
       <ul className="flex flex-col border-l text-sm">
         {items.map((item) => (

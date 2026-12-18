@@ -272,7 +272,7 @@ const DEV_ITEMS = [
     icon: Webhook,
     title: "Webhooks",
     text: "Signed events for conversations, customers and more.",
-    href: "/docs#webhooks",
+    href: "/docs/webhooks",
     file: "POST /your/webhook",
     code: ["webhook-id: msg_2f81…", "webhook-signature: v1,K5o…", "", "{", '  "type": "conversation.completed",', '  "data": { "channel": "whatsapp" }', "}"],
   },

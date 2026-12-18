@@ -39,7 +39,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
     title: "Developers",
     links: [
       { href: "/docs", label: "API and SDK docs" },
-      { href: "/docs#webhooks", label: "Webhooks" },
+      { href: "/docs/webhooks", label: "Webhooks" },
       { href: `${API}/v1/openapi.json`, label: "OpenAPI", external: true },
       { href: "/status", label: "Status" },
     ],

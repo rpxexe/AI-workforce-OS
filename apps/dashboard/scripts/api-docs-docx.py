@@ -180,7 +180,7 @@ def main(source, target):
             doc.add_page_break()
         doc.add_paragraph(s["title"], style="Heading 1")
         lead = doc.add_paragraph()
-        inline(lead, s["lead"])
+        inline(lead, s.get("lead") or "")
         for run in lead.runs:
             run.font.color.rgb = MUTED
         for b in s["blocks"]:

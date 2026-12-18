@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { hasSessionCookie, isPublicPath } from "./public-paths.ts";
 
 test("isPublicPath: the landing page, status page, sign-in/up and platform are public", () => {
-  for (const path of ["/", "/status", "/pricing", "/use-cases", "/demo", "/docs", "/docs/reference", "/sign-in", "/sign-up", "/verify-email", "/forgot-password", "/reset-password", "/accept-invitation", "/api/auth/get-session", "/platform", "/platform/login", "/api/platform/auth/me"])
+  for (const path of ["/", "/status", "/pricing", "/use-cases", "/demo", "/docs", "/docs/mcp", "/sign-in", "/sign-up", "/verify-email", "/forgot-password", "/reset-password", "/accept-invitation", "/api/auth/get-session", "/platform", "/platform/login", "/api/platform/auth/me"])
     assert.equal(isPublicPath(path), true, path);
 });
 
