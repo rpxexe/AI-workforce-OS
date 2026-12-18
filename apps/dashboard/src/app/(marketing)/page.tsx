@@ -7,6 +7,7 @@ import { Hero } from "@/components/marketing/hero";
 import { Insights } from "@/components/marketing/insights";
 import { Integrations } from "@/components/marketing/integrations";
 import { JourneyCanvas } from "@/components/marketing/journey-canvas";
+import { PageMotion } from "@/components/marketing/page-motion";
 import { Security } from "@/components/marketing/security";
 import { UseCases } from "@/components/marketing/use-cases";
 
@@ -31,6 +32,7 @@ export default function LandingPage() {
       <Developers />
       <Faq />
       <FinalCta />
+      <PageMotion />
     </>
   );
 }
