@@ -668,7 +668,7 @@ export async function buildApp(
     planLimits,
   };
   conversationRoutes(app, authenticate, ai);
-  generatorRoutes(app, authenticate, ai, shared.count);
+  const generator = generatorRoutes(app, authenticate, ai, shared.count);
   assistantRoutes(app, authenticate, ai, shared.count);
   speechTestRoutes(app, authenticate, providers, shared.count);
   voiceCloneRoutes(app, authenticate, { providers, planLimits, platformKey: options.elevenLabsKey !== undefined ? options.elevenLabsKey : process.env.ELEVENLABS_API_KEY || null, fetch: options.providerFetch?.vendor });
@@ -787,7 +787,7 @@ export async function buildApp(
         void (queued() && send("workflow/run.due", { executionId }).catch((err: unknown) => app.log.error({ err, executionId }, "Queueing a workflow run failed"))),
     },
   );
-  workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
+  const workflows = workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
@@ -825,7 +825,9 @@ export async function buildApp(
     employees: employeeActions,
     knowledge: knowledgeActions,
     count: shared.count,
-    calls: { bridge: voice.placeBridgeCall, place: voice.placeCall, recordingLink: linkOf },
+    calls: { bridge: voice.placeBridgeCall, place: voice.placeCall, recordingLink: linkOf, deleteRecording: voice.deleteRecording },
+    generator,
+    workflows,
     broadcasts,
     callLists,
     destinations,

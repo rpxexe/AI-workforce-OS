@@ -25,6 +25,8 @@ export const API_SCOPES = [
   "conversations:reply",
   "webhooks:read",
   "webhooks:write",
+  "calls:delete",
+  "calendar:read",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 
@@ -38,18 +40,20 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "knowledge:read": "Read and search knowledge",
   "knowledge:write": "Create knowledge sources and upload documents",
   "workflows:read": "Read workflows",
-  "workflows:write": "Start workflow runs",
+  "workflows:write": "Create, edit and publish workflows; start and retry runs",
   "executions:read": "Read workflow runs",
   "tools:read": "Read the tool catalog and tool executions",
   "analytics:read": "Read analytics",
   "calls:read": "Read calls with their transcripts and recordings, and call lists",
-  "calls:write": "Place AI calls and bridge calls, create and run call lists",
+  "calls:write": "Place AI calls and bridge calls, create, change and run call lists",
   "numbers:read": "Read phone numbers and their health",
   "messages:read": "Read WhatsApp broadcasts",
   "messages:write": "Create and launch WhatsApp broadcasts",
   "conversations:reply": "Reply to customers as a person (takes the conversation over from the AI)",
   "webhooks:read": "Read webhook endpoints",
   "webhooks:write": "Create, change, delete and test webhook endpoints",
+  "calls:delete": "Delete call lists and call recordings",
+  "calendar:read": "Read the meetings employees booked",
 };
 
 /** Phase G2: how long an app connected through OAuth keeps its access (an API key with this expiry). */

@@ -32,15 +32,21 @@ one), are retried after network errors, 429 and 5xx. The full contract is `GET /
 ## Methods
 
 - `employees`: `list`, `get`, `create`, `save_version` (also `working_hours`, `escalation`, `calls`, `post_call`), `publish`,
-  `send_message`, `stream_message`, `get_settings`, `list_tools`, `set_tools`, `get_providers`, `set_providers` (AI model and voice)
+  `send_message`, `stream_message`, `get_settings`, `list_tools`, `set_tools`, `get_providers`, `set_providers` (AI model and voice),
+  `pause`, `resume`, `duplicate`, `generate` (an AI draft from a description; charged, creates nothing)
 - `voices`: `list`
 - `conversations`: `list`, `get`, `resolve`, `reply` (as a person; key needs `conversations:reply`)
-- `customers`: `list`, `get`, `set_memory`, `delete_memory`
+- `customers`: `list`, `get`, `set_memory`, `delete_memory`, `export`, `clear_memories`
 - `knowledge`: `list_sources`, `get_source`, `create_source`, `upload_document`, `search`, `list_documents`, `delete_document`, `delete_source`
-- `workflows`: `list`, `get`, `start`; `executions`: `list`, `get`; `tools`: `list`, `list_executions`
+- `workflows`: `list`, `get`, `start`, `create`, `save_version`, `publish`; `executions`: `list`, `get`, `retry`; `tools`: `list`, `list_executions`
 - `analytics`: `get`, `whatsapp_insights`
 - `webhooks`: `list`, `get`, `create`, `update`, `delete`, `test` (keys need `webhooks:read` / `webhooks:write`)
-- `demo_links`, `phone_numbers`, `call_consents`, `destinations`, `call_lists`, `broadcasts`, `calls`
+- `calls`: `place`, `list`, `get`, `bridge`, `analytics` (`analytics:read`), `delete_recording` (`calls:delete`)
+- `call_lists`: `create`, `get`, `list`, `start`, `pause`, `cancel`, `add_entries`, `retry`, `update` (budget), `estimate`,
+  `delete` (`calls:delete`)
+- `destinations`: `list`, `create`, `update`, `delete`, `test`, `list_deliveries`
+- `call_consents`: `add`, `withdraw`, `check`; `calendar`: `list_events` (`calendar:read`)
+- `demo_links`, `phone_numbers`, `broadcasts`
 - `paginate`, `verify_webhook`
 
 Nested settings (`working_hours`, `escalation`, `calls`, `post_call`) are sent as given, so their keys use the API's names

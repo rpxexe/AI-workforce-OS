@@ -267,20 +267,25 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
   app.post(base, async (req, reply): Promise<WorkflowDetail> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
-    const body = createWorkflowSchema.parse(req.body);
+    const id = await create(scope, createWorkflowSchema.parse(req.body), scope.userId);
+    reply.code(201);
+    return detail(req, scope, id);
+  });
+
+  /** A new workflow with version 1 (blank unless a definition is given); returns its id. */
+  const create = async (scope: Tenant, body: z.output<typeof createWorkflowSchema>, createdBy: string) => {
     const workflow = await prisma.workflow.create({
       data: {
         ...within(scope),
         name: body.name,
         description: body.description,
         hookToken: randomBytes(24).toString("base64url"),
-        createdBy: scope.userId,
-        versions: { create: { number: 1, definition: (body.definition ?? blankWorkflow()) as Prisma.InputJsonObject, createdBy: scope.userId } },
+        createdBy,
+        versions: { create: { number: 1, definition: (body.definition ?? blankWorkflow()) as Prisma.InputJsonObject, createdBy } },
       },
     });
-    reply.code(201);
-    return detail(req, scope, workflow.id);
-  });
+    return workflow.id;
+  };
 
   // Checks a definition without saving it, so the editor can show what would block publishing.
   app.post(`${base}/validate`, async (req): Promise<{ issues: WorkflowIssue[] }> => {
@@ -300,7 +305,11 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
   app.put(`${base}/:id`, async (req): Promise<WorkflowDetail> => {
     const { workspaceId, id } = workflowParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
-    const body = saveWorkflowSchema.parse(req.body);
+    await save(scope, id, saveWorkflowSchema.parse(req.body), scope.userId);
+    return detail(req, scope, id);
+  });
+
+  const save = async (scope: Tenant, id: string, body: z.output<typeof saveWorkflowSchema>, createdBy: string) => {
     const workflow = await find(scope, id);
     try {
       await prisma.workflow.update({
@@ -309,7 +318,7 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
           name: body.name,
           description: body.description,
           versions: {
-            create: { number: (workflow.versions[0]?.number ?? 0) + 1, definition: body.definition as Prisma.InputJsonObject, createdBy: scope.userId },
+            create: { number: (workflow.versions[0]?.number ?? 0) + 1, definition: body.definition as Prisma.InputJsonObject, createdBy },
           },
         },
       });
@@ -318,27 +327,32 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
         throw httpError(409, "Someone else saved this workflow at the same time. Reload and try again.");
       throw err;
     }
-    return detail(req, scope, id);
-  });
+  };
 
   app.post(`${base}/:id/publish`, async (req, reply): Promise<WorkflowDetail | ApiError> => {
     const { workspaceId, id } = workflowParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
-    const { version } = publishSchema.parse(req.body);
+    const issues = await publish(scope, id, publishSchema.parse(req.body).version);
+    if (issues.length > 0) {
+      reply.code(400);
+      return { error: "Fix these problems before publishing", issues };
+    }
+    return detail(req, scope, id);
+  });
+
+  /** Moves the live pointer to a version; answers the problems that block it instead (nothing changes then). */
+  const publish = async (scope: Tenant, id: string, version: number) => {
     const workflow = await find(scope, id);
     const target = await prisma.workflowVersion.findUnique({ where: { workflowId_number: { workflowId: id, number: version } } });
     if (!target) throw httpError(404, "Version not found");
     const issues = (await issuesOf(scope, workflowDefinitionSchema.parse(target.definition))).filter((i) => i.severity !== "warning");
-    if (issues.length > 0) {
-      reply.code(400);
-      return { error: "Fix these problems before publishing", issues: issues.map((i) => ({ path: i.nodeId ?? "", message: i.message })) };
-    }
+    if (issues.length > 0) return issues.map((i) => ({ path: i.nodeId ?? "", message: i.message }));
     await prisma.workflow.update({
       where: { id },
       data: { publishedVersionId: target.id, ...(workflow.status === "DRAFT" && { status: "ACTIVE" }) },
     });
-    return detail(req, scope, id);
-  });
+    return [];
+  };
 
   // Pause holds every run of the workflow between steps and refuses new ones; resume releases them.
   app.patch(`${base}/:id/status`, async (req): Promise<WorkflowDetail> => {
@@ -476,4 +490,9 @@ export function workflowRoutes(app: FastifyInstance, authenticate: Authenticate,
     });
     return reply.code(202).send({ executionId: execution.id });
   });
+
+  /** The same actions for the public API; the caller has authorized the tenant ids. */
+  return { create, save, publish, issuesOf };
 }
+
+export type WorkflowActions = ReturnType<typeof workflowRoutes>;

@@ -462,6 +462,223 @@ export type PublicWebhookDelivery = {
   })[];
 };
 
+export type PublicWorkflowDetail = {
+  id: string;
+  name: string;
+  description: string;
+  status: "draft" | "active" | "paused";
+  publishedVersion: number | null;
+  latestVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  definition: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+  issues: ({
+    nodeId: string | null;
+    message: string;
+    severity: "error" | "warning";
+  })[];
+};
+
+export type PublicCalendarEvent = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  attendeeName: string | null;
+  attendeeEmail: string | null;
+  notes: string | null;
+  employeeId: string;
+  customerId: string | null;
+  conversationId: string | null;
+  canceledAt: string | null;
+  meetingUrl: string | null;
+};
+
+export type PublicCallAnalytics = {
+  days: number;
+  now: {
+    calls: number;
+    outbound: number;
+    connected: number;
+    outboundConnected: number;
+    conversations: number;
+    interested: number;
+    callback: number;
+    avgTalkSec: number | null;
+  };
+  before: {
+    calls: number;
+    outbound: number;
+    connected: number;
+    outboundConnected: number;
+    conversations: number;
+    interested: number;
+    callback: number;
+    avgTalkSec: number | null;
+  };
+  leadStatuses: ({
+    status: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation";
+    count: number;
+  })[];
+  heatmap: {
+    weekday: number;
+    hour: number;
+    calls: number;
+    connected: number;
+  }[];
+  byEmployee: ({
+    employeeId: string;
+    name: string;
+    calls: number;
+    connected: number;
+    interested: number;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  byProvider: ({
+    provider: string;
+    calls: number;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  latencyWeekly: ({
+    week: string;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  lineSpendUsd: number | null;
+};
+
+export type PublicDestinationDelivery = {
+  id: string;
+  callId: string | null;
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  log: ({
+    at: string;
+    ok: boolean;
+    error: string | null;
+    durationMs: number;
+  })[];
+};
+
+export type PublicGeneratedEmployee = {
+  employee: {
+    name: string;
+    role: string;
+    description: string;
+    personality: string;
+    instructions: string;
+    goals: string[];
+    language: string;
+    timeZone: string;
+    workingHours: {
+      timezone: string;
+      days: ({
+        day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+        enabled: boolean;
+        start: string;
+        end: string;
+      })[];
+    };
+    escalation: {
+      enabled: boolean;
+      contactEmail: "" | string;
+      onCustomerRequest: boolean;
+      onLowConfidence: boolean;
+      onPolicyRisk: boolean;
+      onToolFailure: boolean;
+      afterFailedAttempts: number;
+      highValueKey: "" | string;
+      highValueMinimum: number;
+      rules: ({
+        field: "message" | "memory";
+        key: string;
+        operator: "contains" | "equals" | "at_least" | "at_most";
+        value: string;
+      })[];
+      handoffMessage: string;
+      transferNumber: "" | string;
+      reminderMinutes: number;
+    };
+    calls: {
+      silencePromptSec: number;
+      silenceHangUpSec: number;
+      maxCallMinutes: number;
+      ambient: "none" | "room" | "office" | "custom";
+      ambientVolume: number;
+      voicemail: {
+        action: "continue" | "hang_up" | "leave_message";
+        message: string;
+      };
+      keyterms: unknown;
+      listening: {
+        preset: "default" | "quiet_office" | "noisy_street" | "elderly" | "custom";
+        endpointingMs: number;
+        minWordsToInterrupt: number;
+        confidence: number;
+        minSpeechMs: number;
+      };
+      languages: ("en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh")[];
+      languageSwitch: "fixed" | "first_turn" | "any_time";
+      idleMode: "fixed" | "ai";
+      idleMessages: string[];
+      endCallWhen: string;
+      fillers: boolean;
+      hesitations: boolean;
+      ringSeconds: number;
+      screener: {
+        enabled: boolean;
+        message: string;
+      };
+      welcomeInterruptible: boolean;
+      voiceSpeed: number;
+      knowledgeTerms: boolean;
+      keypad: boolean;
+      noiseReduction: boolean;
+      backchannel: boolean;
+      expressiveness: "voice" | "steady" | "natural" | "lively";
+    };
+    postCall: {
+      variables: ({
+        key: string;
+        type: "text" | "number" | "boolean" | "date" | "choice";
+        description: string;
+        options: string[];
+      })[];
+    };
+  };
+  tools: ({
+    name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+    config: Record<string, unknown>;
+  })[];
+  knowledgeSourceIds: string[];
+  channels: ("web_chat" | "whatsapp" | "email" | "sms" | "voice")[];
+  missing: string[];
+};
+
 export type ListEmployeesQuery = {
   limit?: number;
   cursor?: string;
@@ -1419,6 +1636,7 @@ export type CreateCallListResult = {
   pauseReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  budgetUsd: number | null;
 };
 
 export type GetCallListResult = {
@@ -1441,6 +1659,7 @@ export type GetCallListResult = {
   pauseReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  budgetUsd: number | null;
 };
 
 export type StartCallListResult = {
@@ -1463,6 +1682,7 @@ export type StartCallListResult = {
   pauseReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  budgetUsd: number | null;
 };
 
 export type PauseCallListResult = {
@@ -1485,6 +1705,7 @@ export type PauseCallListResult = {
   pauseReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  budgetUsd: number | null;
 };
 
 export type CancelCallListResult = {
@@ -1507,6 +1728,7 @@ export type CancelCallListResult = {
   pauseReason: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  budgetUsd: number | null;
 };
 
 export type ListCallListsResult = {
@@ -1960,6 +2182,632 @@ export type BridgeCallResult = {
   createdAt: string;
 };
 
+export type PauseEmployeeResult = {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  status: "draft" | "active" | "paused" | "archived";
+  language: string;
+  publishedVersion: number | null;
+  latestVersion: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ResumeEmployeeResult = {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  status: "draft" | "active" | "paused" | "archived";
+  language: string;
+  publishedVersion: number | null;
+  latestVersion: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DuplicateEmployeeResult = {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  status: "draft" | "active" | "paused" | "archived";
+  language: string;
+  publishedVersion: number | null;
+  latestVersion: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GenerateEmployeeBody = {
+  description: string;
+  answers?: {
+    question: string;
+    answer: string;
+  }[];
+  timezone?: string;
+  effort?: "lite" | "standard" | "thorough";
+};
+
+export type GenerateEmployeeResult = {
+  employee: {
+    name: string;
+    role: string;
+    description: string;
+    personality: string;
+    instructions: string;
+    goals: string[];
+    language: string;
+    timeZone: string;
+    workingHours: {
+      timezone: string;
+      days: ({
+        day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+        enabled: boolean;
+        start: string;
+        end: string;
+      })[];
+    };
+    escalation: {
+      enabled: boolean;
+      contactEmail: "" | string;
+      onCustomerRequest: boolean;
+      onLowConfidence: boolean;
+      onPolicyRisk: boolean;
+      onToolFailure: boolean;
+      afterFailedAttempts: number;
+      highValueKey: "" | string;
+      highValueMinimum: number;
+      rules: ({
+        field: "message" | "memory";
+        key: string;
+        operator: "contains" | "equals" | "at_least" | "at_most";
+        value: string;
+      })[];
+      handoffMessage: string;
+      transferNumber: "" | string;
+      reminderMinutes: number;
+    };
+    calls: {
+      silencePromptSec: number;
+      silenceHangUpSec: number;
+      maxCallMinutes: number;
+      ambient: "none" | "room" | "office" | "custom";
+      ambientVolume: number;
+      voicemail: {
+        action: "continue" | "hang_up" | "leave_message";
+        message: string;
+      };
+      keyterms: unknown;
+      listening: {
+        preset: "default" | "quiet_office" | "noisy_street" | "elderly" | "custom";
+        endpointingMs: number;
+        minWordsToInterrupt: number;
+        confidence: number;
+        minSpeechMs: number;
+      };
+      languages: ("en" | "en-IN" | "es" | "fr" | "de" | "pt" | "it" | "nl" | "hi" | "hi-en" | "ar" | "ja" | "zh")[];
+      languageSwitch: "fixed" | "first_turn" | "any_time";
+      idleMode: "fixed" | "ai";
+      idleMessages: string[];
+      endCallWhen: string;
+      fillers: boolean;
+      hesitations: boolean;
+      ringSeconds: number;
+      screener: {
+        enabled: boolean;
+        message: string;
+      };
+      welcomeInterruptible: boolean;
+      voiceSpeed: number;
+      knowledgeTerms: boolean;
+      keypad: boolean;
+      noiseReduction: boolean;
+      backchannel: boolean;
+      expressiveness: "voice" | "steady" | "natural" | "lively";
+    };
+    postCall: {
+      variables: ({
+        key: string;
+        type: "text" | "number" | "boolean" | "date" | "choice";
+        description: string;
+        options: string[];
+      })[];
+    };
+  };
+  tools: ({
+    name: "calendar_book_meeting" | "send_email" | "http_request" | "send_webhook" | "run_workflow" | "calendar_check_availability" | "calendar_reschedule" | "calendar_cancel" | "lookup_customer" | "update_customer" | "create_note" | "create_task" | "capture_lead" | "send_sms" | "send_whatsapp" | "schedule_callback" | "end_call" | "send_dtmf" | "sheets_lookup" | "web_search";
+    config: Record<string, unknown>;
+  })[];
+  knowledgeSourceIds: string[];
+  channels: ("web_chat" | "whatsapp" | "email" | "sms" | "voice")[];
+  missing: string[];
+};
+
+export type RetryCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  budgetUsd: number | null;
+};
+
+export type UpdateCallListBody = {
+  budgetUsd?: number | null;
+};
+
+export type UpdateCallListResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELED";
+  total: number;
+  pending: number;
+  createdAt: string;
+  counts: {
+    PENDING: number;
+    SKIPPED: number;
+    CALLING: number;
+    REACHED: number;
+    MESSAGE_LEFT: number;
+    NOT_REACHED: number;
+    FAILED: number;
+  };
+  pauseReason: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  budgetUsd: number | null;
+};
+
+export type DeleteCallListResult = {
+  deleted: true;
+};
+
+export type EstimateCallListQuery = {
+  calls: number;
+  maxAttempts?: number;
+};
+
+export type EstimateCallListResult = {
+  usdPerMinute: number | null;
+  minutesPerCall: number;
+  usd: number | null;
+};
+
+export type GetCallAnalyticsQuery = {
+  days?: number;
+  tz?: string;
+};
+
+export type GetCallAnalyticsResult = {
+  days: number;
+  now: {
+    calls: number;
+    outbound: number;
+    connected: number;
+    outboundConnected: number;
+    conversations: number;
+    interested: number;
+    callback: number;
+    avgTalkSec: number | null;
+  };
+  before: {
+    calls: number;
+    outbound: number;
+    connected: number;
+    outboundConnected: number;
+    conversations: number;
+    interested: number;
+    callback: number;
+    avgTalkSec: number | null;
+  };
+  leadStatuses: ({
+    status: "interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation";
+    count: number;
+  })[];
+  heatmap: {
+    weekday: number;
+    hour: number;
+    calls: number;
+    connected: number;
+  }[];
+  byEmployee: ({
+    employeeId: string;
+    name: string;
+    calls: number;
+    connected: number;
+    interested: number;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  byProvider: ({
+    provider: string;
+    calls: number;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  latencyWeekly: ({
+    week: string;
+    p50Ms: number | null;
+    p95Ms: number | null;
+  })[];
+  lineSpendUsd: number | null;
+};
+
+export type DeleteCallRecordingResult = {
+  deleted: true;
+};
+
+export type UpdateDestinationBody = {
+  name?: string;
+  config?: {
+    type: "webhook";
+    url: string;
+  } | {
+    type: "email";
+    to: string[];
+  } | {
+    type: "slack";
+    url: string;
+  } | {
+    type: "sheets";
+    url: string;
+  } | {
+    type: "crm";
+    connectionId: string;
+  } | {
+    type: "whatsapp";
+    to: string[];
+    template?: {
+      name: string;
+      language: string;
+      contentSid?: string;
+    };
+  } | {
+    type: "sms";
+    phoneNumberId: string;
+    to: string[];
+    dlt?: {
+      entityId: string;
+      senderId: string;
+      templateId: string;
+    };
+  };
+  filters?: {
+    outcomes?: ("completed" | "no_answer" | "busy" | "failed" | "canceled")[];
+    sendFor?: "all" | "inbound" | "outbound";
+    leadStatuses?: ("interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation")[];
+  };
+  include?: {
+    summary?: boolean;
+    transcript?: boolean;
+    variables?: boolean;
+    recording?: boolean;
+  };
+  enabled?: boolean;
+};
+
+export type UpdateDestinationResult = {
+  id: string;
+  employeeId: string;
+  name: string;
+  type: string;
+  config: Record<string, unknown>;
+  filters: {
+    outcomes: ("completed" | "no_answer" | "busy" | "failed" | "canceled")[];
+    sendFor: "all" | "inbound" | "outbound";
+    leadStatuses: ("interested" | "not_interested" | "callback" | "wrong_number" | "no_conversation")[];
+  };
+  include: {
+    summary: boolean;
+    transcript: boolean;
+    variables: boolean;
+    recording: boolean;
+  };
+  enabled: boolean;
+  createdAt: string;
+};
+
+export type TestDestinationResult = {
+  id: string;
+  callId: string | null;
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  log: ({
+    at: string;
+    ok: boolean;
+    error: string | null;
+    durationMs: number;
+  })[];
+};
+
+export type ListDestinationDeliveriesResult = {
+  data: ({
+    id: string;
+    callId: string | null;
+    status: "pending" | "succeeded" | "failed";
+    attempts: number;
+    nextAttemptAt: string | null;
+    deliveredAt: string | null;
+    createdAt: string;
+    log: ({
+      at: string;
+      ok: boolean;
+      error: string | null;
+      durationMs: number;
+    })[];
+  })[];
+};
+
+export type ExportCustomerResult = {
+  exportedAt: string;
+  customer: {
+    id: string;
+    externalId: string;
+    name: string | null;
+    email: string | null;
+    phone: string | null;
+    company: string | null;
+    createdAt: string;
+    lastSeenAt: string;
+  };
+  memories: ({
+    key: string;
+    category: string;
+    value: string;
+    confidence: number | null;
+    updatedAt: string;
+    conversationId: string | null;
+    createdAt: string;
+  })[];
+  conversations: {
+    id: string;
+    employeeId: string;
+    channel: string;
+    title: string;
+    summary: string;
+    createdAt: string;
+    updatedAt: string;
+  }[];
+};
+
+export type ClearCustomerMemoriesResult = {
+  memories: number;
+  summaries: number;
+};
+
+export type CreateWorkflowBody = {
+  name: string;
+  description?: string;
+  definition?: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+};
+
+export type CreateWorkflowResult = {
+  id: string;
+  name: string;
+  description: string;
+  status: "draft" | "active" | "paused";
+  publishedVersion: number | null;
+  latestVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  definition: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+  issues: ({
+    nodeId: string | null;
+    message: string;
+    severity: "error" | "warning";
+  })[];
+};
+
+export type SaveWorkflowVersionBody = {
+  name: string;
+  description?: string;
+  definition: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+};
+
+export type SaveWorkflowVersionResult = {
+  id: string;
+  name: string;
+  description: string;
+  status: "draft" | "active" | "paused";
+  publishedVersion: number | null;
+  latestVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  definition: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+  issues: ({
+    nodeId: string | null;
+    message: string;
+    severity: "error" | "warning";
+  })[];
+};
+
+export type PublishWorkflowBody = {
+  version?: number;
+};
+
+export type PublishWorkflowResult = {
+  id: string;
+  name: string;
+  description: string;
+  status: "draft" | "active" | "paused";
+  publishedVersion: number | null;
+  latestVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  definition: {
+    nodes: ({
+      id: string;
+      type: "trigger" | "ai_employee" | "condition" | "tool" | "http_request" | "webhook" | "wait" | "voice_call" | "call_list" | "message" | "crm_update" | "human_handoff" | "end";
+      name: string;
+      position: {
+        x: number;
+        y: number;
+      };
+      config: Record<string, unknown>;
+    })[];
+    edges: ({
+      id: string;
+      source: string;
+      target: string;
+      branch?: "yes" | "no";
+    })[];
+  };
+  issues: ({
+    nodeId: string | null;
+    message: string;
+    severity: "error" | "warning";
+  })[];
+};
+
+export type RetryExecutionResult = {
+  id: string;
+  workflowId: string;
+  version: number;
+  status: "queued" | "running" | "waiting" | "completed" | "failed";
+  error: string | null;
+  startedBy: "api" | "webhook" | "dashboard";
+  createdAt: string;
+  finishedAt: string | null;
+  input: Record<string, unknown>;
+  steps: ({
+    id: string;
+    nodeId: string;
+    nodeType: string;
+    attempt: number;
+    status: "running" | "waiting" | "succeeded" | "failed";
+    output: unknown | null;
+    error: string | null;
+    startedAt: string;
+    finishedAt: string | null;
+  })[];
+};
+
+export type ListCalendarEventsQuery = {
+  from: string;
+  to: string;
+};
+
+export type ListCalendarEventsResult = {
+  data: ({
+    id: string;
+    title: string;
+    startsAt: string;
+    endsAt: string;
+    timeZone: string;
+    attendeeName: string | null;
+    attendeeEmail: string | null;
+    notes: string | null;
+    employeeId: string;
+    customerId: string | null;
+    conversationId: string | null;
+    canceledAt: string | null;
+    meetingUrl: string | null;
+  })[];
+};
+
+export type GetCallConsentResult = {
+  phone: string;
+  consented: boolean;
+  source: string | null;
+  createdAt: string | null;
+  revokedAt: string | null;
+};
+
 /** The JSON body of every webhook request. */
 export type WebhookEvent =
   | {
@@ -2186,6 +3034,7 @@ export type WebhookEvent =
         pauseReason: string | null;
         startedAt: string | null;
         completedAt: string | null;
+        budgetUsd: number | null;
       };
     }
   | {

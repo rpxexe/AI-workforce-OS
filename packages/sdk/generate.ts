@@ -31,6 +31,11 @@ import {
   publicWebhookDelivery,
   publicWebhookEndpoint,
   publicWorkflow,
+  publicWorkflowDetail,
+  publicCalendarEvent,
+  publicCallAnalytics,
+  publicDestinationDelivery,
+  publicGeneratedEmployee,
   streamEvent,
   WEBHOOK_EVENT_DATA,
 } from "@workforce/shared";
@@ -116,6 +121,11 @@ const NAMED: Record<string, z.ZodType> = {
   PublicVoice: publicVoice,
   PublicWebhookEndpoint: publicWebhookEndpoint,
   PublicWebhookDelivery: publicWebhookDelivery,
+  PublicWorkflowDetail: publicWorkflowDetail,
+  PublicCalendarEvent: publicCalendarEvent,
+  PublicCallAnalytics: publicCallAnalytics,
+  PublicDestinationDelivery: publicDestinationDelivery,
+  PublicGeneratedEmployee: publicGeneratedEmployee,
 };
 
 export function renderTypes() {

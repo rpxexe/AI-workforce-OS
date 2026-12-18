@@ -1169,6 +1169,19 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   `GET|PATCH|DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` (scopes `webhooks:read`/`webhooks:write`; manage.ts's
   helpers; secret only in the create answer; developer audit log with actor `api:<key id>`). New scopes are never added to
   existing keys. The SDKs also gained `analytics.whatsappInsights`.
+- Added 2026-12-18 (the plan's "Then" list), each reusing the dashboard route's own function (returned from its route module or
+  exported): `POST /v1/employees/{id}/pause|resume` (employeeRoutes' `setStatus`: 409 unpublished, 402 while a marketplace fee is
+  unpaid; archived employees answer 409), `POST /v1/employees/{id}/duplicate`, `POST /v1/employees/generate` (generatorRoutes'
+  `draftEmployee`: same model router, so the wallet check applies, and the same 10-an-hour limit; non-streaming only; creates
+  nothing), `POST /v1/call-lists/{id}/retry`, `PATCH /v1/call-lists/{id}` (budget), `GET /v1/call-lists/estimate`,
+  `DELETE /v1/call-lists/{id}`, `GET /v1/calls/analytics` (`callAnalytics`, scope `analytics:read`), `DELETE /v1/calls/{id}/recording`
+  (voice routes' `deleteRecording`), `PATCH /v1/employees/{id}/destinations/{destinationId}`, `.../test`, `.../deliveries`,
+  `GET /v1/customers/{id}/export` (JSON, audited `export`), `DELETE /v1/customers/{id}/memories` (`clearMemories`, audited),
+  `POST /v1/workflows`, `POST /v1/workflows/{id}/versions`, `POST /v1/workflows/{id}/publish` (workflowRoutes' `create`/`save`/
+  `publish`; a 400 carries the blocking issues; answers hold the definition, never the hook URL), `POST /v1/executions/{id}/retry`
+  (engine.retry), `GET /v1/calendar/events?from&to` (`calendarEvents`), `GET /v1/call-consents/{phone}` (`consented`, never 404).
+  New scopes: `calls:delete` (deleting call lists and recordings: destructive, so not under `calls:write`) and `calendar:read`.
+  `workflows:write` now also creates, saves and publishes workflows.
 - Conversations started through the API have channel `api`: in the inbox like any other; agents' replies are not sent anywhere (the
   integration reads them, or gets `message.sent`). API customers are keyed with `normalizeCustomerId`, so they are the same customers
   as on calls, WhatsApp and web chat.

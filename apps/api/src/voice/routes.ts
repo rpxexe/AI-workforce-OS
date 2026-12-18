@@ -1614,7 +1614,12 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
   // Admins delete a recording (the transcript stays).
   app.delete("/workspaces/:workspaceId/calls/:callId/recording", async (req, reply) => {
     const { workspaceId, callId } = callParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
+    await deleteRecording(await inWorkspace(admin(req), workspaceId), callId);
+    return reply.code(204).send();
+  });
+
+  /** Deletes a call's recording from storage, then its row. */
+  const deleteRecording = async (scope: Tenant, callId: string) => {
     const recording = await prisma.callRecording.findFirst({ where: { callId, ...within(scope) } });
     if (!recording) throw httpError(404, "This call has no recording");
     if (recording.storageConnectionId && recording.storageKey) {
@@ -1622,8 +1627,7 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
       await storage.delete(recording.storageKey);
     }
     await prisma.callRecording.delete({ where: { id: recording.id } });
-    return reply.code(204).send();
-  });
+  };
 
   // Whether the employee records its calls. Takes effect on the next call; not versioned, like its phone numbers.
   const recordingSetting = "/workspaces/:workspaceId/employees/:id/call-recording";
@@ -1692,5 +1696,5 @@ export function voiceRoutes(app: FastifyInstance, authenticate: Authenticate, vo
     return reply.code(204).send();
   });
 
-  return { placeCall, webCall, placeBridgeCall };
+  return { placeCall, webCall, placeBridgeCall, deleteRecording };
 }

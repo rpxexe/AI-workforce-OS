@@ -2,6 +2,13 @@
 // knows both sides: internal refactors change these functions, never what customers receive.
 import type { Prisma } from "@workforce/database";
 import type {
+  CalendarEventInfo,
+  CustomerExport,
+  GeneratedEmployee,
+  PublicCalendarEvent,
+  PublicWorkflowDetail,
+  WorkflowDefinition,
+  WorkflowIssue,
   CallListSummary,
   EmployeeConfig,
   EmployeeTool,
@@ -177,6 +184,7 @@ export const toCallListDetail = (l: CallListSummary): PublicCallListDetail => ({
   createdAt: l.createdAt,
   startedAt: l.startedAt,
   completedAt: l.completedAt,
+  budgetUsd: l.budgetUsd,
 });
 
 export const toDestination = (d: DestinationInfo): PublicDestination => ({
@@ -229,9 +237,10 @@ export const toKnowledgeDocument = (d: { id: string; name: string; kind: string;
 });
 
 /** A version's config with the public names POST /versions takes (instructions, timeZone). */
-export const toEmployeeSettings = (employeeId: string, version: number, c: EmployeeConfig): PublicEmployeeSettings => ({
-  employeeId,
-  version,
+export const toEmployeeSettings = (employeeId: string, version: number, c: EmployeeConfig): PublicEmployeeSettings => ({ employeeId, version, ...settingsOf(c) });
+
+/** A config with the public names (instructions, timeZone) POST /v1/employees and POST /versions take. */
+const settingsOf = (c: EmployeeConfig) => ({
   name: c.name,
   role: c.role,
   description: c.description,
@@ -280,4 +289,51 @@ export const toWebhookDelivery = (d: WebhookDeliveryRecord): PublicWebhookDelive
   deliveredAt: d.deliveredAt,
   createdAt: d.createdAt,
   log: d.log,
+});
+
+/** A generator draft with the public field names (instructions, timeZone) of POST /v1/employees. */
+export const toGeneratedEmployee = (g: GeneratedEmployee) => ({ employee: settingsOf(g.config), tools: g.tools, knowledgeSourceIds: g.knowledgeSourceIds, channels: g.channels, missing: g.missing });
+
+export const toWorkflowDetail = (
+  w: Prisma.WorkflowGetPayload<{ include: typeof workflowInclude }>,
+  version: number,
+  definition: WorkflowDefinition,
+  issues: WorkflowIssue[],
+): PublicWorkflowDetail => ({
+  ...toWorkflow(w),
+  version,
+  definition,
+  issues: issues.map((i) => ({ nodeId: i.nodeId ?? null, message: i.message, severity: i.severity ?? "error" })),
+});
+
+export const toCustomerExport = (e: CustomerExport) => ({
+  exportedAt: e.exportedAt,
+  customer: {
+    id: e.customer.id,
+    externalId: e.customer.externalId,
+    name: e.customer.name,
+    email: e.customer.email,
+    phone: e.customer.phone,
+    company: e.customer.company,
+    createdAt: e.customer.createdAt,
+    lastSeenAt: e.customer.lastSeenAt,
+  },
+  memories: e.memories.map((m) => ({ key: m.key, category: m.category, value: m.value, confidence: m.confidence, conversationId: m.conversationId, updatedAt: m.updatedAt, createdAt: m.createdAt })),
+  conversations: e.conversations,
+});
+
+export const toCalendarEvent = (e: CalendarEventInfo): PublicCalendarEvent => ({
+  id: e.id,
+  title: e.title,
+  startsAt: e.startsAt,
+  endsAt: e.endsAt,
+  timeZone: e.timezone,
+  attendeeName: e.attendeeName,
+  attendeeEmail: e.attendeeEmail,
+  notes: e.notes,
+  employeeId: e.employee.id,
+  customerId: e.customer?.id ?? null,
+  conversationId: e.conversationId,
+  canceledAt: e.canceledAt,
+  meetingUrl: e.meetingUrl,
 });
