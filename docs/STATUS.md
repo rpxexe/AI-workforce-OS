@@ -84,6 +84,17 @@ several providers per type and switch the default; staff see only what is in use
 
 ## Open items
 
+- **Wider public API, webhooks and SDKs, and their docs (2026-12-18, `feat/marketplace-api`, tests pass on the dev database, not
+  tried in a browser or against a deployed API).** The plan's "First" and "Then" lists are built (commits `83f582b`, `69f4a04`):
+  employee settings, tools, model and voice, voices, webhook endpoints, replies as a person, knowledge deletes, pause/resume,
+  duplicate, generate, call list edits, call analytics, destinations, customer export, workflow create/edit/publish/retry,
+  calendar, consent check; new scopes `conversations:reply`, `webhooks:read`, `webhooks:write`, `calls:delete`, `calendar:read`;
+  new events `call.started`, `call_list.completed`, `broadcast.completed`, `knowledge.document.processed`. Docs: public `/docs`
+  (guide) and `/docs/reference` (built from the contract), and `docs/handbook/API_WEBHOOKS_SDK_GUIDE.docx` (rebuild:
+  `apps/dashboard/scripts/api-docs-docx.py`, steps in its header). Still to do: publish the SDKs (npm scope, PyPI name), set the
+  production API URL as the SDKs' default, open `/docs` in a browser. Known: `GET /v1/workflows/{id}` has no definition;
+  `call.started` fires for unanswered calls too.
+
 - **Paid marketplace listings (2026-12-18, `feat/marketplace-api`, tests pass on the dev database, not tried in a browser).**
   Production needs `prisma migrate deploy` for `20261224090000_marketplace_charging`, `MARKETPLACE_MONETIZATION=true` and the
   Razorpay keys. Then: publish a listing at ₹500 a month, approve it, install it from another organization with too little in the
