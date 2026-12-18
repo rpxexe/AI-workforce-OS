@@ -5,7 +5,6 @@ import { DemoButton } from "@/components/marketing/demo-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { planCards } from "@/lib/plan-cards";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +17,7 @@ const TAGLINE: Record<PlanId, string> = {
 };
 // The line under each card's button.
 const NOTE: Record<PlanId, string> = {
-  free: "*Plus usage, from a prepaid wallet.",
+  free: "*Plus usage. Add at least ₹500 to start.",
   starter: "*Plus usage. Change plans any time.",
   growth: "*Plus usage. Change plans any time.",
   scale: "*Plus usage. Change plans any time.",
@@ -26,38 +25,19 @@ const NOTE: Record<PlanId, string> = {
 // The card drawn outlined, as the one most teams start from (a visual default, not a claim).
 const FEATURED: PlanId = "growth";
 
-const n = (v: number) => v.toLocaleString("en-US");
+const inr = (plan: PlanId) => `₹${PLANS[plan].monthlyInr.toLocaleString("en-IN")}`;
 
-type Region = "india" | "international";
-const price = (plan: PlanId, region: Region) => (region === "india" ? `₹${PLANS[plan].monthlyInr.toLocaleString("en-IN")}` : `$${n(PLANS[plan].monthlyUsd)}`);
-
-/** The four plan cards on /pricing, priced for India or everywhere else. */
+/** The four plan cards on /pricing, in rupees before GST, paid from the prepaid wallet. */
 export function PlanGrid() {
   return (
-    <Tabs defaultValue="india" className="gap-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <TabsList className="rounded-full">
-          <TabsTrigger value="india" className="rounded-full px-4">
-            India
-          </TabsTrigger>
-          <TabsTrigger value="international" className="rounded-full px-4">
-            International
-          </TabsTrigger>
-        </TabsList>
-      </div>
-      {(["india", "international"] as const).map((region) => (
-        <TabsContent key={region} value={region} className="flex flex-col gap-4 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
-          <Cards region={region} />
-          {region === "india" && (
-            <p className="text-xs text-muted-foreground">Prices are before GST. Plan fees and usage are paid from a prepaid wallet.</p>
-          )}
-        </TabsContent>
-      ))}
-    </Tabs>
+    <div className="flex flex-col gap-4">
+      <Cards />
+      <p className="text-xs text-muted-foreground">Prices are before 18% GST. Plan fees and usage are paid from your prepaid wallet.</p>
+    </div>
   );
 }
 
-function Cards({ region }: { region: Region }) {
+function Cards() {
   const cards = planCards();
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -69,7 +49,7 @@ function Cards({ region }: { region: Region }) {
               <h3 className="font-semibold">{plan.name}</h3>
               <p className="min-h-10 text-sm text-muted-foreground">{TAGLINE[plan.id]}</p>
               <p className="flex items-baseline gap-1.5">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums">{price(plan.id, region)}</span>
+                <span className="text-4xl font-semibold tracking-tight tabular-nums">{inr(plan.id)}</span>
                 <span className="text-sm text-muted-foreground">per month</span>
               </p>
               <div className="flex flex-col gap-2">

@@ -1,5 +1,5 @@
 import { LIMIT_KEYS, LIMIT_LABELS, PLAN_IDS, PLANS, type LimitKey } from "@workforce/shared";
-import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, FileText, Gauge, Layers, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DemoButton } from "@/components/marketing/demo-button";
@@ -7,11 +7,12 @@ import { FinalCta } from "@/components/marketing/final-cta";
 import { PlanGrid } from "@/components/marketing/plan-grid";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const metadata: Metadata = {
   title: "Pricing · Avoxbot",
-  description: "Pay as you go with no monthly fee, or choose a plan with higher limits. Every plan includes every channel and feature. Usage is paid on top.",
+  description: "A prepaid wallet in rupees: pay as you go with no monthly fee, or a monthly plan with higher limits. Usage is provider cost plus 20%, with GST invoices.",
   alternates: { canonical: "/pricing" },
 };
 
@@ -71,11 +72,23 @@ const INCLUDED: { group: string; rows: [name: string, detail: string][] }[] = [
 
 const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, "");
 
+// How the prepaid wallet works (apps/api/src/billing/wallet.ts, packages/shared/src/billing.ts).
+const WALLET: { icon: typeof Wallet; title: string; text: string }[] = [
+  { icon: Wallet, title: "Add money", text: "Top up your wallet from ₹500 with UPI, card or net banking through Razorpay. Turn on auto top-up so it never runs dry." },
+  { icon: Layers, title: "Pick a plan", text: "Pay as you go has no monthly fee. Starter, Growth and Scale take their monthly fee from the wallet and raise your limits." },
+  { icon: Gauge, title: "Pay for what you use", text: "AI messages, voice minutes, phone calls, WhatsApp and email are charged at our providers' cost plus 20%, as they happen." },
+  { icon: FileText, title: "Get a GST invoice", text: "Every month's use comes with a GST invoice. Add your GSTIN in Billing to claim input tax credit." },
+];
+
 const FAQ = [
   {
     q: 'What does "plus usage" mean?',
-    a: "AI models, speech and phone minutes on our providers are billed on your monthly invoice on top of the plan price, up to your plan's usage cap.",
+    a: "Each AI message, voice minute, phone call, WhatsApp message and email costs us money at our providers. We charge that cost plus 20%, taken from your wallet as you use it. The plan fee is separate.",
   },
+  { q: "Is there a free trial?", a: "No. Nothing runs until there is money in your wallet. Pay as you go has no monthly fee, so you can start with ₹500 and pay only for what you use." },
+  { q: "What happens when my wallet is empty?", a: "Your AI employees pause until you add money. Turn on auto top-up and the wallet refills itself before it runs out." },
+  { q: "Can I get a refund of my wallet balance?", a: "No. Money in the wallet is not refunded, but it stays in your wallet for any use or plan." },
+  { q: "I bring my own provider accounts. What do I pay?", a: "You pay your provider directly, plus a small platform fee per call minute and per AI message from your wallet." },
   { q: "Do all plans have every feature?", a: "Yes. Every plan includes every channel and feature. Plans differ in their limits: employees, conversations, messages, voice minutes, storage and tool calls." },
   { q: "What happens when I reach a limit?", a: "That kind of work pauses with a clear message in the dashboard until the next period, or until you move to a bigger plan." },
   { q: "Can I change plans later?", a: "Yes, from Billing in the dashboard, at any time." },
@@ -87,22 +100,49 @@ export default function PricingPage() {
     <>
       <section className="mx-auto flex max-w-6xl flex-col gap-14 px-4 pt-16 pb-20 sm:pt-24">
         <div className="flex max-w-2xl flex-col items-start gap-5">
-          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">Choose your Avoxbot plan</h1>
+          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-6xl">Pay for what your AI employees do</h1>
           <p className="text-lg text-muted-foreground text-pretty">
-            Pay as you go with no monthly fee, then move to Starter, Growth or Scale as your volume grows. Every plan has every channel and
-            feature; plans differ in their limits.
+            One prepaid wallet in rupees. Start on Pay as you go with no monthly fee, then move to Starter, Growth or Scale as
+            your volume grows. Every plan has every channel and feature; plans differ in their limits.
           </p>
           <div className="flex flex-wrap gap-3">
             <DemoButton className="rounded-full" />
             <Button variant="ghost" className="rounded-full" asChild>
-              <Link href="#breakdown">
-                See feature breakdown <ArrowRight />
+              <Link href="#wallet">
+                How billing works <ArrowRight />
               </Link>
             </Button>
           </div>
         </div>
 
         <PlanGrid />
+      </section>
+
+      <section id="wallet" className="scroll-mt-24 border-t">
+        <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-20">
+          <div className="flex max-w-2xl flex-col gap-3">
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">How billing works</h2>
+            <p className="text-muted-foreground text-pretty">No bills to chase and no surprises: everything is paid from a wallet you fill in advance.</p>
+          </div>
+          <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {WALLET.map((step, i) => (
+              <li key={step.title}>
+                <Card className="h-full rounded-2xl">
+                  <CardHeader className="gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="flex size-9 items-center justify-center rounded-lg border bg-muted">
+                        <step.icon className="size-4" aria-hidden />
+                      </span>
+                      <span className="text-sm text-muted-foreground tabular-nums">{i + 1}</span>
+                    </div>
+                    <CardTitle>{step.title}</CardTitle>
+                    <CardDescription className="leading-6">{step.text}</CardDescription>
+                  </CardHeader>
+                </Card>
+              </li>
+            ))}
+          </ol>
+        </div>
       </section>
 
       <section id="breakdown" className="scroll-mt-24 border-t bg-muted/30">
@@ -119,7 +159,7 @@ export default function PricingPage() {
                   {PLAN_IDS.map((id) => (
                     <TableHead key={id} className="py-4 text-center">
                       <span className="block font-semibold text-foreground">{PLANS[id].name}</span>
-                      <span className="text-xs font-normal">{PLANS[id].monthlyUsd ? `$${n(PLANS[id].monthlyUsd)} per month` : "No monthly fee"}</span>
+                      <span className="text-xs font-normal">{PLANS[id].monthlyInr ? `₹${PLANS[id].monthlyInr.toLocaleString("en-IN")} per month` : "No monthly fee"}</span>
                     </TableHead>
                   ))}
                 </TableRow>
