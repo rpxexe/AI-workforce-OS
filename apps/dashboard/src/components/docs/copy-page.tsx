@@ -1,8 +1,9 @@
 "use client";
 
-import { Check, ChevronDown, Copy, FileText, Link2, MessageSquare, Sparkles, Search } from "lucide-react";
+import { Check, ChevronDown, Copy, FileText, Link2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ClaudeIcon, OpenAIIcon, PerplexityIcon } from "@/components/docs/brand-icons";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -57,15 +58,15 @@ export function CopyPage({ markdownPath }: { markdownPath: string }) {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => open(ask("https://chatgpt.com/?hints=search&q="))}>
-            <MessageSquare aria-hidden />
+            <OpenAIIcon />
             Open in ChatGPT
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open(ask("https://claude.ai/new?q="))}>
-            <Sparkles aria-hidden />
+            <ClaudeIcon />
             Open in Claude
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open(ask("https://www.perplexity.ai/search/new?q="))}>
-            <Search aria-hidden />
+            <PerplexityIcon />
             Open in Perplexity
           </DropdownMenuItem>
         </DropdownMenuContent>

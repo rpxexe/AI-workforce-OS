@@ -116,6 +116,7 @@ function Block({ block }: { block: DocBlock }) {
                   <CardDescription className="leading-6">
                     <Inline text={item.text} />
                   </CardDescription>
+                  {item.href && <span className="pt-1 text-sm font-medium text-primary group-hover:underline">Read more</span>}
                 </CardHeader>
               </Card>
             );
