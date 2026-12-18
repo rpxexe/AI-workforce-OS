@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { DataTable, DocNav } from "@/components/docs/doc-blocks";
+import { DataTable, SectionHeading } from "@/components/docs/doc-blocks";
+import { DocNav } from "@/components/docs/doc-nav";
 import { API_URL, DocsHeader } from "@/components/docs/docs-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,7 +26,7 @@ export default function ReferencePage() {
         <div className="flex min-w-0 flex-col gap-16">
           {groups.map((g) => (
             <section key={g.tag} id={anchor(g.tag)} className="flex scroll-mt-28 flex-col gap-4">
-              <h2 className="text-2xl font-semibold tracking-tight">{g.tag}</h2>
+              <SectionHeading id={anchor(g.tag)} title={g.tag} />
               {g.operations.map((op) => (
                 <Card key={op.id} id={anchor(op.id)} className="scroll-mt-28">
                   <CardHeader>
@@ -52,7 +53,7 @@ export default function ReferencePage() {
             </section>
           ))}
           <section id="webhook-events" className="flex scroll-mt-28 flex-col gap-4">
-            <h2 className="text-2xl font-semibold tracking-tight">Webhook events</h2>
+            <SectionHeading id="webhook-events" title="Webhook events" />
             <p className="text-muted-foreground">
               Each is sent as <code className="font-mono text-sm">{"{ id, type, createdAt, workspaceId, data }"}</code>. The tables list the fields of <code className="font-mono text-sm">data</code>.
             </p>

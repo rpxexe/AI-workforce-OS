@@ -6,13 +6,19 @@ import { API_SCOPE_LABELS, API_SCOPES, WEBHOOK_EVENT_LABELS, WEBHOOK_EVENTS } fr
 export type DocBlock =
   | { kind: "p"; text: string }
   | { kind: "list"; items: string[] }
-  | { kind: "code"; title: string; lang: "bash" | "ts" | "python" | "json" | "http"; code: string }
+  | ({ kind: "code" } & DocCode)
+  | { kind: "codeTabs"; items: DocCode[] }
+  | { kind: "cards"; items: { title: string; text: string }[] }
+  | { kind: "steps"; items: { title: string; text: string; code?: DocCode }[] }
   | { kind: "table"; head: string[]; rows: string[][] }
   | { kind: "note"; title: string; text: string };
+export type DocCode = { title: string; lang: "bash" | "ts" | "python" | "json" | "http"; code: string };
 export type DocSection = { id: string; title: string; lead: string; blocks: DocBlock[] };
 
 /** Where the examples point. The page passes the real address; the Word document uses the placeholder. */
 export const API_PLACEHOLDER = "https://api.example.com";
+
+const pairs = (rows: [string, string][]) => rows.map(([title, text]) => ({ title, text }));
 
 export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
   return [
@@ -39,9 +45,8 @@ export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
       lead: "Common jobs, with the calls that do them.",
       blocks: [
         {
-          kind: "table",
-          head: ["Goal", "How"],
-          rows: [
+          kind: "cards",
+          items: pairs([
             ["Put an AI employee inside your own app or website", "`POST /v1/employees/{id}/messages` (or `/messages/stream` for word-by-word replies). Pass `customer` so the employee remembers the person across channels."],
             ["Have the AI call a lead the moment they sign up", "`POST /v1/employees/{id}/calls` with the phone number and variables, from your signup handler."],
             ["Run a calling campaign from your CRM", "`POST /v1/call-lists`, add contacts with `POST /v1/call-lists/{id}/entries`, then `POST /v1/call-lists/{id}/start`. Get `call.completed` webhooks as calls end."],
@@ -60,7 +65,7 @@ export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
             ["Check consent before a promotional call", "`GET /v1/call-consents/{phone}` answers `consented: true` or `false`."],
             ["Answer a customer's data request", "`GET /v1/customers/{id}/export` returns everything kept about them; `DELETE /v1/customers/{id}/memories` clears what employees remember."],
             ["Report on results in your own dashboard", "`GET /v1/analytics` for totals and a daily series, `GET /v1/calls/analytics` for calls; lists of conversations, calls and tool calls for detail."],
-          ],
+          ]),
         },
       ],
     },
@@ -69,15 +74,17 @@ export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
       title: "Quick start",
       lead: "From no key to an answer from your AI employee in three steps.",
       blocks: [
-        { kind: "p", text: "**1. Create a key.** In the dashboard open Settings > API Keys, press Create key, choose the permissions it needs, and copy it. It starts with `wfk_` and is shown once." },
-        { kind: "p", text: "**2. Find an employee.** List the workspace's AI employees:" },
-        { kind: "code", title: "Terminal", lang: "bash", code: `curl ${base}/v1/employees \\\n  -H "Authorization: Bearer $WORKFORCE_API_KEY"` },
-        { kind: "p", text: "**3. Send it a message.** The published version answers; the conversation is saved and shows in the dashboard's inbox:" },
         {
-          kind: "code",
-          title: "Terminal",
-          lang: "bash",
-          code: `curl ${base}/v1/employees/EMPLOYEE_ID/messages \\\n  -H "Authorization: Bearer $WORKFORCE_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{ "message": "What are your opening hours?", "customer": "rahul@example.com" }'`,
+          kind: "steps",
+          items: [
+            { title: "Create a key", text: "In the dashboard open Settings > API Keys, press Create key, choose the permissions it needs, and copy it. It starts with `wfk_` and is shown once." },
+            { title: "Find an employee", text: "List the workspace's AI employees and copy the `id` of the one to talk to.", code: { title: "Terminal", lang: "bash", code: `curl ${base}/v1/employees \\\n  -H "Authorization: Bearer $WORKFORCE_API_KEY"` } },
+            {
+              title: "Send it a message",
+              text: "The published version answers. The conversation is saved and shows in the dashboard's inbox.",
+              code: { title: "Terminal", lang: "bash", code: `curl ${base}/v1/employees/EMPLOYEE_ID/messages \\\n  -H "Authorization: Bearer $WORKFORCE_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{ "message": "What are your opening hours?", "customer": "rahul@example.com" }'` },
+            },
+          ],
         },
         { kind: "p", text: "Send the returned `conversationId` with the next message to continue the same conversation." },
       ],
@@ -162,16 +169,19 @@ export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
         },
         { kind: "p", text: "**Check the signature** before trusting a request. We follow the Standard Webhooks scheme: headers `webhook-id`, `webhook-timestamp` and `webhook-signature` (`v1,<base64 HMAC-SHA256 of id.timestamp.body>`, keyed with the secret after `whsec_`). During a secret rotation two signatures are sent, separated by a space; accept either. Reject timestamps more than 5 minutes old. The SDKs do all of this:" },
         {
-          kind: "code",
+          kind: "codeTabs",
+          items: [
+        {
           title: "Node (Express)",
           lang: "ts",
           code: `import express from "express";\nimport { verifyWebhook } from "@workforce/sdk";\n\nconst app = express();\n// The raw body: the signature covers the exact bytes sent.\napp.post("/webhooks/workforce", express.text({ type: "*/*" }), async (req, res) => {\n  let event;\n  try {\n    event = await verifyWebhook(req.body, req.headers, process.env.WORKFORCE_WEBHOOK_SECRET!);\n  } catch {\n    return res.sendStatus(400);\n  }\n  res.sendStatus(204);\n  if (event.type === "call.completed") await saveCall(event.data);\n});`,
         },
         {
-          kind: "code",
           title: "Python (Flask)",
           lang: "python",
           code: `import os\nfrom flask import Flask, request\nfrom workforce_sdk import WebhookVerificationError, verify_webhook\n\napp = Flask(__name__)\n\n@app.post("/webhooks/workforce")\ndef workforce():\n    try:\n        event = verify_webhook(request.get_data(), request.headers, os.environ["WORKFORCE_WEBHOOK_SECRET"])\n    except WebhookVerificationError:\n        return "", 400\n    if event["type"] == "message.received":\n        print(event["data"]["text"])\n    return "", 204`,
+        },
+          ],
         },
       ],
     },
@@ -191,19 +201,51 @@ export function apiGuide(base = API_PLACEHOLDER): DocSection[] {
           ],
         },
         {
-          kind: "code",
+          kind: "codeTabs",
+          items: [
+        {
           title: "TypeScript",
           lang: "ts",
           code: `import { createClient } from "@workforce/sdk";\n\nconst wf = createClient({ apiKey: process.env.WORKFORCE_API_KEY!, baseUrl: "${base}" });\n\nconst { reply, conversationId } = await wf.employees.sendMessage("EMPLOYEE_ID", {\n  message: "What are your hours?",\n  customer: "rahul@example.com",\n});\n\nfor await (const event of wf.employees.streamMessage("EMPLOYEE_ID", { message: "Hi", conversationId }))\n  if (event.type === "text") process.stdout.write(event.text);\n\nfor await (const call of wf.paginate(wf.calls.list, {})) console.log(call.id, call.status);`,
         },
         {
-          kind: "code",
           title: "Python",
           lang: "python",
           code: `import os\nfrom workforce_sdk import Client\n\nwf = Client(api_key=os.environ["WORKFORCE_API_KEY"], base_url="${base}")\n\nanswer = wf.employees.send_message("EMPLOYEE_ID", message="What are your hours?", customer="rahul@example.com")\nprint(answer["reply"]["text"])\n\nfor event in wf.employees.stream_message("EMPLOYEE_ID", message="Hi"):\n    if event["type"] == "text":\n        print(event["text"], end="")\n\nfor call in wf.paginate(wf.calls.list):\n    print(call["id"], call["status"])`,
+        },
+          ],
         },
         { kind: "p", text: "Python takes keyword arguments with Python names (`employee_id`, `time_zone`); the SDK sends the API's names. The full contract, for generating clients in other languages, is `GET /v1/openapi.json` (OpenAPI 3.1)." },
       ],
     },
   ];
+}
+
+const fence = (c: DocCode) => `\`\`\`${c.lang}\n${c.code}\n\`\`\``;
+const mdTable = (head: string[], rows: string[][]) =>
+  [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...rows.map((r) => `| ${r.map((c) => c.replace(/\|/g, "\\|")).join(" | ")} |`)].join("\n");
+
+/** The guide as Markdown: for "Copy page" and for AI assistants. */
+export function guideMarkdown(sections: DocSection[], title = "Build on your AI employees") {
+  const block = (b: DocBlock): string => {
+    switch (b.kind) {
+      case "p":
+        return b.text;
+      case "list":
+        return b.items.map((i) => `- ${i}`).join("\n");
+      case "code":
+        return `${b.title}:\n\n${fence(b)}`;
+      case "codeTabs":
+        return b.items.map((c) => `${c.title}:\n\n${fence(c)}`).join("\n\n");
+      case "cards":
+        return b.items.map((i) => `- **${i.title}**: ${i.text}`).join("\n");
+      case "steps":
+        return b.items.map((i, n) => `${n + 1}. **${i.title}.** ${i.text}${i.code ? `\n\n${fence(i.code)}` : ""}`).join("\n\n");
+      case "table":
+        return mdTable(b.head, b.rows);
+      case "note":
+        return `> **${b.title}.** ${b.text}`;
+    }
+  };
+  return [`# ${title}`, ...sections.map((s) => [`## ${s.title}`, s.lead, ...s.blocks.map(block)].join("\n\n"))].join("\n\n") + "\n";
 }

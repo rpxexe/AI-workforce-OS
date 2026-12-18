@@ -73,3 +73,14 @@ export function apiReference(serverUrl?: string): { groups: RefGroup[]; events: 
 }
 
 export const anchor = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+
+/** The reference as Markdown: for "Copy page" and for AI assistants. */
+export function referenceMarkdown({ groups, events }: ReturnType<typeof apiReference>, baseUrl: string) {
+  const fields = (list: RefField[]) =>
+    list.length === 0
+      ? ""
+      : `\n\n| Field | In | Type | Required | About |\n| --- | --- | --- | --- | --- |\n${list.map((f) => `| \`${f.name}\` | ${f.where} | ${f.type.replace(/\|/g, "\\|")} | ${f.required ? "Yes" : "No"} | ${f.description || "-"} |`).join("\n")}`;
+  const ops = groups.map((g) => [`## ${g.tag}`, ...g.operations.map((o) => `### ${o.method} ${o.path}\n\n${o.summary}. Permission \`${o.scope}\`; answers ${o.status}${o.stream ? " as server-sent events" : ""}${o.idempotent ? "; accepts Idempotency-Key" : ""}.${fields(o.fields)}`)].join("\n\n"));
+  const hooks = ["## Webhook events", "Each is sent as `{ id, type, createdAt, workspaceId, data }`; the tables list the fields of `data`.", ...events.map((e) => `### ${e.type}\n\n${e.label}.${fields(e.fields)}`)];
+  return [`# API reference`, `Base URL: ${baseUrl}. Authenticate with \`Authorization: Bearer <API key>\`.`, ...ops, ...hooks].join("\n\n") + "\n";
+}

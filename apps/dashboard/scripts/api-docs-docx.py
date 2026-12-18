@@ -125,6 +125,16 @@ def block(doc, b):
             inline(doc.add_paragraph(style="List Bullet"), item)
     elif kind == "code":
         code(doc, b["title"], b["code"])
+    elif kind == "codeTabs":
+        for c in b["items"]:
+            code(doc, c["title"], c["code"])
+    elif kind == "cards":
+        table(doc, ["Goal", "How"], [[f"**{i['title']}**", i["text"]] for i in b["items"]], [5.0, 11.0])
+    elif kind == "steps":
+        for n, step in enumerate(b["items"], 1):
+            inline(doc.add_paragraph(), f"**{n}. {step['title']}.** {step['text']}")
+            if step.get("code"):
+                code(doc, step["code"]["title"], step["code"]["code"])
     elif kind == "table":
         widths = [5.0, 11.0] if len(b["head"]) == 2 else [16.0 / len(b["head"])] * len(b["head"])
         table(doc, b["head"], b["rows"], widths)
