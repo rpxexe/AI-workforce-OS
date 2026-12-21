@@ -404,8 +404,11 @@ test("running low emails the admins once; at zero a call is refused and one in p
     await use((await balance()) / RATE + 1);
     const w = wallet();
     assert.ok((await w.settle(org)) < 0);
+    const emptyAt = (await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: org } })).walletEmptyAt;
+    assert.ok(emptyAt, "the wallet.empty webhook has its time");
     await use(0.01);
     await w.settle(org);
+    assert.deepEqual((await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: org } })).walletEmptyAt, emptyAt, "not moved by more usage");
     await new Promise((r) => setTimeout(r, 300));
     assert.deepEqual(mails.map((m) => m.to), [`${userId}@example.com`]);
     assert.match(mails[0]!.subject, /empty/);

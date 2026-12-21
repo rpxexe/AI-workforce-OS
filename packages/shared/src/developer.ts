@@ -27,6 +27,8 @@ export const API_SCOPES = [
   "webhooks:write",
   "calls:delete",
   "calendar:read",
+  "calendar:write",
+  "billing:read",
 ] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 
@@ -48,12 +50,14 @@ export const API_SCOPE_LABELS: Record<ApiScope, string> = {
   "calls:write": "Place AI calls and bridge calls, create, change and run call lists",
   "numbers:read": "Read phone numbers and their health",
   "messages:read": "Read WhatsApp broadcasts",
-  "messages:write": "Create and launch WhatsApp broadcasts",
-  "conversations:reply": "Reply to customers as a person (takes the conversation over from the AI)",
+  "messages:write": "Create, launch, pause, resume and cancel WhatsApp broadcasts",
+  "conversations:reply": "Reply to customers as a person, take conversations over, assign them and give them back to the AI",
   "webhooks:read": "Read webhook endpoints",
   "webhooks:write": "Create, change, delete and test webhook endpoints",
   "calls:delete": "Delete call lists and call recordings",
-  "calendar:read": "Read the meetings employees booked",
+  "calendar:read": "Read the meetings employees booked and their free times",
+  "calendar:write": "Book, move and cancel meetings in an employee's calendar",
+  "billing:read": "Read the wallet balance",
 };
 
 /** Phase G2: how long an app connected through OAuth keeps its access (an API key with this expiry). */
@@ -86,6 +90,8 @@ export const WEBHOOK_EVENTS = [
   "call_list.completed",
   "broadcast.completed",
   "knowledge.document.processed",
+  "wallet.low",
+  "wallet.empty",
 ] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
 
@@ -105,6 +111,8 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
   "call_list.completed": "A call list finished calling everyone",
   "broadcast.completed": "A WhatsApp broadcast finished sending (or was canceled)",
   "knowledge.document.processed": "A knowledge document finished processing (ready or failed)",
+  "wallet.low": "The organization's wallet went below its low mark",
+  "wallet.empty": "The organization's wallet ran out: AI answers and new calls stop",
 };
 
 /** Sent by "Send test event"; not subscribable. */

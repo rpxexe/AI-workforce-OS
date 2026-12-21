@@ -76,6 +76,7 @@ class Client:
         self.voices = _Voices(self)
         self.webhooks = _Webhooks(self)
         self.calendar = _Calendar(self)
+        self.wallet = _Wallet(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -229,6 +230,18 @@ class _Conversations(_Namespace):
         """Replies to the customer as a person (needs conversations:reply); the AI stays silent from then on."""
         return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/messages", body={"text": text}, idempotent=True,
                                 idempotency_key=idempotency_key)
+
+    def take_over(self, conversation_id: str) -> dict:
+        """Takes the conversation over from the AI (needs conversations:reply); give it back with return_to_ai or resolve."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/take-over")
+
+    def assign(self, conversation_id: str, email: Optional[str]) -> dict:
+        """Assigns it to a member of the organization by email; None puts it back in the unassigned queue."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/assign", body={"email": email})
+
+    def return_to_ai(self, conversation_id: str) -> dict:
+        """Gives a conversation people have back to the AI."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/return-to-ai")
 
 
 class _Customers(_Namespace):
@@ -410,6 +423,36 @@ class _Calendar(_Namespace):
         """Meetings the employees booked that start in [from_time, to_time): ISO 8601 times with an offset, at most 62 days."""
         return self._c._request("GET", "/v1/calendar/events", query={"from": from_time, "to": to_time})
 
+    def get_event(self, event_id: str) -> dict:
+        return self._c._request("GET", f"/v1/calendar/events/{_id(event_id)}")
+
+    def availability(self, employee_id: str, date: str, duration_minutes: Optional[int] = None) -> dict:
+        """Free and busy times on one local date (YYYY-MM-DD) in the employee's time zone."""
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/calendar/availability",
+                                query={"date": date, "durationMinutes": duration_minutes})
+
+    def book(self, employee_id: str, title: str, date: str, time: str, duration_minutes: Optional[int] = None,
+             attendee_name: Optional[str] = None, attendee_email: Optional[str] = None, notes: Optional[str] = None,
+             customer_id: Optional[str] = None, idempotency_key: Optional[str] = None) -> dict:
+        """Books a meeting at a local date and time (HH:MM); a taken slot raises WorkforceError 409 listing the busy times."""
+        body = _clean({"title": title, "date": date, "time": time, "durationMinutes": duration_minutes, "attendeeName": attendee_name,
+                       "attendeeEmail": attendee_email, "notes": notes, "customerId": customer_id})
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/calendar/events", body=body, idempotent=True,
+                                idempotency_key=idempotency_key)
+
+    def reschedule(self, event_id: str, date: str, time: str) -> dict:
+        """Moves a meeting with a customer to a new local date and time, keeping its length."""
+        return self._c._request("POST", f"/v1/calendar/events/{_id(event_id)}/reschedule", body={"date": date, "time": time})
+
+    def cancel(self, event_id: str) -> dict:
+        return self._c._request("POST", f"/v1/calendar/events/{_id(event_id)}/cancel")
+
+
+class _Wallet(_Namespace):
+    def get(self) -> dict:
+        """The organization's prepaid wallet in rupees (needs billing:read)."""
+        return self._c._request("GET", "/v1/wallet")
+
 
 class _Destinations(_Namespace):
     def list(self, employee_id: str) -> dict:
@@ -497,6 +540,16 @@ class _Broadcasts(_Namespace):
     def get(self, broadcast_id: str) -> dict:
         """A broadcast with its recipients counted per status."""
         return self._c._request("GET", f"/v1/broadcasts/{_id(broadcast_id)}")
+
+    def pause(self, broadcast_id: str) -> dict:
+        return self._c._request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/pause")
+
+    def resume(self, broadcast_id: str) -> dict:
+        return self._c._request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/resume")
+
+    def cancel(self, broadcast_id: str) -> dict:
+        """For good: what was sent stays sent, the rest is never sent."""
+        return self._c._request("POST", f"/v1/broadcasts/{_id(broadcast_id)}/cancel")
 
 
 class _Calls(_Namespace):

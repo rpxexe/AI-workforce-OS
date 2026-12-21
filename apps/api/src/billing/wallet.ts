@@ -133,6 +133,8 @@ export function walletService(deps: WalletDeps) {
         SELECT coalesce(sum("amountUsd"), 0)::float8 AS usd FROM taken`;
       const inr = (row?.usd ?? 0) * deps.usdToInr();
       const balance = inr > 0 ? await move(tx, organizationId, id, "usage", -inr, "AI, calls and messages", now) : Number(a.balanceInr);
+      // Recorded for the wallet.empty webhook whatever happens to the email below.
+      if (inr > 0 && balance <= 0 && !a.walletEmptyAt) await tx.billingAccount.update({ where: { organizationId }, data: { walletEmptyAt: now } });
       const auto = a.autoTopUp as AutoTopUp | null;
       // Money comes by itself: no need to worry anyone before zero.
       if (auto && !auto.failed && balance > 0) return { balance, low: false };
@@ -241,7 +243,7 @@ export function walletService(deps: WalletDeps) {
       await tx.walletTopUp.update({ where: { id: topUp.id }, data: { receiptNumber } });
       await move(tx, organizationId, `topup:${topUp.id}`, "topup", topUp.amountPaise / 100, `Receipt ${receiptNumber}`);
       const auto = setup && tokenId ? { ...setup, tokenId } : null;
-      await tx.billingAccount.update({ where: { organizationId }, data: { lowBalanceSentAt: null, ...(auto && { autoTopUp: auto }) } });
+      await tx.billingAccount.update({ where: { organizationId }, data: { lowBalanceSentAt: null, walletEmptyAt: null, ...(auto && { autoTopUp: auto }) } });
       return auto && (account.autoTopUp as AutoTopUp | null);
     });
     if (replaced) await endMandate(replaced);

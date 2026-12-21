@@ -29,6 +29,7 @@ import {
   toKnowledgeDocument,
   toMessage,
   toPlacedCall,
+  toWallet,
 } from "./serialize.ts";
 
 /** Seconds to wait after attempt n (1-based) failed; one more attempt than entries, about 3 days in all. */
@@ -152,6 +153,14 @@ export function webhookService(deps: {
                d."organizationId", d."workspaceId", d."processedAt"
         FROM "KnowledgeDocument" d JOIN ws USING ("organizationId", "workspaceId")
         WHERE d.status IN ('READY', 'FAILED') AND d."processedAt" >= ws.since
+        UNION ALL
+        -- The wallet is the organization's: every workspace with a subscribed endpoint hears it. A top-up clears both
+        -- times, so the next time it runs low is a new event.
+        SELECT t.type, 'wallet:' || a."organizationId", t.type || ':' || a."organizationId" || ':' || floor(extract(epoch FROM t.at) * 1000)::text,
+               a."organizationId", ws."workspaceId", t.at
+        FROM "BillingAccount" a JOIN ws USING ("organizationId")
+        CROSS JOIN LATERAL (VALUES ('wallet.low', a."lowBalanceSentAt"), ('wallet.empty', a."walletEmptyAt")) t(type, at)
+        WHERE t.at >= ws.since
       )
       SELECT e.id AS "endpointId", ev.*
       FROM ev JOIN e ON e."organizationId" = ev.org AND e."workspaceId" = ev.ws AND ev.type = ANY (e.events) AND ev.at >= e.since
@@ -163,7 +172,7 @@ export function webhookService(deps: {
     if (rows.length > 0) {
       const ids = (types: WebhookEventType[]) => [...new Set(rows.filter((r) => types.includes(r.type)).map((r) => r.sourceId))];
       const tenantOf = (type: WebhookEventType) => [...new Map(rows.filter((r) => r.type === type).map((r) => [r.sourceId, { organizationId: r.org, workspaceId: r.ws }])).entries()];
-      const [conversations, messages, executions, handoffs, calls, releases, customers, placed, callLists, broadcasts, documents] = await Promise.all([
+      const [conversations, messages, executions, handoffs, calls, releases, customers, placed, callLists, broadcasts, documents, wallets] = await Promise.all([
         prisma.conversation.findMany({ where: { id: { in: ids(["conversation.started", "conversation.completed"]) } }, include: conversationInclude }),
         prisma.conversationMessage.findMany({ where: { id: { in: ids(["message.received", "message.sent"]) } } }),
         prisma.workflowExecution.findMany({ where: { id: { in: ids(["workflow.started", "workflow.completed", "workflow.failed"]) } }, include: executionInclude }),
@@ -181,6 +190,7 @@ export function webhookService(deps: {
         // A broadcast deleted since is left out.
         Promise.all(tenantOf("broadcast.completed").map(([id, tenant]) => broadcastSummary(tenant, id).catch(() => null))),
         prisma.knowledgeDocument.findMany({ where: { id: { in: ids(["knowledge.document.processed"]) } }, omit: { content: true } }),
+        prisma.billingAccount.findMany({ where: { organizationId: { in: ids(["wallet.low", "wallet.empty"]).map((id) => id.slice("wallet:".length)) } } }),
       ]);
       const data = new Map<string, unknown>([
         ...conversations.map((c) => [c.id, toConversation(c)] as const),
@@ -205,6 +215,7 @@ export function webhookService(deps: {
         ...callLists.flatMap((l) => (l ? [[l.id, toCallListDetail(l)] as const] : [])),
         ...broadcasts.flatMap((b) => (b ? [[b.id, b] as const] : [])),
         ...documents.map((d) => [d.id, { ...toKnowledgeDocument(d), sourceId: d.sourceId }] as const),
+        ...wallets.map((w) => [`wallet:${w.organizationId}`, toWallet(w)] as const),
       ]);
       const deliveries = rows.flatMap((r) => {
         // A call is both call.started and call.completed, in two shapes.

@@ -36,6 +36,8 @@ import {
   publicCallAnalytics,
   publicDestinationDelivery,
   publicGeneratedEmployee,
+  publicAvailability,
+  publicWallet,
   streamEvent,
   WEBHOOK_EVENT_DATA,
 } from "@workforce/shared";
@@ -126,6 +128,8 @@ const NAMED: Record<string, z.ZodType> = {
   PublicCallAnalytics: publicCallAnalytics,
   PublicDestinationDelivery: publicDestinationDelivery,
   PublicGeneratedEmployee: publicGeneratedEmployee,
+  PublicAvailability: publicAvailability,
+  PublicWallet: publicWallet,
 };
 
 export function renderTypes() {

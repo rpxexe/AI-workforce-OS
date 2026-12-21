@@ -1182,6 +1182,17 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   (engine.retry), `GET /v1/calendar/events?from&to` (`calendarEvents`), `GET /v1/call-consents/{phone}` (`consented`, never 404).
   New scopes: `calls:delete` (deleting call lists and recordings: destructive, so not under `calls:write`) and `calendar:read`.
   `workflows:write` now also creates, saves and publishes workflows.
+- Added 2026-12-21 (the four gaps outside apps asked for), again reusing the dashboard's functions:
+  `POST /v1/conversations/{id}/take-over|assign|return-to-ai` (inbox.ts `assignConversation` and `returnToAi`; take-over assigns
+  to `api:<key id>`; assign takes a member's email, `null` back to the queue; scope `conversations:reply`),
+  `POST /v1/broadcasts/{id}/pause|resume|cancel` (broadcastRoutes returns `pause`/`resume`/`cancel`, the dashboard routes call the
+  same), `GET /v1/employees/{id}/calendar/availability`, `POST /v1/employees/{id}/calendar/events`, `GET /v1/calendar/events/{id}`,
+  `POST /v1/calendar/events/{id}/reschedule|cancel` (run the employee's calendar tools through the tool executor like a workflow
+  step: the grant is required (403 names the tool), its settings, the live version's time zone and hours, the connected calendar,
+  an audit row; a taken slot is 409 with the busy times; moving and canceling need a meeting with a customer, because the tools
+  only find a customer's own bookings), `GET /v1/wallet` (`toWallet`, rupees rounded to paise). Webhooks `wallet.low` and
+  `wallet.empty` come from `BillingAccount.lowBalanceSentAt` and `walletEmptyAt` (set by `settle` when usage takes the balance to
+  zero; a top-up clears both) and go to every workspace of the organization. New scopes: `calendar:write`, `billing:read`.
 - Conversations started through the API have channel `api`: in the inbox like any other; agents' replies are not sent anywhere (the
   integration reads them, or gets `message.sent`). API customers are keyed with `normalizeCustomerId`, so they are the same customers
   as on calls, WhatsApp and web chat.
