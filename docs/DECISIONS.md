@@ -1022,3 +1022,19 @@ the workflow generator is not offered that step, because it cannot know list ids
 - **One refusal stops automatic top-ups.** Asking again and again for a closed account helps nobody; an admin saves it again.
 - **Fees for tools ($0.001) and workflow runs ($0.002) are our guesses**, as is $0.35 for a GB in the database. $0.005 is Twilio's published
   WhatsApp fee (December 2026); Telnyx's was not found, so it uses the same.
+
+## Public API gaps and small gaps (2026-12-21)
+
+- **Calendar booking through `/v1` runs the employee's own calendar tools** (`ai.tools.execute`, channel `api`), so grants,
+  config, plan limits, the audit row and Google/Cal.com/Calendly copies behave exactly as in a conversation. The cost: a meeting
+  with no customer cannot be moved or canceled through the API (the tools only find a customer's own bookings), so that is a 409.
+- **`wallet.empty` needs its own column (`walletEmptyAt`)**: webhook events come from a scan over rows, and an event needs a time
+  that stays put. A top-up clears it together with `lowBalanceSentAt`, so the next empty wallet fires again.
+- **Scheduled runs get a fixed id (`sched_<workflow>_<due ms>`)** instead of a lock: two API processes sweeping the same minute
+  both try, the unique id lets only one in (P2002 means "already started"). Runs missed by more than 15 minutes are skipped, not
+  caught up, so a server down for a day does not fire a burst of stale runs.
+- **WhatsApp files go by link, not upload**: every provider fetches media from a public https URL, so storing files would only add
+  storage and expiry questions. Text up to 1024 characters (WhatsApp's caption limit) rides as the caption; longer text follows.
+- **OCR runs locally with tesseract.js, not through an AI vision model**: the AI provider layer has no image input, local OCR costs
+  no AI credit, and unpdf extracts page images as PNG (JBIG2 and CCITT scans too) so no native canvas is needed. Only pages with
+  under 20 letters are read, English only, first 100 pages.
