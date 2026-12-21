@@ -194,6 +194,10 @@ export function broadcastRoutes(app: FastifyInstance, authenticate: Authenticate
     const { count } = await prisma.broadcast.updateMany({ where: { id, ...within(scope), status: { in: from } }, data: { status: to, ...data } });
     if (count === 0) throw httpError(409, `Only a ${from.join(" or ").toLowerCase()} broadcast can be changed that way`);
   };
+  // Shared by the dashboard and /v1.
+  const pause = (scope: Tenant, id: string) => transition(scope, id, ["SENDING"], "PAUSED", { pauseReason: null });
+  const resume = (scope: Tenant, id: string) => startBroadcast(scope, id, "PAUSED", deps);
+  const cancel = (scope: Tenant, id: string) => transition(scope, id, ["DRAFT", "SENDING", "PAUSED"], "CANCELED", { finishedAt: new Date() });
 
   app.post("/workspaces/:workspaceId/broadcasts/estimate", async (req): Promise<BroadcastEstimate> => {
     const { workspaceId } = workspaceParams.parse(req.params);
@@ -247,21 +251,21 @@ export function broadcastRoutes(app: FastifyInstance, authenticate: Authenticate
   app.post("/workspaces/:workspaceId/broadcasts/:id/resume", async (req): Promise<BroadcastDetail> => {
     const { workspaceId, id } = params.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
-    await startBroadcast(scope, id, "PAUSED", deps);
+    await resume(scope, id);
     return detailOf(scope, id);
   });
 
   app.post("/workspaces/:workspaceId/broadcasts/:id/pause", async (req): Promise<BroadcastDetail> => {
     const { workspaceId, id } = params.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
-    await transition(scope, id, ["SENDING"], "PAUSED", { pauseReason: null });
+    await pause(scope, id);
     return detailOf(scope, id);
   });
 
   app.post("/workspaces/:workspaceId/broadcasts/:id/cancel", async (req): Promise<BroadcastDetail> => {
     const { workspaceId, id } = params.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
-    await transition(scope, id, ["DRAFT", "SENDING", "PAUSED"], "CANCELED", { finishedAt: new Date() });
+    await cancel(scope, id);
     return detailOf(scope, id);
   });
 
@@ -272,5 +276,10 @@ export function broadcastRoutes(app: FastifyInstance, authenticate: Authenticate
       await startBroadcast(scope, id, "DRAFT", deps);
       return broadcastSummary(scope, id);
     },
+    /** /v1 pause, resume and cancel: the broadcast afterwards. */
+    pause: async (scope: Tenant, id: string) => (await pause(scope, id), broadcastSummary(scope, id)),
+    resume: async (scope: Tenant, id: string) => (await resume(scope, id), broadcastSummary(scope, id)),
+    cancel: async (scope: Tenant, id: string) => (await cancel(scope, id), broadcastSummary(scope, id)),
   };
 }
+export type BroadcastActions = ReturnType<typeof broadcastRoutes>;

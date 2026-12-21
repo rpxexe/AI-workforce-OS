@@ -168,6 +168,15 @@ export function createClient(options: ClientOptions) {
       /** Replies to the customer as a person (needs `conversations:reply`); the AI stays silent from then on. */
       reply: (conversationId: string, body: T.ReplyToConversationBody, opts?: RequestOptions) =>
         request<T.ReplyToConversationResult>("POST", `/v1/conversations/${id(conversationId)}/messages`, { body, idempotent: true, ...opts }),
+      /** Takes the conversation over from the AI (needs `conversations:reply`); reply with `reply`, give it back with `returnToAi` or `resolve`. */
+      takeOver: (conversationId: string, opts?: RequestOptions) =>
+        request<T.TakeOverConversationResult>("POST", `/v1/conversations/${id(conversationId)}/take-over`, opts),
+      /** Assigns it to a member of the organization by email; `email: null` puts it back in the unassigned queue. */
+      assign: (conversationId: string, body: T.AssignConversationBody, opts?: RequestOptions) =>
+        request<T.AssignConversationResult>("POST", `/v1/conversations/${id(conversationId)}/assign`, { body, ...opts }),
+      /** Gives a conversation people have back to the AI. */
+      returnToAi: (conversationId: string, opts?: RequestOptions) =>
+        request<T.ReturnConversationToAiResult>("POST", `/v1/conversations/${id(conversationId)}/return-to-ai`, opts),
     },
     customers: {
       list: (query: T.ListCustomersQuery = {}, opts?: RequestOptions) => request<T.ListCustomersResult>("GET", "/v1/customers", { query, ...opts }),
@@ -269,6 +278,17 @@ export function createClient(options: ClientOptions) {
     calendar: {
       /** Meetings the employees booked that start in [from, to) (ISO times, at most 62 days). */
       listEvents: (query: T.ListCalendarEventsQuery, opts?: RequestOptions) => request<T.ListCalendarEventsResult>("GET", "/v1/calendar/events", { query, ...opts }),
+      getEvent: (eventId: string, opts?: RequestOptions) => request<T.GetCalendarEventResult>("GET", `/v1/calendar/events/${id(eventId)}`, opts),
+      /** Free and busy times on one local date (YYYY-MM-DD) in the employee's time zone. */
+      availability: (employeeId: string, query: T.GetCalendarAvailabilityQuery, opts?: RequestOptions) =>
+        request<T.GetCalendarAvailabilityResult>("GET", `/v1/employees/${id(employeeId)}/calendar/availability`, { query, ...opts }),
+      /** Books a meeting at a local date and time; a taken slot is a 409 that lists the busy times (needs `calendar:write`). */
+      book: (employeeId: string, body: T.BookMeetingBody, opts?: RequestOptions) =>
+        request<T.BookMeetingResult>("POST", `/v1/employees/${id(employeeId)}/calendar/events`, { body, idempotent: true, ...opts }),
+      /** Moves a meeting with a customer to a new local date and time, keeping its length. */
+      reschedule: (eventId: string, body: T.RescheduleMeetingBody, opts?: RequestOptions) =>
+        request<T.RescheduleMeetingResult>("POST", `/v1/calendar/events/${id(eventId)}/reschedule`, { body, ...opts }),
+      cancel: (eventId: string, opts?: RequestOptions) => request<T.CancelMeetingResult>("POST", `/v1/calendar/events/${id(eventId)}/cancel`, opts),
     },
     destinations: {
       /** Where the employee's finished calls are sent. */
@@ -318,6 +338,14 @@ export function createClient(options: ClientOptions) {
       list: (opts?: RequestOptions) => request<T.ListBroadcastsResult>("GET", "/v1/broadcasts", opts),
       /** A broadcast with its recipients counted per status. */
       get: (broadcastId: string, opts?: RequestOptions) => request<T.GetBroadcastResult>("GET", `/v1/broadcasts/${id(broadcastId)}`, opts),
+      pause: (broadcastId: string, opts?: RequestOptions) => request<T.PauseBroadcastResult>("POST", `/v1/broadcasts/${id(broadcastId)}/pause`, opts),
+      resume: (broadcastId: string, opts?: RequestOptions) => request<T.ResumeBroadcastResult>("POST", `/v1/broadcasts/${id(broadcastId)}/resume`, opts),
+      /** For good: what was sent stays sent, the rest is never sent. */
+      cancel: (broadcastId: string, opts?: RequestOptions) => request<T.CancelBroadcastResult>("POST", `/v1/broadcasts/${id(broadcastId)}/cancel`, opts),
+    },
+    wallet: {
+      /** The organization's prepaid wallet in rupees (needs `billing:read`); `wallet.low` and `wallet.empty` webhooks say when it runs down. */
+      get: (opts?: RequestOptions) => request<T.GetWalletResult>("GET", "/v1/wallet", opts),
     },
     calls: {
       /** The published employee calls someone. */
