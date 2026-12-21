@@ -617,6 +617,25 @@ test("send_whatsapp: an approved template is sent with its values and logged fil
   }
 });
 
+test("send_whatsapp: a file from the tool's list goes by its link with the text as caption; unknown names are refused", async () => {
+  const c = await waSetup("+14155550610");
+  const files = [{ name: "Price list", url: "https://cdn.example.com/prices.pdf", kind: "document" }];
+  await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: { files } } });
+  try {
+    const unknown = await waRun("wa-f0", c.id, "conv-wa-f", { file: "menu" });
+    assert.equal(unknown.status, "FAILED");
+    assert.equal(JSON.parse(unknown.result.content).error, 'Unknown file "menu". Files: Price list');
+    const out = await waRun("wa-f1", c.id, "conv-wa-f", { file: "price list", text: "Here are our prices" });
+    assert.equal(out.status, "SUCCEEDED", out.result.content);
+    assert.equal(JSON.parse(out.result.content).file, "Price list");
+    const last = waSent.at(-1) as { to: string; text: string; media?: unknown };
+    assert.deepEqual([last.to, last.text, last.media], ["+14155550610", "Here are our prices", { url: files[0]!.url, kind: "document", filename: "Price list" }]);
+    assert.match(toolRegistry.specs(["send_whatsapp"], { send_whatsapp: { files } })[0]!.description, /^Send a WhatsApp message.*Files you can send: "Price list" \(document\)\.$/);
+  } finally {
+    await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: {} } });
+  }
+});
+
 test("send_whatsapp: a WhatsApp opt-out blocks template sends but not free-form messages", async () => {
   const c = await waSetup("+14155550609");
   await prisma.toolPermission.update({ where: { employeeId_tool: { employeeId: employee, tool: "send_whatsapp" } }, data: { config: { templates: [{ name: "reminder", language: "en_US", text: "Hi {{1}}." }] } } });

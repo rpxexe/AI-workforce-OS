@@ -771,7 +771,7 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
     },
 
     async replyToConversation({ params, body }, ctx) {
-      return toMessage(await deps.inbox.reply({ ...ctx.tenant, userId: `api:${ctx.key.id}` }, params.id, body.text));
+      return toMessage(await deps.inbox.reply({ ...ctx.tenant, userId: `api:${ctx.key.id}` }, params.id, body.text, body.media));
     },
 
     async listKnowledgeDocuments({ params, query }, { tenant }) {

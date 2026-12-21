@@ -7,7 +7,7 @@
 // Like voice, channels have no logic of their own for answers: `runTurn` writes every reply.
 import { ROLLOUT_INCLUDE, runTurn, servedVersion, type HandoffNotice, type HeldNotice, type SavedNotice, type TurnInput } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
-import { ChannelError, splitText, taggedAddress, type ChannelSender, type DeliveryUpdate, type InboundMessage, type WhatsAppProvider, type WhatsAppTemplateSend } from "@workforce/channels";
+import { ChannelError, splitText, taggedAddress, type ChannelSender, type DeliveryUpdate, type InboundMessage, type OutboundMedia, type WhatsAppProvider, type WhatsAppTemplateSend } from "@workforce/channels";
 import { prisma, type Prisma } from "@workforce/database";
 import { parseDocument } from "@workforce/knowledge";
 import type { MemoryService } from "@workforce/memory";
@@ -60,6 +60,8 @@ export const SESSION_MS = 24 * 60 * 60_000;
 export const RATE_LIMIT_PER_MINUTE = 20;
 /** Characters of a document the customer sends that the employee reads. */
 const DOCUMENT_CHARS = 8000;
+/** WhatsApp's longest caption on an image, video or document. */
+const CAPTION_MAX = 1024;
 
 const LINES = {
   apology: "Sorry, I had trouble answering that. Please try again in a moment.",
@@ -280,7 +282,7 @@ export function channelService(deps: {
     channel: ChannelRow,
     to: string,
     text: string,
-    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The template's category as the provider lists it (broadcasts checked it at create); else looked up here. */ templateCategory?: TemplateCategory; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
+    context: { customerId: string; conversationId?: string; startedAt: number; subject?: string; inReplyTo?: string; fromName?: string; template?: WhatsAppTemplateSend; /** The template's category as the provider lists it (broadcasts checked it at create); else looked up here. */ templateCategory?: TemplateCategory; /** The STOP confirmation itself goes to an opted-out number. */ confirmation?: boolean; /** WhatsApp only: a file by public link, with `text` as its caption. */ media?: OutboundMedia; /** Gets the id of each logged ChannelMessage (broadcasts link their recipient to it). */ onRecorded?: (id: string) => void },
   ) => {
     if (channel.kind === "sms" && !context.confirmation && (await optedOut(channel.organizationId, to, "sms"))) return "The customer has opted out of SMS";
     if (channel.kind === "whatsapp" && context.template && !context.confirmation && (await optedOut(channel.organizationId, to, "whatsapp")))
@@ -291,9 +293,18 @@ export function channelService(deps: {
       channel.kind === "whatsapp" && context.template && billedChannel(channel)
         ? (context.templateCategory ?? (await listedCategory(channel, sender as WhatsAppProvider | null, context.template)) ?? "marketing")
         : undefined;
-    // A template is one message whatever its length: WhatsApp fills it in from the approved text.
-    const parts = context.template ? [text] : splitText(text, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
-    for (const part of parts) {
+    if (context.media && channel.kind !== "whatsapp") return "Files can only be sent on WhatsApp";
+    // A template is one message whatever its length: WhatsApp fills it in from the approved text. A file carries the text as
+    // its caption when it fits (1024 characters; audio takes none), else the text follows in its own messages.
+    const media = context.template ? undefined : context.media;
+    const chunks = (t: string) => splitText(t, CHANNEL_CAPABILITIES[channel.kind as ChannelKind]?.maxChars ?? null);
+    let parts: string[];
+    if (context.template) parts = [text];
+    else if (media && media.kind !== "audio" && text.length <= CAPTION_MAX) parts = [text]; // the file with its caption
+    else if (media) parts = ["", ...(text ? chunks(text) : [])]; // the file alone, then the text
+    else parts = chunks(text);
+    for (const [index, part] of parts.entries()) {
+      const file = index === 0 ? media : undefined;
       const row = await recordMessage(log, {
         organizationId: channel.organizationId,
         workspaceId: channel.workspaceId,
@@ -309,6 +320,7 @@ export function channelService(deps: {
         text: part,
         template: context.template?.name,
         templateCategory,
+        ...(file && { media: [{ kind: file.kind, mimeType: "", ...(file.filename && { filename: file.filename }), note: `Sent from ${file.url}` }] }),
       });
       if (row) context.onRecorded?.(row.id);
       try {
@@ -321,6 +333,7 @@ export function channelService(deps: {
           inReplyTo: context.inReplyTo,
           fromName: context.fromName,
           ...(context.template && { template: context.template }),
+          ...(file && { media: file }),
           ...(channel.kind === "email" && context.conversationId && { replyTo: taggedAddress(channel.address, context.conversationId) }),
           idempotencyKey: row?.id,
         });
@@ -419,7 +432,11 @@ export function channelService(deps: {
      * Delivers a human agent's message to the customer on the conversation's channel. Web chat and test
      * chat read it from the conversation, so there is nothing to send. Returns the error if sending failed.
      */
-    async deliverAgentMessage(conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string; demoLinkId?: string | null }, text: string) {
+    async deliverAgentMessage(
+      conversation: { id: string; employeeId: string; channel: string; title: string; customerId: string; to: string; fromName: string; demoLinkId?: string | null },
+      text: string,
+      media?: OutboundMedia,
+    ) {
       // Test chat and the public API read it from the conversation (the API also through the message.sent webhook).
       // Demo links have no EmployeeChannel and are for trying the employee: people do not reply in them.
       if (conversation.demoLinkId) return "Agents cannot reply in demo chats";
@@ -447,6 +464,7 @@ export function channelService(deps: {
       }
       return send(channel, conversation.to, text, {
         ...context,
+        media,
         fromName: conversation.fromName,
         ...(channel.kind === "email" && { subject: /^re:/i.test(conversation.title) ? conversation.title : `Re: ${conversation.title}` }),
       });

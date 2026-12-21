@@ -48,7 +48,15 @@ export interface ToolServices {
   /** `template`: an approved template (needed outside 24 hours of the customer's last message); `text` is then its filled-in body. */
   sendWhatsApp(
     scope: ServiceScope & { employeeId: string },
-    message: { to: string; text: string; customerId: string; conversationId: string; template?: { name: string; language: string; variables: string[]; contentSid?: string } },
+    message: {
+      to: string;
+      text: string;
+      customerId: string;
+      conversationId: string;
+      template?: { name: string; language: string; variables: string[]; contentSid?: string };
+      /** A file by its public https link; `text` is the caption. */
+      media?: { url: string; kind: "image" | "document" | "video" | "audio"; filename?: string };
+    },
   ): Promise<void>;
   /** The organization's CRM (capture_lead): null when none is connected. Absent where there is none (tests). */
   syncCrm?: CrmSync;

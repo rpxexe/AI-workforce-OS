@@ -716,6 +716,10 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
   {{1}}..., Twilio's Content SID); the model names one and gives the values. Meta and Telnyx send Meta's template object
   with positional body parameters (Telnyx adds `policy: deterministic`); Twilio sends `ContentSid` and `ContentVariables`
   (keys "1", "2"...). The log row keeps the filled-in body; a template is one message, never split.
+- Files (`OutboundMessage.media`: https `url`, `kind` image|document|video|audio, `filename`): Meta and Telnyx send
+  `mediaMessage` (link, caption except audio, filename for documents), Twilio `MediaUrl`. `ChannelService.send` puts text
+  up to 1024 characters in the caption, else sends the file then the text; files are WhatsApp only. Sources: the
+  `send_whatsapp` tool's `files` setting (the model names one), the inbox reply and `/v1` reply (`media`).
 - Send errors: only answers that mean "not sent, try later" are retried twice (1 s, 4 s): HTTP 429, Meta 4, 80007,
   130429, 131016, 131056, Twilio 20429 and 63018. Network errors and 5xx are not, since a retry could send twice,
   except on Telnyx, whose sends carry an `Idempotency-Key` (the outbound log row id). Codes an admin will meet (Meta
@@ -797,7 +801,9 @@ voice: each caller turn and reply is logged to ChannelMessage too (channel "voic
 editor (React Flow, dashboard)  draws and edits a WorkflowDefinition: { nodes: [{ id, type, name, position,
                                 config }], edges: [{ source, target, branch? }] }. Nothing in React runs a step.
 PUT -> WorkflowVersion (append-only)    publish -> validateWorkflow + employee/tool checks -> live pointer
-start (dashboard, API, webhook) -> WorkflowExecution QUEUED at the trigger node
+start (dashboard, API, webhook, schedule) -> WorkflowExecution QUEUED at the trigger node
+schedule: workflow-schedules.ts every minute -> lastDue(every/day/time/timezone) -> start with id sched_<wf>_<due ms>
+          (unique id = started once; more than 15 min late = skipped)
 BullMQ: workflow/run.due per due run -> engine.runOne (claim this run, advance) -> step.sleepUntil; sweep every minute
 without Redis: runner (engine.startRunner, every 1 s, in the API process)
   claim:   UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED): active workflows, due runAt,
@@ -1163,7 +1169,7 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   fields sent inside each change; the whole config is checked with `employeeConfigSchema`), `GET /v1/employees/{id}/settings[?version]`,
   `GET|PUT /v1/employees/{id}/tools` (toolRoutes' `set`: each tool's own schema; not versioned), `GET|PUT /v1/employees/{id}/providers`
   (AI model `llm.model`, voice `tts.voice`; `assertOverrides`; not versioned), `GET /v1/voices` (the workspace's clones),
-  `POST /v1/conversations/{id}/messages` (scope `conversations:reply`: the inbox's own reply, author `api:<key id>`),
+  `POST /v1/conversations/{id}/messages` (scope `conversations:reply`: the inbox's own reply, author `api:<key id>`; optional `media` on WhatsApp),
   `GET /v1/knowledge/sources/{id}/documents`, `DELETE /v1/knowledge/documents/{id}`, `DELETE /v1/knowledge/sources/{id}`
   (knowledgeRoutes' `deleteDocument`/`deleteSource`), and webhook endpoints of the key's workspace: `GET|POST /v1/webhooks`,
   `GET|PATCH|DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` (scopes `webhooks:read`/`webhooks:write`; manage.ts's

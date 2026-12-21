@@ -50,3 +50,25 @@ test("Telnyx sends Meta's template object with a deterministic language policy",
   assert.equal(body.whatsapp_message.type, "template");
   assert.equal(body.whatsapp_message.template.components[0].parameters.length, 2);
 });
+
+test("files: Meta and Telnyx send a link with its caption (a document keeps its name); Twilio sends MediaUrl", async () => {
+  const doc = { url: "https://cdn.example.com/price-list.pdf", kind: "document" as const, filename: "Price list.pdf" };
+  const meta = recorder({ messages: [{ id: "wamid.2" }] });
+  await metaWhatsApp({ accessToken: "t", appSecret: "s", verifyToken: "v", fetch: meta.fetch }).send({ address: "123", to: "+919800000000", text: "Our prices", media: doc });
+  const m = JSON.parse(meta.calls[0]!.body);
+  assert.equal(m.type, "document");
+  assert.deepEqual(m.document, { link: doc.url, caption: "Our prices", filename: "Price list.pdf" });
+
+  const audio = recorder({ messages: [{ id: "wamid.3" }] });
+  await metaWhatsApp({ accessToken: "t", appSecret: "s", verifyToken: "v", fetch: audio.fetch }).send({ address: "123", to: "+919800000000", text: "", media: { url: "https://cdn.example.com/a.mp3", kind: "audio" } });
+  assert.deepEqual(JSON.parse(audio.calls[0]!.body).audio, { link: "https://cdn.example.com/a.mp3" }, "audio takes no caption");
+
+  const telnyx = recorder({ data: { id: "tx-2" } });
+  await telnyxWhatsApp({ apiKey: "k", publicKey: Buffer.alloc(32).toString("base64"), fetch: telnyx.fetch }).send({ address: "+14155550000", to: "+919800000000", text: "Look", media: { url: "https://cdn.example.com/p.jpg", kind: "image" } });
+  assert.deepEqual(JSON.parse(telnyx.calls[0]!.body).whatsapp_message, { type: "image", image: { link: "https://cdn.example.com/p.jpg", caption: "Look" } });
+
+  const twilio = recorder({ sid: "SM2" });
+  await twilioWhatsApp({ accountSid: "AC1", authToken: "t", fetch: twilio.fetch }).send({ address: "+14155550000", to: "+919800000000", text: "Our prices", media: doc });
+  const form = new URLSearchParams(twilio.calls[0]!.body);
+  assert.deepEqual([form.get("MediaUrl"), form.get("Body")], [doc.url, "Our prices"]);
+});

@@ -225,10 +225,11 @@ class _Conversations(_Namespace):
     def resolve(self, conversation_id: str) -> dict:
         return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/resolve", idempotent=True)
 
-    def reply(self, conversation_id: str, text: str, idempotency_key: Optional[str] = None) -> dict:
-        """Replies to the customer as a person (needs conversations:reply); the AI stays silent from then on."""
-        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/messages", body={"text": text}, idempotent=True,
-                                idempotency_key=idempotency_key)
+    def reply(self, conversation_id: str, text: str = "", idempotency_key: Optional[str] = None, media: Optional[dict] = None) -> dict:
+        """Replies to the customer as a person (needs conversations:reply); the AI stays silent from then on.
+        On WhatsApp, media={"url": "https://...", "kind": "image"|"document"|"video"|"audio", "filename"?} sends a file; text is its caption."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/messages", body=_clean({"text": text, "media": media}),
+                                idempotent=True, idempotency_key=idempotency_key)
 
 
 class _Customers(_Namespace):

@@ -69,6 +69,8 @@ const model: AIProvider = {
 const memory = memoryService(model, 5000);
 
 let sent: { to: string; text: string }[] = [];
+/** Every message body sent to Meta, whole. */
+const bodies: Record<string, unknown>[] = [];
 const whatsapp = metaWhatsApp({
   accessToken: "wa-token",
   appSecret: APP_SECRET,
@@ -78,6 +80,7 @@ const whatsapp = metaWhatsApp({
   fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { status?: string; to?: string; text?: { body: string } };
     if (body.status !== "read") sent.push({ to: body.to ?? "", text: body.text?.body ?? "" });
+    bodies.push(body);
     return new Response(JSON.stringify({ success: true, messages: [{ id: `wamid.out-${Date.now()}-${sent.length}` }] }), {
       headers: { "content-type": "application/json" },
     });
@@ -369,6 +372,15 @@ test("WhatsApp: messages to a conversation with people are kept, not answered; t
   const answered = await reply(id, { text: "Hi, this is Sam. Which invoice number?" });
   assert.equal(answered.statusCode, 200, answered.payload);
   assert.deepEqual(sent, [{ to: WA_ID, text: "Hi, this is Sam. Which invoice number?" }]);
+
+  // A file by link, the text as its caption; the transcript keeps the link.
+  const doc = { url: "https://cdn.example.com/invoice-42.pdf", kind: "document", filename: "invoice-42.pdf" };
+  const withFile = await reply(id, { text: "Here it is", media: doc });
+  assert.equal(withFile.statusCode, 200, withFile.payload);
+  assert.deepEqual(bodies.at(-1)?.document, { link: doc.url, caption: "Here it is", filename: "invoice-42.pdf" });
+  const stored = await prisma.conversationMessage.findFirstOrThrow({ where: { conversationId: id, role: "AGENT" }, orderBy: { createdAt: "desc" } });
+  assert.equal(stored.content, `Here it is\n\nFile: invoice-42.pdf ${doc.url}`);
+  assert.equal((await reply(id, { media: { ...doc, url: "http://cdn.example.com/x.pdf" } })).statusCode, 400, "https only");
 });
 
 test("Copilot: a suggestion with summary, memory and next action, logged apart from messages, and its use recorded", async () => {

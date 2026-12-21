@@ -1,5 +1,6 @@
 // Human + AI collaboration: handoff states and triggers, the agents' inbox, the AI Copilot, handoff analytics.
 import { z } from "zod";
+import { WHATSAPP_MEDIA_KINDS } from "./tool.ts";
 import type { ConversationMessage, MessageWindow } from "./conversation.ts";
 import type { MessageSource } from "./knowledge.ts";
 import type { ConversationInsight } from "./insights.ts";
@@ -85,13 +86,24 @@ export const conversationActionSchema = z.discriminatedUnion("action", [
 ]);
 export type ConversationAction = z.infer<typeof conversationActionSchema>;
 
+/** A file a person sends on WhatsApp: WhatsApp fetches it from its public https link. */
+export const agentMediaSchema = z.object({
+  url: z.url({ protocol: /^https$/, error: "Use a public https link" }).max(2000),
+  kind: z.enum(WHATSAPP_MEDIA_KINDS).default("document"),
+  filename: z.string().trim().min(1).max(200).optional(),
+});
+
+export type AgentMedia = z.output<typeof agentMediaSchema>;
+
 export const agentMessageSchema = z.object({
-  text: z.string().trim().min(1, "Write a message").max(4000),
+  /** May be empty when a file is sent: it is then the file's caption. */
+  text: z.string().trim().max(4000).default(""),
+  media: agentMediaSchema.optional(),
   /** The Copilot suggestion the message started from, if any. */
   suggestionId: z.string().min(1).optional(),
   /** The agent's name, shown to the customer in the web chat widget. */
   name: z.string().trim().max(80).optional(),
-});
+}).refine((m) => m.text || m.media, { message: "Write a message", path: ["text"] });
 
 export const analyticsQuerySchema = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
 

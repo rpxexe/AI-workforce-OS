@@ -6,10 +6,11 @@ import {
   type ConversationAction,
   type ConversationMessage,
   type CopilotSuggestion,
+  type AgentMedia,
   type InboxConversation,
   type MessagePage,
 } from "@workforce/shared";
-import { ArrowLeft, ArrowUp, Bot, Phone, PhoneForwarded, type LucideIcon, CornerDownLeft, Hand, RotateCcw, Sparkles, UserRoundCheck, CircleCheck } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bot, Paperclip, Phone, PhoneForwarded, type LucideIcon, CornerDownLeft, Hand, RotateCcw, Sparkles, UserRoundCheck, CircleCheck, X } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
@@ -26,7 +27,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConversationQuality } from "@/components/quality/conversation-quality";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Item, ItemContent, ItemDescription } from "@/components/ui/item";
 import { Markdown } from "@/components/markdown";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -292,11 +296,14 @@ function Composer({
   status: InboxConversation["status"];
   busy: string | undefined;
   latestSuggestion: CopilotSuggestion | undefined;
-  onSend: (text: string, suggestionId: string | undefined, name: string) => Promise<boolean>;
+  onSend: (text: string, suggestionId: string | undefined, name: string, media?: AgentMedia) => Promise<boolean>;
   onSuggest: () => Promise<CopilotSuggestion | undefined>;
 }) {
   const api = useApi();
   const [draft, setDraft] = useState("");
+  /** WhatsApp only: a file WhatsApp fetches from its public link; the text becomes its caption. */
+  const [file, setFile] = useState<AgentMedia>();
+  const [fileForm, setFileForm] = useState<{ open: boolean; url: string; kind: AgentMedia["kind"] }>({ open: false, url: "", kind: "document" });
   const [suggestionId, setSuggestionId] = useState<string>();
   const [tall, setTall] = useState(false);
   /** One line until the text wraps or has a line break; back to one line when emptied. */
@@ -329,13 +336,53 @@ function Composer({
 
   const send = async () => {
     const text = draft.trim();
-    if (!text || busy) return;
-    if (await onSend(text, suggestionId, myName)) {
+    if ((!text && !file) || busy) return;
+    if (await onSend(text, suggestionId, myName, file)) {
       setDraft("");
       setSuggestionId(undefined);
+      setFile(undefined);
       setTall(false);
     }
   };
+
+  const fileButton = channel === "whatsapp" && (
+    <Popover open={fileForm.open} onOpenChange={(open) => setFileForm({ ...fileForm, open })}>
+      <PopoverTrigger asChild>
+        <InputGroupButton type="button" size="icon-sm" variant="ghost" aria-label="Attach a file" disabled={busy !== undefined}>
+          <Paperclip aria-hidden />
+        </InputGroupButton>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="flex w-80 flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="file-url">Public link to the file</Label>
+          <Input id="file-url" placeholder="https://example.com/price-list.pdf" value={fileForm.url} onChange={(e) => setFileForm({ ...fileForm, url: e.target.value })} />
+          <p className="text-xs text-muted-foreground">WhatsApp fetches it from this https link. Your message becomes its caption.</p>
+        </div>
+        <Select value={fileForm.kind} onValueChange={(kind) => setFileForm({ ...fileForm, kind: kind as AgentMedia["kind"] })}>
+          <SelectTrigger aria-label="Kind of file" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="document">Document (PDF and others)</SelectItem>
+            <SelectItem value="image">Image</SelectItem>
+            <SelectItem value="video">Video</SelectItem>
+            <SelectItem value="audio">Audio</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button
+          size="sm"
+          disabled={!/^https:\/\/\S+$/.test(fileForm.url.trim())}
+          onClick={() => {
+            const url = fileForm.url.trim();
+            setFile({ url, kind: fileForm.kind, filename: decodeURIComponent(url.split(/[?#]/)[0]!.split("/").pop() || "") || undefined });
+            setFileForm({ open: false, url: "", kind: "document" });
+          }}
+        >
+          Attach
+        </Button>
+      </PopoverContent>
+    </Popover>
+  );
 
   const copilotButton = (
     <InputGroupButton
@@ -358,7 +405,7 @@ function Composer({
       size="icon-sm"
       variant="default"
       className="ml-auto rounded-full"
-      disabled={busy !== undefined || draft.trim() === ""}
+      disabled={busy !== undefined || (draft.trim() === "" && !file)}
       aria-label="Send"
     >
       {busy === "send" ? <Spinner /> : <ArrowUp aria-hidden />}
@@ -405,17 +452,30 @@ function Composer({
               The textarea stays the first child either way, so it keeps focus when the layout switches. */}
           {!tall ? (
             <>
-              <InputGroupAddon align="inline-start">{copilotButton}</InputGroupAddon>
+              <InputGroupAddon align="inline-start">
+                {copilotButton}
+                {fileButton}
+              </InputGroupAddon>
               <InputGroupAddon align="inline-end">{sendButton}</InputGroupAddon>
             </>
           ) : (
             <InputGroupAddon align="block-end">
               {copilotButton}
+              {fileButton}
               {sendButton}
             </InputGroupAddon>
           )}
         </InputGroup>
       </form>
+      {file && (
+        <Badge variant="secondary" className="max-w-full gap-1">
+          <Paperclip aria-hidden />
+          <span className="truncate">{file.filename ?? file.url}</span>
+          <Button variant="ghost" size="icon-sm" className="size-4" aria-label="Remove the file" onClick={() => setFile(undefined)}>
+            <X aria-hidden />
+          </Button>
+        </Badge>
+      )}
       <p className="text-xs text-muted-foreground">
         {status === "HUMAN_ACTIVE"
           ? "The AI is silent until someone returns the conversation to it."
@@ -531,8 +591,8 @@ export default withWorkspace(function ConversationPage({ workspace }) {
     };
 
     // No success toast: the reply appears in the thread. A failure still toasts, and the box keeps the draft.
-    const send = (text: string, suggestionId: string | undefined, name: string) =>
-      run("send", () => api<InboxConversation>(`${path}/messages`, { method: "POST", body: { text, suggestionId, name } }));
+    const send = (text: string, suggestionId: string | undefined, name: string, media?: AgentMedia) =>
+      run("send", () => api<InboxConversation>(`${path}/messages`, { method: "POST", body: { text, suggestionId, name, media } }));
 
     /** Asks the Copilot; returns its suggestion, or nothing when it failed. */
     const suggest = async (): Promise<CopilotSuggestion | undefined> => {

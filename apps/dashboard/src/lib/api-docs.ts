@@ -668,7 +668,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
               items: [
                 { title: "Hear about handoffs", text: "Subscribe to `human.handoff`: the employee decided a person should help (the customer asked, or a rule matched). Create a ticket in your tool." },
                 { title: "Follow the conversation", text: "`message.received` brings the customer's new messages; `GET /v1/conversations/{id}` has the whole history." },
-                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text (permission `conversations:reply`). It is sent to the customer on their channel, and the AI stays quiet." },
+                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text (permission `conversations:reply`). It is sent to the customer on their channel, and the AI stays quiet. On WhatsApp you can add `media` (an https link and its kind) to send a file." },
                 { title: "Close", text: "`POST /v1/conversations/{id}/resolve` when done; `conversation.completed` confirms it." },
               ],
             },

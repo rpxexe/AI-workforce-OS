@@ -10,6 +10,7 @@ import type { AIProvider, EmbeddingProvider } from "@workforce/ai-provider";
 import { Prisma, prisma } from "@workforce/database";
 import {
   agentMessageSchema,
+  type AgentMedia,
   agentTypingSchema,
   analyticsQuerySchema,
   conversationActionSchema,
@@ -470,8 +471,8 @@ export function inboxRoutes(
   // A human agent's message. Sending takes the conversation over: the AI stays silent from now on.
   app.post(`${conversationPath}/messages`, async (req) => {
     const { scope, conversation } = await scoped(req);
-    const { text, suggestionId, name } = agentMessageSchema.parse(req.body);
-    await reply(scope, conversation, text, suggestionId);
+    const { text, media, suggestionId, name } = agentMessageSchema.parse(req.body);
+    await reply(scope, conversation, text, suggestionId, media);
     presence.touch(conversation.id, name ?? "", false);
     return detail(conversation.id);
   });
@@ -482,7 +483,9 @@ export function inboxRoutes(
     conversation: Prisma.ConversationGetPayload<{ include: typeof listInclude }>,
     text: string,
     suggestionId?: string,
+    media?: AgentMedia,
   ) => {
+    if (media && conversation.channel !== "whatsapp") throw httpError(409, "Files can only be sent in WhatsApp conversations");
     if (!REPLY_CHANNELS.includes(conversation.channel))
       throw httpError(409, conversation.channel === "voice" ? "Phone calls cannot be continued by text. Call the customer back." : "This conversation has no customer to write to.");
     const customer = conversation.customer?.customer;
@@ -504,12 +507,15 @@ export function inboxRoutes(
         demoLinkId: conversation.demoLinkId,
       },
       text,
+      media,
     );
     if (error) throw httpError(502, `The message could not be sent: ${error}`);
 
     const now = new Date();
     const created = await prisma.$transaction(async (tx) => {
-      const message = await tx.conversationMessage.create({ data: { ...within(scope), conversationId: conversation.id, role: "AGENT", content: text, authorId: scope.userId, createdAt: now } });
+      // The transcript keeps the file as a line with its link.
+      const content = media ? [text, `File: ${media.filename ?? media.kind} ${media.url}`].filter(Boolean).join("\n\n") : text;
+      const message = await tx.conversationMessage.create({ data: { ...within(scope), conversationId: conversation.id, role: "AGENT", content, authorId: scope.userId, createdAt: now } });
       await tx.conversation.update({ where: { id: conversation.id }, data: { status: "HUMAN_ACTIVE", updatedAt: now } });
       await tx.conversation.updateMany({ where: { id: conversation.id, assignedTo: null }, data: { assignedTo: scope.userId } });
       const open = { conversationId: conversation.id, endedAt: null };
@@ -529,10 +535,10 @@ export function inboxRoutes(
   };
 
   /** For /v1: the conversation in the caller's workspace (never a regression replay), then the same reply as the inbox. */
-  const replyById = async (scope: { organizationId: string; workspaceId: string; userId: string }, conversationId: string, text: string) => {
+  const replyById = async (scope: { organizationId: string; workspaceId: string; userId: string }, conversationId: string, text: string, media?: AgentMedia) => {
     const conversation = await prisma.conversation.findFirst({ where: { id: conversationId, ...within(scope), ...REAL }, include: listInclude });
     if (!conversation) throw httpError(404, "Conversation not found");
-    return reply(scope, conversation, text);
+    return reply(scope, conversation, text, undefined, media);
   };
 
   // The agent is typing: the web chat widget shows their name and "typing" for a few seconds.

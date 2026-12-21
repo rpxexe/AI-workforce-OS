@@ -90,14 +90,18 @@ export function twilioWhatsApp(options: {
       };
     },
 
-    async send({ address, to, text, template }) {
+    async send({ address, to, text, template, media }) {
       if (template && !template.contentSid) throw new ChannelError(`Template "${template.name}" has no Twilio Content SID in the tool's settings`);
       const { result, attempts } = await withRetries(retry, async () => {
         const form = new URLSearchParams({ From: `whatsapp:${address}`, To: `whatsapp:${to}` });
         if (template?.contentSid) {
           form.set("ContentSid", template.contentSid);
           form.set("ContentVariables", JSON.stringify(Object.fromEntries(template.variables.map((v, i) => [String(i + 1), v]))));
-        } else form.set("Body", text);
+        } else {
+          // Twilio shows Body as the caption of the file.
+          if (text) form.set("Body", text);
+          if (media) form.set("MediaUrl", media.url);
+        }
         if (options.webhookUrl) form.set("StatusCallback", `${options.webhookUrl}?event=status`);
         let res: Response;
         try {

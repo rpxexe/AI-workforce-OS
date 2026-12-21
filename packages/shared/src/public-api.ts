@@ -19,6 +19,7 @@ import { addCallConsentsSchema, NUMBER_HEALTH_LEVELS } from "./numbers.ts";
 import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
 import { variablesSchema } from "./variables.ts";
+import { agentMediaSchema } from "./inbox.ts";
 import { bridgeCallSchema, e164, placeCallSchema } from "./voice.ts";
 import { whatsappInsights, whatsappInsightsQuery } from "./whatsapp-insights.ts";
 
@@ -834,8 +835,10 @@ export const PUBLIC_ROUTES = {
   },
   replyToConversation: {
     method: "POST", path: "/v1/conversations/{id}/messages", scope: "conversations:reply", tag: "Conversations",
-    summary: "Reply to the customer as a person, on the conversation's own channel. Takes the conversation over: the AI stays silent until it is resolved",
-    params: idParams, body: z.object({ text: z.string().trim().min(1).max(4000) }), response: publicMessage, status: 201, idempotent: true,
+    summary: "Reply to the customer as a person, on the conversation's own channel. Takes the conversation over: the AI stays silent until it is resolved. On WhatsApp, `media` sends a file from its public https link with `text` as the caption",
+    params: idParams,
+    body: z.object({ text: z.string().trim().max(4000).default(""), media: agentMediaSchema.optional() }).refine((b) => b.text || b.media, { message: "Write a message", path: ["text"] }),
+    response: publicMessage, status: 201, idempotent: true,
   },
   listKnowledgeDocuments: {
     method: "GET", path: "/v1/knowledge/sources/{id}/documents", scope: "knowledge:read", tag: "Knowledge", summary: "List a knowledge source's documents, newest first",
