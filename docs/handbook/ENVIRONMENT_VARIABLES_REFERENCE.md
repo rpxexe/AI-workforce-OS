@@ -24,7 +24,7 @@ AI Workforce OS (Avoxbot). Verified against the source on 2026-11-30 (commit d46
 |---|---|---|---|---|---|---|---|
 | `API_PORT` | Optional | Port the Fastify API listens on (host is always 0.0.0.0). | Defaults to 4000. | No | apps/api/src/server.ts | Choose. On Render/Railway set it to the platform's port (API_PORT=$PORT on Railway, or 10000 on Render; see deployment chapters). The code does NOT read PORT. | `4000` |
 | `DASHBOARD_ORIGIN` | Required in production | CORS: the only browser origin allowed to call tenant routes (/chat/* allows any). Also used to build links in billing redirects and handoff emails. | Defaults to http://localhost:3000; in production the dashboard's calls are blocked by CORS. | No | apps/api/src/app.ts | The dashboard's public URL, no trailing slash. | `https://app.example.com` |
-| `PUBLIC_URL` | Conditional (voice, WhatsApp, email inbound, Stripe, Inngest, webhooks) | Public https address of the API. Used to build webhook URLs given to phone, WhatsApp, Resend, Stripe, Inngest, and the OpenAPI server URL. | Webhook URLs and signatures are unavailable; voice and WhatsApp cannot be set up; openapi.json has no server URL. | No | apps/api/src/app.ts; apps/api/src/public/routes.ts; packages/channels/src/index.ts | The API's public URL. In development an ngrok https URL for port 4000. | `https://api.example.com` |
+| `PUBLIC_URL` | Conditional (voice, WhatsApp, email inbound, Stripe, webhooks) | Public https address of the API. Used to build webhook URLs given to phone, WhatsApp, Resend, Stripe, and the OpenAPI server URL. | Webhook URLs and signatures are unavailable; voice and WhatsApp cannot be set up; openapi.json has no server URL. | No | apps/api/src/app.ts; apps/api/src/public/routes.ts; packages/channels/src/index.ts | The API's public URL. In development an ngrok https URL for port 4000. | `https://api.example.com` |
 | `TRUST_PROXY` | Optional (set behind a proxy) | Lets Fastify read the client IP from X-Forwarded-For so API-key IP allowlists see the real caller. | req.ip is the proxy's address; IP allowlists on API keys will not match. | No | apps/api/src/app.ts | "true" on Render/Railway/Fly (all sit behind a proxy), or a comma list of proxy ranges. | `true` |
 
 ## Core: dashboard
@@ -74,12 +74,11 @@ Sign-in emails (confirm an address, reset a password, invitations) go through `R
 | `DEEPGRAM_API_KEY / DEEPGRAM_MODEL` | Conditional (live calls on platform speech) | Speech-to-text for calls and WhatsApp voice notes. | STT off: calls cannot be answered on platform speech; voice notes "Not transcribed". | No | packages/stt/src/index.ts | console.deepgram.com | `(key) / nova-3` |
 | `ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID / ELEVENLABS_MODEL` | Conditional | Text-to-speech for calls. | TTS off. | No | packages/tts/src/index.ts | elevenlabs.io/app/settings/api-keys | `(key) / (voice id) / eleven_flash_v2_5` |
 
-## Background jobs (Inngest)
+## Background jobs (BullMQ on Redis)
 
 | Variable | Required | Purpose | If missing | Browser | Read by | How to obtain | Example |
 |---|---|---|---|---|---|---|---|
-| `INNGEST_DEV` | Optional (development) | Use the local Inngest dev server (pnpm inngest:dev). | With INNGEST_EVENT_KEY also empty, jobs run in-process (lost on restart). | No | apps/api/src/app.ts | Set 1 locally only. | `1` |
-| `INNGEST_EVENT_KEY / INNGEST_SIGNING_KEY` | Recommended in production | Durable jobs on Inngest Cloud; functions served at PUBLIC_URL/api/inngest. | Jobs in-process: 1 s workflow polling, 5 s webhook timer, no daily improvement analysis. | No | apps/api/src/app.ts; Inngest SDK (signing key) | app.inngest.com > your app > Event Keys / Signing Key; then sync PUBLIC_URL/api/inngest. | `(event key) / signkey-prod-xxxx` |
+| `REDIS_URL` | Recommended in production | Background jobs on BullMQ (retries, sleeps, schedules, per-customer order that survive restarts) and state API instances share (live dashboard events, rate limits, widget presence, model cooldowns). The Redis must keep its data: persistence on, `maxmemory-policy noeviction`. | Jobs run inside the API process (a restart loses work in flight) and every instance keeps its own state, so only one API instance is safe. | No | apps/api/src/app.ts; apps/api/src/jobs.ts; apps/api/src/shared.ts | A Redis 6.2+ service that keeps its data (e.g. a Redis service on Railway); avoid serverless Redis billed per command, BullMQ polls all the time. | `redis://default:PASSWORD@HOST:6379` |
 
 ## WhatsApp
 
@@ -118,12 +117,6 @@ Production: the dashboard and the API must be on custom domains under one regist
 | `PLATFORM_AUTH_KEY` | Required to use the platform area | Seals platform admins' authenticator (TOTP) secrets with AES-256-GCM. Separate from AI_CREDENTIALS_KEY. | Under 32 characters counts as unset: every /platform/auth route answers 503 and the CLI refuses to run. Losing it means every admin re-enrolls (platform:reset-2fa). | No | apps/api/src/platform/auth.ts; apps/api/src/platform/cli.ts | Generate: openssl rand -base64 32. | `(32+ random characters: openssl rand -base64 32)` |
 | `PLATFORM_AUTH_KEY_PREVIOUS` | Optional (rotation only) | Old key during rotation; a secret that opens only with it is sealed again with the new key at that admin's next sign-in. | No rotation. Leave empty (or remove) when not rotating. | No | apps/api/src/platform/auth.ts | The previous PLATFORM_AUTH_KEY. Remove once every admin has signed in. | `(old key)` |
 
-## Present but unused
-
-| Variable | Required | Purpose | If missing | Browser | Read by | How to obtain | Example |
-|---|---|---|---|---|---|---|---|
-| `REDIS_URL` | Not used | Reserved for future workers. | Nothing. | No | (nothing reads it) | Skip in production. | `redis://localhost:6379` |
-
 ## Scripts and tests only
 
 | Variable | Required | Purpose | If missing | Browser | Read by | How to obtain | Example |
@@ -135,7 +128,7 @@ Production: the dashboard and the API must be on custom domains under one regist
 ## Not in the code
 
 - No `PORT` (the API reads `API_PORT`; it binds 0.0.0.0), no `HOST`, no `NODE_ENV` checks, no JWT secret (the sign-in token key is in the database, sealed with `BETTER_AUTH_SECRET`), no storage variables (object storage is per organization in Settings > Storage).
-- `REDIS_URL` is in `.env.example` but nothing reads it.
+- No `INNGEST_*` variables: background jobs moved from Inngest to BullMQ on 2026-12-08 (`REDIS_URL` above).
 
 ## Development example
 
@@ -148,7 +141,7 @@ BETTER_AUTH_SECRET=<openssl rand -base64 32>
 OPENROUTER_API_KEY=sk-or-v1-xxxxxxxx
 AI_CREDENTIALS_KEY=<openssl rand -base64 32>
 # PUBLIC_URL=https://<random>.ngrok-free.app   (webhooks/calls only)
-# INNGEST_DEV=1                                 (with pnpm inngest:dev)
+# REDIS_URL=redis://localhost:6379              (docker compose; jobs run in process without it)
 ```
 
 ## Production example (API)
@@ -164,8 +157,7 @@ RESEND_API_KEY=re_xxxxxxxx
 RESEND_FROM=Name <hello@example.com>
 OPENROUTER_API_KEY=sk-or-v1-xxxxxxxx
 AI_CREDENTIALS_KEY=<32+ random characters from the secret store>
-INNGEST_EVENT_KEY=xxxxxxxx
-INNGEST_SIGNING_KEY=signkey-prod-xxxxxxxx
+REDIS_URL=redis://default:PASSWORD@HOST:6379
 # optional: AUTH_GOOGLE_*, STRIPE_*, BILLING_*, TWILIO_*/TELNYX_*, DEEPGRAM_*, ELEVENLABS_*, META_*
 ```
 
@@ -177,4 +169,4 @@ NEXT_PUBLIC_API_URL=https://api.example.com
 
 ## Staging
 
-Separate `BETTER_AUTH_SECRET`, separate Neon project/branch, Stripe sandbox keys, Inngest branch environment and a separate `AI_CREDENTIALS_KEY`. Never run `pnpm test` against staging or production databases.
+Separate `BETTER_AUTH_SECRET`, separate Neon project/branch, Stripe sandbox keys, a separate Redis (or database number) and a separate `AI_CREDENTIALS_KEY`. Never run `pnpm test` against staging or production databases.
