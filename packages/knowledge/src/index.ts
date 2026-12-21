@@ -68,7 +68,7 @@ export async function processDocument(
         id: randomUUID(),
       }));
       if (chunks.length === 0)
-        throw new EmptyDocument("No text was found in this file. Scanned or image-only documents cannot be read yet.");
+        throw new EmptyDocument("No text was found in this file. Scanned PDF pages are read by OCR: if this is a scan, try a sharper copy.");
       const vectors = await embedAll(
         embedder,
         chunks.map((c) => c.content),

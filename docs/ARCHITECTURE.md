@@ -439,6 +439,7 @@ GET   .../customers/:customerId/export          admin; JSON attachment: profile,
 ```
 upload -> KnowledgeDocument (PENDING) -> processDocument(), in the background:
   parse.ts   text per file type (unpdf for PDF, by page; mammoth for DOCX; CSV keeps its header)
+             (a PDF page with under 20 letters is a scan: its images, top first, are read by tesseract.js, English, first 100 pages)
   chunk.ts   passages of up to 1200 characters with 150 of overlap; CSV chunks are whole rows
   embedder   EmbeddingProvider.embed(), 64 passages per call
   one transaction replaces the document's chunks and embeddings -> READY (or FAILED + reason)

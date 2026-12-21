@@ -14,6 +14,7 @@
     "fflate": "^0.8.4",
     "mammoth": "^1.13.0",
     "read-excel-file": "^9.3.20",
+    "tesseract.js": "^7.0.0",
     "unpdf": "^2.2.1"
   }
 }

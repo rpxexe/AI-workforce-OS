@@ -1,5 +1,6 @@
 // No database: run with `node --test packages/knowledge/src/parse.test.ts`.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { knowledgeKindOf } from "@workforce/shared";
 import { strToU8, zipSync } from "fflate";
@@ -112,4 +113,12 @@ test("the new extensions are recognized", () => {
 test("an impossible numeric entity stays as text instead of failing the page", async () => {
   const [section] = await parseDocument("html", utf8("<p>a &#99999999; b &#xFFFFFFFF; c</p>"));
   assert.equal(section?.text, "a &#99999999; b &#xFFFFFFFF; c");
+});
+
+test("a scanned PDF (pages that are only images) is read by OCR, page by page", { timeout: 120_000 }, async () => {
+  // Two pages, each one grayscale image of printed text and no text layer.
+  const sections = await parseDocument("pdf", new Uint8Array(readFileSync(new URL("./scanned.pdf", import.meta.url))));
+  assert.deepEqual(sections.map((s) => s.page), [1, 2]);
+  assert.match(sections[0]!.text, /Gold plan costs 1299 rupees/);
+  assert.match(sections[1]!.text, /Refunds are given within 7 days/);
 });
