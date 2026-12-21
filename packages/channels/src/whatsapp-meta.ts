@@ -6,6 +6,7 @@ import {
   ChannelError,
   errorText,
   countVariables,
+  mediaMessage,
   readLimited,
   templateCategoryOf,
   templateComponents,
@@ -204,7 +205,7 @@ export function metaWhatsApp(options: {
       return { messages, statuses };
     },
 
-    async send({ address, to, text, template }) {
+    async send({ address, to, text, template, media }) {
       const { result, attempts } = await withRetries(retry, async () => {
         const data = await graph(`${address}/messages`, {
           messaging_product: "whatsapp",
@@ -212,7 +213,9 @@ export function metaWhatsApp(options: {
           to: to.replace(/^\+/, ""),
           ...(template
             ? { type: "template", template: { name: template.name, language: { code: template.language }, components: templateComponents(template.variables) } }
-            : { type: "text", text: { preview_url: false, body: text } }),
+            : media
+              ? mediaMessage(media, text)
+              : { type: "text", text: { preview_url: false, body: text } }),
         });
         const id = (data?.messages as { id?: string }[] | undefined)?.[0]?.id;
         if (!id) throw new ChannelError("WhatsApp accepted the message but returned no id");

@@ -2050,7 +2050,12 @@ export type ListVoicesResult = {
 };
 
 export type ReplyToConversationBody = {
-  text: string;
+  text?: string;
+  media?: {
+    url: string;
+    kind?: "image" | "document" | "video" | "audio";
+    filename?: string;
+  };
 };
 
 export type ReplyToConversationResult = {

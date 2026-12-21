@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/states";
 import { useApiQuery } from "@/lib/api";
-import { DEFAULT_LEAD_FIELDS, unavailableWorkflowIds, type ToolDraft } from "./tool-config.ts";
+import { DEFAULT_LEAD_FIELDS, unavailableWorkflowIds, type ToolDraft, type WaFile } from "./tool-config.ts";
 
 type Props = { workspaceId: string; d: ToolDraft; update: (patch: Partial<ToolDraft>) => void; disabled: boolean; invalid: boolean };
 
@@ -120,6 +120,7 @@ function SmsSettings({ workspaceId, d, update, disabled, invalid }: Props) {
 
 function WhatsAppSettings({ d, update, disabled, invalid }: Props) {
   const set = (i: number, patch: Partial<ToolDraft["waTemplates"][number]>) => update({ waTemplates: d.waTemplates.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
+  const setFile = (i: number, patch: Partial<WaFile>) => update({ waFiles: d.waFiles.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
   return (
     <>
       <p className="text-xs font-medium">Approved templates</p>
@@ -142,6 +143,36 @@ function WhatsAppSettings({ d, update, disabled, invalid }: Props) {
       <Button variant="outline" size="sm" className="self-start" disabled={disabled || d.waTemplates.length >= 20} onClick={() => update({ waTemplates: [...d.waTemplates, { name: "", language: "en", text: "", contentSid: "" }] })}>
         <Plus aria-hidden />
         Add template
+      </Button>
+      <p className="text-xs font-medium">Files</p>
+      <p className="text-xs text-muted-foreground">
+        Brochures, price lists or pictures the employee may send by name, within 24 hours of the customer&apos;s last message. WhatsApp fetches each from its
+        public https link.
+      </p>
+      {d.waFiles.map((f, i) => (
+        <Item key={i} variant="outline" className="flex-col items-stretch gap-2 sm:max-w-sm">
+          <Input aria-label="File name" placeholder="Price list" value={f.name} onChange={(e) => setFile(i, { name: e.target.value })} disabled={disabled} aria-invalid={invalid} />
+          <Input aria-label="Public link" placeholder="https://example.com/price-list.pdf" value={f.url} onChange={(e) => setFile(i, { url: e.target.value })} disabled={disabled} aria-invalid={invalid} className="font-mono text-sm" />
+          <Select value={f.kind} onValueChange={(kind) => setFile(i, { kind: kind as WaFile["kind"] })} disabled={disabled}>
+            <SelectTrigger aria-label="Kind of file" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="document">Document (PDF and others)</SelectItem>
+              <SelectItem value="image">Image</SelectItem>
+              <SelectItem value="video">Video</SelectItem>
+              <SelectItem value="audio">Audio</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button variant="ghost" size="sm" className="self-end" disabled={disabled} onClick={() => update({ waFiles: d.waFiles.filter((_, j) => j !== i) })}>
+            <Trash2 aria-hidden />
+            Remove
+          </Button>
+        </Item>
+      ))}
+      <Button variant="outline" size="sm" className="self-start" disabled={disabled || d.waFiles.length >= 20} onClick={() => update({ waFiles: [...d.waFiles, { name: "", url: "", kind: "document" }] })}>
+        <Plus aria-hidden />
+        Add file
       </Button>
     </>
   );

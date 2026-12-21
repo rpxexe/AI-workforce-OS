@@ -672,7 +672,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
                 { title: "Hear about handoffs", text: "Subscribe to `human.handoff`: the employee decided a person should help (the customer asked, or a rule matched). Create a ticket in your tool." },
                 { title: "Follow the conversation", text: "`message.received` brings the customer's new messages; `GET /v1/conversations/{id}` has the whole history." },
                 { title: "Take it over", text: "`POST /v1/conversations/{id}/take-over` silences the AI at once, or `POST /v1/conversations/{id}/assign` with an agent's email gives it to a member of your organization (`email: null` puts it back in the queue). Permission `conversations:reply`." },
-                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text. It is sent to the customer on their channel, and the AI stays quiet." },
+                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text. It is sent to the customer on their channel, and the AI stays quiet. On WhatsApp you can add `media` (an https link and its kind) to send a file." },
                 { title: "Close or hand back", text: "`POST /v1/conversations/{id}/resolve` when done (`conversation.completed` confirms it), or `POST /v1/conversations/{id}/return-to-ai` to let the AI answer the next message." },
               ],
             },

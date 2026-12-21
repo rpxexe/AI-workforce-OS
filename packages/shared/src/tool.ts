@@ -1,6 +1,9 @@
 // The tools AI employees can use, and the settings an admin gives each one.
 import { z } from "zod";
 
+/** What WhatsApp can carry as a file: shown as a picture, a video, a voice/audio clip or a downloadable document. */
+export const WHATSAPP_MEDIA_KINDS = ["image", "document", "video", "audio"] as const;
+
 export const TOOL_NAMES = [
   "calendar_book_meeting",
   "send_email",
@@ -98,6 +101,17 @@ export const toolConfigSchemas = {
           text: z.string().trim().min(1, "Paste the template's text").max(1024),
           /** Twilio only: the approved Content template's SID (HX...). */
           contentSid: z.string().trim().regex(/^HX[0-9a-f]{32}$/, "Twilio Content SIDs start with HX").optional(),
+        }),
+      )
+      .max(20)
+      .default([]),
+    /** Files the employee may send by name: WhatsApp fetches each from its public https link. */
+    files: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1, "Name the file").max(100),
+          url: z.url({ protocol: /^https$/, error: "Use a public https link" }).max(2000),
+          kind: z.enum(WHATSAPP_MEDIA_KINDS).default("document"),
         }),
       )
       .max(20)

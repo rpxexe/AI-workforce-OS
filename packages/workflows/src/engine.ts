@@ -206,7 +206,8 @@ export function createWorkflowEngine(deps: EngineDeps, options: { onDue?: (execu
     },
 
     /** Starts a run of the workflow's published version. The caller has authorized `scope`. */
-    async start(scope: Scope, workflowId: string, input: Record<string, unknown>, startedBy: string) {
+    /** `id`: a fixed run id, so a second start of the same run (another process, a retry) fails on the unique key. */
+    async start(scope: Scope, workflowId: string, input: Record<string, unknown>, startedBy: string, id?: string) {
       const workflow = await prisma.workflow.findFirst({ where: { id: workflowId, ...scope, deletedAt: null }, include: { publishedVersion: true } });
       if (!workflow) throw new WorkflowStartError("Workflow not found", 404);
       if (workflow.status !== "ACTIVE" || !workflow.publishedVersion)
@@ -218,6 +219,7 @@ export function createWorkflowEngine(deps: EngineDeps, options: { onDue?: (execu
       if (refused) throw new WorkflowStartError(refused, 402);
       const execution = await prisma.workflowExecution.create({
         data: {
+          ...(id && { id }),
           ...scope,
           workflowId,
           versionId: workflow.publishedVersion.id,

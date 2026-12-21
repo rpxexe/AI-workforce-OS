@@ -52,7 +52,17 @@ export type OutboundMessage = {
   idempotencyKey?: string;
   /** WhatsApp only: an approved template sent instead of free text; `text` is then its filled-in body, kept for the log. */
   template?: WhatsAppTemplateSend;
+  /** WhatsApp only: a file the provider fetches from its public https link; `text` is its caption (none for audio). */
+  media?: OutboundMedia;
 };
+
+export type OutboundMedia = { url: string; kind: "image" | "document" | "video" | "audio"; filename?: string };
+
+/** The media part of a send in Meta's format (Telnyx takes the same): audio takes no caption, only documents a filename. */
+export const mediaMessage = ({ url, kind, filename }: OutboundMedia, caption: string) => ({
+  type: kind,
+  [kind]: { link: url, ...(kind !== "audio" && caption && { caption }), ...(kind === "document" && filename && { filename }) },
+});
 
 /** An approved WhatsApp template and its body values, in order ({{1}}, {{2}}...). */
 export type WhatsAppTemplateSend = { name: string; language: string; variables: string[]; /** Twilio's Content SID. */ contentSid?: string };

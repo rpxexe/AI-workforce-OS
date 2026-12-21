@@ -6,6 +6,7 @@
 //   workflow/run.due              advance a workflow run; sleeps until its next step is due
 //   handoff/email.send            email the escalation contact that a conversation was handed to people (retried)
 //   workflow-sweep (cron, 1 min)  hands due workflow runs to workflow/run.due (lost events, crashed runners)
+//   workflow-schedules (cron, 1 min) starts workflows whose trigger is a schedule, once per due time (fixed run id)
 //   evaluation/requested          grade a conversation with the workspace's evaluators (the evaluation worker)
 //   evaluation/dataset.run        replay a regression dataset against an employee version and grade each case
 //   evaluation-sweep (cron, 5 min) queues evaluations of conversations that went quiet

@@ -2,7 +2,9 @@ import type { KnowledgeKind } from "@workforce/shared";
 import { unzipSync } from "fflate";
 import mammoth from "mammoth";
 import readXlsxFile from "read-excel-file/node";
-import { extractText, getDocumentProxy } from "unpdf";
+import { tmpdir } from "node:os";
+import { createWorker, type Worker } from "tesseract.js";
+import { extractImages, extractText, getDocumentProxy } from "unpdf";
 
 /** A stretch of a document's text. `header` (CSV column names) is repeated on every chunk cut from it. */
 export type Section = { text: string; page?: number; header?: string };
@@ -76,6 +78,38 @@ function checkUnpackedSize(bytes: Uint8Array, what: string) {
   if (total > MAX_UNPACKED) throw new Error(`This file is too large once unpacked (over ${MAX_UNPACKED / 1024 / 1024} MB of content)`);
 }
 
+/** A PDF page with fewer letters than this is taken as scanned, and its images are read by OCR. */
+const SCANNED_BELOW = 20;
+/** OCR takes a second or more a page, so a long scanned file is read only this far. */
+const OCR_PAGES = 100;
+/** Images smaller than this (logos, icons) are not worth reading. */
+const OCR_MIN_SIDE = 100;
+
+/**
+ * Reads the text of scanned pages from their images, top of the page first, filling in `text`.
+ * shortcut: English only (Tesseract's eng data, fetched once from its CDN into the temp folder); add languages
+ * (e.g. hin) when customers upload scans in them.
+ */
+async function ocrPages(pdf: Awaited<ReturnType<typeof getDocumentProxy>>, pages: Section[]) {
+  let worker: Worker | undefined;
+  try {
+    for (const page of pages.slice(0, OCR_PAGES)) {
+      const images = (await extractImages(pdf, page.page!, { format: "png" }))
+        .filter((img) => img.width >= OCR_MIN_SIDE && img.height >= OCR_MIN_SIDE)
+        // PDF space starts at the bottom left: the higher an image's top edge, the earlier it is read.
+        .sort((a, b) => b.bounds.y + b.bounds.height - (a.bounds.y + a.bounds.height));
+      const texts = [];
+      for (const img of images) {
+        worker ??= await createWorker("eng", undefined, { cachePath: tmpdir() });
+        texts.push((await worker.recognize(Buffer.from(img.data))).data.text.trim());
+      }
+      page.text = texts.filter(Boolean).join("\n\n");
+    }
+  } finally {
+    await worker?.terminate();
+  }
+}
+
 /** Extracts the text of an uploaded file. Throws if the file cannot be read as its kind. */
 export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Promise<Section[]> {
   switch (kind) {
@@ -125,7 +159,10 @@ export async function parseDocument(kind: KnowledgeKind, bytes: Uint8Array): Pro
       // unpdf takes ownership of the array it is given, so it gets a copy.
       const pdf = await getDocumentProxy(new Uint8Array(bytes));
       const { text } = await extractText(pdf, { mergePages: false });
-      return text.map((pageText, i) => ({ text: pageText, page: i + 1 }));
+      const pages: Section[] = text.map((pageText, i) => ({ text: pageText, page: i + 1 }));
+      const scanned = pages.filter((p) => p.text.replace(/\s/g, "").length < SCANNED_BELOW);
+      if (scanned.length > 0) await ocrPages(pdf, scanned);
+      return pages;
     }
   }
 }

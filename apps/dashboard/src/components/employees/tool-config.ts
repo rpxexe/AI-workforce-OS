@@ -10,6 +10,8 @@ export const unavailableWorkflowIds = (selected: string[], available: string[]) 
 export type DltTemplate = { name: string; templateId: string; text: string };
 /** An approved WhatsApp template; `contentSid` only for Twilio. */
 export type WaTemplate = { name: string; language: string; text: string; contentSid: string };
+/** A file the employee may send on WhatsApp, from its public https link. */
+export type WaFile = { name: string; url: string; kind: "image" | "document" | "video" | "audio" };
 
 /** Every tool's settings in form shape; each tool reads only its own part. */
 export type ToolDraft = {
@@ -23,6 +25,7 @@ export type ToolDraft = {
   senderId: string;
   templates: DltTemplate[];
   waTemplates: WaTemplate[];
+  waFiles: WaFile[];
   fields: string;
   webhookUrl: string;
   sheetUrl: string;
@@ -44,6 +47,7 @@ export const emptyToolDraft = (): ToolDraft => ({
   senderId: "",
   templates: [],
   waTemplates: [],
+  waFiles: [],
   fields: "",
   webhookUrl: "",
   sheetUrl: "",
@@ -64,6 +68,7 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
     phoneNumberId?: string;
     dlt?: { entityId: string; senderId: string; templates: DltTemplate[] };
     templates?: { name: string; language?: string; text: string; contentSid?: string }[];
+    files?: WaFile[];
     fields?: string[];
     webhookUrl?: string;
     column?: string;
@@ -83,7 +88,11 @@ export function fromConfig(name: ToolName, config: Config): ToolDraft {
     case "schedule_callback":
       return { ...d, phoneNumberId: c.phoneNumberId ?? "" };
     case "send_whatsapp":
-      return { ...d, waTemplates: (c.templates ?? []).map((t) => ({ name: t.name, language: t.language ?? "en", text: t.text, contentSid: t.contentSid ?? "" })) };
+      return {
+        ...d,
+        waTemplates: (c.templates ?? []).map((t) => ({ name: t.name, language: t.language ?? "en", text: t.text, contentSid: t.contentSid ?? "" })),
+        waFiles: c.files ?? [],
+      };
     case "capture_lead":
       return { ...d, fields: (c.fields ?? []).join("\n"), webhookUrl: c.webhookUrl ?? "" };
     case "sheets_lookup":
@@ -115,6 +124,7 @@ export function toConfig(name: ToolName, d: ToolDraft): Config {
       // An empty Content SID is left out rather than sent as "" (only Twilio needs one).
       return {
         templates: d.waTemplates.map((t) => ({ name: t.name.trim(), language: t.language.trim() || "en", text: t.text.trim(), ...(t.contentSid.trim() && { contentSid: t.contentSid.trim() }) })),
+        ...(d.waFiles.length > 0 && { files: d.waFiles.map((f) => ({ name: f.name.trim(), url: f.url.trim(), kind: f.kind })) }),
       };
     case "capture_lead": {
       const webhookUrl = d.webhookUrl.trim();
