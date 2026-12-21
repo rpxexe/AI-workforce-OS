@@ -11,7 +11,7 @@ const GROUPS: { icon: LucideIcon; title: string; text: string; names: string[] }
   { icon: Mail, title: "Email", text: "Send from your own domain and provider.", names: ["Resend", "SendGrid", "Amazon SES", "SMTP"] },
   { icon: HardDrive, title: "Storage", text: "Keep knowledge files in your own bucket.", names: ["Amazon S3", "Cloudflare R2", "Google Cloud", "Azure Blob"] },
   { icon: CalendarDays, title: "Calendar", text: "A calendar built into Avoxbot that your employees book into.", names: [] },
-  { icon: Webhook, title: "Your systems", text: "Call your APIs from a conversation and get signed webhooks back.", names: ["REST API", "Webhooks", "TypeScript SDK (coming to npm)"] },
+  { icon: Webhook, title: "Your systems", text: "Call your APIs from a conversation and get signed webhooks back.", names: ["REST API", "Webhooks", "SDKs", "MCP"] },
 ];
 
 export function Integrations() {

@@ -97,7 +97,8 @@ type ListRow = Awaited<ReturnType<typeof prisma.callList.findFirstOrThrow>>;
 
 const emptyCounts = () => Object.fromEntries(CALL_ENTRY_STATUSES.map((s) => [s, 0])) as Record<CallEntryStatus, number>;
 
-async function summariesOf(scope: Tenant, lists: ListRow[], minutePriceUsd: number | null): Promise<CallListSummary[]> {
+/** Lists with their contacts counted per status (and the call-list.completed webhook's data). */
+export async function callListSummaries(scope: Tenant, lists: ListRow[], minutePriceUsd: number | null): Promise<CallListSummary[]> {
   const [nameOf, groups, spend] = await Promise.all([
     employeeNames(scope, lists.map((l) => l.employeeId)),
     prisma.callListEntry.groupBy({ by: ["callListId", "status"], where: { callListId: { in: lists.map((l) => l.id) } }, _count: { _all: true } }),
@@ -211,7 +212,7 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const entries = await prisma.callListEntry.findMany({ where: { callListId: id }, orderBy: { row: "asc" } });
     const previousIds = entries.flatMap((e) => (e.previousCallId ? [e.previousCallId] : []));
     const [[summary], previous, hours] = await Promise.all([
-      summariesOf(scope, [list], minutePrice()),
+      callListSummaries(scope, [list], minutePrice()),
       previousIds.length > 0 ? prisma.call.findMany({ where: { id: { in: previousIds }, ...within(scope) }, select: { id: true, createdAt: true } }) : [],
       list.status === "RUNNING" ? ((list.window as WorkingHours | null) ?? publishedHours(list.employeeId)) : null,
     ]);
@@ -309,15 +310,17 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
     const scope = within(await inWorkspace(member(req), workspaceId));
     // shortcut: newest 100 lists only, add a cursor when a workspace keeps more
     const lists = await prisma.callList.findMany({ where: scope, orderBy: { createdAt: "desc" }, take: 100 });
-    return summariesOf(scope, lists, minutePrice());
+    return callListSummaries(scope, lists, minutePrice());
   });
 
   app.post("/workspaces/:workspaceId/call-lists/estimate", async (req): Promise<CallListEstimate> => {
     const { workspaceId } = workspaceParams.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
     const { calls, maxAttempts } = estimateCallListSchema.parse(req.body);
-    return estimateOf(scope, calls, maxAttempts, minutePrice());
+    return estimate(scope, calls, maxAttempts);
   });
+
+  const estimate = (scope: Tenant, calls: number, maxAttempts: number) => estimateOf(scope, calls, maxAttempts, minutePrice());
 
   app.post("/workspaces/:workspaceId/call-lists/:id/entries", async (req, reply): Promise<AddCallListRowsResult> => {
     const { workspaceId, id } = listParams.parse(req.params);
@@ -329,12 +332,15 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
   app.patch("/workspaces/:workspaceId/call-lists/:id", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
     const scope = within(await inWorkspace(admin(req), workspaceId));
-    const body = updateCallListSchema.parse(req.body);
+    return update(scope, id, updateCallListSchema.parse(req.body));
+  });
+
+  const update = async (scope: Tenant, id: string, body: z.infer<typeof updateCallListSchema>): Promise<CallListDetail> => {
     if (body.budgetUsd != null && minutePrice() === null) throw httpError(400, NO_PRICE);
     await findList(scope, id);
-    if (body.budgetUsd !== undefined) await prisma.callList.updateMany({ where: { id, ...scope }, data: { budgetUsd: body.budgetUsd } });
+    if (body.budgetUsd !== undefined) await prisma.callList.updateMany({ where: { id, ...within(scope) }, data: { budgetUsd: body.budgetUsd } });
     return detailOf(scope, id);
-  });
+  };
 
   app.get("/workspaces/:workspaceId/call-lists/:id", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
@@ -385,7 +391,10 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
   // Not-reached and failed rows go back in the queue; a completed list runs again.
   app.post("/workspaces/:workspaceId/call-lists/:id/retry", async (req): Promise<CallListDetail> => {
     const { workspaceId, id } = listParams.parse(req.params);
-    const scope = within(await inWorkspace(admin(req), workspaceId));
+    return retry(within(await inWorkspace(admin(req), workspaceId)), id);
+  });
+
+  const retry = async (scope: Tenant, id: string): Promise<CallListDetail> => {
     const list = await findList(scope, id);
     if (list.status === "CANCELED") throw httpError(409, "A canceled list cannot run again");
     await prisma.$transaction([
@@ -393,19 +402,22 @@ export function callListRoutes(app: FastifyInstance, authenticate: Authenticate,
       prisma.callList.updateMany({ where: { id, status: "COMPLETED" }, data: { status: "RUNNING", completedAt: null } }),
     ]);
     return detailOf(scope, id);
-  });
+  };
 
   // The list and its rows go; the calls it placed stay in the call log.
   app.delete("/workspaces/:workspaceId/call-lists/:id", async (req, reply) => {
     const { workspaceId, id } = listParams.parse(req.params);
-    const scope = within(await inWorkspace(admin(req), workspaceId));
-    await findList(scope, id);
-    const { count } = await prisma.callList.deleteMany({ where: { id, ...scope, status: { not: "RUNNING" } } });
-    if (count === 0) throw httpError(409, "Pause or cancel the list before deleting it");
+    await remove(within(await inWorkspace(admin(req), workspaceId)), id);
     return reply.code(204).send();
   });
 
+  const remove = async (scope: Tenant, id: string) => {
+    await findList(scope, id);
+    const { count } = await prisma.callList.deleteMany({ where: { id, ...within(scope), status: { not: "RUNNING" } } });
+    if (count === 0) throw httpError(409, "Pause or cancel the list before deleting it");
+  };
+
   /** The same actions for the public API; the caller has authorized the tenant ids. */
-  return { create, get: (scope: Tenant, id: string) => detailOf(scope, id), start, pause, cancel };
+  return { create, get: (scope: Tenant, id: string) => detailOf(scope, id), start, pause, cancel, retry, update, remove, estimate };
 }
 export type CallListActions = ReturnType<typeof callListRoutes>;

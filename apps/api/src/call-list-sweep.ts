@@ -231,6 +231,11 @@ export async function runCallLists(place: PlaceFn, log: Log, { now = new Date(),
           placed++;
         } catch (err) {
           const message = err instanceof Error ? err.message : "The call could not be placed";
+          // Every line of the plan is in use: the row waits for the next round.
+          if ((err as { statusCode?: number }).statusCode === 429) {
+            await prisma.callListEntry.update({ where: { id: entry.id }, data: { status: "PENDING", claimedAt: null, attempts: entry.attempts, retryAt: entry.retryAt } });
+            break;
+          }
           if (pausesList(err)) {
             // The row goes back untouched; the list waits for a person to fix the cause and resume it.
             await prisma.callListEntry.update({ where: { id: entry.id }, data: { status: "PENDING", claimedAt: null, attempts: entry.attempts, retryAt: entry.retryAt } });

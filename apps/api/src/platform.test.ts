@@ -20,6 +20,7 @@ import {
   type PlatformUsage,
   type PlatformSessionInfo,
   type Workspace,
+  PLANS,
 } from "@workforce/shared";
 import { queueDueEvaluations } from "@workforce/evaluation-worker";
 import { buildApp } from "./app.ts";
@@ -399,7 +400,7 @@ test("no platform response carries messages, memory, profiles, document text, tr
       for (const path of keysOf(res.json())) assert.ok(!FORBIDDEN_KEYS.has(path.split(".").at(-1)!.replace(/\[\d+\]$/, "")), `${url} has the field ${path}`);
     }
   } finally {
-    // The later tests count conversations and employees (the Free plan allows one).
+    // The later tests count conversations and employees (Pay as you go allows two).
     await prisma.call.deleteMany({ where: { organizationId: tenant } });
     await prisma.conversation.deleteMany({ where: { organizationId: tenant } });
     await prisma.aiEmployee.deleteMany({ where: { id: employeeId } });
@@ -464,7 +465,7 @@ test("suspension: reads allowed, writes 403, /v1 403 organization_suspended, no 
     assert.equal((await call("GET", `/platform/audit?organizationId=${tenant}&category=signins`, staff)).json<PlatformAuditPage>().data.length, 0);
     assert.equal((await call("GET", "/platform/audit?category=nope", staff)).statusCode, 400);
   } finally {
-    // The later tests count employees (the Free plan allows one); a failed assertion must not leave the organization suspended.
+    // The later tests count employees (Pay as you go allows two); a failed assertion must not leave the organization suspended.
     await prisma.organization.update({ where: { id: tenant }, data: { status: "ACTIVE", suspendedAt: null, suspendedReason: null, suspendedBy: null } });
     await prisma.workflow.deleteMany({ where: { organizationId: tenant } });
     await prisma.conversation.deleteMany({ where: { organizationId: tenant } });
@@ -480,7 +481,7 @@ test("custom limits replace the plan's, are enforced, cleared with null; invalid
   const blocked = await create();
   assert.equal(blocked.statusCode, 402);
   const employees = (await call("GET", `/platform/organizations/${tenant}`, staff)).json<PlatformOrganizationDetail>().limits.find((l) => l.key === "employees")!;
-  assert.deepEqual([employees.limit, employees.planLimit, employees.custom], [0, 1, true]);
+  assert.deepEqual([employees.limit, employees.planLimit, employees.custom], [0, PLANS.free.limits.employees, true]);
   assert.equal((await call("PUT", `/platform/organizations/${tenant}/limits`, staff, { overrides: { employees: null } })).statusCode, 200);
   assert.equal((await create()).statusCode, 201, "back on the plan's limit");
 });

@@ -13,7 +13,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
 /** Not tools: a stream cannot be a tool's answer (sendMessage returns the whole reply), and a model cannot send a file. */
 const EXCLUDED: OperationId[] = ["streamMessage", "uploadDocument"];
 
-type Spec = { method: "GET" | "POST" | "PUT" | "DELETE"; path: string; scope: ApiScope; summary: string; params?: z.ZodObject; query?: z.ZodObject; body?: z.ZodObject };
+type Spec = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; scope: ApiScope; summary: string; params?: z.ZodObject; query?: z.ZodObject; body?: z.ZodObject };
 type Tool = { spec: Spec; info: { name: string; description: string; inputSchema: Record<string, unknown>; annotations: { readOnlyHint: boolean } } };
 
 const snake = (name: string) => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

@@ -2,15 +2,13 @@
 
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { Bot, Mail, MessageCircle, MessagesSquare } from "lucide-react";
+import { Bot, Mail } from "lucide-react";
 import { useRef } from "react";
-import { ICON_EVENT } from "@/components/marketing/particle-morph";
+import { HERO_ICONS as ICONS, ICON_EVENT } from "@/components/marketing/particle-morph";
 import { cn } from "@/lib/utils";
 
 gsap.registerPlugin(useGSAP);
 
-// The employee, then the channels it answers on (WhatsApp, web chat, email).
-const ICONS = [Bot, MessageCircle, MessagesSquare, Mail];
 // Solid: filled in the text colour, inner lines cut out in the chip's colour.
 const SOLID = "size-full fill-current stroke-muted [grid-area:1/1]";
 

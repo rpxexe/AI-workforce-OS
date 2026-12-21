@@ -23,7 +23,7 @@ const unapproved = (tools: ToolName[], approvals: Partial<Record<ToolName, Appro
 import { CircleCheck, CircleDashed, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { approvedTools, ConfigInputs, installErrors, ToolApprovals, type Approval } from "@/components/marketplace/meta";
+import { approvedTools, ConfigInputs, installErrors, priceLabel, ToolApprovals, type Approval } from "@/components/marketplace/meta";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -135,6 +135,16 @@ export function InstallSheet({ listing, workspaceId, open, onOpenChange }: { lis
           </FieldSet>
 
           <DataAccess checked={accepted} onChange={setAccepted} />
+          {listing.pricing.model !== "free" && (
+            <Alert>
+              <AlertTitle>Paid from your wallet: {priceLabel(listing.pricing)}</AlertTitle>
+              <AlertDescription>
+                {listing.pricing.model === "monthly"
+                  ? "Taken now and again each month. If the wallet cannot pay a month, the employee pauses until money is added."
+                  : "Taken once, now. Later versions cost nothing more."}
+              </AlertDescription>
+            </Alert>
+          )}
           {errors.general && (
             <Alert variant="destructive">
               <AlertDescription>{errors.general}</AlertDescription>
@@ -143,7 +153,7 @@ export function InstallSheet({ listing, workspaceId, open, onOpenChange }: { lis
           <SheetFooter className="px-0">
             <Button type="submit" disabled={saving || !accepted}>
               {saving && <Spinner />}
-              Install
+              {listing.pricing.model === "free" ? "Install" : `Install and pay ${priceLabel(listing.pricing)}`}
             </Button>
           </SheetFooter>
         </form>

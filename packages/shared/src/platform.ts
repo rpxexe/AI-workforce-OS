@@ -3,7 +3,7 @@
 // limits, provider connection names and hints, and members: never messages, customer memory or profiles, document
 // contents, transcripts or decrypted secrets.
 import { z } from "zod";
-import { LIMIT_KEYS, PLANS, type LimitKey, type LimitUsage, type PlanId } from "./billing.ts";
+import { LIMIT_KEYS, PLANS, platformTaxSchema, type PlatformTax, type LimitKey, type LimitUsage, type PlanId } from "./billing.ts";
 import { PROVIDER_CATALOG, type ProviderField, type ProviderMeta, type TestConnectionResult } from "./providers.ts";
 
 export type OrganizationStatus = "ACTIVE" | "SUSPENDED";
@@ -60,7 +60,7 @@ export const PLATFORM_AUDIT_CATEGORIES = {
   signins: ["login_succeeded", "login_failed", "locked", "logout", "recovery_code_used"],
   organizations: ["suspend", "reinstate", "set_limits", "delete_requested", "deleted", "viewed_detail"],
   admins: ["enrolled", "password_changed", "recovery_codes_regenerated", "admin_invited", "two_factor_reset", "admin_disabled", "admin_enabled", "admin_deleted", "marketplace_reviewer_granted", "marketplace_reviewer_revoked", "admin_permissions_changed", "owner_granted", "owner_removed"],
-  settings: ["default_provider_changed", "default_provider_removed", "prices_changed", "app_controls_changed"],
+  settings: ["default_provider_changed", "default_provider_removed", "prices_changed", "tax_changed", "app_controls_changed"],
   marketplace: ["marketplace_version_approved", "marketplace_version_rejected", "marketplace_listing_suspended", "marketplace_listing_reinstated", "marketplace_report_resolved"],
 } as const;
 export type PlatformAuditCategory = keyof typeof PLATFORM_AUDIT_CATEGORIES;
@@ -291,6 +291,20 @@ export const platformPricesSchema = z.object({
   smsPerSend: price,
   /** null: Meta's price for the country. */
   whatsappTemplatePerSend: price,
+  // Added with the wallet; prices saved before it get these values. Fees for using the platform are charged as they are, without the markup.
+  /** A call minute on the customer's own phone account. */
+  ownCallPerMinute: z.number().min(0).max(1000).default(0.02),
+  /** An AI reply (calls aside) written with the customer's own AI key. */
+  ownMessage: z.number().min(0).max(1000).default(0.002),
+  /** A tool an employee used, and a workflow run. */
+  toolCall: z.number().min(0).max(1000).default(0.001),
+  workflowRun: z.number().min(0).max(1000).default(0.002),
+  /** What Twilio or Telnyx takes for each WhatsApp message, in or out, on the platform's numbers. */
+  whatsappCarrierPerMessage: z.number().min(0).max(1000).default(0.005),
+  /** A GB kept in the database for a month; files in a saved storage have that storage's price. */
+  databaseGbMonth: z.number().min(0).max(1000).default(0.35),
+  /** Rupees the wallet pays for a dollar of usage. */
+  usdToInr: z.number().min(1).max(1000).default(88),
 });
 export type PlatformPrices = z.infer<typeof platformPricesSchema>;
 
@@ -306,6 +320,8 @@ export type PlatformDefaults = {
   /** null for staff, as are the controls. */
   prices: (PlatformPrices & { source: "saved" | "env" }) | null;
   controls: PlatformControls | null;
+  /** Our GST registration; null: none saved (or staff). */
+  tax: PlatformTax | null;
 };
 
 const defaultProviderBody = {
@@ -317,6 +333,7 @@ const defaultProviderBody = {
 export const testDefaultProviderSchema = z.object(defaultProviderBody);
 export const saveDefaultProviderSchema = z.object({ ...defaultProviderBody, /** false: only save it, next to the default one. */ asDefault: z.boolean().default(true), code: totpCode });
 export const removeDefaultProviderSchema = z.object({ /** Left out: the default. */ id: z.string().max(100).optional(), code: totpCode });
+export const saveTaxSchema = z.object({ /** null: stop adding GST. */ tax: platformTaxSchema.nullable(), code: totpCode });
 export const savePricesSchema = z.object({ /** null: back to the server's .env. */ prices: platformPricesSchema.nullable(), code: totpCode });
 export const saveControlsSchema = z.object({ signupsOpen: z.boolean(), aiPaused: z.boolean(), code: totpCode });
 export type DefaultProviderTest = TestConnectionResult;

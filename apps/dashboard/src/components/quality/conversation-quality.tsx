@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { timeAgo } from "@/components/inbox/meta";
 import { EvaluationStatus, formatScore, Provenance, ResultList } from "@/components/quality/meta";
+import { ErrorState } from "@/components/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,7 +21,7 @@ export function ConversationQuality({ workspaceId, conversationId, title }: { wo
   const api = useApi();
   const isAdmin = useIsAdmin();
   const path = `/workspaces/${workspaceId}/conversations/${conversationId}/evaluations`;
-  const { data, reload } = useApiQuery<EvaluationRecord[]>(path);
+  const { data, error, reload } = useApiQuery<EvaluationRecord[]>(path);
   const { data: datasets } = useApiQuery<DatasetSummary[]>(isAdmin ? `/workspaces/${workspaceId}/datasets` : null);
   const [selected, setSelected] = useState<string>();
   const [datasetId, setDatasetId] = useState<string>();
@@ -93,7 +95,9 @@ export function ConversationQuality({ workspaceId, conversationId, title }: { wo
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4" aria-live="polite">
-        {!data ? null : !shown ? (
+        {!data ? (
+          error ? <ErrorState message={error.message} onRetry={reload} /> : <Skeleton className="h-12 w-full" />
+        ) : !shown ? (
           <p className="text-sm text-muted-foreground">
             Not graded yet. Conversations are graded automatically about 10 minutes after they go quiet. See the{" "}
             <Link href="/quality" className="underline underline-offset-2">

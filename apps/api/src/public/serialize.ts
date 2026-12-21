@@ -2,7 +2,23 @@
 // knows both sides: internal refactors change these functions, never what customers receive.
 import type { Prisma } from "@workforce/database";
 import type {
-  CallListDetail,
+  CalendarEventInfo,
+  CustomerExport,
+  GeneratedEmployee,
+  PublicCalendarEvent,
+  PublicWorkflowDetail,
+  WorkflowDefinition,
+  WorkflowIssue,
+  CallListSummary,
+  EmployeeConfig,
+  EmployeeTool,
+  PublicEmployeeSettings,
+  PublicEmployeeTool,
+  PublicKnowledgeDocument,
+  PublicWebhookDelivery,
+  PublicWebhookEndpoint,
+  WebhookDeliveryRecord,
+  WebhookEndpointInfo,
   DestinationInfo,
   PublicCall,
   PublicCallListDetail,
@@ -156,7 +172,7 @@ export const toCallRecord = (c: Prisma.CallGetPayload<{ include: { recording: { 
   return { ...call, status: lower(c.status), recorded: !!c.recording };
 };
 
-export const toCallListDetail = (l: CallListDetail): PublicCallListDetail => ({
+export const toCallListDetail = (l: CallListSummary): PublicCallListDetail => ({
   id: l.id,
   name: l.name,
   employeeId: l.employeeId,
@@ -168,6 +184,7 @@ export const toCallListDetail = (l: CallListDetail): PublicCallListDetail => ({
   createdAt: l.createdAt,
   startedAt: l.startedAt,
   completedAt: l.completedAt,
+  budgetUsd: l.budgetUsd,
 });
 
 export const toDestination = (d: DestinationInfo): PublicDestination => ({
@@ -207,4 +224,116 @@ export const toCall = (
   sentiment: (c.sentiment as PublicCall["sentiment"]) ?? null,
   sentimentTrend: (c.sentimentTrend as PublicCall["sentimentTrend"]) ?? null,
   variables: (c.variables as PublicCall["variables"]) ?? null,
+});
+
+export const toKnowledgeDocument = (d: { id: string; name: string; kind: string; status: string; error: string | null; chunkCount: number; createdAt: Date }): PublicKnowledgeDocument => ({
+  id: d.id,
+  name: d.name,
+  kind: d.kind,
+  status: lower(d.status),
+  error: d.error,
+  chunkCount: d.chunkCount,
+  createdAt: iso(d.createdAt),
+});
+
+/** A version's config with the public names POST /versions takes (instructions, timeZone). */
+export const toEmployeeSettings = (employeeId: string, version: number, c: EmployeeConfig): PublicEmployeeSettings => ({ employeeId, version, ...settingsOf(c) });
+
+/** A config with the public names (instructions, timeZone) POST /v1/employees and POST /versions take. */
+const settingsOf = (c: EmployeeConfig) => ({
+  name: c.name,
+  role: c.role,
+  description: c.description,
+  personality: c.personality,
+  instructions: c.systemInstructions,
+  goals: c.goals,
+  language: c.language,
+  timeZone: c.workingHours.timezone,
+  workingHours: c.workingHours,
+  escalation: c.escalation,
+  calls: c.calls,
+  postCall: c.postCall,
+});
+
+export const toEmployeeTool = (t: EmployeeTool): PublicEmployeeTool => ({ name: t.name, config: t.config, grantedAt: t.grantedAt });
+
+export const toVoice = (v: { id: string; name: string; provider: string; connectionId: string | null; providerVoiceId: string; createdAt: Date }) => ({
+  id: v.id,
+  name: v.name,
+  provider: v.provider,
+  voiceId: v.providerVoiceId,
+  connectionId: v.connectionId,
+  createdAt: iso(v.createdAt),
+});
+
+export const toWebhookEndpoint = (e: WebhookEndpointInfo): PublicWebhookEndpoint => ({
+  id: e.id,
+  url: e.url,
+  description: e.description,
+  events: e.events,
+  enabled: e.enabled,
+  createdAt: e.createdAt,
+  pending: e.pending,
+  failed: e.failed,
+  previousSecretUntil: e.previousSecretUntil,
+});
+
+export const toWebhookDelivery = (d: WebhookDeliveryRecord): PublicWebhookDelivery => ({
+  id: d.id,
+  endpointId: d.endpointId,
+  eventId: d.eventId,
+  event: d.event,
+  status: d.status,
+  attempts: d.attempts,
+  nextAttemptAt: d.nextAttemptAt,
+  deliveredAt: d.deliveredAt,
+  createdAt: d.createdAt,
+  log: d.log,
+});
+
+/** A generator draft with the public field names (instructions, timeZone) of POST /v1/employees. */
+export const toGeneratedEmployee = (g: GeneratedEmployee) => ({ employee: settingsOf(g.config), tools: g.tools, knowledgeSourceIds: g.knowledgeSourceIds, channels: g.channels, missing: g.missing });
+
+export const toWorkflowDetail = (
+  w: Prisma.WorkflowGetPayload<{ include: typeof workflowInclude }>,
+  version: number,
+  definition: WorkflowDefinition,
+  issues: WorkflowIssue[],
+): PublicWorkflowDetail => ({
+  ...toWorkflow(w),
+  version,
+  definition,
+  issues: issues.map((i) => ({ nodeId: i.nodeId ?? null, message: i.message, severity: i.severity ?? "error" })),
+});
+
+export const toCustomerExport = (e: CustomerExport) => ({
+  exportedAt: e.exportedAt,
+  customer: {
+    id: e.customer.id,
+    externalId: e.customer.externalId,
+    name: e.customer.name,
+    email: e.customer.email,
+    phone: e.customer.phone,
+    company: e.customer.company,
+    createdAt: e.customer.createdAt,
+    lastSeenAt: e.customer.lastSeenAt,
+  },
+  memories: e.memories.map((m) => ({ key: m.key, category: m.category, value: m.value, confidence: m.confidence, conversationId: m.conversationId, updatedAt: m.updatedAt, createdAt: m.createdAt })),
+  conversations: e.conversations,
+});
+
+export const toCalendarEvent = (e: CalendarEventInfo): PublicCalendarEvent => ({
+  id: e.id,
+  title: e.title,
+  startsAt: e.startsAt,
+  endsAt: e.endsAt,
+  timeZone: e.timezone,
+  attendeeName: e.attendeeName,
+  attendeeEmail: e.attendeeEmail,
+  notes: e.notes,
+  employeeId: e.employee.id,
+  customerId: e.customer?.id ?? null,
+  conversationId: e.conversationId,
+  canceledAt: e.canceledAt,
+  meetingUrl: e.meetingUrl,
 });

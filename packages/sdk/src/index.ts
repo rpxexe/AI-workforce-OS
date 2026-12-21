@@ -38,7 +38,7 @@ export class WorkforceError extends Error {
 
 type Page<Item> = { data: Item[]; nextCursor: string | null };
 export type RequestOptions = { idempotencyKey?: string; signal?: AbortSignal };
-type Method = "GET" | "POST" | "PUT" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Init = { query?: object; body?: unknown; idempotent?: boolean } & RequestOptions;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,12 +134,40 @@ export function createClient(options: ClientOptions) {
       /** The reply as it is written: `text` pieces, then `done` (or `error`). Not retried: a turn that started may have acted. */
       streamMessage: (employeeId: string, body: T.StreamMessageBody, opts?: Omit<RequestOptions, "idempotencyKey">) =>
         events<T.StreamEvent>("POST", `/v1/employees/${id(employeeId)}/messages/stream`, { body, ...opts }),
+      /** A version's settings (default: the latest): instructions, working hours, escalation, call and post-call settings. */
+      getSettings: (employeeId: string, query: T.GetEmployeeSettingsQuery = {}, opts?: RequestOptions) =>
+        request<T.GetEmployeeSettingsResult>("GET", `/v1/employees/${id(employeeId)}/settings`, { query, ...opts }),
+      listTools: (employeeId: string, opts?: RequestOptions) => request<T.ListEmployeeToolsResult>("GET", `/v1/employees/${id(employeeId)}/tools`, opts),
+      /** Replaces the tools the employee may use; applies at once (not per version). */
+      setTools: (employeeId: string, body: T.SetEmployeeToolsBody, opts?: RequestOptions) =>
+        request<T.SetEmployeeToolsResult>("PUT", `/v1/employees/${id(employeeId)}/tools`, { body, idempotent: true, ...opts }),
+      /** The employee's own AI model, voice and other providers. */
+      getProviders: (employeeId: string, opts?: RequestOptions) => request<T.GetEmployeeProvidersResult>("GET", `/v1/employees/${id(employeeId)}/providers`, opts),
+      /** Sets the AI model (`llm.model`), voice (`tts.voice`) and other providers; applies at once (not per version). */
+      setProviders: (employeeId: string, body: T.SetEmployeeProvidersBody, opts?: RequestOptions) =>
+        request<T.SetEmployeeProvidersResult>("PUT", `/v1/employees/${id(employeeId)}/providers`, { body, idempotent: true, ...opts }),
+      /** Stops answering on every channel until `resume`. */
+      pause: (employeeId: string, opts?: RequestOptions) => request<T.PauseEmployeeResult>("POST", `/v1/employees/${id(employeeId)}/pause`, opts),
+      /** Active again (needs a published version; 402 while a marketplace monthly fee is unpaid). */
+      resume: (employeeId: string, opts?: RequestOptions) => request<T.ResumeEmployeeResult>("POST", `/v1/employees/${id(employeeId)}/resume`, opts),
+      /** A new employee with the latest settings, named "<name> (copy)"; not published. */
+      duplicate: (employeeId: string, opts?: RequestOptions) =>
+        request<T.DuplicateEmployeeResult>("POST", `/v1/employees/${id(employeeId)}/duplicate`, { idempotent: true, ...opts }),
+      /** A draft from a description, written by AI (charged; 10 an hour per workspace). Creates nothing: pass `employee` to `create`. */
+      generate: (body: T.GenerateEmployeeBody, opts?: RequestOptions) => request<T.GenerateEmployeeResult>("POST", "/v1/employees/generate", { body, ...opts }),
+    },
+    voices: {
+      /** Voices cloned in the workspace; give `voiceId` as the employee's `tts.voice`. */
+      list: (opts?: RequestOptions) => request<T.ListVoicesResult>("GET", "/v1/voices", opts),
     },
     conversations: {
       list: (query: T.ListConversationsQuery = {}, opts?: RequestOptions) => request<T.ListConversationsResult>("GET", "/v1/conversations", { query, ...opts }),
       get: (conversationId: string, opts?: RequestOptions) => request<T.GetConversationResult>("GET", `/v1/conversations/${id(conversationId)}`, opts),
       resolve: (conversationId: string, opts?: RequestOptions) =>
         request<T.ResolveConversationResult>("POST", `/v1/conversations/${id(conversationId)}/resolve`, { idempotent: true, ...opts }),
+      /** Replies to the customer as a person (needs `conversations:reply`); the AI stays silent from then on. */
+      reply: (conversationId: string, body: T.ReplyToConversationBody, opts?: RequestOptions) =>
+        request<T.ReplyToConversationResult>("POST", `/v1/conversations/${id(conversationId)}/messages`, { body, idempotent: true, ...opts }),
     },
     customers: {
       list: (query: T.ListCustomersQuery = {}, opts?: RequestOptions) => request<T.ListCustomersResult>("GET", "/v1/customers", { query, ...opts }),
@@ -149,6 +177,11 @@ export function createClient(options: ClientOptions) {
         request<T.SetCustomerMemoryResult>("PUT", `/v1/customers/${id(customerId)}/memories/${id(key)}`, { body, idempotent: true, ...opts }),
       deleteMemory: (customerId: string, key: string, opts?: RequestOptions) =>
         request<T.DeleteCustomerMemoryResult>("DELETE", `/v1/customers/${id(customerId)}/memories/${id(key)}`, { idempotent: true, ...opts }),
+      /** Everything held about the customer (for a data request). */
+      export: (customerId: string, opts?: RequestOptions) => request<T.ExportCustomerResult>("GET", `/v1/customers/${id(customerId)}/export`, opts),
+      /** Forgets every memory, the profile and conversation summaries; conversations stay. */
+      clearMemories: (customerId: string, opts?: RequestOptions) =>
+        request<T.ClearCustomerMemoriesResult>("DELETE", `/v1/customers/${id(customerId)}/memories`, { idempotent: true, ...opts }),
     },
     knowledge: {
       listSources: (query: T.ListKnowledgeSourcesQuery = {}, opts?: RequestOptions) =>
@@ -164,6 +197,12 @@ export function createClient(options: ClientOptions) {
           ...opts,
         }),
       search: (body: T.SearchKnowledgeBody, opts?: RequestOptions) => request<T.SearchKnowledgeResult>("POST", "/v1/knowledge/search", { body, ...opts }),
+      listDocuments: (sourceId: string, query: T.ListKnowledgeDocumentsQuery = {}, opts?: RequestOptions) =>
+        request<T.ListKnowledgeDocumentsResult>("GET", `/v1/knowledge/sources/${id(sourceId)}/documents`, { query, ...opts }),
+      deleteDocument: (documentId: string, opts?: RequestOptions) =>
+        request<T.DeleteKnowledgeDocumentResult>("DELETE", `/v1/knowledge/documents/${id(documentId)}`, opts),
+      /** Deletes the source with all its documents. */
+      deleteSource: (sourceId: string, opts?: RequestOptions) => request<T.DeleteKnowledgeSourceResult>("DELETE", `/v1/knowledge/sources/${id(sourceId)}`, opts),
     },
     workflows: {
       list: (query: T.ListWorkflowsQuery = {}, opts?: RequestOptions) => request<T.ListWorkflowsResult>("GET", "/v1/workflows", { query, ...opts }),
@@ -171,10 +210,20 @@ export function createClient(options: ClientOptions) {
       /** Starts a run of the published version; `input` is what the workflow's {{trigger.*}} templates read. */
       start: (workflowId: string, input: Record<string, unknown> = {}, opts?: RequestOptions) =>
         request<T.StartExecutionResult>("POST", `/v1/workflows/${id(workflowId)}/executions`, { body: { input }, idempotent: true, ...opts }),
+      /** Version 1 (blank unless a definition is given), not published. */
+      create: (body: T.CreateWorkflowBody, opts?: RequestOptions) => request<T.CreateWorkflowResult>("POST", "/v1/workflows", { body, idempotent: true, ...opts }),
+      /** A new version; runs keep using the published one until `publish`. */
+      saveVersion: (workflowId: string, body: T.SaveWorkflowVersionBody, opts?: RequestOptions) =>
+        request<T.SaveWorkflowVersionResult>("POST", `/v1/workflows/${id(workflowId)}/versions`, { body, idempotent: true, ...opts }),
+      /** Makes a version live (default: the latest); a 400 lists what blocks it. */
+      publish: (workflowId: string, body: T.PublishWorkflowBody = {}, opts?: RequestOptions) =>
+        request<T.PublishWorkflowResult>("POST", `/v1/workflows/${id(workflowId)}/publish`, { body, ...opts }),
     },
     executions: {
       list: (query: T.ListExecutionsQuery = {}, opts?: RequestOptions) => request<T.ListExecutionsResult>("GET", "/v1/executions", { query, ...opts }),
       get: (executionId: string, opts?: RequestOptions) => request<T.GetExecutionResult>("GET", `/v1/executions/${id(executionId)}`, opts),
+      /** Runs a failed run again from the step that failed. */
+      retry: (executionId: string, opts?: RequestOptions) => request<T.RetryExecutionResult>("POST", `/v1/executions/${id(executionId)}/retry`, opts),
     },
     tools: {
       list: (opts?: RequestOptions) => request<T.ListToolsResult>("GET", "/v1/tools", opts),
@@ -183,6 +232,20 @@ export function createClient(options: ClientOptions) {
     },
     analytics: {
       get: (query: T.GetAnalyticsQuery, opts?: RequestOptions) => request<T.GetAnalyticsResult>("GET", "/v1/analytics", { query, ...opts }),
+      /** WhatsApp delivery, read and reply rates, top errors and a split by template. */
+      whatsappInsights: (query: T.GetWhatsAppInsightsQuery, opts?: RequestOptions) =>
+        request<T.GetWhatsAppInsightsResult>("GET", "/v1/whatsapp/insights", { query, ...opts }),
+    },
+    webhooks: {
+      list: (opts?: RequestOptions) => request<T.ListWebhookEndpointsResult>("GET", "/v1/webhooks", opts),
+      get: (endpointId: string, opts?: RequestOptions) => request<T.GetWebhookEndpointResult>("GET", `/v1/webhooks/${id(endpointId)}`, opts),
+      /** Not retried. The signing secret is in this answer only. */
+      create: (body: T.CreateWebhookEndpointBody, opts?: RequestOptions) => request<T.CreateWebhookEndpointResult>("POST", "/v1/webhooks", { body, ...opts }),
+      update: (endpointId: string, body: T.UpdateWebhookEndpointBody, opts?: RequestOptions) =>
+        request<T.UpdateWebhookEndpointResult>("PATCH", `/v1/webhooks/${id(endpointId)}`, { body, ...opts }),
+      delete: (endpointId: string, opts?: RequestOptions) => request<T.DeleteWebhookEndpointResult>("DELETE", `/v1/webhooks/${id(endpointId)}`, opts),
+      /** Sends a webhook.test event now; answers with the delivery and its first attempt. */
+      test: (endpointId: string, opts?: RequestOptions) => request<T.TestWebhookEndpointResult>("POST", `/v1/webhooks/${id(endpointId)}/test`, opts),
     },
     demoLinks: {
       /** A public page where anyone can chat with (and call) the published employee, until it expires or is revoked. */
@@ -200,6 +263,12 @@ export function createClient(options: ClientOptions) {
       /** Consent to promotional calls: calls from an Indian 140 number need it. */
       add: (body: T.AddCallConsentsBody, opts?: RequestOptions) => request<T.AddCallConsentsResult>("POST", "/v1/call-consents", { body, idempotent: true, ...opts }),
       withdraw: (phone: string, opts?: RequestOptions) => request<T.WithdrawCallConsentResult>("DELETE", `/v1/call-consents/${id(phone)}`, opts),
+      /** Whether the number has consent on record (`consented`). */
+      check: (phone: string, opts?: RequestOptions) => request<T.GetCallConsentResult>("GET", `/v1/call-consents/${id(phone)}`, opts),
+    },
+    calendar: {
+      /** Meetings the employees booked that start in [from, to) (ISO times, at most 62 days). */
+      listEvents: (query: T.ListCalendarEventsQuery, opts?: RequestOptions) => request<T.ListCalendarEventsResult>("GET", "/v1/calendar/events", { query, ...opts }),
     },
     destinations: {
       /** Where the employee's finished calls are sent. */
@@ -209,6 +278,15 @@ export function createClient(options: ClientOptions) {
         request<T.CreateDestinationResult>("POST", `/v1/employees/${id(employeeId)}/destinations`, { body, ...opts }),
       delete: (employeeId: string, destinationId: string, opts?: RequestOptions) =>
         request<T.DeleteDestinationResult>("DELETE", `/v1/employees/${id(employeeId)}/destinations/${id(destinationId)}`, opts),
+      /** Changes only the fields sent; a webhook keeps its signing secret. */
+      update: (employeeId: string, destinationId: string, body: T.UpdateDestinationBody, opts?: RequestOptions) =>
+        request<T.UpdateDestinationResult>("PATCH", `/v1/employees/${id(employeeId)}/destinations/${id(destinationId)}`, { body, ...opts }),
+      /** Sends a sample call now; answers with the delivery and its first attempt. */
+      test: (employeeId: string, destinationId: string, opts?: RequestOptions) =>
+        request<T.TestDestinationResult>("POST", `/v1/employees/${id(employeeId)}/destinations/${id(destinationId)}/test`, opts),
+      /** The latest 50 deliveries, newest first. */
+      listDeliveries: (employeeId: string, destinationId: string, opts?: RequestOptions) =>
+        request<T.ListDestinationDeliveriesResult>("GET", `/v1/employees/${id(employeeId)}/destinations/${id(destinationId)}/deliveries`, opts),
     },
     callLists: {
       /** A draft; `start` begins calling. */
@@ -223,6 +301,15 @@ export function createClient(options: ClientOptions) {
       /** Adds contacts to a running list; each is checked like a new list. A completed list runs again. */
       addEntries: (callListId: string, body: T.AddCallListEntriesBody, opts?: RequestOptions) =>
         request<T.AddCallListEntriesResult>("POST", `/v1/call-lists/${id(callListId)}/entries`, { body, idempotent: true, ...opts }),
+      /** Queues the contacts not reached or failed again; a completed list runs again. */
+      retry: (callListId: string, opts?: RequestOptions) => request<T.RetryCallListResult>("POST", `/v1/call-lists/${id(callListId)}/retry`, opts),
+      /** Sets the budget (`budgetUsd`, null: no limit). */
+      update: (callListId: string, body: T.UpdateCallListBody, opts?: RequestOptions) =>
+        request<T.UpdateCallListResult>("PATCH", `/v1/call-lists/${id(callListId)}`, { body, ...opts }),
+      /** Deletes a list that is not running (needs `calls:delete`); its calls stay in the call log. */
+      delete: (callListId: string, opts?: RequestOptions) => request<T.DeleteCallListResult>("DELETE", `/v1/call-lists/${id(callListId)}`, opts),
+      /** What calling this many contacts may cost. */
+      estimate: (query: T.EstimateCallListQuery, opts?: RequestOptions) => request<T.EstimateCallListResult>("GET", "/v1/call-lists/estimate", { query, ...opts }),
     },
     broadcasts: {
       /** Sends an approved WhatsApp template to a list of numbers: created and launched at once, within the number's Meta tier per 24 hours. */
@@ -241,6 +328,10 @@ export function createClient(options: ClientOptions) {
       get: (callId: string, opts?: RequestOptions) => request<T.GetCallResult>("GET", `/v1/calls/${id(callId)}`, opts),
       /** Rings the salesperson from one of your numbers, then connects them to the lead; both hear that the call is recorded. */
       bridge: (body: T.BridgeCallBody, opts?: RequestOptions) => request<T.BridgeCallResult>("POST", "/v1/calls/bridge", { body, idempotent: true, ...opts }),
+      /** Connect rate, lead funnel, best time to call, per employee and provider, time to answer and line spend (needs `analytics:read`). */
+      analytics: (query: T.GetCallAnalyticsQuery = {}, opts?: RequestOptions) => request<T.GetCallAnalyticsResult>("GET", "/v1/calls/analytics", { query, ...opts }),
+      /** Deletes the call's recording for good (needs `calls:delete`). */
+      deleteRecording: (callId: string, opts?: RequestOptions) => request<T.DeleteCallRecordingResult>("DELETE", `/v1/calls/${id(callId)}/recording`, opts),
     },
     /** Every item of a list, page after page: `for await (const c of client.paginate(client.conversations.list, { employeeId }))`. */
     async *paginate<F extends (query: never) => Promise<Page<unknown>>>(

@@ -4,7 +4,7 @@ import type { PlatformMe } from "@workforce/shared";
 import { Activity, BarChart3, CalendarCheck2, Megaphone, Building2, ClipboardCheck, EllipsisVertical, EyeOff, History, LayoutDashboard, LogOut, ShieldCheck, ShieldUser, SlidersHorizontal, Timer, UserCog, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { AuthFooter, AuthFrame, AuthPanel } from "@/components/auth/frame";
 import { Logo, LogoMark } from "@/components/logo";
 import { PlatformCommandMenu, type PlatformCommandPage } from "@/components/platform/command-menu";
@@ -20,9 +20,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RefreshLine } from "@/components/refresh-line";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import {
   Sidebar,
   SidebarContent,
@@ -41,7 +41,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { ApiRequestError, clearApiCache, useApi, useApiQuery, useRefreshing } from "@/lib/api";
+import { ApiRequestError, clearApiCache, useApi, useApiQuery } from "@/lib/api";
 
 /** Pages that open without a platform session. */
 const OPEN = ["/platform/login", "/platform/enroll"];
@@ -94,8 +94,10 @@ const GO_KEYS: Record<string, string> = {
   "/platform/admins": "a",
   "/platform/account": "c",
 };
-const COMMAND_PAGES: PlatformCommandPage[] = [
-  ...NAV_GROUPS.flatMap((g) => g.items.map((item) => ({ ...item, group: g.label }))),
+/** Marketplace review is only for those allowed to review (owners always are); the API refuses everyone else. */
+const groupsFor = (me: PlatformMe | undefined) => NAV_GROUPS.filter((g) => g.label !== "Marketplace" || me?.admin.marketplaceReviewer);
+const commandPages = (me: PlatformMe): PlatformCommandPage[] => [
+  ...groupsFor(me).flatMap((g) => g.items.map((item) => ({ ...item, group: g.label }))),
   { ...ACCOUNT, group: "Account" },
 ].map((page) => ({ ...page, key: GO_KEYS[page.href] }));
 
@@ -229,7 +231,7 @@ function PlatformSidebar({ me, onSignOut }: { me: PlatformMe | undefined; onSign
         </Link>
       </SidebarHeader>
       <SidebarContent className="gap-0">
-        {NAV_GROUPS.map((group) => (
+        {groupsFor(me).map((group) => (
           <SidebarGroup key={group.label} className="py-0.5">
             {/* -mt-6 matches h-6 so the hidden label takes no space when collapsed. */}
             <SidebarGroupLabel className="h-6 group-data-[collapsible=icon]:-mt-6">{group.label}</SidebarGroupLabel>
@@ -258,9 +260,9 @@ function SignedIn({ children, defaultOpen }: { children: ReactNode; defaultOpen:
   const router = useRouter();
   const pathname = usePathname();
   const api = useApi();
-  const refreshing = useRefreshing();
   // A 401 here sends the browser to /platform/login (lib/api.ts); until then nothing is shown.
   const me = useApiQuery<PlatformMe>("/platform/auth/me");
+  const pages = useMemo(() => me.data && commandPages(me.data), [me.data]);
   const signedOut = me.error instanceof ApiRequestError && me.error.status === 401;
 
   const signOut = async () => {
@@ -274,17 +276,17 @@ function SignedIn({ children, defaultOpen }: { children: ReactNode; defaultOpen:
       <PlatformSidebar me={me.data} onSignOut={signOut} />
       {/* Same frame as the organization app: the header stays put and only the content under it scrolls. */}
       <SidebarInset className="h-svh min-w-0 overflow-hidden">
-        <header className="z-10 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
+        <header className="relative z-10 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-2 border-b bg-background/80 px-4 backdrop-blur md:grid-cols-[1fr_minmax(0,24rem)_1fr]">
           <div className="flex min-w-0 items-center gap-2">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
             <span className="truncate text-sm font-medium">{NAV.find(({ href }) => isActive(pathname, href))?.label}</span>
           </div>
-          <div className="flex justify-center">{me.data && <PlatformCommandMenu pages={COMMAND_PAGES} onSignOut={signOut} />}</div>
+          <div className="flex justify-center">{pages && <PlatformCommandMenu pages={pages} onSignOut={signOut} />}</div>
           <div className="flex items-center justify-end gap-2">
-            {refreshing && <Spinner className="text-muted-foreground" aria-label="Refreshing" />}
             <ThemeToggle />
           </div>
+          <RefreshLine />
         </header>
         <div data-slot="page-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="mx-auto w-full p-4 md:p-6">

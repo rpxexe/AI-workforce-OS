@@ -248,10 +248,8 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
     return loadDetail(scope, id);
   });
 
-  // Pause, resume, archive and restore.
-  app.patch(`${base}/:id/status`, async (req) => {
-    const { scope, id } = await scoped(req, admin);
-    const { status } = setStatusSchema.parse(req.body);
+  /** Pause, resume, archive and restore. */
+  const setStatus = async (scope: Scope, id: string, status: "ACTIVE" | "PAUSED" | "ARCHIVED") => {
     const employee = await prisma.aiEmployee.findFirst({
       where: { id, ...within(scope) },
       select: { publishedVersionId: true, status: true },
@@ -260,19 +258,30 @@ export function employeeRoutes(app: FastifyInstance, authenticate: Authenticate,
     if (employee.status === "ARCHIVED" && status !== "ARCHIVED") await roomForOneMore(scope.organizationId);
     const published = employee.publishedVersionId !== null;
     if (status === "ACTIVE" && !published) throw httpError(409, "Publish a version before activating this employee");
+    if (status === "ACTIVE" && (await prisma.marketplaceInstall.count({ where: { employeeId: id, lapsedAt: { not: null } } })))
+      throw httpError(402, "This marketplace template's monthly fee is unpaid. Add money to the wallet and it starts again within a few minutes.");
     // An employee with nothing published has no live state to pause: restoring it returns it to draft.
     const next = status === "PAUSED" && !published ? "DRAFT" : status;
     await prisma.aiEmployee.update({ where: { id }, data: { status: next } });
+  };
+
+  app.patch(`${base}/:id/status`, async (req) => {
+    const { scope, id } = await scoped(req, admin);
+    await setStatus(scope, id, setStatusSchema.parse(req.body).status);
     return loadDetail(scope, id);
   });
 
+  /** A new employee from the latest version's settings, named "<name> (copy)". */
+  const duplicate = async (scope: Scope, id: string) => {
+    const config = configOf(await latestVersion(scope, id));
+    return create(scope, { ...config, name: `${config.name.slice(0, 73)} (copy)` });
+  };
+
   app.post(`${base}/:id/duplicate`, async (req, reply) => {
     const { scope, id } = await scoped(req, admin);
-    const config = configOf(await latestVersion(scope, id));
-    const copy = await create(scope, { ...config, name: `${config.name.slice(0, 73)} (copy)` });
-    return reply.code(201).send(copy);
+    return reply.code(201).send(await duplicate(scope, id));
   });
 
-  return { create, saveVersion, publish, latestVersion };
+  return { create, saveVersion, publish, latestVersion, setStatus, duplicate };
 }
 export type EmployeeActions = ReturnType<typeof employeeRoutes>;

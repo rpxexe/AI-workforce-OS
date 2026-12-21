@@ -26,7 +26,7 @@ export const SECTIONS = [
   { href: "/#product", label: "Features" },
   { href: "/#integrations", label: "Integrations" },
   { href: "/#security", label: "Security" },
-  { href: "/#developers", label: "Developers" },
+  { href: "/docs", label: "Developers" },
   { href: "/pricing", label: "Pricing" },
   { href: "/#faq", label: "FAQ" },
 ];

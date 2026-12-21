@@ -337,6 +337,17 @@ GET   /billing/usage                            member; ?from&to; UsageSummary (
 POST  /billing/checkout                         admin; { plan }; no subscription: { url } (Stripe Checkout); else changes the price ({ url: null }); free = cancel at period end
 POST  /billing/portal                           admin; { url } of Stripe's customer portal; 409 without a customer
 POST  /billing/stripe/webhook                   public; Stripe-Signature checked (5 minutes); idempotent handlers
+POST  /billing/wallet/top-ups                   admin; { amountInr } 500-500000; TopUpOrder for Razorpay's payment window; 409 while GST is on and billing details are missing
+POST  /billing/wallet/top-ups/:id/check         admin; { paid }; asks Razorpay and adds the money the first time it is captured
+GET   /billing/wallet/entries                   member; cursor paged statement
+GET   /billing/wallet/receipts                  admin; newest 100 paid top-ups with their GST and both parties
+POST  /billing/wallet/auto                      admin; { method: upi|card, contact, thresholdInr, amountInr <= 12500 }; a TopUpOrder with a mandate: the first top-up, which allows the next
+PUT   /billing/wallet/auto                      admin; { thresholdInr, amountInr }; also tries again after a failure
+DELETE /billing/wallet/auto                     admin; stops it and ends the mandate at Razorpay
+GET   /billing/wallet/invoices                  admin; newest 100 monthly tax invoices
+POST  /billing/wallet/plan                      admin; { plan }; a higher plan is paid now (402 when the wallet is short), a lower one starts at the month's end
+PUT   /billing/wallet/details                   admin; { name, address, state, gstin }
+POST  /billing/razorpay/webhook                 public; X-Razorpay-Signature over the raw body; order.paid only names the order, Razorpay's API says whether it is paid
 GET   /workspaces/:workspaceId/evaluators       member; creates the 8 built-in ones on first call; with 30-day pass counts
 POST  /workspaces/:workspaceId/evaluators       admin; body evaluatorSchema (name, description, dimension, kind, config, passScore); 201
 GET   .../evaluators/:id                        member; current version, all versions, its newest 50 results
@@ -1071,6 +1082,41 @@ Stripe (billing/stripe.ts, the only Stripe code): Checkout (subscription, client
   regression replays left out; latency percentiles and the daily series in SQL.
 - Dashboard: `/billing` (tabs Plan, Usage, Invoices, Limits) and `/reports` (date range, workspace filter), in the sidebar.
 
+### The prepaid wallet (Phase H1)
+
+On when `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` are all set; Stripe is then not used, whatever its
+variables say. `GET /billing` has `wallet: null` without it.
+
+```
+top-up   WalletTopUp -> Razorpay order -> payment window -> webhook, browser check or sweep -> checkTopUp: captured? -> WalletEntry "topup"
+usage    UsageEvent (USD, marked up) -> settle -> x usdToInr -> one WalletEntry "usage" per Indian day, each event stamped with walletEntryId
+plan     choosePlan / renew -> WalletEntry "plan_fee"
+sweep    with the meter, every 5 minutes: unpaid top-ups, settle, automatic top-ups, tax invoices, renewals, reminders 3 days before, low-balance email
+```
+
+- `billing/wallet.ts` is the only writer of `BillingAccount.balanceInr`. Each change locks the account row and writes its entry in the same
+  transaction, so the balance is the sum of the entries.
+- Price: provider cost x (1 + markup), 20% unless an owner sets another, then x `usdToInr` (88). On a customer's own account: `ownMessage`
+  per AI reply and `ownCallPerMinute`, without the markup. A spoken reply is not also charged as a message.
+- Also charged: `toolCall` (successful ones) and `workflowRun`, both without the markup; `whatsappCarrierPerMessage` for WhatsApp in and out
+  through Twilio or Telnyx on our numbers (ledger id `whatsapp_carrier:<message>`, beside a template's own row); `databaseGbMonth` for files
+  kept in the database, once a day. An empty wallet starts no workflow run (402).
+- Automatic top-ups: `BillingAccount.autoTopUp` holds the Razorpay customer, token, amount and mark. Under the mark the sweep makes a
+  `WalletTopUp` with `automatic: true` and charges it; only one waits at a time. Razorpay's answer takes one to two days. Refused: FAILED,
+  stopped and emailed. Unknown (a timeout): waited for, at most 5 days. A FAILED one that is paid after all is still added.
+- `WalletInvoice`: one per Indian month and buyer. Money is used oldest first, so what was used carries the GST of the top-ups that paid for
+  it; money added without GST is left out. `BillingAccount.invoicedUntil` marks the months done. Numbered `T<year>-000001`.
+- `DashboardSummary.billing.usdToInr` and `AnalyticsReport.cost.usdToInr`: set with a wallet; `moneyIn()` then shows rupees.
+- At zero or below: the model router refuses (except tasks `voice` and `post_call`), and so do new calls (402), uploads and voice clones.
+  Calls in progress finish, so the balance can go a little below zero.
+- `concurrentCalls`: calls at once per plan. Over it an outgoing call gets 429 (a call list tries that person again), an incoming caller
+  hears that the lines are busy.
+- `WalletEntry` and `WalletTopUp` have no foreign key: tax records outlive the organization. Receipts are numbered `R<year>-000001` per
+  Indian financial year, under an advisory lock so there are no gaps.
+- GST: off until an owner saves the registration in App settings (`PlatformSettings.tax`). It is added on top of a top-up (CGST and SGST
+  within our state, else IGST), and both parties are copied onto the top-up.
+- Tests: `wallet.test.ts` uses a fake Razorpay `fetch`.
+
 ## Public API, API keys and webhooks (Phase 17)
 
 ```
@@ -1091,7 +1137,10 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
            scan: one SQL from each endpoint's cursor (`scannedAt` - 10 min, at most 7 days back, never before the endpoint existed) over
                  Conversation (started, resolved), ConversationMessage (received = USER, sent = ASSISTANT/AGENT), WorkflowExecution
                  (started, finished COMPLETED/FAILED), Handoff, Call (ended), EmployeeRelease (employee.published), CustomerMemory and
-                 CustomerProfile (customer.updated, one per customer per scan), in workspaces with an enabled endpoint subscribed,
+                 CustomerProfile (customer.updated, one per customer per scan), Call (call.started on createdAt), CallList
+                 (call_list.completed: COMPLETED, completedAt), Broadcast (broadcast.completed: DONE or CANCELED, finishedAt),
+                 KnowledgeDocument (knowledge.document.processed: READY or FAILED, processedAt, which a failure now sets too),
+                 in workspaces with an enabled endpoint subscribed,
                  without a delivery yet -> objects mapped with serialize.ts -> WebhookDelivery per endpoint (createMany skipDuplicates
                  on endpoint + event id); the cursors move when a scan found fewer than 500 (else the next scan continues)
            deliver: claim due rows (lockedUntil, SKIP LOCKED) -> POST via safeFetch, 10 s, headers webhook-id (= event id),
@@ -1110,6 +1159,29 @@ webhooks   apps/api/src/public/webhooks.ts: every 5 s in each API process withou
   `GET /v1/workflows[/{id}]`, `POST /v1/workflows/{id}/executions` (202), `GET /v1/executions[/{id}]`, `GET /v1/tools`,
   `GET /v1/tools/executions`, `GET /v1/analytics?from&to`. Lists: `limit` (1-100) and
   `cursor` -> `{ data, nextCursor }`, newest first by creation.
+- Added 2026-12-18: `POST /v1/employees/{id}/versions` also takes `workingHours`, `escalation`, `calls`, `postCall` (only the
+  fields sent inside each change; the whole config is checked with `employeeConfigSchema`), `GET /v1/employees/{id}/settings[?version]`,
+  `GET|PUT /v1/employees/{id}/tools` (toolRoutes' `set`: each tool's own schema; not versioned), `GET|PUT /v1/employees/{id}/providers`
+  (AI model `llm.model`, voice `tts.voice`; `assertOverrides`; not versioned), `GET /v1/voices` (the workspace's clones),
+  `POST /v1/conversations/{id}/messages` (scope `conversations:reply`: the inbox's own reply, author `api:<key id>`),
+  `GET /v1/knowledge/sources/{id}/documents`, `DELETE /v1/knowledge/documents/{id}`, `DELETE /v1/knowledge/sources/{id}`
+  (knowledgeRoutes' `deleteDocument`/`deleteSource`), and webhook endpoints of the key's workspace: `GET|POST /v1/webhooks`,
+  `GET|PATCH|DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` (scopes `webhooks:read`/`webhooks:write`; manage.ts's
+  helpers; secret only in the create answer; developer audit log with actor `api:<key id>`). New scopes are never added to
+  existing keys. The SDKs also gained `analytics.whatsappInsights`.
+- Added 2026-12-18 (the plan's "Then" list), each reusing the dashboard route's own function (returned from its route module or
+  exported): `POST /v1/employees/{id}/pause|resume` (employeeRoutes' `setStatus`: 409 unpublished, 402 while a marketplace fee is
+  unpaid; archived employees answer 409), `POST /v1/employees/{id}/duplicate`, `POST /v1/employees/generate` (generatorRoutes'
+  `draftEmployee`: same model router, so the wallet check applies, and the same 10-an-hour limit; non-streaming only; creates
+  nothing), `POST /v1/call-lists/{id}/retry`, `PATCH /v1/call-lists/{id}` (budget), `GET /v1/call-lists/estimate`,
+  `DELETE /v1/call-lists/{id}`, `GET /v1/calls/analytics` (`callAnalytics`, scope `analytics:read`), `DELETE /v1/calls/{id}/recording`
+  (voice routes' `deleteRecording`), `PATCH /v1/employees/{id}/destinations/{destinationId}`, `.../test`, `.../deliveries`,
+  `GET /v1/customers/{id}/export` (JSON, audited `export`), `DELETE /v1/customers/{id}/memories` (`clearMemories`, audited),
+  `POST /v1/workflows`, `POST /v1/workflows/{id}/versions`, `POST /v1/workflows/{id}/publish` (workflowRoutes' `create`/`save`/
+  `publish`; a 400 carries the blocking issues; answers hold the definition, never the hook URL), `POST /v1/executions/{id}/retry`
+  (engine.retry), `GET /v1/calendar/events?from&to` (`calendarEvents`), `GET /v1/call-consents/{phone}` (`consented`, never 404).
+  New scopes: `calls:delete` (deleting call lists and recordings: destructive, so not under `calls:write`) and `calendar:read`.
+  `workflows:write` now also creates, saves and publishes workflows.
 - Conversations started through the API have channel `api`: in the inbox like any other; agents' replies are not sent anywhere (the
   integration reads them, or gets `message.sent`). API customers are keyed with `normalizeCustomerId`, so they are the same customers
   as on calls, WhatsApp and web chat.
@@ -1142,6 +1214,13 @@ upgrade    newer approved version shown on the install (update.newPermissions) -
            template over the employee's latest version (name, hours, escalation kept) -> new grants -> install moves to the version
 ```
 
+- Paid listings (2026-12-18, `MARKETPLACE_MONETIZATION=true` and the wallet): the price (INR, or USD at the wallet's rate) is taken
+  from the buyer's wallet inside the install's transaction (`wallet.sale`, entry `market:<install>:<period>`; 402 and no employee
+  when short); the seller's wallet gets it less `MARKETPLACE_CUT` (20%) as `sale:<...>`. Both accounts locked lower id first. A
+  publisher installing its own listing pays nothing. Monthly: `MarketplaceInstall.paidUntil`; the wallet sweep (`renewListings`,
+  install row locked) charges the next month or sets `lapsedAt`, pauses an ACTIVE employee (`pausedForPayment`) and emails the
+  admins once; paid again, it starts it and the month counts from then. While lapsed, PATCH status ACTIVE answers 402 and a first
+  publish leaves it PAUSED. Upgrades cost nothing more. Refunds: none (the wallet is not refundable).
 - Models: `MarketplaceListing` (publisher organization, ACTIVE/SUSPENDED), `MarketplaceVersion` (manifest JSON, scan `findings`, review
   outcome; never edited otherwise), `MarketplaceInstall` (consumer organization + workspace, the employee (unique), listing/version (SetNull
   when the publisher's listing goes), the approved tools and settings), `MarketplaceReview` (one per listing per organization, installs only),

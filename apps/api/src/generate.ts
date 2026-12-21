@@ -4,9 +4,9 @@ import { Readable } from "node:stream";
 import { errorMessage, generateEmployee, GeneratorError, generateWorkflow, type GeneratorCatalog } from "@workforce/agent-runtime";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { generateEmployeeSchema, generateWorkflowSchema, type GeneratedEmployee, type GeneratedWorkflow, type GenerateEvent, type WorkflowGenerateEvent } from "@workforce/shared";
+import { generateEmployeeSchema, generateWorkflowSchema, type GenerateEmployee, type GeneratedEmployee, type GeneratedWorkflow, type GenerateEvent, type WorkflowGenerateEvent } from "@workforce/shared";
 import { toolRegistry } from "@workforce/tools";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { guards, httpError, type Authenticate } from "./auth.ts";
 import type { Ai } from "./channels/service.ts";
@@ -18,6 +18,7 @@ const HOUR_MS = 3_600_000;
 /** The most knowledge sources and workflows listed to the model. */
 const CATALOG_LIMIT = 100;
 
+type Tenant = { organizationId: string; workspaceId: string };
 const workspaceParams = z.object({ workspaceId: z.string().min(1) });
 /** Stack traces go to the dashboard only in development: they show the server's file paths. */
 const SEND_STACKS = process.env.NODE_ENV !== "production";
@@ -40,38 +41,55 @@ async function workflowEmployees(scope: Parameters<typeof within>[0]) {
 export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate, ai: Pick<Ai, "provider" | "timeoutMs">, count: Counter) {
   const { admin, inWorkspace } = guards(authenticate);
 
-  /** Who may ask, the model and the hourly limit: shared by every generator route. */
-  const access = async (req: FastifyRequest) => {
-    const { workspaceId } = workspaceParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
+  /** The model and the hourly limit: shared by every generator route and the public API. */
+  const ready = async (scope: Tenant, log: FastifyBaseLogger) => {
     let provider: AIProvider;
     try {
       provider = ai.provider({ ...within(scope), task: "default" });
     } catch (err) {
-      req.log.error(err, "AI provider is misconfigured");
+      log.error(err, "AI provider is misconfigured");
       throw httpError(503, "The AI provider is not configured correctly on the server.");
     }
     // Counted only once a model can answer, so a misconfigured provider does not use up the hour.
     // Shared by every API instance, like the provider test limit.
     const { count: used } = await count(`employeegen:${scope.workspaceId}`, HOUR_MS);
     if (used > GENERATIONS_PER_HOUR) throw httpError(429, `At most ${GENERATIONS_PER_HOUR} generations an hour in this workspace; try again later`);
-    return { scope, provider };
+    return provider;
   };
 
-  /** Everything before the employee model call, shared by both employee routes: access and the catalog. */
-  const prepare = async (req: FastifyRequest) => {
-    const request = generateEmployeeSchema.parse(req.body);
-    const { scope, provider } = await access(req);
+  /** Who may ask, then `ready`. */
+  const access = async (req: FastifyRequest) => {
+    const { workspaceId } = workspaceParams.parse(req.params);
+    const scope = await inWorkspace(admin(req), workspaceId);
+    return { scope, provider: await ready(scope, req.log) };
+  };
+
+  /** What the employee generator may pick from: tools, knowledge sources and workflows. */
+  const catalogOf = async (scope: Tenant): Promise<GeneratorCatalog> => {
     const [sources, workflows] = await Promise.all([
       prisma.knowledgeSource.findMany({ where: within(scope), select: { id: true, name: true }, orderBy: { createdAt: "desc" }, take: CATALOG_LIMIT }),
       prisma.workflow.findMany({ where: { ...within(scope), deletedAt: null }, select: { id: true, name: true }, orderBy: { createdAt: "desc" }, take: CATALOG_LIMIT }),
     ]);
-    const catalog: GeneratorCatalog = {
-      tools: toolRegistry.list().map((t) => ({ name: t.name, title: t.title, description: t.description })),
-      sources,
-      workflows,
-    };
-    return { provider, request, catalog };
+    return { tools: toolRegistry.list().map((t) => ({ name: t.name, title: t.title, description: t.description })), sources, workflows };
+  };
+
+  /** Everything before the employee model call, for the streaming route: access and the catalog. */
+  const prepare = async (req: FastifyRequest) => {
+    const request = generateEmployeeSchema.parse(req.body);
+    const { scope, provider } = await access(req);
+    return { provider, request, catalog: await catalogOf(scope) };
+  };
+
+  /** A whole draft employee (writes nothing); the caller has authorized the tenant. */
+  const draftEmployee = async (scope: Tenant, request: GenerateEmployee, log: FastifyBaseLogger): Promise<GeneratedEmployee> => {
+    const provider = await ready(scope, log);
+    const catalog = await catalogOf(scope);
+    try {
+      return await generateEmployee({ provider, request, catalog, timeoutMs: ai.timeoutMs });
+    } catch (err) {
+      log.error(err, "Employee generator failed");
+      throw httpError(502, failure(err));
+    }
   };
 
   // A draft workflow from a description; the dashboard creates it through the usual route and opens the editor.
@@ -88,13 +106,9 @@ export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate
   });
 
   app.post("/workspaces/:workspaceId/employees/generate", async (req): Promise<GeneratedEmployee> => {
-    const { provider, request, catalog } = await prepare(req);
-    try {
-      return await generateEmployee({ provider, request, catalog, timeoutMs: ai.timeoutMs });
-    } catch (err) {
-      req.log.error(err, "Employee generator failed");
-      throw httpError(502, failure(err));
-    }
+    const request = generateEmployeeSchema.parse(req.body);
+    const { workspaceId } = workspaceParams.parse(req.params);
+    return draftEmployee(await inWorkspace(admin(req), workspaceId), request, req.log);
   });
 
   // The same draft as server-sent events: steps and decisions as the model's answer reaches them, then the draft.
@@ -115,6 +129,8 @@ export function generatorRoutes(app: FastifyInstance, authenticate: Authenticate
       generateWorkflow({ provider, request, catalog, timeoutMs: ai.timeoutMs, onEvent: push }).then((draft) => ({ type: "done", draft })),
     );
   });
+
+  return { draftEmployee };
 }
 
 type StreamEvent = { type: string } | { type: "error"; error: string; stack?: string };
@@ -157,3 +173,5 @@ function sendEvents<E extends StreamEvent>(
   }
   return reply.header("content-type", "text/event-stream").header("cache-control", "no-cache").header("x-accel-buffering", "no").send(Readable.from(events()));
 }
+
+export type GeneratorActions = ReturnType<typeof generatorRoutes>;

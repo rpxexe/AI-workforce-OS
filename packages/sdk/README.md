@@ -25,3 +25,23 @@ const event = await verifyWebhook(rawBody, request.headers, process.env.WORKFORC
 Errors throw `WorkforceError` (`status`, `type`, `issues`, `requestId`). Reads, and writes that carry an idempotency key
 (the SDK adds one), are retried after network errors, 429 (honouring Retry-After) and 5xx. Types are generated from the
 API's contract; the full description is `GET /v1/openapi.json`.
+
+## Methods
+
+- `employees`: `list`, `get`, `create`, `saveVersion` (also `workingHours`, `escalation`, `calls`, `postCall`), `publish`,
+  `sendMessage`, `streamMessage`, `getSettings`, `listTools`, `setTools`, `getProviders`, `setProviders` (AI model and voice),
+  `pause`, `resume`, `duplicate`, `generate` (an AI draft from a description; charged, creates nothing)
+- `voices`: `list`
+- `conversations`: `list`, `get`, `resolve`, `reply` (as a person; key needs `conversations:reply`)
+- `customers`: `list`, `get`, `setMemory`, `deleteMemory`, `export`, `clearMemories`
+- `knowledge`: `listSources`, `getSource`, `createSource`, `uploadDocument`, `search`, `listDocuments`, `deleteDocument`, `deleteSource`
+- `workflows`: `list`, `get`, `start`, `create`, `saveVersion`, `publish`; `executions`: `list`, `get`, `retry`; `tools`: `list`, `listExecutions`
+- `analytics`: `get`, `whatsappInsights`
+- `webhooks`: `list`, `get`, `create`, `update`, `delete`, `test` (keys need `webhooks:read` / `webhooks:write`)
+- `calls`: `place`, `list`, `get`, `bridge`, `analytics` (`analytics:read`), `deleteRecording` (`calls:delete`)
+- `callLists`: `create`, `get`, `list`, `start`, `pause`, `cancel`, `addEntries`, `retry`, `update` (budget), `estimate`,
+  `delete` (`calls:delete`)
+- `destinations`: `list`, `create`, `update`, `delete`, `test`, `listDeliveries`
+- `callConsents`: `add`, `withdraw`, `check`; `calendar`: `listEvents` (`calendar:read`)
+- `demoLinks`, `phoneNumbers`, `broadcasts`
+- `paginate`, `verifyWebhook`

@@ -1,7 +1,7 @@
 "use client";
 
 import type { AnalyticsReport, DurationStats, ToolExecutionStatus, WorkflowExecutionStatus } from "@workforce/shared";
-import { ChevronDown, CircleCheck, Coins, DollarSign, Gauge as GaugeIcon, Hourglass, MessageSquare, MessagesSquare, Phone, Timer, TriangleAlert, Workflow, Wrench } from "lucide-react";
+import { ChevronDown, CircleCheck, Coins, DollarSign, IndianRupee, Gauge as GaugeIcon, Hourglass, MessageSquare, MessagesSquare, Phone, Timer, TriangleAlert, Workflow, Wrench } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { useState } from "react";
 import { CHANNEL_LABELS, formatDuration } from "@/components/inbox/meta";
@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/lib/api";
+import { moneyIn } from "@/lib/receipt";
 import { cn } from "@/lib/utils";
 import { useWorkspaces } from "@/lib/workspace";
 
@@ -29,7 +30,6 @@ const ALL = "all";
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (day: string, n: number) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000));
 const n = (v: number) => v.toLocaleString("en-US");
-const usd = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Stands in for the real data so Skullet can draw a skeleton the shape of this page; never shown as data.
 const SAMPLE: AnalyticsReport = {
@@ -46,7 +46,7 @@ const SAMPLE: AnalyticsReport = {
   escalations: 60,
   humanHandoffs: 45,
   latency: { aiReply: { count: 5100, average: 1800, median: 1500, p90: 3200 }, provider: { count: 5100, average: 1200, median: 1000, p90: 2400 } },
-  cost: { billedUsd: 1234.56 },
+  cost: { billedUsd: 1234.56, usdToInr: null },
   quality: { evaluations: 200, averageScore: 86, passRate: 0.9 },
   daily: Array.from({ length: 5 }, (_, i) => ({ date: `2026-01-0${i + 1}`, conversations: 40, messages: 360, billedUsd: 41.2 })),
 };
@@ -163,7 +163,7 @@ const statusSegments = <S extends string>(rows: { status: S; count: number }[], 
 const METRICS = {
   conversations: { label: "Conversations", color: "var(--chart-1)", format: n },
   messages: { label: "Messages", color: "var(--chart-1)", format: n },
-  billedUsd: { label: "Usage billed", color: "var(--chart-1)", format: usd },
+  billedUsd: { label: "Usage billed", color: "var(--chart-1)", format: String },
 } as const;
 type Metric = keyof typeof METRICS;
 
@@ -194,7 +194,9 @@ function ActivityChart({ data }: { data: AnalyticsReport }) {
     messages: rows.reduce((s, r) => s + r.messages, 0),
     billedUsd: rows.reduce((s, r) => s + r.billedUsd, 0),
   };
-  const m = METRICS[metric];
+  const money = moneyIn(data.cost.usdToInr);
+  const formatOf = (k: Metric) => (k === "billedUsd" ? money : METRICS[k].format);
+  const m = { ...METRICS[metric], format: formatOf(metric) };
   const config = { [metric]: { label: m.label, color: m.color } } satisfies ChartConfig;
   // One Area for every metric, so switching metric or range morphs the shape instead of redrawing it.
   const { rows: drawn, motion } = useGrowMotion(rows, [metric]);
@@ -209,7 +211,7 @@ function ActivityChart({ data }: { data: AnalyticsReport }) {
           {(Object.keys(METRICS) as Metric[]).map((k) => (
             <ToggleGroupItem key={k} value={k} className="h-auto flex-col items-start gap-0.5 px-4 py-2">
               <span className="text-xs text-muted-foreground">{METRICS[k].label}</span>
-              <span className="text-lg font-bold tabular-nums">{METRICS[k].format(totals[k])}</span>
+              <span className="text-lg font-bold tabular-nums">{formatOf(k)(totals[k])}</span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
@@ -225,7 +227,7 @@ function ActivityChart({ data }: { data: AnalyticsReport }) {
             </defs>
             <CartesianGrid vertical={false} />
             <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={32} tickFormatter={(v: string) => v.split(" – ")[0] ?? v} />
-            <YAxis tickLine={false} axisLine={false} width={metric === "billedUsd" ? 56 : 40} allowDecimals={metric === "billedUsd"} tickFormatter={(v: number) => m.format(v)} />
+            <YAxis tickLine={false} axisLine={false} width={metric === "billedUsd" ? 72 : 40} allowDecimals={metric === "billedUsd"} tickFormatter={(v: number) => m.format(v)} />
             <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="dot" formatter={(v) => `${m.label}: ${m.format(Number(v))}`} />} />
             <Area dataKey={metric} type="bumpX" strokeLinejoin="round" stroke={`var(--color-${metric})`} fill="url(#report-activity)" strokeWidth={2} {...motion} />
           </AreaChart>
@@ -316,8 +318,8 @@ function Report({ data, resetKey }: { data: AnalyticsReport; resetKey: string | 
           )}
         </StatTile>
         <StatTile
-          label="Usage billed" icon={DollarSign} value={usd(data.cost.billedUsd)}
-          hint={data.daily.length > 0 ? `${usd(data.cost.billedUsd / data.daily.length)} a day on average` : undefined}
+          label="Usage billed" icon={data.cost.usdToInr ? IndianRupee : DollarSign} value={moneyIn(data.cost.usdToInr)(data.cost.billedUsd)}
+          hint={data.daily.length > 0 ? `${moneyIn(data.cost.usdToInr)(data.cost.billedUsd / data.daily.length)} a day on average` : undefined}
         />
       </section>
 
@@ -369,7 +371,7 @@ function Report({ data, resetKey }: { data: AnalyticsReport; resetKey: string | 
                       <TableCell>{d.date}</TableCell>
                       <TableCell className="text-right tabular-nums">{n(d.conversations)}</TableCell>
                       <TableCell className="text-right tabular-nums">{n(d.messages)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{usd(d.billedUsd)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{moneyIn(data.cost.usdToInr)(d.billedUsd)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

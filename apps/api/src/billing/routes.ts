@@ -1,22 +1,28 @@
-// Billing routes: the overview (plan, limits, usage, invoices), the usage ledger for a range, buying or changing a plan,
-// the Stripe customer portal, and Stripe's webhook. Every read is scoped to the organization in the session.
+// Billing routes: the overview (plan, limits, usage, invoices), the usage ledger for a range, the prepaid wallet (Razorpay), and,
+// without a wallet, plans and the customer portal through Stripe. Both webhooks. Every read is scoped to the organization in the session.
 import { prisma } from "@workforce/database";
-import { checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, usageEventsQuerySchema, type BillingOverview, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
+import { autoTopUpSchema, autoTopUpSetupSchema, billingDetailsSchema, checkoutSchema, PLAN_IDS, PLANS, rangeQuerySchema, topUpSchema, usageEventsQuerySchema, walletEntriesQuerySchema, walletPlanSchema, type BillingOverview, type TopUpOrder, type TopUpRecord, type WalletEntryKind, type WalletEntryPage, type WalletInvoiceRecord, type UsageEventPage, type UsageKind, type UsageSummary } from "@workforce/shared";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { guards, httpError, type Authenticate } from "../auth.ts";
 import { keysetQuery, pagingContext } from "../cursor.ts";
+import { z } from "zod";
 import type { BillingService } from "./service.ts";
 import { periodOf, StripeError, type Stripe, type StripeInvoice, type StripeSubscription } from "./stripe.ts";
+import type { Wallet } from "./wallet.ts";
 
 const NOT_CONFIGURED = "Billing is not configured on this server: set STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the STRIPE_PRICE_* ids in .env";
 
 export function billingRoutes(
   app: FastifyInstance,
   authenticate: Authenticate,
-  deps: { billing: BillingService; stripe: Stripe | null; dashboardOrigin: string },
+  deps: { billing: BillingService; stripe: Stripe | null; wallet: Wallet | null; dashboardOrigin: string },
 ) {
   const { member, admin } = guards(authenticate);
-  const { billing, stripe } = deps;
+  const { billing, stripe, wallet } = deps;
+  const needWallet = () => {
+    if (!wallet) throw httpError(503, "Payments are not set up on this server: set RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET in .env");
+    return wallet;
+  };
   const needStripe = () => {
     if (!stripe) throw httpError(503, NOT_CONFIGURED);
     return stripe;
@@ -34,9 +40,10 @@ export function billingRoutes(
   app.get("/billing", async (req): Promise<BillingOverview> => {
     const { organizationId } = member(req);
     const { account, plan, period, limits } = await billing.limits(organizationId);
-    const [usage, invoices] = await Promise.all([
+    const [usage, invoices, walletNow] = await Promise.all([
       billing.summary(organizationId, period.start, period.end),
       prisma.billingInvoice.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 24 }),
+      wallet?.overview(organizationId) ?? null,
     ]);
     return {
       stripe: stripe !== null,
@@ -61,7 +68,70 @@ export function billingRoutes(
         createdAt: i.createdAt.toISOString(),
       })),
       plans: PLAN_IDS.map((id) => ({ id, ...PLANS[id] })),
+      wallet: walletNow,
     };
+  });
+
+  // ---- The wallet ----
+
+  /** Starts a payment: the browser opens Razorpay's window with the order. */
+  app.post("/billing/wallet/top-ups", async (req): Promise<TopUpOrder> => {
+    const { organizationId, userId } = admin(req);
+    return needWallet().startTopUp(organizationId, userId, topUpSchema.parse(req.body).amountInr);
+  });
+
+  /** The browser says the payment went through; Razorpay is asked, so nothing the browser sends is believed. */
+  app.post("/billing/wallet/top-ups/:id/check", async (req) => {
+    const { organizationId } = admin(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    return { paid: await needWallet().checkTopUp({ id, organizationId }) };
+  });
+
+  /** Sets up automatic top-ups: the first one is paid now, in Razorpay's window, which gives the bank's permission for the next. */
+  app.post("/billing/wallet/auto", async (req): Promise<TopUpOrder> => {
+    const { organizationId, userId } = admin(req);
+    const { amountInr, ...auto } = autoTopUpSetupSchema.parse(req.body);
+    return needWallet().startTopUp(organizationId, userId, amountInr, auto);
+  });
+
+  app.put("/billing/wallet/auto", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().saveAuto(organizationId, autoTopUpSchema.parse(req.body));
+    return { ok: true };
+  });
+
+  app.delete("/billing/wallet/auto", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().stopAuto(organizationId);
+    return { ok: true };
+  });
+
+  app.get("/billing/wallet/invoices", async (req): Promise<WalletInvoiceRecord[]> => needWallet().invoices(admin(req).organizationId));
+
+  app.get("/billing/wallet/receipts", async (req): Promise<TopUpRecord[]> => needWallet().receipts(admin(req).organizationId));
+
+  app.get("/billing/wallet/entries", async (req): Promise<WalletEntryPage> => {
+    const { organizationId } = member(req);
+    const k = keysetQuery(walletEntriesQuerySchema.parse(req.query), pagingContext(organizationId, "wallet-entries"), "date", "createdAt");
+    const rows = await prisma.walletEntry.findMany({ where: { AND: [{ organizationId }, k.where] }, orderBy: [{ createdAt: k.order }, { id: k.order }], take: k.take });
+    const { page, nextCursor, prevCursor } = k.page(rows, (e) => e.createdAt);
+    return {
+      data: page.map((e) => ({ id: e.id, kind: e.kind as WalletEntryKind, amountInr: Number(e.amountInr), description: e.description, createdAt: e.createdAt.toISOString() })),
+      nextCursor,
+      prevCursor,
+    };
+  });
+
+  app.post("/billing/wallet/plan", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().choosePlan(organizationId, walletPlanSchema.parse(req.body).plan);
+    return { ok: true };
+  });
+
+  app.put("/billing/wallet/details", async (req) => {
+    const { organizationId } = admin(req);
+    await needWallet().saveDetails(organizationId, billingDetailsSchema.parse(req.body));
+    return { ok: true };
   });
 
   app.get("/billing/usage", async (req): Promise<UsageSummary> => {
@@ -108,7 +178,7 @@ export function billingRoutes(
     const s = needStripe();
     const account = await billing.account(organizationId);
     if (plan === "free") {
-      if (!account.stripeSubscriptionId) throw httpError(400, "This organization is already on the Free plan");
+      if (!account.stripeSubscriptionId) throw httpError(400, "This organization is already on Pay as you go");
       await viaStripe(async () => applySubscription(await s.cancelAtPeriodEnd(account.stripeSubscriptionId!), s, app.log, organizationId));
       return { url: null };
     }
@@ -152,6 +222,16 @@ export function billingRoutes(
   // re-read from Stripe, invoices upserted, usage added once per period), so Stripe's retries and duplicates are harmless.
   void app.register(async (hooks) => {
     hooks.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
+    // Only a nudge: which order to ask Razorpay about. A failure answers 5xx, so Razorpay sends it again.
+    hooks.post("/billing/razorpay/webhook", async (req) => {
+      const w = needWallet();
+      const signature = req.headers["x-razorpay-signature"];
+      const event = w.verify(typeof req.body === "string" ? req.body : "", typeof signature === "string" ? signature : undefined);
+      if (!event) throw httpError(400, "Invalid Razorpay signature");
+      const orderId = event.event === "order.paid" ? event.payload?.order?.entity?.id : undefined;
+      if (orderId && (await prisma.walletTopUp.findUnique({ where: { orderId }, select: { id: true } }))) await w.checkTopUp({ orderId });
+      return { received: true };
+    });
     hooks.post("/billing/stripe/webhook", async (req, reply) => {
       const s = needStripe();
       const header = req.headers["stripe-signature"];

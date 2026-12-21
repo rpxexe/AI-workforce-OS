@@ -76,6 +76,7 @@ test("incident admin: signed-out callers are refused", async () => {
     ["POST", "/platform/status/incidents"],
     ["POST", "/platform/status/incidents/x/updates"],
     ["PATCH", "/platform/status/incidents/x"],
+    ["DELETE", "/platform/status/incidents/x"],
   ] as const) {
     const res = await app.inject({ method, url, headers: { "x-platform-request": "1" }, payload: method === "GET" ? undefined : {} });
     assert.equal(res.statusCode, 401, `${method} ${url}`);
@@ -152,4 +153,21 @@ test("an open incident always shows: its component is listed and the overall sta
   await new Promise((r) => setTimeout(r, 20));
   const again = await app.inject({ method: "POST", url: `/platform/status/incidents/${incident.id}/updates`, headers, payload: { status: "resolved", body: "Still fixed." } });
   assert.equal(again.json<StatusIncident>().resolvedAt, first.json<StatusIncident>().resolvedAt);
+});
+
+test("incident admin: delete removes the incident and its updates from the status page, audited", async () => {
+  const created = await app.inject({
+    method: "POST",
+    url: "/platform/status/incidents",
+    headers,
+    payload: { title: "Test incident to delete", impact: "degraded", components: ["voice"], body: "Testing." },
+  });
+  const incident = created.json<StatusIncident>();
+  const res = await app.inject({ method: "DELETE", url: `/platform/status/incidents/${incident.id}`, headers });
+  assert.equal(res.statusCode, 204);
+  assert.equal(await prisma.statusIncidentUpdate.count({ where: { incidentId: incident.id } }), 0);
+  const page = (await app.inject({ method: "GET", url: "/status" })).json<StatusPage>();
+  assert.ok(![...page.active, ...page.past].some((i) => i.id === incident.id));
+  assert.equal((await app.inject({ method: "DELETE", url: `/platform/status/incidents/${incident.id}`, headers })).statusCode, 404);
+  assert.ok(await prisma.platformAuditLog.findFirst({ where: { actorId: adminId, action: "status_incident_deleted" } }));
 });

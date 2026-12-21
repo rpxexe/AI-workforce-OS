@@ -3,7 +3,7 @@
 // previews fetch, which the proxy matcher does not skip (.txt and .xml are not in its static-file list).
 const PUBLIC_EXACT = new Set(["/", "/robots.txt", "/sitemap.xml"]);
 const PUBLIC_PREFIXES = [
-  ...["/status", "/pricing", "/use-cases", "/demo"],
+  ...["/status", "/pricing", "/use-cases", "/demo", "/docs"],
   ...["/sign-in", "/sign-up", "/verify-email", "/forgot-password", "/reset-password", "/accept-invitation", "/api/auth"],
   ...["/platform", "/api/platform"],
 ];

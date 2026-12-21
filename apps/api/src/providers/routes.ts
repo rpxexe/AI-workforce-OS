@@ -142,7 +142,7 @@ async function usesOf(organizationId: string, row: ConnectionRow): Promise<strin
 }
 
 /** The connections an override may name must be the organization's own, of the right type, and active. */
-async function assertOverrides(organizationId: string, overrides: ProviderOverrides) {
+export async function assertOverrides(organizationId: string, overrides: ProviderOverrides) {
   for (const [type, target] of Object.entries(overrides) as [OverridableType, { connectionId: string | null } | undefined][]) {
     if (!target?.connectionId) continue;
     const row = await prisma.providerConnection.findFirst({ where: { id: target.connectionId, organizationId, providerType: type, status: "active" } });

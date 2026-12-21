@@ -8,11 +8,11 @@ const FAQS: { q: string; a: string }[] = [
   },
   {
     q: "Do I need to write code?",
-    a: "No. You build employees, follow-up journeys and tools from the dashboard. Developers can also use the REST API, webhooks and a TypeScript SDK (coming to npm) to put employees inside their own product.",
+    a: "No. You build employees, follow-up journeys and tools from the dashboard. Developers can also use the REST API, webhooks, TypeScript and Python SDKs and an MCP server to put employees inside their own product.",
   },
   {
     q: "How much does it cost?",
-    a: "There is a free plan. Paid plans add higher limits, and AI, voice minutes, SMS and email are charged by usage. Every plan has every channel and feature.",
+    a: "With Pay as you go there is no monthly fee: you add money and pay for what you use. Monthly plans add higher limits. AI, voice minutes, SMS and email are charged by usage on every plan. Every plan has every channel and feature.",
   },
   {
     q: "Can I use my own phone number or WhatsApp account?",

@@ -48,7 +48,7 @@ const isProfileKey = (m: { category: string; key: string }): m is { category: st
   m.category === "identity" && (PROFILE_KEYS as readonly string[]).includes(m.key);
 
 /** Audit row for a change to a customer's memory. Details name keys, never values, so a delete leaves nothing behind. */
-const audit = (scope: Member & { workspaceId: string }, customerId: string, action: string, detail: Prisma.InputJsonObject = {}) =>
+const audit = (scope: { organizationId: string; workspaceId: string; userId: string }, customerId: string, action: string, detail: Prisma.InputJsonObject = {}) =>
   prisma.customerAuditLog.create({
     data: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, customerId, action, actorId: scope.userId, detail },
   });
@@ -60,12 +60,6 @@ const audit = (scope: Member & { workspaceId: string }, customerId: string, acti
 export function customerRoutes(app: FastifyInstance, authenticate: Authenticate) {
   const { member, admin, inWorkspace } = guards(authenticate);
 
-  /** The customer in the caller's workspace, or a 404 (another organization's customer included). */
-  const findCustomer = async (scope: Member & { workspaceId: string }, customerId: string) => {
-    const customer = await prisma.customer.findFirst({ where: { id: customerId, ...within(scope) }, select: { id: true } });
-    if (!customer) throw httpError(404, "Customer not found");
-    return customer.id;
-  };
   const findMemory = async (scope: Member & { workspaceId: string }, customerId: string, memoryId: string) => {
     const memory = await prisma.customerMemory.findFirst({ where: { id: memoryId, customer: { id: customerId, ...within(scope) } } });
     if (!memory) throw httpError(404, "Memory not found");
@@ -215,44 +209,66 @@ export function customerRoutes(app: FastifyInstance, authenticate: Authenticate)
   // Conversations and their messages stay.
   app.delete("/workspaces/:workspaceId/customers/:customerId/memories", async (req, reply) => {
     const { workspaceId, customerId } = customerParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
-    const id = await findCustomer(scope, customerId);
-    const [memories, , summaries] = await prisma.$transaction([
-      prisma.customerMemory.deleteMany({ where: { customerId: id } }),
-      prisma.customerProfile.updateMany({ where: { customerId: id }, data: { name: null, email: null, phone: null, company: null } }),
-      prisma.customerConversation.updateMany({ where: { customerId: id, summary: { not: "" } }, data: { summary: "" } }),
-    ]);
-    await audit(scope, id, "memory_clear", { memories: memories.count, summaries: summaries.count });
+    await clearMemories(await inWorkspace(admin(req), workspaceId), customerId);
     return reply.code(204).send();
   });
 
   app.get("/workspaces/:workspaceId/customers/:customerId/export", async (req, reply): Promise<CustomerExport> => {
     const { workspaceId, customerId } = customerParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
-    const customer = await prisma.customer.findFirst({
-      where: { id: customerId, ...within(scope) },
-      include: {
-        profile: true,
-        memories: { orderBy: { updatedAt: "desc" } },
-        conversations: { orderBy: { updatedAt: "desc" }, include: { conversation: true } },
-      },
-    });
-    if (!customer) throw httpError(404, "Customer not found");
-    await audit(scope, customer.id, "export");
-    void reply.header("content-disposition", `attachment; filename="customer-${customer.id}.json"`);
-    return {
-      exportedAt: new Date().toISOString(),
-      customer: { ...toSummary(customer), createdAt: customer.createdAt.toISOString() },
-      memories: customer.memories.map((m) => ({ ...toMemory(m), createdAt: m.createdAt.toISOString() })),
-      conversations: customer.conversations.map((c) => ({
-        id: c.conversationId,
-        employeeId: c.conversation.employeeId,
-        channel: c.conversation.channel,
-        title: c.conversation.title,
-        summary: c.summary,
-        createdAt: c.conversation.createdAt.toISOString(),
-        updatedAt: c.updatedAt.toISOString(),
-      })),
-    };
+    const data = await exportCustomer(await inWorkspace(admin(req), workspaceId), customerId);
+    void reply.header("content-disposition", `attachment; filename="customer-${data.customer.id}.json"`);
+    return data;
   });
+}
+
+type Actor = { organizationId: string; workspaceId: string; userId: string };
+
+/** The customer in the actor's workspace, or a 404 (another organization's customer included). */
+async function customerIn(scope: Actor, customerId: string) {
+  const customer = await prisma.customer.findFirst({ where: { id: customerId, ...within(scope) }, select: { id: true } });
+  if (!customer) throw httpError(404, "Customer not found");
+  return customer.id;
+}
+
+/**
+ * Forgets everything recalled into prompts: facts, the profile built from them, and conversation summaries.
+ * Conversations and their messages stay. Audited.
+ */
+export async function clearMemories(scope: Actor, customerId: string) {
+  const id = await customerIn(scope, customerId);
+  const [memories, , summaries] = await prisma.$transaction([
+    prisma.customerMemory.deleteMany({ where: { customerId: id } }),
+    prisma.customerProfile.updateMany({ where: { customerId: id }, data: { name: null, email: null, phone: null, company: null } }),
+    prisma.customerConversation.updateMany({ where: { customerId: id, summary: { not: "" } }, data: { summary: "" } }),
+  ]);
+  await audit(scope, id, "memory_clear", { memories: memories.count, summaries: summaries.count });
+  return { memories: memories.count, summaries: summaries.count };
+}
+
+/** Everything held about a customer (a data request), audited as an export. */
+export async function exportCustomer(scope: Actor, customerId: string): Promise<CustomerExport> {
+  const customer = await prisma.customer.findFirst({
+    where: { id: customerId, ...within(scope) },
+    include: {
+      profile: true,
+      memories: { orderBy: { updatedAt: "desc" } },
+      conversations: { orderBy: { updatedAt: "desc" }, include: { conversation: true } },
+    },
+  });
+  if (!customer) throw httpError(404, "Customer not found");
+  await audit(scope, customer.id, "export");
+  return {
+    exportedAt: new Date().toISOString(),
+    customer: { ...toSummary(customer), createdAt: customer.createdAt.toISOString() },
+    memories: customer.memories.map((m) => ({ ...toMemory(m), createdAt: m.createdAt.toISOString() })),
+    conversations: customer.conversations.map((c) => ({
+      id: c.conversationId,
+      employeeId: c.conversation.employeeId,
+      channel: c.conversation.channel,
+      title: c.conversation.title,
+      summary: c.summary,
+      createdAt: c.conversation.createdAt.toISOString(),
+      updatedAt: c.updatedAt.toISOString(),
+    })),
+  };
 }

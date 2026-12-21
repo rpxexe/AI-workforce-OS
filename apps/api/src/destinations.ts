@@ -15,6 +15,7 @@ import {
   type DestinationDeliveryRecord,
   type DestinationInfo,
   type DestinationType,
+  type UpdateDestination,
 } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -159,9 +160,11 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
 
   app.patch(`${base}/:destinationId`, async (req): Promise<DestinationInfo> => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
+    return update(await inWorkspace(admin(req), workspaceId), employeeId, destinationId, updateDestinationSchema.parse(req.body));
+  });
+
+  const update = async (scope: Tenant, employeeId: string, destinationId: string, body: UpdateDestination): Promise<DestinationInfo> => {
     const row = await findDestination(scope, employeeId, destinationId);
-    const body = updateDestinationSchema.parse(req.body);
     const stored = body.config && (await store(scope, body.config, row));
     const updated = await prisma.callDestination.update({
       where: { id: row.id },
@@ -178,7 +181,7 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
       },
     });
     return (await info([updated]))[0]!;
-  });
+  };
 
   app.delete(`${base}/:destinationId`, async (req, reply) => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
@@ -190,20 +193,26 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
   // Sends a sample call now and answers with the delivery and its first attempt.
   app.post(`${base}/:destinationId/test`, async (req): Promise<DestinationDeliveryRecord> => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
-    const scope = await inWorkspace(admin(req), workspaceId);
+    return test(await inWorkspace(admin(req), workspaceId), employeeId, destinationId);
+  });
+
+  const test = async (scope: Tenant, employeeId: string, destinationId: string): Promise<DestinationDeliveryRecord> => {
     const row = await findDestination(scope, employeeId, destinationId);
     const id = await deps.postCall.sendTest(row);
     return toDelivery(await prisma.callDelivery.findUniqueOrThrow({ where: { id } }));
-  });
+  };
 
   // The latest 50 deliveries, newest first.
   app.get(`${base}/:destinationId/deliveries`, async (req): Promise<DestinationDeliveryRecord[]> => {
     const { workspaceId, employeeId, destinationId } = destinationParams.parse(req.params);
-    const scope = await inWorkspace(member(req), workspaceId);
+    return deliveries(await inWorkspace(member(req), workspaceId), employeeId, destinationId);
+  });
+
+  const deliveries = async (scope: Tenant, employeeId: string, destinationId: string): Promise<DestinationDeliveryRecord[]> => {
     const row = await findDestination(scope, employeeId, destinationId);
     const rows = await prisma.callDelivery.findMany({ where: { destinationId: row.id }, orderBy: { createdAt: "desc" }, take: 50 });
     return rows.map(toDelivery);
-  });
+  };
 
   // Sends a delivery again with fresh attempts: a failed one to the recipients it missed, a succeeded one (lost) to all.
   app.post(`${base}/:destinationId/deliveries/:deliveryId/redeliver`, async (req): Promise<DestinationDeliveryRecord> => {
@@ -222,6 +231,6 @@ export function destinationRoutes(app: FastifyInstance, authenticate: Authentica
   });
 
   /** The same actions for the public API; the caller has authorized the tenant ids. */
-  return { list, create, remove };
+  return { list, create, remove, update, test, deliveries };
 }
 export type DestinationActions = ReturnType<typeof destinationRoutes>;

@@ -5,10 +5,16 @@
 // rename or remove them within /v1.
 import { z } from "zod";
 import { MEMORY_CATEGORIES } from "./customer.ts";
-import { API_SCOPES, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
-import { LANGUAGES } from "./employee.ts";
-import { createDestinationSchema, destinationFiltersSchema, destinationIncludeSchema, LEAD_STATUSES, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
-import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES, callListRowSchema, createCallListSchema } from "./call-list.ts";
+import { API_SCOPES, updateWebhookEndpointSchema, webhookEndpointSchema, WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT, type ApiScope } from "./developer.ts";
+import { callSettingsSchema, escalationSchema, generateEmployeeSchema, LANGUAGES, workingHoursSchema } from "./employee.ts";
+import { calendarQuerySchema } from "./calendar.ts";
+import { callAnalyticsQuery } from "./call-analytics.ts";
+import { CHANNEL_KINDS } from "./channel.ts";
+import { createWorkflowSchema, saveWorkflowSchema, workflowDefinitionSchema } from "./workflow.ts";
+import { providerOverridesSchema } from "./providers.ts";
+import { setEmployeeToolsSchema, TOOL_NAMES } from "./tool.ts";
+import { createDestinationSchema, updateDestinationSchema, destinationFiltersSchema, destinationIncludeSchema, LEAD_STATUSES, postCallSettingsSchema, SENTIMENT_TRENDS, SENTIMENTS } from "./post-call.ts";
+import { addCallListRowsSchema, CALL_ENTRY_STATUSES, CALL_LIST_STATUSES, callListRowSchema, createCallListSchema, updateCallListSchema } from "./call-list.ts";
 import { addCallConsentsSchema, NUMBER_HEALTH_LEVELS } from "./numbers.ts";
 import { BROADCAST_RECIPIENT_STATUSES, BROADCAST_STATUSES, createBroadcastSchema, TEMPLATE_CATEGORIES } from "./broadcast.ts";
 import { createDemoLinkSchema } from "./demo-link.ts";
@@ -300,6 +306,8 @@ export const publicCallListDetail = publicCallList.extend({
   pauseReason: z.string().nullable(),
   startedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
+  /** The most the list may spend on calls; it pauses itself there. null: no limit. */
+  budgetUsd: z.number().nullable(),
 });
 export const publicDestination = z.object({
   id,
@@ -338,6 +346,145 @@ export const publicBroadcast = z.object({
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
 });
+/** An employee version's settings, with the public names (instructions, timeZone) of the fields POST /versions takes. */
+export const publicEmployeeSettings = z.object({
+  employeeId: id,
+  version: z.number().int(),
+  name: z.string(),
+  role: z.string(),
+  description: z.string(),
+  personality: z.string(),
+  instructions: z.string(),
+  goals: z.array(z.string()),
+  language: z.string(),
+  timeZone: z.string(),
+  workingHours: workingHoursSchema,
+  escalation: escalationSchema,
+  calls: callSettingsSchema,
+  postCall: postCallSettingsSchema,
+});
+export const publicEmployeeTool = z.object({
+  name: z.enum(TOOL_NAMES),
+  /** The tool's settings; a Google Sheets link is stored sealed and shown as { sealed, hint }. */
+  config: z.record(z.string(), z.unknown()),
+  grantedAt: timestamp,
+});
+/** A voice cloned in the workspace; give its `voiceId` as the employee's tts voice (PUT /v1/employees/{id}/providers). */
+export const publicVoice = z.object({ id, name: z.string(), provider: z.string(), voiceId: z.string(), connectionId: id.nullable(), createdAt: timestamp });
+export const publicWebhookEndpoint = z.object({
+  id,
+  url: z.string(),
+  description: z.string(),
+  events: z.array(z.enum(WEBHOOK_EVENTS)),
+  enabled: z.boolean(),
+  createdAt: timestamp,
+  /** Deliveries waiting for a retry, and those that gave up, in the last 7 days. */
+  pending: z.number().int(),
+  failed: z.number().int(),
+  /** While a secret rotation's grace period runs: requests carry both signatures until then. */
+  previousSecretUntil: timestamp.nullable(),
+});
+export const publicWebhookDelivery = z.object({
+  id,
+  endpointId: id,
+  /** The event's id: the webhook-id header. */
+  eventId: z.string(),
+  event: z.string(),
+  status: z.enum(["pending", "succeeded", "failed"]),
+  attempts: z.number().int(),
+  nextAttemptAt: timestamp.nullable(),
+  deliveredAt: timestamp.nullable(),
+  createdAt: timestamp,
+  log: z.array(z.object({ at: timestamp, statusCode: z.number().int().nullable(), error: z.string().nullable(), durationMs: z.number() })),
+});
+/** A draft from the describe-to-create generator: nothing is created until you send it to POST /v1/employees. */
+export const publicGeneratedEmployee = z.object({
+  /** Settings with the names POST /v1/employees and POST /versions take. */
+  employee: publicEmployeeSettings.omit({ employeeId: true, version: true }),
+  /** Tools to give it (PUT /v1/employees/{id}/tools). */
+  tools: z.array(z.object({ name: z.enum(TOOL_NAMES), config: z.record(z.string(), z.unknown()) })),
+  knowledgeSourceIds: z.array(id),
+  /** Suggested only: channels need settings that cannot be guessed. */
+  channels: z.array(z.enum(CHANNEL_KINDS)),
+  /** Follow-up questions (at most 4); send their answers back in `answers` for a better draft. */
+  missing: z.array(z.string()),
+});
+const latency = { p50Ms: z.number().nullable(), p95Ms: z.number().nullable() };
+const callTotals = z.object({
+  calls: z.number().int(),
+  outbound: z.number().int(),
+  /** Answered by a person (an answering machine does not count). */
+  connected: z.number().int(),
+  outboundConnected: z.number().int(),
+  /** Talked at all: a lead status other than no_conversation. */
+  conversations: z.number().int(),
+  interested: z.number().int(),
+  callback: z.number().int(),
+  avgTalkSec: z.number().nullable(),
+});
+export const publicCallAnalytics = z.object({
+  days: z.number().int(),
+  now: callTotals,
+  /** The same length of time just before. */
+  before: callTotals,
+  leadStatuses: z.array(z.object({ status: z.enum(LEAD_STATUSES), count: z.number().int() })),
+  /** Outbound calls by when they were placed (in `tz`): weekday 1 (Monday) to 7, hour 0 to 23. */
+  heatmap: z.array(z.object({ weekday: z.number().int(), hour: z.number().int(), calls: z.number().int(), connected: z.number().int() })),
+  byEmployee: z.array(z.object({ employeeId: id, name: z.string(), calls: z.number().int(), connected: z.number().int(), interested: z.number().int(), ...latency })),
+  /** By telephony provider (twilio, plivo, web...). Latency: time to answer of each reply. */
+  byProvider: z.array(z.object({ provider: z.string(), calls: z.number().int(), ...latency })),
+  /** Time to answer per week (the Monday it starts). */
+  latencyWeekly: z.array(z.object({ week: z.string(), ...latency })),
+  /** What the phone lines cost in the period; null before any call is priced. */
+  lineSpendUsd: z.number().nullable(),
+});
+export const publicDestinationDelivery = z.object({
+  id,
+  callId: id.nullable(),
+  status: z.enum(["pending", "succeeded", "failed"]),
+  attempts: z.number().int(),
+  nextAttemptAt: timestamp.nullable(),
+  deliveredAt: timestamp.nullable(),
+  createdAt: timestamp,
+  log: z.array(z.object({ at: timestamp, ok: z.boolean(), error: z.string().nullable(), durationMs: z.number() })),
+});
+export const publicCustomerExport = z.object({
+  exportedAt: timestamp,
+  customer: publicCustomer,
+  memories: z.array(publicMemory.extend({ conversationId: id.nullable(), createdAt: timestamp })),
+  conversations: z.array(z.object({ id, employeeId: id, channel: z.string(), title: z.string(), summary: z.string(), createdAt: timestamp, updatedAt: timestamp })),
+});
+/** A workflow with one version's definition and what would block publishing it. */
+export const publicWorkflowDetail = publicWorkflow.extend({
+  version: z.number().int(),
+  definition: workflowDefinitionSchema,
+  /** Problems in the definition; errors block publishing, warnings do not. */
+  issues: z.array(z.object({ nodeId: z.string().nullable(), message: z.string(), severity: z.enum(["error", "warning"]) })),
+});
+export const publicCalendarEvent = z.object({
+  id,
+  title: z.string(),
+  startsAt: timestamp,
+  endsAt: timestamp,
+  /** The employee's time zone the meeting was booked in. */
+  timeZone: z.string(),
+  attendeeName: z.string().nullable(),
+  attendeeEmail: z.string().nullable(),
+  notes: z.string().nullable(),
+  employeeId: id,
+  customerId: id.nullable(),
+  conversationId: id.nullable(),
+  canceledAt: timestamp.nullable(),
+  meetingUrl: z.string().nullable(),
+});
+export const publicCallConsent = z.object({
+  phone: z.string(),
+  /** Consent on record and not withdrawn: a 140 number may call this phone. */
+  consented: z.boolean(),
+  source: z.string().nullable(),
+  createdAt: timestamp.nullable(),
+  revokedAt: timestamp.nullable(),
+});
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
 // ---- Requests ----
@@ -354,7 +501,7 @@ const employeeFields = {
   /** IANA time zone (Asia/Kolkata): working hours and "tomorrow at 3 PM" are read in it. */
   timeZone: z.string().min(1).max(60),
 };
-/** A new employee. Settings the API does not expose (escalation, working days, avatar) start from the dashboard's defaults. */
+/** A new employee. Other settings (working days, escalation, calls, post-call) start from the dashboard's defaults; change them with POST /versions. */
 export const createEmployeeBody = z.object({
   ...employeeFields,
   description: employeeFields.description.default(""),
@@ -364,8 +511,21 @@ export const createEmployeeBody = z.object({
   language: employeeFields.language.default("en"),
   timeZone: employeeFields.timeZone.default("UTC"),
 });
-/** A new version: the fields given replace the latest version's; everything else is kept. Nothing goes live until published. */
-export const saveVersionBody = z.object(employeeFields).partial();
+/** Settings given in part: only the fields sent change (defaults are not filled in, so nothing left out is reset). */
+const patchOf = <S extends z.ZodRawShape>(shape: S) =>
+  z.object(Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, ((v instanceof z.ZodDefault ? v.unwrap() : v) as z.ZodType).optional()]))) as unknown as z.ZodObject<{
+    [K in keyof S]: z.ZodOptional<S[K]>;
+  }>;
+/**
+ * A new version: the fields given replace the latest version's; everything else is kept. Nothing goes live until published.
+ * workingHours, escalation, calls and postCall change only the fields sent inside them; checked like the dashboard's form.
+ */
+export const saveVersionBody = z.object(employeeFields).partial().extend({
+  workingHours: patchOf(workingHoursSchema.shape).optional(),
+  escalation: patchOf(escalationSchema.shape).optional(),
+  calls: patchOf(callSettingsSchema.shape).optional(),
+  postCall: patchOf(postCallSettingsSchema.shape).optional(),
+});
 
 export const streamEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string() }),
@@ -404,7 +564,7 @@ export const sendMessageResult = z.object({
 // ---- Routes ----
 
 type RouteSpec = {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** OpenAPI style: /v1/employees/{id}. */
   path: string;
   scope: ApiScope;
@@ -644,10 +804,182 @@ export const PUBLIC_ROUTES = {
     method: "GET", path: "/v1/broadcasts/{id}", scope: "messages:read", tag: "Broadcasts", summary: "Get a broadcast with its recipients counted per status",
     params: idParams, response: publicBroadcast,
   },
+  getEmployeeSettings: {
+    method: "GET", path: "/v1/employees/{id}/settings", scope: "employees:read", tag: "Employees",
+    summary: "Read a version's settings (default: the latest): instructions, working hours, escalation, call and post-call settings",
+    params: idParams, query: z.object({ version: z.coerce.number().int().positive().optional() }), response: publicEmployeeSettings,
+  },
+  listEmployeeTools: {
+    method: "GET", path: "/v1/employees/{id}/tools", scope: "employees:read", tag: "Employees", summary: "List the tools the employee may use, with their settings",
+    params: idParams, response: z.object({ data: z.array(publicEmployeeTool) }),
+  },
+  setEmployeeTools: {
+    method: "PUT", path: "/v1/employees/{id}/tools", scope: "employees:write", tag: "Employees",
+    summary: "Replace the tools the employee may use (each config checked by the tool's own schema); applies at once, not per version",
+    params: idParams, body: setEmployeeToolsSchema, response: z.object({ data: z.array(publicEmployeeTool) }),
+  },
+  getEmployeeProviders: {
+    method: "GET", path: "/v1/employees/{id}/providers", scope: "employees:read", tag: "Employees",
+    summary: "The employee's own AI model, speech recognition, voice and email providers (missing: the organization's default)",
+    params: idParams, response: providerOverridesSchema,
+  },
+  setEmployeeProviders: {
+    method: "PUT", path: "/v1/employees/{id}/providers", scope: "employees:write", tag: "Employees",
+    summary: "Set the employee's AI model (llm.model) and voice (tts.voice) and other providers; connectionId null is the platform's. Applies at once, not per version",
+    params: idParams, body: providerOverridesSchema, response: providerOverridesSchema,
+  },
+  listVoices: {
+    method: "GET", path: "/v1/voices", scope: "employees:read", tag: "Employees", summary: "List the voices cloned in the workspace, newest first",
+    response: z.object({ data: z.array(publicVoice) }),
+  },
+  replyToConversation: {
+    method: "POST", path: "/v1/conversations/{id}/messages", scope: "conversations:reply", tag: "Conversations",
+    summary: "Reply to the customer as a person, on the conversation's own channel. Takes the conversation over: the AI stays silent until it is resolved",
+    params: idParams, body: z.object({ text: z.string().trim().min(1).max(4000) }), response: publicMessage, status: 201, idempotent: true,
+  },
+  listKnowledgeDocuments: {
+    method: "GET", path: "/v1/knowledge/sources/{id}/documents", scope: "knowledge:read", tag: "Knowledge", summary: "List a knowledge source's documents, newest first",
+    params: idParams, query: z.object({ ...paging, status: publicKnowledgeDocument.shape.status.optional() }), response: page(publicKnowledgeDocument),
+  },
+  deleteKnowledgeDocument: {
+    method: "DELETE", path: "/v1/knowledge/documents/{id}", scope: "knowledge:write", tag: "Knowledge", summary: "Delete a document with its chunks",
+    params: idParams, response: z.object({ deleted: z.literal(true) }),
+  },
+  deleteKnowledgeSource: {
+    method: "DELETE", path: "/v1/knowledge/sources/{id}", scope: "knowledge:write", tag: "Knowledge",
+    summary: "Delete a knowledge source with all its documents; employees stop answering from it",
+    params: idParams, response: z.object({ deleted: z.literal(true) }),
+  },
+  listWebhookEndpoints: {
+    method: "GET", path: "/v1/webhooks", scope: "webhooks:read", tag: "Webhooks", summary: "List the workspace's webhook endpoints",
+    response: z.object({ data: z.array(publicWebhookEndpoint) }),
+  },
+  getWebhookEndpoint: { method: "GET", path: "/v1/webhooks/{id}", scope: "webhooks:read", tag: "Webhooks", summary: "Get a webhook endpoint", params: idParams, response: publicWebhookEndpoint },
+  // Not idempotent: the answer holds the signing secret, which must not be stored for a replay.
+  createWebhookEndpoint: {
+    method: "POST", path: "/v1/webhooks", scope: "webhooks:write", tag: "Webhooks",
+    summary: "Send events to a public https address. The signing secret (whsec_...) is in this answer only",
+    body: webhookEndpointSchema.omit({ workspaceId: true }), response: z.object({ endpoint: publicWebhookEndpoint, secret: z.string() }), status: 201,
+  },
+  updateWebhookEndpoint: {
+    method: "PATCH", path: "/v1/webhooks/{id}", scope: "webhooks:write", tag: "Webhooks", summary: "Change an endpoint's address, description, events, or turn it on or off",
+    params: idParams, body: updateWebhookEndpointSchema, response: publicWebhookEndpoint,
+  },
+  deleteWebhookEndpoint: {
+    method: "DELETE", path: "/v1/webhooks/{id}", scope: "webhooks:write", tag: "Webhooks", summary: "Delete an endpoint with its delivery log",
+    params: idParams, response: z.object({ deleted: z.literal(true) }),
+  },
+  testWebhookEndpoint: {
+    method: "POST", path: "/v1/webhooks/{id}/test", scope: "webhooks:write", tag: "Webhooks",
+    summary: "Send a webhook.test event now (even to an endpoint that is off) and get the delivery with its first attempt",
+    params: idParams, response: publicWebhookDelivery,
+  },
   bridgeCall: {
     method: "POST", path: "/v1/calls/bridge", scope: "calls:write", tag: "Calls",
     summary: "Ring a salesperson from one of your numbers, then connect them to a lead; both hear that the call is recorded",
     body: bridgeCallSchema, response: publicPlacedCall, status: 201, idempotent: true,
+  },
+  pauseEmployee: {
+    method: "POST", path: "/v1/employees/{id}/pause", scope: "employees:write", tag: "Employees",
+    summary: "Pause an employee: it stops answering on every channel until resumed",
+    params: idParams, response: publicEmployee,
+  },
+  resumeEmployee: {
+    method: "POST", path: "/v1/employees/{id}/resume", scope: "employees:write", tag: "Employees",
+    summary: "Make a paused employee active again (needs a published version; 402 while its marketplace monthly fee is unpaid)",
+    params: idParams, response: publicEmployee,
+  },
+  duplicateEmployee: {
+    method: "POST", path: "/v1/employees/{id}/duplicate", scope: "employees:write", tag: "Employees",
+    summary: "Copy an employee's latest settings into a new employee named \"<name> (copy)\" (version 1, not published)",
+    params: idParams, response: publicEmployee, status: 201, idempotent: true,
+  },
+  generateEmployee: {
+    method: "POST", path: "/v1/employees/generate", scope: "employees:write", tag: "Employees",
+    summary: "Draft an employee from a plain-language description with AI (charged like any AI use; at most 10 an hour per workspace). Creates nothing",
+    body: generateEmployeeSchema.pick({ description: true, answers: true, timezone: true, effort: true }), response: publicGeneratedEmployee,
+  },
+  retryCallList: {
+    method: "POST", path: "/v1/call-lists/{id}/retry", scope: "calls:write", tag: "Call lists",
+    summary: "Queue the contacts that were not reached or failed again; a completed list runs again",
+    params: idParams, response: publicCallListDetail,
+  },
+  updateCallList: {
+    method: "PATCH", path: "/v1/call-lists/{id}", scope: "calls:write", tag: "Call lists", summary: "Change a call list's budget (null: no limit)",
+    params: idParams, body: updateCallListSchema, response: publicCallListDetail,
+  },
+  deleteCallList: {
+    method: "DELETE", path: "/v1/call-lists/{id}", scope: "calls:delete", tag: "Call lists",
+    summary: "Delete a call list that is not running, with its contacts; the calls it placed stay in the call log",
+    params: idParams, response: z.object({ deleted: z.literal(true) }),
+  },
+  estimateCallList: {
+    method: "GET", path: "/v1/call-lists/estimate", scope: "calls:read", tag: "Call lists",
+    summary: "What calling this many contacts may cost: the minute price times the average outbound talk time of the last 30 days",
+    query: z.object({ calls: z.coerce.number().int().min(0).max(100_000), maxAttempts: z.coerce.number().int().min(1).max(10).default(1) }),
+    response: z.object({ usdPerMinute: z.number().nullable(), minutesPerCall: z.number(), usd: z.number().nullable() }),
+  },
+  getCallAnalytics: {
+    method: "GET", path: "/v1/calls/analytics", scope: "analytics:read", tag: "Calls",
+    summary: "Connect rate, lead-status funnel, best time to call, results per employee and provider, time to answer and line spend for the last `days` days",
+    query: callAnalyticsQuery, response: publicCallAnalytics,
+  },
+  deleteCallRecording: {
+    method: "DELETE", path: "/v1/calls/{id}/recording", scope: "calls:delete", tag: "Calls", summary: "Delete a call's recording from storage for good",
+    params: idParams, response: z.object({ deleted: z.literal(true) }),
+  },
+  updateDestination: {
+    method: "PATCH", path: "/v1/employees/{id}/destinations/{destinationId}", scope: "employees:write", tag: "Destinations",
+    summary: "Change a destination's name, settings, filters or what it includes, or turn it on or off. A webhook keeps its signing secret",
+    params: idParams.extend({ destinationId: z.string().min(1) }), body: updateDestinationSchema, response: publicDestination,
+  },
+  testDestination: {
+    method: "POST", path: "/v1/employees/{id}/destinations/{destinationId}/test", scope: "employees:write", tag: "Destinations",
+    summary: "Send a sample call to the destination now and get the delivery with its first attempt",
+    params: idParams.extend({ destinationId: z.string().min(1) }), response: publicDestinationDelivery,
+  },
+  listDestinationDeliveries: {
+    method: "GET", path: "/v1/employees/{id}/destinations/{destinationId}/deliveries", scope: "employees:read", tag: "Destinations",
+    summary: "The destination's latest 50 deliveries, newest first, with every attempt",
+    params: idParams.extend({ destinationId: z.string().min(1) }), response: z.object({ data: z.array(publicDestinationDelivery) }),
+  },
+  exportCustomer: {
+    method: "GET", path: "/v1/customers/{id}/export", scope: "customers:read", tag: "Customers",
+    summary: "Everything held about a customer (for a data request): profile, every memory and conversation summaries. Audited",
+    params: idParams, response: publicCustomerExport,
+  },
+  clearCustomerMemories: {
+    method: "DELETE", path: "/v1/customers/{id}/memories", scope: "customers:write", tag: "Customers",
+    summary: "Forget everything about a customer: memories, profile and conversation summaries (conversations stay). Audited",
+    params: idParams, response: z.object({ memories: z.number().int(), summaries: z.number().int() }),
+  },
+  createWorkflow: {
+    method: "POST", path: "/v1/workflows", scope: "workflows:write", tag: "Workflows", summary: "Create a workflow (version 1, blank unless a definition is given; not published)",
+    body: createWorkflowSchema, response: publicWorkflowDetail, status: 201, idempotent: true,
+  },
+  saveWorkflowVersion: {
+    method: "POST", path: "/v1/workflows/{id}/versions", scope: "workflows:write", tag: "Workflows",
+    summary: "Save a new version (name, description and the whole definition); runs keep using the published version until you publish",
+    params: idParams, body: saveWorkflowSchema, response: publicWorkflowDetail, status: 201, idempotent: true,
+  },
+  publishWorkflow: {
+    method: "POST", path: "/v1/workflows/{id}/publish", scope: "workflows:write", tag: "Workflows",
+    summary: "Make a version live (default: the latest); 400 with the problems that block it. A draft workflow becomes active",
+    params: idParams, body: z.object({ version: z.number().int().positive().optional() }), response: publicWorkflowDetail,
+  },
+  retryExecution: {
+    method: "POST", path: "/v1/executions/{id}/retry", scope: "workflows:write", tag: "Executions", summary: "Run a failed workflow run again from the step that failed",
+    params: idParams, response: publicExecutionDetail,
+  },
+  listCalendarEvents: {
+    method: "GET", path: "/v1/calendar/events", scope: "calendar:read", tag: "Calendar",
+    summary: "Meetings the employees booked that start in a range (at most 62 days), earliest first",
+    query: calendarQuerySchema, response: z.object({ data: z.array(publicCalendarEvent) }),
+  },
+  getCallConsent: {
+    method: "GET", path: "/v1/call-consents/{phone}", scope: "calls:read", tag: "Calls",
+    summary: "Check whether a number has consent to promotional calls on record",
+    params: z.object({ phone: e164 }), response: publicCallConsent,
   },
 } as const satisfies Record<string, RouteSpec>;
 
@@ -687,6 +1019,14 @@ export type PublicErrorBody = z.output<typeof publicError>;
 export type SendMessageResult = z.output<typeof sendMessageResult>;
 export type PublicMemory = z.output<typeof publicMemory>;
 export type PublicRelease = z.output<typeof publicRelease>;
+export type PublicEmployeeSettings = z.output<typeof publicEmployeeSettings>;
+export type PublicEmployeeTool = z.output<typeof publicEmployeeTool>;
+export type PublicWebhookEndpoint = z.output<typeof publicWebhookEndpoint>;
+export type PublicWebhookDelivery = z.output<typeof publicWebhookDelivery>;
+export type PublicKnowledgeDocument = z.output<typeof publicKnowledgeDocument>;
+export type PublicDestinationDelivery = z.output<typeof publicDestinationDelivery>;
+export type PublicWorkflowDetail = z.output<typeof publicWorkflowDetail>;
+export type PublicCalendarEvent = z.output<typeof publicCalendarEvent>;
 export type StreamEvent = z.output<typeof streamEvent>;
 
 // ---- Webhooks ----
@@ -704,6 +1044,11 @@ export const WEBHOOK_EVENT_DATA = {
   "call.completed": publicCall,
   "employee.published": publicRelease,
   "customer.updated": publicCustomer,
+  /** Sent once when the call is created; status is what it was when the event was found. */
+  "call.started": publicPlacedCall,
+  "call_list.completed": publicCallListDetail,
+  "broadcast.completed": publicBroadcast,
+  "knowledge.document.processed": publicKnowledgeDocument.extend({ sourceId: id }),
   [WEBHOOK_TEST_EVENT]: z.object({ endpointId: id, message: z.string() }),
 } as const satisfies Record<(typeof WEBHOOK_EVENTS)[number] | typeof WEBHOOK_TEST_EVENT, z.ZodType>;
 type EventData = typeof WEBHOOK_EVENT_DATA;

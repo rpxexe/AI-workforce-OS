@@ -6,7 +6,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { AIProvider } from "@workforce/ai-provider";
 import { prisma } from "@workforce/database";
-import { defaultEmployeeConfig, type AnalyticsReport, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type UsageEventPage, type UsageSummary, type Workspace } from "@workforce/shared";
+import { defaultEmployeeConfig, PLANS, type AnalyticsReport, type BillingOverview, type ChatStreamEvent, type EmployeeDetail, type UsageEventPage, type UsageSummary, type Workspace } from "@workforce/shared";
 import { createToolExecutor, toolRegistry } from "@workforce/tools";
 import { buildApp } from "./app.ts";
 import { billingService } from "./billing/service.ts";
@@ -170,31 +170,34 @@ test("the ledger: one traceable row per source, metered twice without doubling, 
   assert.equal((await app.inject({ method: "GET", url: "/billing/usage?from=2026-02-01&to=2026-01-01", headers: memberOf(orgA) })).statusCode, 400);
 });
 
-test("limits on the Free plan: employees, conversations, messages, tool calls, storage, voice minutes", async () => {
-  // Employees: Free allows 1 (archived ones do not count).
+test("limits on Pay as you go: employees, conversations, messages, tool calls, storage, voice minutes", async () => {
+  const { limits: max } = PLANS.free;
+  // Employees: two (archived ones do not count).
+  const add = (name: string) => app.inject({ method: "POST", url: `/workspaces/${wsA}/employees`, headers: adminOf(orgA), payload: { ...defaultEmployeeConfig(), name, role: "Sales" } });
+  assert.equal((await add("Al")).statusCode, 201);
   const second = await app.inject({ method: "POST", url: `/workspaces/${wsA}/employees`, headers: adminOf(orgA), payload: { ...defaultEmployeeConfig(), name: "Bo", role: "Sales" } });
   assert.equal(second.statusCode, 402);
-  assert.match(second.json<{ error: string }>().error, /Free plan limit for ai employees \(1\)/);
+  assert.match(second.json<{ error: string }>().error, /Pay as you go plan limit for ai employees \(2\)/);
 
-  // Conversations: 100 a period; a new one is refused, an existing one goes on.
+  // Conversations: a new one is refused, an existing one goes on.
   const scope = { organizationId: orgA, workspaceId: wsA, employeeId: ava, createdBy: "test", channel: "test", title: "x" };
-  await prisma.conversation.createMany({ data: Array.from({ length: 100 }, () => scope) });
+  await prisma.conversation.createMany({ data: Array.from({ length: max.conversations }, () => scope) });
   const refused = await chat({ message: "Hello" });
   assert.equal(refused?.type, "error");
-  assert.match((refused as { error: string }).error, /conversations per period \(100\)/);
+  assert.match((refused as { error: string }).error, /conversations per period \(500\)/);
   const existing = await prisma.conversation.findFirstOrThrow({ where: { organizationId: orgA, channel: "test" } });
   assert.equal((await chat({ message: "Hello again", conversationId: existing.id }))?.type, "done");
 
-  // Messages: 500 AI messages a period.
-  await prisma.conversationMessage.createMany({ data: Array.from({ length: 500 }, () => ({ organizationId: orgA, workspaceId: wsA, conversationId: existing.id, role: "ASSISTANT" as const, content: "." })) });
+  // AI messages.
+  await prisma.conversationMessage.createMany({ data: Array.from({ length: max.messages }, () => ({ organizationId: orgA, workspaceId: wsA, conversationId: existing.id, role: "ASSISTANT" as const, content: "." })) });
   const noMore = await chat({ message: "And again", conversationId: existing.id });
-  assert.match((noMore as { error: string }).error, /ai messages per period \(500\)/);
+  assert.match((noMore as { error: string }).error, /ai messages per period \(2500\)/);
   assert.equal(await prisma.conversationMessage.count({ where: { conversationId: existing.id, content: "And again" } }), 0, "a refused turn saves nothing");
 
-  // Tool calls: 200 a period; the next is DENIED (and DENIED calls are not usage).
+  // Tool calls: the next over the limit is DENIED (and DENIED calls are not usage).
   const billing = billingService({ ...METER, enforced: true }, app.log);
   const tool = { organizationId: orgA, workspaceId: wsA, employeeId: ava, conversationId: existing.id, tool: "send_email", input: {}, attempts: 1, durationMs: 1, status: "SUCCEEDED" as const };
-  await prisma.toolExecution.createMany({ data: Array.from({ length: 200 }, () => ({ ...tool, id: randomUUID() })) });
+  await prisma.toolExecution.createMany({ data: Array.from({ length: max.toolCalls }, () => ({ ...tool, id: randomUUID() })) });
   await prisma.toolPermission.create({ data: { employeeId: ava, tool: "send_email", config: {}, grantedBy: "test", permissions: [...toolRegistry.get("send_email")!.permissions] } });
   const executor = createToolExecutor(toolRegistry, { planLimits: billing.check });
   const outcome = await executor.execute(
@@ -203,12 +206,12 @@ test("limits on the Free plan: employees, conversations, messages, tool calls, s
     AbortSignal.timeout(5000),
   );
   assert.equal(outcome.status, "DENIED");
-  assert.match(outcome.result.content, /tool calls per period \(200\)/);
+  assert.match(outcome.result.content, /tool calls per period \(1000\)/);
 
-  // Knowledge storage: 50 MB.
+  // Knowledge storage.
   const source = await app.inject({ method: "POST", url: `/workspaces/${wsA}/knowledge/sources`, headers: adminOf(orgA), payload: { name: "Docs" } });
   const sourceId = source.json<{ id: string }>().id;
-  await prisma.knowledgeDocument.create({ data: { organizationId: orgA, workspaceId: wsA, sourceId, name: "big.txt", kind: "txt", sizeBytes: 50 * 1_048_576, createdBy: "test" } });
+  await prisma.knowledgeDocument.create({ data: { organizationId: orgA, workspaceId: wsA, sourceId, name: "big.txt", kind: "txt", sizeBytes: max.storageMb * 1_048_576, createdBy: "test" } });
   const upload = await app.inject({
     method: "POST",
     url: `/workspaces/${wsA}/knowledge/sources/${sourceId}/documents?name=a.txt`,
@@ -218,23 +221,23 @@ test("limits on the Free plan: employees, conversations, messages, tool calls, s
   assert.equal(upload.statusCode, 402);
   assert.match(upload.json<{ error: string }>().error, /knowledge storage/);
 
-  // Voice minutes: 30 a period (the 2 metered above plus 29 more).
+  // Voice minutes: the 2 metered above and the rest of the limit plus one.
   await prisma.call.create({
-    data: { organizationId: orgA, workspaceId: wsA, employeeId: ava, employeeVersion: 1, direction: "OUTBOUND", status: "COMPLETED", from: "+1", to: "+2", greeting: "", durationSec: 29 * 60, endedAt: new Date(Date.now() - 20 * 60_000) },
+    data: { organizationId: orgA, workspaceId: wsA, employeeId: ava, employeeVersion: 1, direction: "OUTBOUND", status: "COMPLETED", from: "+1", to: "+2", greeting: "", durationSec: (max.voiceMinutes - 1) * 60, endedAt: new Date(Date.now() - 20 * 60_000) },
   });
   await billing.meter(orgA, new Date(Date.now() - 3_600_000));
-  assert.match((await billing.check(orgA, ["voiceMinutes"])) ?? "", /voice minutes per period \(30\)/);
+  assert.match((await billing.check(orgA, ["voiceMinutes"])) ?? "", /voice minutes per period \(150\)/);
 
   // The overview shows every limit with its use; members can read it.
   const o = await overview();
   assert.equal(o.plan, "free");
   assert.equal(o.enforced, true);
   const limit = (key: string) => o.limits.find((l) => l.key === key)!;
-  assert.deepEqual([limit("employees").used, limit("employees").limit], [1, 1]);
-  assert.equal(limit("conversations").used, 101);
-  assert.equal(limit("messages").used, 502);
-  assert.equal(limit("toolCalls").used, 201);
-  assert.equal(limit("voiceMinutes").used, 31);
+  assert.deepEqual([limit("employees").used, limit("employees").limit], [2, 2]);
+  assert.equal(limit("conversations").used, max.conversations + 1);
+  assert.equal(limit("messages").used, max.messages + 2);
+  assert.equal(limit("toolCalls").used, max.toolCalls + 1);
+  assert.equal(limit("voiceMinutes").used, max.voiceMinutes + 1);
   assert.ok(o.usage.daily.length >= 1);
   assert.ok(Math.abs(o.usage.daily.reduce((s, d) => s + d.amountUsd, 0) - o.usage.amountUsd) < 1e-6, "the days add up to the period");
 
@@ -345,7 +348,7 @@ test("analytics report: a date range, tenant-scoped, workspace filter checked", 
   assert.ok(r.tokens.input >= 1000);
   assert.ok(r.toolExecutions.total >= 202);
   assert.ok(r.cost.billedUsd > 0);
-  assert.deepEqual(Object.keys(r.cost), ["billedUsd"], "no provider cost in reports");
+  assert.deepEqual(Object.keys(r.cost), ["billedUsd", "usdToInr"], "no provider cost in reports");
   assert.equal(r.daily.length, 2, "one row per UTC day in the range");
   assert.ok(r.latency.provider.count >= 1);
 

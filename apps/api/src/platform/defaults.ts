@@ -16,12 +16,14 @@ import {
   checkFields,
   DEFAULT_PROVIDER_TYPES,
   platformPricesSchema,
+  platformTaxSchema,
   platformProviderMeta,
   providerMeta,
   removeDefaultProviderSchema,
   saveControlsSchema,
   saveDefaultProviderSchema,
   savePricesSchema,
+  saveTaxSchema,
   testDefaultProviderSchema,
   type DefaultProviderTest,
   type DefaultProviderType,
@@ -30,6 +32,7 @@ import {
   type PlatformDefaultProvider,
   type PlatformDefaults,
   type PlatformPrices,
+  type PlatformTax,
 } from "@workforce/shared";
 import type { STTProvider } from "@workforce/stt";
 import { exotelNumber, exotelToken, TelephonyError, type TelephonyProvider } from "@workforce/telephony";
@@ -72,6 +75,8 @@ type Snapshot = {
   /** A new embedding model, not used for searches yet. */
   nextEmbedding: Embedding | null;
   prices: PlatformPrices | null;
+  /** Our GST registration; null: no GST is added to wallet money. */
+  tax: PlatformTax | null;
   controls: PlatformControls;
 };
 
@@ -152,7 +157,7 @@ export type PlatformDefaultsService = ReturnType<typeof platformDefaults>;
 
 export function platformDefaults(deps: DefaultsDeps) {
   const create = deps.create ?? createProvider;
-  let now: Snapshot = { ...EMPTY, buckets: new Map(), prices: null, controls: OPEN };
+  let now: Snapshot = { ...EMPTY, buckets: new Map(), prices: null, tax: null, controls: OPEN };
   const base = deps.publicUrl?.replace(/\/+$/, "");
 
   const connOf = (credentials: Record<string, string>, configuration: Record<string, unknown>): Conn => ({
@@ -225,6 +230,7 @@ export function platformDefaults(deps: DefaultsDeps) {
       receivers: [],
       buckets: new Map(),
       prices: prices.data ?? null,
+      tax: platformTaxSchema.safeParse(settings?.tax).data ?? null,
       controls: settings ? { signupsOpen: settings.signupsOpen, aiPaused: settings.aiPaused } : OPEN,
     };
     for (const row of rows) {
@@ -430,7 +436,7 @@ export function platformDefaultsRoutes(
   };
 
   const overview = async (owner: boolean): Promise<PlatformDefaults> => {
-    const { rows, prices, controls } = defaults.current;
+    const { rows, prices, controls, tax } = defaults.current;
     if (!owner) {
       // Staff learn which provider serves each type, not what it costs or how it is set up.
       const providers = DEFAULT_PROVIDER_TYPES.map((type): PlatformDefaultProvider => {
@@ -438,7 +444,7 @@ export function platformDefaultsRoutes(
         const { providerId, model } = row ? { providerId: row.providerId, model: textOf(configOf(row).defaultModel ?? configOf(row).model) || null } : envProvider(type);
         return { id: null, isDefault: true, type, source: row ? "saved" : providerId ? "env" : "none", providerId, model, configuration: {}, hints: {}, updatedAt: null, updatedBy: null, problem: null, inUse: 0, webhookUrls: null, preparing: null };
       });
-      return { canStoreKeys: deps.secret !== null, providers, others: [], prices: null, controls: null };
+      return { canStoreKeys: deps.secret !== null, providers, others: [], prices: null, controls: null, tax: null };
     }
     const admins = await prisma.platformAdmin.findMany({ where: { id: { in: rows.map((r) => r.updatedBy) } }, select: { id: true, email: true } });
     const names = new Map(admins.map((a) => [a.id, a.email]));
@@ -465,9 +471,17 @@ export function platformDefaultsRoutes(
             emailPerSend: env.prices.emailPerSend,
             smsPerSend: env.prices.smsPerSend,
             whatsappTemplatePerSend: env.prices.whatsappTemplatePerSend ?? null,
+            ownCallPerMinute: env.prices.ownCallPerMinute ?? 0,
+            ownMessage: env.prices.ownMessage ?? 0,
+            toolCall: env.prices.toolCall ?? 0,
+            workflowRun: env.prices.workflowRun ?? 0,
+            whatsappCarrierPerMessage: env.prices.whatsappCarrierPerMessage ?? 0,
+            databaseGbMonth: env.prices.databaseGbMonth ?? 0,
+            usdToInr: env.prices.usdToInr ?? 88,
             source: "env",
           },
       controls,
+      tax,
     };
   };
 
@@ -753,6 +767,21 @@ export function platformDefaultsRoutes(
       "prices_changed",
       { before: defaults.current.prices, after: prices },
       prices ? `Prices were changed. The markup is ${Math.round(prices.markup * 1000) / 10}%.` : "The saved prices were removed. The server's .env applies.",
+      (tx) => tx.platformSettings.upsert({ where: { id: "app" }, create: data, update: data }),
+    );
+  });
+
+  app.put("/platform/defaults/tax", async (req): Promise<PlatformDefaults> => {
+    const actor = await platformOwner(req);
+    const { tax, code } = saveTaxSchema.parse(req.body);
+    await withCode(req, actor, code, keys());
+    const data = { tax: tax ?? Prisma.DbNull, updatedBy: actor.adminId };
+    return saved(
+      req,
+      actor,
+      "tax_changed",
+      { before: defaults.current.tax, after: tax },
+      tax ? `GST is added to every wallet top-up, under GSTIN ${tax.gstin}.` : "GST is no longer added to wallet top-ups.",
       (tx) => tx.platformSettings.upsert({ where: { id: "app" }, create: data, update: data }),
     );
   });

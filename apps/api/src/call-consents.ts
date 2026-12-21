@@ -28,15 +28,21 @@ export async function withdrawConsent(organizationId: string, phone: string) {
   if (count === 0) throw httpError(404, "No consent on record for this number");
 }
 
+/** The consent record of a number (withdrawn ones included), or null when there has never been one. */
+export async function consentOf(organizationId: string, phone: string): Promise<CallConsentInfo | null> {
+  const row = await prisma.callConsent.findUnique({ where: { organizationId_phone: { organizationId, phone } } });
+  return row && { phone: row.phone, source: row.source, createdAt: row.createdAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null };
+}
+
 export function callConsentRoutes(app: FastifyInstance, authenticate: Authenticate) {
   const { member, admin } = guards(authenticate);
 
   app.get("/call-consents/:phone", async (req): Promise<CallConsentInfo> => {
     const { organizationId } = member(req);
     const { phone } = z.object({ phone: e164 }).parse(req.params);
-    const row = await prisma.callConsent.findUnique({ where: { organizationId_phone: { organizationId, phone } } });
+    const row = await consentOf(organizationId, phone);
     if (!row) throw httpError(404, "No consent on record for this number");
-    return { phone: row.phone, source: row.source, createdAt: row.createdAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null };
+    return row;
   });
 
   app.post("/call-consents", async (req, reply): Promise<{ added: number }> => {

@@ -43,6 +43,7 @@ const ACTIONS: Record<string, string> = {
   default_provider_changed: "Changed a default provider",
   default_provider_removed: "Removed a default provider",
   prices_changed: "Changed prices",
+  tax_changed: "Changed GST details",
   app_controls_changed: "Changed app controls",
   marketplace_version_approved: "Approved a marketplace version",
   marketplace_version_rejected: "Rejected a marketplace version",
@@ -137,6 +138,7 @@ function describe(r: PlatformAuditEntry) {
   if (r.action === "admin_permissions_changed") return `${String(d.email ?? "")}: ${(d.after as string[] | undefined)?.join(", ") || "view only"}`;
   if (r.action.startsWith("default_provider_")) return [d.type, d.after ?? "back to .env", d.model].filter(Boolean).join(" · ");
   if (r.action === "prices_changed") return !r.detail ? "" : d.after ? `Markup ${Math.round((d.after as { markup: number }).markup * 1000) / 10}%` : "Back to the server's .env";
+  if (r.action === "tax_changed") return !r.detail ? "" : d.after ? `GSTIN ${(d.after as { gstin: string }).gstin}` : "GST off";
   if (r.action === "app_controls_changed") {
     const c = d.after as { signupsOpen: boolean; aiPaused: boolean };
     return `Sign-ups ${c.signupsOpen ? "open" : "closed"}, AI answers ${c.aiPaused ? "paused" : "on"}`;

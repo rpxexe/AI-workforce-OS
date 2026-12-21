@@ -3,6 +3,7 @@ import {
   setEmployeeToolsSchema,
   TOOL_NAMES,
   type EmployeeTool,
+  type SetEmployeeTools,
   type ToolExecutionRecord,
   type ToolInfo,
   type ToolName,
@@ -51,7 +52,7 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, sec
       }));
   };
 
-  const findEmployee = async (id: string, scope: Scope) => {
+  const findEmployee = async (id: string, scope: { organizationId: string; workspaceId: string }) => {
     const employee = await prisma.aiEmployee.findFirst({ where: { id, ...within(scope) }, select: { id: true } });
     if (!employee) throw httpError(404, "Employee not found");
   };
@@ -66,8 +67,12 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, sec
   app.put("/workspaces/:workspaceId/employees/:id/tools", async (req): Promise<EmployeeTool[]> => {
     const { workspaceId, id } = employeeParams.parse(req.params);
     const scope = await inWorkspace(admin(req), workspaceId);
+    return setTools(scope, id, setEmployeeToolsSchema.parse(req.body).tools);
+  });
+
+  /** Replaces the employee's grants (the dashboard and /v1). */
+  const setTools = async (scope: Pick<Scope, "organizationId" | "workspaceId" | "userId">, id: string, tools: SetEmployeeTools["tools"]): Promise<EmployeeTool[]> => {
     await findEmployee(id, scope);
-    const { tools } = setEmployeeToolsSchema.parse(req.body);
     if (new Set(tools.map((t) => t.name)).size !== tools.length) throw httpError(400, "Each tool can be granted once");
 
     const grants = tools.map(({ name, config }, i) => {
@@ -103,7 +108,7 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, sec
       prisma.toolPermission.createMany({ data: grants }),
     ]);
     return employeeTools(id);
-  });
+  };
 
   app.get("/workspaces/:workspaceId/tool-executions", async (req): Promise<ToolExecutionRecord[]> => {
     const { workspaceId } = workspaceParams.parse(req.params);
@@ -129,4 +134,12 @@ export function toolRoutes(app: FastifyInstance, authenticate: Authenticate, sec
       createdAt: r.createdAt.toISOString(),
     }));
   });
+
+  /** For /v1: the same reads and checks as the dashboard. */
+  const list = async (scope: { organizationId: string; workspaceId: string }, id: string) => {
+    await findEmployee(id, scope);
+    return employeeTools(id);
+  };
+  return { list, set: setTools };
 }
+export type EmployeeToolActions = ReturnType<typeof toolRoutes>;

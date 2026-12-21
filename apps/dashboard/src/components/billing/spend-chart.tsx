@@ -5,12 +5,11 @@ import { Area, AreaChart, XAxis } from "recharts";
 import { useGrowMotion } from "@/components/chart-motion";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 
-const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const spendConfig = { amountUsd: { label: "Billed", color: "var(--chart-1)" } } satisfies ChartConfig;
 const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** Amount billed per day of the period, small, for the bottom of the usage tile. */
-export function SpendSpark({ rows: data }: { rows: BillingOverview["usage"]["daily"] }) {
+export function SpendSpark({ rows: data, money }: { rows: BillingOverview["usage"]["daily"]; money: (usd: number) => string }) {
   const { rows, motion } = useGrowMotion(data, ["amountUsd"]);
   if (rows.length === 0) return null;
   return (
@@ -25,7 +24,7 @@ export function SpendSpark({ rows: data }: { rows: BillingOverview["usage"]["dai
         <XAxis dataKey="date" hide />
         <ChartTooltip
           cursor={false}
-          content={<ChartTooltipContent indicator="dot" labelFormatter={(_, payload) => dayLabel(String(payload[0]?.payload.date))} formatter={(v) => `${usd(Number(v))} billed`} />}
+          content={<ChartTooltipContent indicator="dot" labelFormatter={(_, payload) => dayLabel(String(payload[0]?.payload.date))} formatter={(v) => `${money(Number(v))} billed`} />}
         />
         <Area dataKey="amountUsd" type="bumpX" strokeLinejoin="round" stroke="var(--color-amountUsd)" fill="url(#spark-spend)" strokeWidth={2} {...motion} />
       </AreaChart>

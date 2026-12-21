@@ -61,7 +61,7 @@ after(async () => {
   await app.close();
 });
 
-test("voices: members refused, consent and files required, Free plan refused", async () => {
+test("voices: members refused, consent and files required, Pay as you go refused", async () => {
   const w = await ws(orgFree);
   assert.equal((await clone(orgFree, w, undefined, undefined, memberOf)).statusCode, 403);
   assert.equal((await clone(orgFree, w, { name: "Asha" })).statusCode, 400, "no consent");

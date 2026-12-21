@@ -2,7 +2,7 @@
 
 import type { MemberPhoneInfo } from "@workforce/shared";
 import { useState, type FormEvent } from "react";
-import { LoadingState } from "@/components/states";
+import { Skeleton as Skullet } from "skullet/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -63,6 +63,9 @@ function MemberPhone({ person, canEdit, onSaved }: { person: TeamMember; canEdit
   );
 }
 
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE_TEAM: TeamMember[] = Array.from({ length: 3 }, (_, i) => ({ userId: `sample-${i}`, name: "Sample person", email: "person@example.com", phone: null }));
+
 /** The phone each team member takes bridge calls on. People edit their own; admins edit everyone's. */
 export function TeamPhones() {
   const { userId } = useAuth();
@@ -77,14 +80,16 @@ export function TeamPhones() {
       <CardContent>
         {error ? (
           <p className="text-sm text-destructive">{error.message}</p>
-        ) : !team ? (
-          <LoadingState />
         ) : (
-          <ItemGroup className="gap-2">
-            {team.map((p) => (
-              <MemberPhone key={`${p.userId}:${p.phone}`} person={p} canEdit={isAdmin || p.userId === userId} onSaved={reload} />
-            ))}
-          </ItemGroup>
+          <Skullet data={team} sample={SAMPLE_TEAM} id="team-phones" label="Loading team phones">
+            {(people) => (
+              <ItemGroup className="gap-2">
+                {people.map((p) => (
+                  <MemberPhone key={`${p.userId}:${p.phone}`} person={p} canEdit={isAdmin || p.userId === userId} onSaved={reload} />
+                ))}
+              </ItemGroup>
+            )}
+          </Skullet>
         )}
       </CardContent>
     </Card>

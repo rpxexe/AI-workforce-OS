@@ -38,6 +38,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/lib/api";
+import { moneyIn } from "@/lib/receipt";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { useIsAdmin, withWorkspace } from "@/lib/workspace";
@@ -48,7 +49,6 @@ import { useIsAdmin, withWorkspace } from "@/lib/workspace";
 /** "the last 7 days" / "the 7 days before", for hints that follow the chosen period. */
 const span = (days: number) => `${days} days`;
 const n = (v: number) => v.toLocaleString("en-US");
-const usd = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const shareOf = (l: LimitUsage) => (l.limit > 0 ? Math.min(1, l.used / l.limit) : 1);
 /** Handoff-rate change against the period before, in percentage points; null when either period has no rate. */
 const ratePoints = (h: Pick<DashboardSummary, "handoffRate" | "previousHandoffRate">) => (h.handoffRate === null || h.previousHandoffRate === null ? null : Math.round((h.handoffRate - h.previousHandoffRate) * 100));
@@ -80,7 +80,7 @@ const SAMPLE: DashboardSummary = {
   quality: { evaluations: 40, averageScore: 84, passRate: 0.86, failures: 6, topFailure: "Answer is grounded in knowledge" },
   employees: { counts: { ACTIVE: 4, PAUSED: 1, DRAFT: 1, ARCHIVED: 0 }, list: SAMPLE_EMPLOYEES },
   attention: ATTENTION_DEFAULTS,
-  billing: { planName: "Starter", periodEnd: "2026-02-01T00:00:00.000Z", workspaceUsd: 12.4, organizationUsd: 18.4, limits: [] },
+  billing: { planName: "Starter", periodEnd: "2026-02-01T00:00:00.000Z", workspaceUsd: 12.4, organizationUsd: 18.4, usdToInr: null, limits: [] },
 };
 
 /** A link to the page with the full story, for a card's header. */
@@ -378,6 +378,7 @@ function Recent({ employees, isAdmin }: { employees: EmployeeSummary[]; isAdmin:
 function BillingCard({ data }: { data: DashboardSummary["billing"] }) {
   const closest = [...data.limits].sort((a, b) => shareOf(b) - shareOf(a))[0];
   const share = closest ? shareOf(closest) : 0;
+  const money = moneyIn(data.usdToInr);
   // Read once per mount: render must stay pure.
   const [now] = useState(Date.now);
   const daysLeft = Math.max(0, Math.ceil((Date.parse(data.periodEnd) - now) / 86_400_000));
@@ -393,8 +394,8 @@ function BillingCard({ data }: { data: DashboardSummary["billing"] }) {
       <CardContent className="flex flex-col gap-5">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm text-muted-foreground">Billed for this workspace</span>
-          <span className="text-2xl font-bold tabular-nums">{usd(data.workspaceUsd)}</span>
-          <span className="text-xs text-muted-foreground">{usd(data.organizationUsd)} across the organization</span>
+          <span className="text-2xl font-bold tabular-nums">{money(data.workspaceUsd)}</span>
+          <span className="text-xs text-muted-foreground">{money(data.organizationUsd)} across the organization</span>
         </div>
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <CalendarClock className="size-4" aria-hidden />

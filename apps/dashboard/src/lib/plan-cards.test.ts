@@ -3,14 +3,12 @@ import { test } from "node:test";
 import { PLAN_IDS, PLANS } from "@workforce/shared";
 import { planCards } from "./plan-cards.ts";
 
-test("planCards: every plan in PLAN_IDS order, prices from PLANS, demo only on the top plan", () => {
+test("planCards: every plan in PLAN_IDS order, names from PLANS, demo only on the top plan", () => {
   const cards = planCards();
   assert.deepEqual(
     cards.map((c) => c.id),
     [...PLAN_IDS],
   );
-  assert.equal(cards[0]?.priceLabel, "$0");
-  for (const card of cards.slice(1)) assert.equal(card.priceLabel, `$${PLANS[card.id].monthlyUsd}/mo`);
   assert.deepEqual(
     cards.map((c) => c.cta),
     ["signup", "signup", "signup", "demo-and-signup"],

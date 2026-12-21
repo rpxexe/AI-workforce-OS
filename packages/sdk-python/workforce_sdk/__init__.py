@@ -73,6 +73,9 @@ class Client:
         self.call_consents = _CallConsents(self)
         self.broadcasts = _Broadcasts(self)
         self.demo_links = _DemoLinks(self)
+        self.voices = _Voices(self)
+        self.webhooks = _Webhooks(self)
+        self.calendar = _Calendar(self)
 
     def _open(self, method: str, path: str, query: Optional[Mapping[str, Any]] = None, body: Any = None,
               idempotent: bool = False, idempotency_key: Optional[str] = None, accept: str = "application/json"):
@@ -171,6 +174,44 @@ class _Employees(_Namespace):
         body = _clean({"message": message, "conversation_id": conversation_id, "customer": customer, "variables": variables})
         return self._c._events("POST", f"/v1/employees/{_id(employee_id)}/messages/stream", body)
 
+    def get_settings(self, employee_id: str, version: Optional[int] = None) -> dict:
+        """A version's settings (default: the latest). Change them with save_version(working_hours=..., escalation=..., calls=..., post_call=...)."""
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/settings", query={"version": version})
+
+    def list_tools(self, employee_id: str) -> dict:
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/tools")
+
+    def set_tools(self, employee_id: str, tools: list) -> dict:
+        """Replaces the tools the employee may use: [{"name": "web_search", "config": {}}]. Applies at once (not per version)."""
+        return self._c._request("PUT", f"/v1/employees/{_id(employee_id)}/tools", body={"tools": tools}, idempotent=True)
+
+    def get_providers(self, employee_id: str) -> dict:
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/providers")
+
+    def set_providers(self, employee_id: str, llm: Optional[dict] = None, stt: Optional[dict] = None, tts: Optional[dict] = None,
+                      email: Optional[dict] = None) -> dict:
+        """The AI model (llm={"connectionId": None, "model": "..."}) and voice (tts={"connectionId": ..., "voice": "..."}). Applies at once."""
+        return self._c._request("PUT", f"/v1/employees/{_id(employee_id)}/providers", body=_clean({"llm": llm, "stt": stt, "tts": tts, "email": email}),
+                                idempotent=True)
+
+    def pause(self, employee_id: str) -> dict:
+        """Stops answering on every channel until `resume`."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/pause")
+
+    def resume(self, employee_id: str) -> dict:
+        """Active again (needs a published version; 402 while a marketplace monthly fee is unpaid)."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/resume")
+
+    def duplicate(self, employee_id: str, idempotency_key: Optional[str] = None) -> dict:
+        """A new employee with the latest settings, named "<name> (copy)"; not published."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/duplicate", idempotent=True, idempotency_key=idempotency_key)
+
+    def generate(self, description: str, answers: Optional[list] = None, timezone: Optional[str] = None, effort: Optional[str] = None) -> dict:
+        """A draft from a description, written by AI (charged; 10 an hour per workspace). Creates nothing: pass draft["employee"] to `create`.
+        `answers` are [{"question", "answer"}] for the draft's `missing` questions; effort is lite, standard or thorough."""
+        body = _clean({"description": description, "answers": answers, "timezone": timezone, "effort": effort})
+        return self._c._request("POST", "/v1/employees/generate", body=body)
+
 
 class _Conversations(_Namespace):
     def list(self, limit: Optional[int] = None, cursor: Optional[str] = None, employee_id: Optional[str] = None, customer_id: Optional[str] = None,
@@ -183,6 +224,11 @@ class _Conversations(_Namespace):
 
     def resolve(self, conversation_id: str) -> dict:
         return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/resolve", idempotent=True)
+
+    def reply(self, conversation_id: str, text: str, idempotency_key: Optional[str] = None) -> dict:
+        """Replies to the customer as a person (needs conversations:reply); the AI stays silent from then on."""
+        return self._c._request("POST", f"/v1/conversations/{_id(conversation_id)}/messages", body={"text": text}, idempotent=True,
+                                idempotency_key=idempotency_key)
 
 
 class _Customers(_Namespace):
@@ -198,6 +244,14 @@ class _Customers(_Namespace):
 
     def delete_memory(self, customer_id: str, key: str) -> dict:
         return self._c._request("DELETE", f"/v1/customers/{_id(customer_id)}/memories/{_id(key)}", idempotent=True)
+
+    def export(self, customer_id: str) -> dict:
+        """Everything held about the customer (for a data request)."""
+        return self._c._request("GET", f"/v1/customers/{_id(customer_id)}/export")
+
+    def clear_memories(self, customer_id: str) -> dict:
+        """Forgets every memory, the profile and conversation summaries; conversations stay."""
+        return self._c._request("DELETE", f"/v1/customers/{_id(customer_id)}/memories", idempotent=True)
 
 
 class _Knowledge(_Namespace):
@@ -218,6 +272,16 @@ class _Knowledge(_Namespace):
     def search(self, query: str, source_ids: Optional[list] = None, limit: Optional[int] = None) -> dict:
         return self._c._request("POST", "/v1/knowledge/search", body=_clean({"query": query, "source_ids": source_ids, "limit": limit}))
 
+    def list_documents(self, source_id: str, limit: Optional[int] = None, cursor: Optional[str] = None, status: Optional[str] = None) -> dict:
+        return self._c._request("GET", f"/v1/knowledge/sources/{_id(source_id)}/documents", query={"limit": limit, "cursor": cursor, "status": status})
+
+    def delete_document(self, document_id: str) -> dict:
+        return self._c._request("DELETE", f"/v1/knowledge/documents/{_id(document_id)}")
+
+    def delete_source(self, source_id: str) -> dict:
+        """Deletes the source with all its documents."""
+        return self._c._request("DELETE", f"/v1/knowledge/sources/{_id(source_id)}")
+
 
 class _Workflows(_Namespace):
     def list(self, limit: Optional[int] = None, cursor: Optional[str] = None) -> dict:
@@ -231,6 +295,20 @@ class _Workflows(_Namespace):
         return self._c._request("POST", f"/v1/workflows/{_id(workflow_id)}/executions", body={"input": input or {}}, idempotent=True,
                                 idempotency_key=idempotency_key)
 
+    def create(self, name: str, description: str = "", definition: Optional[dict] = None, idempotency_key: Optional[str] = None) -> dict:
+        """Version 1 (blank unless `definition` {"nodes", "edges"} is given), not published."""
+        body = _clean({"name": name, "description": description, "definition": definition})
+        return self._c._request("POST", "/v1/workflows", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def save_version(self, workflow_id: str, name: str, definition: dict, description: str = "", idempotency_key: Optional[str] = None) -> dict:
+        """A new version; runs keep using the published one until `publish`."""
+        body = {"name": name, "description": description, "definition": definition}
+        return self._c._request("POST", f"/v1/workflows/{_id(workflow_id)}/versions", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def publish(self, workflow_id: str, version: Optional[int] = None) -> dict:
+        """Makes a version live (default: the latest); a 400 lists what blocks it in `issues`."""
+        return self._c._request("POST", f"/v1/workflows/{_id(workflow_id)}/publish", body=_clean({"version": version}))
+
 
 class _Executions(_Namespace):
     def list(self, limit: Optional[int] = None, cursor: Optional[str] = None, workflow_id: Optional[str] = None, status: Optional[str] = None) -> dict:
@@ -238,6 +316,10 @@ class _Executions(_Namespace):
 
     def get(self, execution_id: str) -> dict:
         return self._c._request("GET", f"/v1/executions/{_id(execution_id)}")
+
+    def retry(self, execution_id: str) -> dict:
+        """Runs a failed run again from the step that failed."""
+        return self._c._request("POST", f"/v1/executions/{_id(execution_id)}/retry")
 
 
 class _Tools(_Namespace):
@@ -254,6 +336,40 @@ class _Analytics(_Namespace):
     def get(self, from_date: str, to_date: str) -> dict:
         """Dates as YYYY-MM-DD; `to_date` is exclusive."""
         return self._c._request("GET", "/v1/analytics", query={"from": from_date, "to": to_date})
+
+    def whatsapp_insights(self, from_date: str, to_date: str, employee_id: Optional[str] = None) -> dict:
+        """WhatsApp delivery, read and reply rates, top errors and a split by template; dates as YYYY-MM-DD, `to_date` exclusive."""
+        return self._c._request("GET", "/v1/whatsapp/insights", query={"from": from_date, "to": to_date, "employee_id": employee_id})
+
+
+class _Voices(_Namespace):
+    def list(self) -> dict:
+        """Voices cloned in the workspace; give `voiceId` as the employee's tts voice."""
+        return self._c._request("GET", "/v1/voices")
+
+
+class _Webhooks(_Namespace):
+    def list(self) -> dict:
+        return self._c._request("GET", "/v1/webhooks")
+
+    def get(self, endpoint_id: str) -> dict:
+        return self._c._request("GET", f"/v1/webhooks/{_id(endpoint_id)}")
+
+    def create(self, url: str, events: list, description: str = "") -> dict:
+        """Not retried. The signing secret is in this answer only."""
+        return self._c._request("POST", "/v1/webhooks", body={"url": url, "events": events, "description": description})
+
+    def update(self, endpoint_id: str, url: Optional[str] = None, events: Optional[list] = None, description: Optional[str] = None,
+               enabled: Optional[bool] = None) -> dict:
+        body = _clean({"url": url, "events": events, "description": description, "enabled": enabled})
+        return self._c._request("PATCH", f"/v1/webhooks/{_id(endpoint_id)}", body=body)
+
+    def delete(self, endpoint_id: str) -> dict:
+        return self._c._request("DELETE", f"/v1/webhooks/{_id(endpoint_id)}")
+
+    def test(self, endpoint_id: str) -> dict:
+        """Sends a webhook.test event now; answers with the delivery and its first attempt."""
+        return self._c._request("POST", f"/v1/webhooks/{_id(endpoint_id)}/test")
 
 
 class _DemoLinks(_Namespace):
@@ -284,6 +400,16 @@ class _CallConsents(_Namespace):
     def withdraw(self, phone: str) -> dict:
         return self._c._request("DELETE", f"/v1/call-consents/{_id(phone)}")
 
+    def check(self, phone: str) -> dict:
+        """Whether the number has consent on record (`consented`)."""
+        return self._c._request("GET", f"/v1/call-consents/{_id(phone)}")
+
+
+class _Calendar(_Namespace):
+    def list_events(self, from_time: str, to_time: str) -> dict:
+        """Meetings the employees booked that start in [from_time, to_time): ISO 8601 times with an offset, at most 62 days."""
+        return self._c._request("GET", "/v1/calendar/events", query={"from": from_time, "to": to_time})
+
 
 class _Destinations(_Namespace):
     def list(self, employee_id: str) -> dict:
@@ -297,6 +423,18 @@ class _Destinations(_Namespace):
 
     def delete(self, employee_id: str, destination_id: str) -> dict:
         return self._c._request("DELETE", f"/v1/employees/{_id(employee_id)}/destinations/{_id(destination_id)}")
+
+    def update(self, employee_id: str, destination_id: str, **fields: Any) -> dict:
+        """Changes only the fields given: name, config, filters, include, enabled. A webhook keeps its signing secret."""
+        return self._c._request("PATCH", f"/v1/employees/{_id(employee_id)}/destinations/{_id(destination_id)}", body=_clean(fields))
+
+    def test(self, employee_id: str, destination_id: str) -> dict:
+        """Sends a sample call now; answers with the delivery and its first attempt."""
+        return self._c._request("POST", f"/v1/employees/{_id(employee_id)}/destinations/{_id(destination_id)}/test")
+
+    def list_deliveries(self, employee_id: str, destination_id: str) -> dict:
+        """The latest 50 deliveries, newest first."""
+        return self._c._request("GET", f"/v1/employees/{_id(employee_id)}/destinations/{_id(destination_id)}/deliveries")
 
 
 class _CallLists(_Namespace):
@@ -325,6 +463,22 @@ class _CallLists(_Namespace):
     def add_entries(self, call_list_id: str, rows: list, idempotency_key: Optional[str] = None) -> dict:
         """Adds contacts ({"phone", "name"?, "location"?, "budget"?, "data"?}) to a list while it runs; a completed list runs again."""
         return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/entries", body={"rows": rows}, idempotent=True, idempotency_key=idempotency_key)
+
+    def retry(self, call_list_id: str) -> dict:
+        """Queues the contacts not reached or failed again; a completed list runs again."""
+        return self._c._request("POST", f"/v1/call-lists/{_id(call_list_id)}/retry")
+
+    def update(self, call_list_id: str, budget_usd: Optional[float]) -> dict:
+        """Sets the budget; None removes the limit."""
+        return self._c._request("PATCH", f"/v1/call-lists/{_id(call_list_id)}", body={"budgetUsd": budget_usd})
+
+    def delete(self, call_list_id: str) -> dict:
+        """Deletes a list that is not running (needs calls:delete); its calls stay in the call log."""
+        return self._c._request("DELETE", f"/v1/call-lists/{_id(call_list_id)}")
+
+    def estimate(self, calls: int, max_attempts: Optional[int] = None) -> dict:
+        """What calling this many contacts may cost."""
+        return self._c._request("GET", "/v1/call-lists/estimate", query={"calls": calls, "max_attempts": max_attempts})
 
 
 class _Broadcasts(_Namespace):
@@ -365,6 +519,14 @@ class _Calls(_Namespace):
         """Rings the salesperson from one of your numbers, then connects them to the lead (recorded). Numbers in E.164."""
         body = _clean({"phoneNumberId": phone_number_id, "salesperson": salesperson, "lead": lead, "salespersonId": salesperson_id, "metadata": metadata})
         return self._c._request("POST", "/v1/calls/bridge", body=body, idempotent=True, idempotency_key=idempotency_key)
+
+    def analytics(self, days: Optional[int] = None, tz: Optional[str] = None) -> dict:
+        """Connect rate, lead funnel, best time to call, per employee and provider, time to answer and line spend (needs analytics:read)."""
+        return self._c._request("GET", "/v1/calls/analytics", query={"days": days, "tz": tz})
+
+    def delete_recording(self, call_id: str) -> dict:
+        """Deletes the call's recording for good (needs calls:delete)."""
+        return self._c._request("DELETE", f"/v1/calls/{_id(call_id)}/recording")
 
 
 # ---- Webhooks ----

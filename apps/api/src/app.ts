@@ -53,7 +53,9 @@ import { meterConfigFromEnv, type MeterConfig } from "./billing/meter.ts";
 import { billingRoutes } from "./billing/routes.ts";
 import { dashboardRoutes } from "./dashboard.ts";
 import { billingService } from "./billing/service.ts";
+import { razorpayClient, razorpayFromEnv, type RazorpayConfig } from "./billing/razorpay.ts";
 import { stripeClient, stripeFromEnv, type StripeConfig } from "./billing/stripe.ts";
+import { WALLET_EMPTY, walletService } from "./billing/wallet.ts";
 import { employeeRoutes } from "./employees.ts";
 import { assistantRoutes } from "./assistant.ts";
 import { generatorRoutes } from "./generate.ts";
@@ -155,7 +157,7 @@ export async function buildApp(
      * Phase 16: Stripe (default from .env: STRIPE_*; never for test apps), whether plan limits apply (default: when Stripe
      * is configured), and the meter's markup and platform prices (default from .env: BILLING_*).
      */
-    billing?: { stripe?: StripeConfig | null; enforced?: boolean; meter?: MeterConfig };
+    billing?: { stripe?: StripeConfig | null; razorpay?: RazorpayConfig | null; enforced?: boolean; meter?: MeterConfig };
     /** Phase 17: the network webhook deliveries use; defaults to safeFetch (public https only). Tests pass a fake receiver. */
     webhooks?: { fetch?: typeof fetch };
     /** Phase 18: whether listings may be priced; default from .env (MARKETPLACE_MONETIZATION). Reviewers are platform admins. */
@@ -288,9 +290,11 @@ export async function buildApp(
     socket.on("message", (data) => socket.send(data.toString()));
   });
 
-  // Phase 16: the usage ledger, plan limits and Stripe. Limits apply when billing is on, else nothing is limited.
+  // Phase 16: the usage ledger, plan limits and payments. Limits apply when billing is on, else nothing is limited.
+  // Razorpay means the prepaid wallet, which replaces Stripe: both at once would charge usage twice.
+  const razorpayConfig = options.billing ? (options.billing.razorpay ?? null) : options.authenticate ? null : razorpayFromEnv();
   const stripeConfig = options.billing ? (options.billing.stripe ?? null) : options.authenticate ? null : stripeFromEnv();
-  const stripe = stripeConfig ? stripeClient(stripeConfig) : null;
+  const stripe = stripeConfig && !razorpayConfig ? stripeClient(stripeConfig) : null;
   const envMeter = options.billing?.meter ?? meterConfigFromEnv();
   const meterConfig: MeterConfig = {
     get markup() {
@@ -303,7 +307,20 @@ export async function buildApp(
   // A call minute as billed (with the markup): call-list estimates and budgets; null when no price is set.
   const minutePrice = () => (meterConfig.prices.callPerMinute === null ? null : meterConfig.prices.callPerMinute * (1 + meterConfig.markup));
   const aiPaused = () => defaults.current.controls.aiPaused;
-  const billing = billingService(Object.assign(meterConfig, { enforced: options.billing?.enforced ?? stripe !== null, paused: aiPaused }), app.log);
+  const wallet = razorpayConfig
+    ? walletService({ razorpay: razorpayClient(razorpayConfig), usdToInr: () => meterConfig.prices.usdToInr ?? 88, tax: () => defaults.current.tax, mail, dashboardOrigin, log: app.log })
+    : null;
+  const billing = billingService(Object.assign(meterConfig, { enforced: options.billing?.enforced ?? (stripe !== null || wallet !== null), paused: aiPaused, wallet }), app.log);
+  /** AI work nobody asks the limits about (Ask Avo, the generator, grading): refused while the wallet is empty. As with limits, a failed check lets it go on. */
+  const refuseUnpaid = async (organizationId: string) => {
+    if (!wallet) return null;
+    try {
+      return (await wallet.balance(organizationId)) > 0 ? null : WALLET_EMPTY;
+    } catch (err) {
+      app.log.error({ err, organizationId }, "Reading the wallet failed; allowed");
+      return null;
+    }
+  };
   const planLimits = billing.check;
   /** A deleted organization's files in the platform's own storage. */
   const dropFiles: DropFiles = (files) =>
@@ -317,9 +334,9 @@ export async function buildApp(
   platformRoutes(app, authenticate, { billing, jobBackend: () => jobs.current?.backend ?? "inline", dropFiles });
   // Test apps read fresh pages; real ones cache for 30 seconds.
   statusRoutes(app, { cacheMs: options.authenticate ? 0 : 30_000 });
-  billingRoutes(app, authenticate, { billing, stripe, dashboardOrigin });
+  billingRoutes(app, authenticate, { billing, stripe, wallet, dashboardOrigin });
   dashboardRoutes(app, authenticate, billing);
-  reportRoutes(app, authenticate);
+  reportRoutes(app, authenticate, billing.usdToInr);
 
   workspaceRoutes(app, authenticate, dropFiles);
   const employeeActions = employeeRoutes(app, authenticate, planLimits);
@@ -331,7 +348,7 @@ export async function buildApp(
   const callLists = callListRoutes(app, authenticate, { minutePrice });
   sheetRoutes(app, authenticate);
   demoLinkRoutes(app, authenticate);
-  toolRoutes(app, authenticate, credentialsKey);
+  const employeeTools = toolRoutes(app, authenticate, credentialsKey);
 
   // Background jobs (jobs.ts). Created last, once everything their handlers use exists; `send` is bound late.
   const durable = !options.authenticate && Boolean(process.env.REDIS_URL);
@@ -425,6 +442,7 @@ export async function buildApp(
     },
     fetch: options.providerFetch?.vendor,
     userFetch: options.providerFetch?.user,
+    refuse: refuseUnpaid,
     log: app.log,
   });
   /** The embedder in use. With an owner's saved one, what customers' documents and searches use is recorded for billing. */
@@ -473,7 +491,7 @@ export async function buildApp(
   if (process.env.REDIS_URL && backend === "inline")
     app.log.warn("REDIS_URL is set but background jobs run in process: with several API instances, a customer's messages are ordered only per instance.");
   // Every model call in the API goes through the router: the tenant's policy, fallback, usage records.
-  const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider, shared.broadcast);
+  const router = modelRouter(platform, credentialsKey, app.log, options.byoProvider, shared.broadcast, refuseUnpaid);
   aiRoutes(app, authenticate, platform, credentialsKey);
   const knowledgeActions = knowledgeRoutes(app, authenticate, getEmbedder, (documentId) => send("knowledge/document.uploaded", { documentId }), providers, planLimits);
   /**
@@ -650,7 +668,7 @@ export async function buildApp(
     planLimits,
   };
   conversationRoutes(app, authenticate, ai);
-  generatorRoutes(app, authenticate, ai, shared.count);
+  const generator = generatorRoutes(app, authenticate, ai, shared.count);
   assistantRoutes(app, authenticate, ai, shared.count);
   speechTestRoutes(app, authenticate, providers, shared.count);
   voiceCloneRoutes(app, authenticate, { providers, planLimits, platformKey: options.elevenLabsKey !== undefined ? options.elevenLabsKey : process.env.ELEVENLABS_API_KEY || null, fetch: options.providerFetch?.vendor });
@@ -716,7 +734,7 @@ export async function buildApp(
     count: shared.count,
   });
   webChatRoutes(app, channels, presence, visitors, voice.webCall);
-  inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
+  const inbox = inboxRoutes(app, authenticate, ai, channels, { live, presence, visitors });
   qualityRoutes(app, authenticate, send);
   improvementRoutes(app, authenticate, send);
   simulationRoutes(app, authenticate, ai, send, shared.count);
@@ -734,6 +752,7 @@ export async function buildApp(
   const engine = createWorkflowEngine(
     {
     ...ai,
+    refuse: refuseUnpaid,
     fetch: options.toolFetch ?? safeFetch,
     async placeCall({ employeeId, to, greeting, idempotencyKey, ...tenant }) {
       const body = placeCallSchema.safeParse({ to, greeting });
@@ -768,7 +787,7 @@ export async function buildApp(
         void (queued() && send("workflow/run.due", { executionId }).catch((err: unknown) => app.log.error({ err, executionId }, "Queueing a workflow run failed"))),
     },
   );
-  workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
+  const workflows = workflowRoutes(app, authenticate, engine, process.env.PUBLIC_URL || null);
 
   // The public Book a demo page: no account; the team address, hours zone and calendar come from .env (never in test apps).
   demoRoutes(app, { count: shared.count, mailer, calendar: options.demoCalendar !== undefined ? options.demoCalendar : options.authenticate ? null : demoCalendarFromEnv(), timeZone: demoTimeZoneFromEnv(), workEmailOnly: !options.authenticate && process.env.DEMO_REQUIRE_WORK_EMAIL === "true", notifyEmail: options.authenticate ? null : process.env.DEMO_NOTIFY_EMAIL || null, dashboardOrigin, capacity: options.demoSlotCapacity ?? (options.authenticate ? 1 : demoCapacityFromEnv()), log: app.log });
@@ -806,10 +825,15 @@ export async function buildApp(
     employees: employeeActions,
     knowledge: knowledgeActions,
     count: shared.count,
-    calls: { bridge: voice.placeBridgeCall, place: voice.placeCall, recordingLink: linkOf },
+    calls: { bridge: voice.placeBridgeCall, place: voice.placeCall, recordingLink: linkOf, deleteRecording: voice.deleteRecording },
+    generator,
+    workflows,
     broadcasts,
     callLists,
     destinations,
+    employeeTools,
+    inbox,
+    webhooks: { secret: credentialsKey, sendTest: webhooks.sendTest },
   });
   // Phase G2: the hosted MCP server over /v1, and how AI tools sign in to it.
   const apiUrl = voiceConfig.publicUrl?.replace(/\/+$/, "") || null;
@@ -831,7 +855,7 @@ export async function buildApp(
   const postCallTick = (rounds = 1) => postCall.tick((callId) => send("call/ended", { callId }), null, rounds);
 
   // Phase 18: the AI Employee Marketplace.
-  marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv() });
+  marketplaceRoutes(app, authenticate, { employees: employeeActions, config: options.marketplace ?? marketplaceConfigFromEnv(), wallet, usdToInr: () => meterConfig.prices.usdToInr ?? 88 });
 
   const definitions: JobDefinitions = {
     "knowledge/document.uploaded": {
@@ -987,6 +1011,7 @@ export async function buildApp(
   // The usage meter over every organization (3 days back, idempotent), then expired platform sessions, challenges and links.
   const meterAll = async () => {
     await billing.meter(null, new Date(Date.now() - 3 * 86_400_000));
+    await wallet?.sweep();
     await deleteExpiredPlatformAuth();
   };
   /** Queues evaluations of conversations that went quiet; the evaluation-sweep schedule, or a timer without a queue. */

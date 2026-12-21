@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, Braces, Check, KeyRound, ShieldCheck, Terminal, Webhook } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Bot, Braces, Check, KeyRound, ShieldCheck, Terminal, Webhook } from "lucide-react";
 import Link from "next/link";
 import { LogoMark } from "@/components/logo";
 import { InTurn } from "@/components/marketing/in-turn";
@@ -88,7 +88,8 @@ export async function POST(req: Request) {
 const POINTS = [
   { icon: KeyRound, title: "Scoped API keys", text: "One key per workspace, limited to the scopes it needs." },
   { icon: Webhook, title: "Signed webhooks", text: "Every delivery is signed, and retried if your endpoint fails." },
-  { icon: Braces, title: "Typed SDK and OpenAPI", text: "A TypeScript SDK (coming to npm), and every route described in OpenAPI 3.1." },
+  { icon: Braces, title: "SDKs and OpenAPI", text: "TypeScript and Python SDKs, and every endpoint in an OpenAPI file." },
+  { icon: Bot, title: "MCP server", text: "Let Claude, ChatGPT or Cursor run your workspace through MCP." },
 ];
 
 export function Developers() {
@@ -103,6 +104,11 @@ export function Developers() {
               Send messages, stream replies, read conversations and customers, and react to events from your own code.
             </p>
             <div className="flex flex-wrap gap-2">
+              <Button className="rounded-full" asChild>
+                <Link href="/docs">
+                  Read the docs <ArrowRight />
+                </Link>
+              </Button>
               <Button variant="outline" className="rounded-full" asChild>
                 <a href={`${apiUrl}/v1/openapi.json`} target="_blank" rel="noreferrer">
                   OpenAPI document <ArrowUpRight />
@@ -152,7 +158,7 @@ export function Developers() {
             ))}
           </Tabs>
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {POINTS.map((p) => (
               <div key={p.title} className="flex flex-col gap-3 rounded-3xl border bg-card p-6">
                 <span className="flex size-9 items-center justify-center rounded-xl border bg-muted">

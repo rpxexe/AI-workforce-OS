@@ -5,8 +5,9 @@ import { AudioLines, Download, ListChecks, PhoneCall, Search, SearchX } from "lu
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
+import { Skeleton as Skullet } from "skullet/react";
 import { RelativeTime } from "@/components/customers/meta";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState } from "@/components/states";
 import { TablePager, useCursorPaged } from "@/components/table-pager";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -34,6 +35,34 @@ function rangeStart(range: Range, now = new Date()): string | null {
   if (range !== "today") start.setDate(start.getDate() - (Number(range) - 1));
   return start.toISOString();
 }
+
+// Stands in for the real data so Skullet can draw a skeleton the shape of it; never shown as data.
+const SAMPLE: CallPage = {
+  data: Array.from({ length: 8 }, (_, i) => ({
+    id: `sample-${i}`,
+    employeeId: "sample",
+    direction: "INBOUND",
+    status: "COMPLETED",
+    from: "+919811000001",
+    to: "+919811000002",
+    conversationId: null,
+    customerId: null,
+    error: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    answeredAt: null,
+    endedAt: null,
+    durationSec: 95,
+    recorded: false,
+    employeeName: "Sample employee",
+    customerName: "Sample caller",
+    callListId: null,
+    mode: "ai",
+    leadStatus: null,
+    sentiment: null,
+  })),
+  nextCursor: null,
+  prevCursor: null,
+};
 
 /** Every call of the workspace, newest first, with filters; a row opens the call in a side panel (`?call=`). */
 export function CallsTable({ workspaceId }: { workspaceId: string }) {
@@ -168,9 +197,7 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
 
       {error ? (
         <ErrorState message={error.message} onRetry={reload} />
-      ) : !data ? (
-        <LoadingState rows={6} />
-      ) : data.data.length === 0 ? (
+      ) : data?.data.length === 0 ? (
         filtered ? (
           <EmptyState icon={SearchX} title="No calls match" description="Try other filters, or clear them.">
             <Button
@@ -184,25 +211,29 @@ export function CallsTable({ workspaceId }: { workspaceId: string }) {
           <EmptyState icon={PhoneCall} title="No calls yet" description="Calls appear here once an employee with a phone number takes or makes one." />
         )
       ) : (
-        <Card className={`gap-0 py-0 ${loading ? "opacity-60" : ""}`} aria-busy={loading}>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Caller</TableHead>
-                <TableHead className="hidden md:table-cell">Employee</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="hidden sm:table-cell">Duration</TableHead>
-                <TableHead className="text-right">When</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.data.map((c) => (
-                <CallTableRow key={c.id} call={c} onOpen={() => setOpenCall(c.id)} />
-              ))}
-            </TableBody>
-          </Table>
-          <TablePager {...pager} className="px-4 pb-3" />
-        </Card>
+        <Skullet data={data} sample={SAMPLE} id="calls-list" label="Loading calls">
+          {(page) => (
+            <Card className={`gap-0 py-0 ${loading && data ? "opacity-60" : ""}`} aria-busy={loading}>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Caller</TableHead>
+                    <TableHead className="hidden md:table-cell">Employee</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="hidden sm:table-cell">Duration</TableHead>
+                    <TableHead className="text-right">When</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {page.data.map((c) => (
+                    <CallTableRow key={c.id} call={c} onOpen={() => setOpenCall(c.id)} />
+                  ))}
+                </TableBody>
+              </Table>
+              <TablePager {...pager} className="px-4 pb-3" />
+            </Card>
+          )}
+        </Skullet>
       )}
       <CallSheet workspaceId={workspaceId} callId={openCall} title={openRow && callTitle(openRow)} onClose={() => setOpenCall(null)} onChanged={reload} />
     </div>

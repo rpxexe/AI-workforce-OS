@@ -35,10 +35,10 @@ const idParams = z.object({ id: z.string().min(1) });
 const pageQuery = z.object(cursorQuery);
 const WEEK_MS = 7 * 86_400_000;
 
-const endpointInclude = { workspace: { select: { name: true } } } satisfies Prisma.WebhookEndpointInclude;
+export const endpointInclude = { workspace: { select: { name: true } } } satisfies Prisma.WebhookEndpointInclude;
 type EndpointRow = Prisma.WebhookEndpointGetPayload<{ include: typeof endpointInclude }>;
 
-const toDelivery = (d: Prisma.WebhookDeliveryGetPayload<object>): WebhookDeliveryRecord => ({
+export const toDelivery = (d: Prisma.WebhookDeliveryGetPayload<object>): WebhookDeliveryRecord => ({
   id: d.id,
   endpointId: d.endpointId,
   eventId: d.eventId,
@@ -51,6 +51,38 @@ const toDelivery = (d: Prisma.WebhookDeliveryGetPayload<object>): WebhookDeliver
   log: d.log as WebhookAttempt[],
   payload: d.payload,
 });
+
+export const endpointInfo = async (endpoints: EndpointRow[]): Promise<WebhookEndpointInfo[]> => {
+  const counts = await prisma.webhookDelivery.groupBy({
+    by: ["endpointId", "status"],
+    where: { endpointId: { in: endpoints.map((e) => e.id) }, status: { in: ["pending", "failed"] }, createdAt: { gte: new Date(Date.now() - WEEK_MS) } },
+    _count: { _all: true },
+  });
+  const count = (id: string, status: string) => counts.find((c) => c.endpointId === id && c.status === status)?._count._all ?? 0;
+  const now = new Date();
+  return endpoints.map((e) => ({
+    id: e.id,
+    url: e.url,
+    description: e.description,
+    workspaceId: e.workspaceId,
+    workspaceName: e.workspace.name,
+    events: e.events as WebhookEventType[],
+    enabled: e.enabled,
+    createdAt: e.createdAt.toISOString(),
+    pending: count(e.id, "pending"),
+    failed: count(e.id, "failed"),
+    previousSecretUntil: e.previousEncryptedSecret && e.previousSecretExpiresAt && e.previousSecretExpiresAt > now ? e.previousSecretExpiresAt.toISOString() : null,
+  }));
+};
+
+/** The server sends to this address, so it must be public (checked again on every send, by safeFetch). */
+export const checkUrl = async (url: string) => {
+  try {
+    await assertPublicBaseUrl(url);
+  } catch (err) {
+    throw Object.assign(err as Error, { issues: [{ path: "url", message: (err as Error).message }] });
+  }
+};
 
 export function developerRoutes(app: FastifyInstance, authenticate: Authenticate, deps: { secret: string | null; webhooks: Pick<WebhookService, "sendTest"> }) {
   const { member, admin, inWorkspace } = guards(authenticate);
@@ -169,29 +201,6 @@ export function developerRoutes(app: FastifyInstance, authenticate: Authenticate
 
   // ---- Webhooks ----
 
-  const endpointInfo = async (endpoints: EndpointRow[]): Promise<WebhookEndpointInfo[]> => {
-    const counts = await prisma.webhookDelivery.groupBy({
-      by: ["endpointId", "status"],
-      where: { endpointId: { in: endpoints.map((e) => e.id) }, status: { in: ["pending", "failed"] }, createdAt: { gte: new Date(Date.now() - WEEK_MS) } },
-      _count: { _all: true },
-    });
-    const count = (id: string, status: string) => counts.find((c) => c.endpointId === id && c.status === status)?._count._all ?? 0;
-    const now = new Date();
-    return endpoints.map((e) => ({
-      id: e.id,
-      url: e.url,
-      description: e.description,
-      workspaceId: e.workspaceId,
-      workspaceName: e.workspace.name,
-      events: e.events as WebhookEventType[],
-      enabled: e.enabled,
-      createdAt: e.createdAt.toISOString(),
-      pending: count(e.id, "pending"),
-      failed: count(e.id, "failed"),
-      previousSecretUntil: e.previousEncryptedSecret && e.previousSecretExpiresAt && e.previousSecretExpiresAt > now ? e.previousSecretExpiresAt.toISOString() : null,
-    }));
-  };
-
   const findEndpoint = async (auth: Member, id: string) => {
     const endpoint = await prisma.webhookEndpoint.findFirst({ where: { id, organizationId: auth.organizationId }, include: endpointInclude });
     if (!endpoint) throw httpError(404, "Webhook endpoint not found");
@@ -201,15 +210,6 @@ export function developerRoutes(app: FastifyInstance, authenticate: Authenticate
   const needSecret = () => {
     if (!secret) throw httpError(503, "AI_CREDENTIALS_KEY is not set on the server (32+ random characters), so webhook secrets cannot be stored");
     return secret;
-  };
-
-  /** The server sends to this address, so it must be public (checked again on every send, by safeFetch). */
-  const checkUrl = async (url: string) => {
-    try {
-      await assertPublicBaseUrl(url);
-    } catch (err) {
-      throw Object.assign(err as Error, { issues: [{ path: "url", message: (err as Error).message }] });
-    }
   };
 
   app.get("/developer/webhooks", async (req): Promise<WebhookEndpointInfo[]> => {
