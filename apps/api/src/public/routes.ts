@@ -1,6 +1,7 @@
 // Phase 17: the public API (/v1). Routes, scopes and shapes come from PUBLIC_ROUTES (packages/shared/src/public-api.ts);
 // this file only implements each operation. Every request: API key -> scope -> validated input -> handler -> the
 // response parsed with the route's schema (unknown fields dropped) -> sent. Errors use the public error format.
+import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { configOf, runTurn } from "@workforce/agent-runtime";
 import type { AIProvider, EmbeddingProvider, Route } from "@workforce/ai-provider";
@@ -28,8 +29,6 @@ import {
   type BridgeCall,
   type PlaceCall,
   type CallListStatus,
-  type BroadcastSummary,
-  type CreateBroadcast,
   tooManyVariables,
   MAX_VARIABLES,
   type Variables,
@@ -43,7 +42,7 @@ import type { HandoffNotice, HeldNotice, SavedNotice } from "@workforce/agent-ru
 import { httpError } from "../auth.ts";
 import { createDemoLink, listDemoLinks, revokeDemoLink } from "../demo-links.ts";
 import type { EmployeeActions, Scope } from "../employees.ts";
-import { resolveConversation, type InboxActions } from "../inbox.ts";
+import { assignConversation, resolveConversation, returnToAi, WITH_PEOPLE, type InboxActions } from "../inbox.ts";
 import { assertOverrides } from "../providers/routes.ts";
 import type { EmployeeToolActions } from "../tools.ts";
 import { checkUrl, endpointInclude, endpointInfo, toDelivery } from "./manage.ts";
@@ -56,11 +55,11 @@ import type { DestinationActions } from "../destinations.ts";
 import { healthOf } from "../number-health.ts";
 import { addConsents, consentOf, withdrawConsent } from "../call-consents.ts";
 import { callAnalytics } from "../call-analytics.ts";
-import { calendarEvents } from "../calendar.ts";
+import { calendarEvent, calendarEvents } from "../calendar.ts";
 import { clearMemories, exportCustomer } from "../customers.ts";
 import type { GeneratorActions } from "../generate.ts";
 import type { WorkflowActions } from "../workflows.ts";
-import { broadcastSummary, listBroadcasts } from "../broadcasts.ts";
+import { broadcastSummary, listBroadcasts, type BroadcastActions } from "../broadcasts.ts";
 import { verifyKey, type KeyScope } from "./keys.ts";
 import type { Counter } from "../shared.ts";
 import { SUSPENDED_MESSAGE, suspended } from "../suspension.ts";
@@ -91,6 +90,7 @@ import {
   toCustomerExport,
   toGeneratedEmployee,
   toWorkflowDetail,
+  toWallet,
 } from "./serialize.ts";
 
 /** The channel name of conversations started through the API. */
@@ -141,7 +141,7 @@ type Deps = {
   inbox: Pick<InboxActions, "reply">;
   /** Webhook endpoints: sealing their secrets (AI_CREDENTIALS_KEY) and sending a test event. */
   webhooks: { secret: string | null; sendTest: WebhookService["sendTest"] };
-  broadcasts?: { createAndLaunch: (scope: { organizationId: string; workspaceId: string }, body: CreateBroadcast, createdBy: string) => Promise<BroadcastSummary> };
+  broadcasts?: Pick<BroadcastActions, "createAndLaunch" | "pause" | "resume" | "cancel">;
 };
 type Context = { key: KeyScope; tenant: { organizationId: string; workspaceId: string }; req: FastifyRequest; /** Aborted when the caller hangs up. */ signal: AbortSignal };
 type Handlers = {
@@ -213,6 +213,58 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
   /** The developer audit log, as the dashboard writes it; the key is the actor. */
   const webhookAudit = (keyId: string, tenant: Context["tenant"], action: string, targetId: string, detail: Prisma.InputJsonObject = {}) =>
     prisma.developerAuditLog.create({ data: { organizationId: tenant.organizationId, actorId: `api:${keyId}`, action, targetId, detail: { ...detail, via: "api" } } });
+
+  /** A customer conversation of the key's workspace (not a regression replay). */
+  const findConversation = async (id: string, tenant: Context["tenant"]) => {
+    const conversation = await prisma.conversation.findFirst({ where: { id, ...tenant, channel: { not: EVALUATION_CHANNEL } }, select: { status: true } });
+    if (!conversation) throw notFound("Conversation");
+    return conversation;
+  };
+  const conversationNow = async (id: string) => toConversation(await prisma.conversation.findUniqueOrThrow({ where: { id }, include: conversationInclude }));
+  const conversationChanged = () => httpError(409, "The conversation changed meanwhile. Try again.");
+
+  const needBroadcasts = () => {
+    if (!deps.broadcasts) throw httpError(503, "Broadcasts are not available on this server");
+    return deps.broadcasts;
+  };
+
+  /**
+   * Runs one of the employee's calendar tools as a workflow step does: the employee's grant and its settings, the live
+   * (else latest) version's time zone and working hours, the workspace's connected calendar, and an audit row.
+   */
+  const calendarTool = async (ctx: Context, employeeId: string, tool: string, input: Record<string, unknown>, customerId?: string) => {
+    const employee = await prisma.aiEmployee.findFirst({
+      where: { id: employeeId, ...ctx.tenant },
+      include: { publishedVersion: true, versions: { orderBy: { number: "desc" }, take: 1 } },
+    });
+    const version = employee?.publishedVersion ?? employee?.versions[0];
+    if (!version) throw notFound("Employee");
+    const { workingHours } = configOf(version);
+    const executionId = randomUUID();
+    // Not the caller's signal: a booking half done when the caller goes away would leave the external copy behind.
+    const { status, result } = await ai.tools.execute(
+      { id: executionId, name: tool, input },
+      { ...ctx.tenant, employeeId, conversationId: executionId, customerId, channel: API_CHANNEL, timezone: workingHours.timezone, workingHours, executionId },
+      AbortSignal.timeout(60_000),
+    );
+    const out = JSON.parse(result.content) as { error?: string; status?: string; busy?: { start: string; end: string }[]; timezone?: string; eventId?: string };
+    if (status === "DENIED") throw httpError(403, `${out.error} Give the employee this tool in the dashboard (Employees > Tools).`);
+    if (status !== "SUCCEEDED") throw httpError(status === "INVALID" ? 400 : 409, out.error ?? `${tool} failed`);
+    if (out.status === "conflict")
+      throw httpError(409, `That time is taken. Busy (${out.timezone}): ${(out.busy ?? []).map((b) => `${b.start} to ${b.end}`).join(", ")}`);
+    return out;
+  };
+  const meeting = async (tenant: Context["tenant"], id: string) => {
+    const event = await calendarEvent(tenant, id);
+    if (!event) throw notFound("Meeting");
+    return event;
+  };
+  /** Moving or canceling goes through the booking employee's tool, which only finds a customer's own meetings. */
+  const customerMeeting = async (tenant: Context["tenant"], id: string) => {
+    const event = await meeting(tenant, id);
+    if (!event.customer) throw httpError(409, "This meeting has no customer, so it cannot be changed through the API");
+    return { ...event, customerId: event.customer.id };
+  };
 
   /** Pause and resume only: archiving and restoring stay in the dashboard. */
   const setEmployeeStatus = async (ctx: Context, id: string, status: "ACTIVE" | "PAUSED") => {
@@ -685,8 +737,7 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
     },
 
     async createBroadcast({ body }, { key, tenant }) {
-      if (!deps.broadcasts) throw httpError(503, "Broadcasts are not available on this server");
-      return deps.broadcasts.createAndLaunch(tenant, body, `api:${key.id}`);
+      return needBroadcasts().createAndLaunch(tenant, body, `api:${key.id}`);
     },
 
     async listBroadcasts(_input, { tenant }) {
@@ -930,6 +981,84 @@ function handlers({ ai, engine, employees, knowledge, ...deps }: Deps): Handlers
 
     async listCalendarEvents({ query }, { tenant }) {
       return { data: (await calendarEvents(tenant, query.from, query.to)).map(toCalendarEvent) };
+    },
+
+    async takeOverConversation({ params }, ctx) {
+      const { status } = await findConversation(params.id, ctx.tenant);
+      const where = { id: params.id, ...ctx.tenant };
+      if (!(await assignConversation(where, WITH_PEOPLE.includes(status), `api:${ctx.key.id}`, true, "Taken over through the API"))) throw conversationChanged();
+      return conversationNow(params.id);
+    },
+
+    async assignConversation({ params, body }, ctx) {
+      const { status } = await findConversation(params.id, ctx.tenant);
+      let userId: string | null = null;
+      if (body.email) {
+        const member = await prisma.member.findFirst({
+          where: { organizationId: ctx.tenant.organizationId, user: { email: { equals: body.email, mode: "insensitive" } } },
+          select: { userId: true },
+        });
+        if (!member) throw Object.assign(httpError(400, "Validation failed"), { issues: [{ path: "email", message: "No member of the organization has this email" }] });
+        userId = member.userId;
+      }
+      const where = { id: params.id, ...ctx.tenant };
+      if (!(await assignConversation(where, WITH_PEOPLE.includes(status), userId, false, "Assigned through the API"))) throw conversationChanged();
+      return conversationNow(params.id);
+    },
+
+    async returnConversationToAi({ params }, { tenant }) {
+      await findConversation(params.id, tenant);
+      if (!(await returnToAi({ id: params.id, ...tenant }))) throw httpError(409, "People do not have this conversation, so there is nothing to give back");
+      return conversationNow(params.id);
+    },
+
+    async pauseBroadcast({ params }, { tenant }) {
+      return needBroadcasts().pause(tenant, params.id);
+    },
+
+    async resumeBroadcast({ params }, { tenant }) {
+      return needBroadcasts().resume(tenant, params.id);
+    },
+
+    async cancelBroadcast({ params }, { tenant }) {
+      return needBroadcasts().cancel(tenant, params.id);
+    },
+
+    async getCalendarAvailability({ params, query }, ctx) {
+      type Slot = { start: string; end: string };
+      const out = (await calendarTool(ctx, params.id, "calendar_check_availability", query)) as unknown as { date: string; timezone: string; busy: Slot[]; free: Slot[] };
+      return { date: out.date, timeZone: out.timezone, busy: out.busy, free: out.free };
+    },
+
+    async bookMeeting({ params, body }, ctx) {
+      const { customerId, ...input } = body;
+      if (customerId && !(await prisma.customer.findFirst({ where: { id: customerId, ...ctx.tenant }, select: { id: true } }))) throw notFound("Customer");
+      const { eventId } = await calendarTool(ctx, params.id, "calendar_book_meeting", input, customerId);
+      // The tool records the turn it ran in; through the API there is no conversation.
+      await prisma.calendarEvent.updateMany({ where: { id: eventId!, ...ctx.tenant }, data: { conversationId: null } });
+      return toCalendarEvent(await meeting(ctx.tenant, eventId!));
+    },
+
+    async getCalendarEvent({ params }, { tenant }) {
+      return toCalendarEvent(await meeting(tenant, params.id));
+    },
+
+    async rescheduleMeeting({ params, body }, ctx) {
+      const event = await customerMeeting(ctx.tenant, params.id);
+      if (event.canceledAt) throw httpError(409, "This meeting is canceled");
+      await calendarTool(ctx, event.employee.id, "calendar_reschedule", { eventId: event.id, newDate: body.date, newTime: body.time }, event.customerId);
+      return toCalendarEvent(await meeting(ctx.tenant, event.id));
+    },
+
+    async cancelMeeting({ params }, ctx) {
+      const event = await customerMeeting(ctx.tenant, params.id);
+      // Canceling a canceled meeting is not an error: the caller gets what it asked for.
+      if (!event.canceledAt) await calendarTool(ctx, event.employee.id, "calendar_cancel", { eventId: event.id }, event.customerId);
+      return toCalendarEvent(await meeting(ctx.tenant, event.id));
+    },
+
+    async getWallet(_input, { tenant }) {
+      return toWallet(await prisma.billingAccount.findUnique({ where: { organizationId: tenant.organizationId } }));
     },
 
     async getCallConsent({ params }, { tenant }) {

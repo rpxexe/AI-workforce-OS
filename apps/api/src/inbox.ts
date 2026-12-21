@@ -53,7 +53,7 @@ const conversationParams = workspaceParams.extend({ conversationId: z.string().m
 const REPLY_CHANNELS = ["test", "api", "web_chat", "whatsapp", "email"];
 /** Channels whose callers read agents' messages from the conversation (test chat, the public API), so nothing is sent. */
 const READ_BACK_CHANNELS = ["test", "api"];
-const WITH_PEOPLE: ConversationStatus[] = ["WAITING_FOR_HUMAN", "HUMAN_ACTIVE"];
+export const WITH_PEOPLE: ConversationStatus[] = ["WAITING_FOR_HUMAN", "HUMAN_ACTIVE"];
 /** Regression replays are not customer conversations: no inbox, no analytics. */
 const REAL = { channel: { not: EVALUATION_CHANNEL } } satisfies Prisma.ConversationWhereInput;
 

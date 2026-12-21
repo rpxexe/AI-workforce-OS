@@ -1533,6 +1533,7 @@ model BillingAccount {
   nextPlan             String? // starts when the period ends; null: the plan renews
   details              Json? // BillingDetails: who receipts are made out to
   lowBalanceSentAt     DateTime? // cleared by a top-up
+  walletEmptyAt        DateTime? // when usage took the balance to zero or below (the wallet.empty webhook); cleared by a top-up
   renewalNoticeFor     DateTime? // the period end the "add money" reminder was sent for
   autoTopUp            Json? // AutoTopUp (billing/wallet.ts): the Razorpay mandate and when to use it
   invoicedUntil        DateTime? // tax invoices exist for the Indian months before this

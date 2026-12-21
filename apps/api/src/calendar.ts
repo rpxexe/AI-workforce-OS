@@ -1,5 +1,5 @@
 // The built-in calendar's meetings (written by the calendar_book_meeting tool), for the dashboard's Calendar page.
-import { prisma } from "@workforce/database";
+import { prisma, type Prisma } from "@workforce/database";
 import { calendarQuerySchema, type CalendarEventInfo } from "@workforce/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -20,10 +20,17 @@ export function calendarRoutes(app: FastifyInstance, authenticate: Authenticate)
   });
 }
 
+type Tenant = { organizationId: string; workspaceId: string };
+
 /** Meetings starting in [from, to), earliest first (at most 1000). */
-export async function calendarEvents(scope: { organizationId: string; workspaceId: string }, from: string, to: string): Promise<CalendarEventInfo[]> {
+export const calendarEvents = (scope: Tenant, from: string, to: string) => eventsWhere(scope, { startsAt: { gte: new Date(from), lt: new Date(to) } });
+
+/** One meeting of the workspace, or null. */
+export const calendarEvent = async (scope: Tenant, id: string) => (await eventsWhere(scope, { id }))[0] ?? null;
+
+async function eventsWhere(scope: Tenant, where: Prisma.CalendarEventWhereInput): Promise<CalendarEventInfo[]> {
   const rows = await prisma.calendarEvent.findMany({
-    where: { ...within(scope), startsAt: { gte: new Date(from), lt: new Date(to) } },
+    where: { ...within(scope), ...where },
     orderBy: [{ startsAt: "asc" }, { id: "asc" }],
     take: 1000,
   });

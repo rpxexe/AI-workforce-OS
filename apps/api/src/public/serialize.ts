@@ -33,6 +33,7 @@ import type {
   PublicMessage,
   PublicToolExecution,
   PublicWorkflow,
+  PublicWallet,
 } from "@workforce/shared";
 
 const lower = <T extends string>(value: string) => value.toLowerCase() as T;
@@ -337,3 +338,17 @@ export const toCalendarEvent = (e: CalendarEventInfo): PublicCalendarEvent => ({
   canceledAt: e.canceledAt,
   meetingUrl: e.meetingUrl,
 });
+
+/** The organization's wallet; an organization that never had a billing row is on the free plan with nothing in it. */
+export const toWallet = (
+  a: Pick<Prisma.BillingAccountGetPayload<object>, "balanceInr" | "plan" | "autoTopUp" | "lowBalanceSentAt" | "walletEmptyAt"> | null,
+): PublicWallet => {
+  const auto = a?.autoTopUp as { thresholdInr: number; amountInr: number; failed?: string } | null | undefined;
+  return {
+    balanceInr: Math.round(Number(a?.balanceInr ?? 0) * 100) / 100,
+    plan: a?.plan ?? "free",
+    autoTopUp: auto && !auto.failed ? { thresholdInr: auto.thresholdInr, amountInr: auto.amountInr } : null,
+    lowSince: isoOrNull(a?.lowBalanceSentAt ?? null),
+    emptySince: isoOrNull(a?.walletEmptyAt ?? null),
+  };
+};

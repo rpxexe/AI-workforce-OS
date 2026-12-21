@@ -48,7 +48,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
           blocks: [
             p(`Everything your team does in the dashboard rests on building blocks your developers can use too: a REST API at \`${base}/v1\`, signed webhooks that tell your server when something happens, typed SDKs for TypeScript and Python, OAuth for apps other companies connect, and an MCP server for AI assistants.`),
             cards([
-              ["REST API", "About 90 endpoints for AI employees, conversations, customers, knowledge, workflows, calls, call lists and broadcasts.", "/docs/api/employees"],
+              ["REST API", "About 100 endpoints for AI employees, conversations, customers, knowledge, workflows, calls, call lists, broadcasts, the calendar and the wallet.", "/docs/api/employees"],
               ["Webhooks", "Signed HTTPS requests for messages, finished calls, handoffs to people, workflow runs and more.", "/docs/webhooks"],
               ["SDKs", "TypeScript and Python clients with retries, pagination, streaming and webhook verification.", "/docs/sdk-typescript"],
               ["MCP for AI assistants", "Claude, Cursor and other MCP clients can use every endpoint as a tool.", "/docs/mcp"],
@@ -161,6 +161,8 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
               ["Draft employees from a description", "`POST /v1/employees/generate` returns ready settings; `POST /v1/employees` creates it."],
               ["Ask an AI assistant", "Connect Claude or Cursor through MCP and ask: \"Which calls yesterday had hot leads?\"", "/docs/mcp"],
               ["Reports in your own dashboard", "`GET /v1/analytics`, `GET /v1/calls/analytics` and `GET /v1/whatsapp/insights`."],
+              ["Book meetings from your own booking page", "`GET /v1/employees/{id}/calendar/availability` for free times, then `POST /v1/employees/{id}/calendar/events`; move or cancel with `/v1/calendar/events/{id}/reschedule` and `/cancel`. Uses the employee's calendar tools and the connected Google Calendar, Cal.com or Calendly."],
+              ["Never run out of credit", "`GET /v1/wallet` reads the balance; subscribe to `wallet.low` and `wallet.empty` to alert your team before AI answers stop."],
             ]),
           ],
         },
@@ -481,6 +483,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
                 ["Let people take over in your helpdesk", "`human.handoff`, `message.received`, `conversation.completed`"],
                 ["Mirror every chat", "`conversation.started`, `message.received`, `message.sent`"],
                 ["Know when a campaign finished", "`call_list.completed`, `broadcast.completed`"],
+                ["Alert finance before the AI stops", "`wallet.low`, `wallet.empty` (sent to every workspace of the organization)"],
                 ["Know when uploaded knowledge is usable", "`knowledge.document.processed`"],
                 ["Keep customer records in step", "`customer.updated`"],
                 ["Audit what goes live", "`employee.published`"],
@@ -668,8 +671,9 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
               items: [
                 { title: "Hear about handoffs", text: "Subscribe to `human.handoff`: the employee decided a person should help (the customer asked, or a rule matched). Create a ticket in your tool." },
                 { title: "Follow the conversation", text: "`message.received` brings the customer's new messages; `GET /v1/conversations/{id}` has the whole history." },
-                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text (permission `conversations:reply`). It is sent to the customer on their channel, and the AI stays quiet. On WhatsApp you can add `media` (an https link and its kind) to send a file." },
-                { title: "Close", text: "`POST /v1/conversations/{id}/resolve` when done; `conversation.completed` confirms it." },
+                { title: "Take it over", text: "`POST /v1/conversations/{id}/take-over` silences the AI at once, or `POST /v1/conversations/{id}/assign` with an agent's email gives it to a member of your organization (`email: null` puts it back in the queue). Permission `conversations:reply`." },
+                { title: "Reply as a person", text: "`POST /v1/conversations/{id}/messages` with the agent's text. It is sent to the customer on their channel, and the AI stays quiet. On WhatsApp you can add `media` (an https link and its kind) to send a file." },
+                { title: "Close or hand back", text: "`POST /v1/conversations/{id}/resolve` when done (`conversation.completed` confirms it), or `POST /v1/conversations/{id}/return-to-ai` to let the AI answer the next message." },
               ],
             },
           ],
@@ -689,7 +693,7 @@ export function docPages(base = API_PLACEHOLDER): DocPage[] {
           id: "ts-methods",
           title: "Methods",
           blocks: [
-            p("One method per endpoint, grouped like the API reference: `employees`, `conversations`, `customers`, `knowledge`, `workflows`, `executions`, `tools`, `analytics`, `calls`, `callLists`, `broadcasts`, `destinations`, `webhooks`, `calendar`, `callConsents`, `phoneNumbers`, `demoLinks` and `voices`. Every request and answer is typed from the API's contract."),
+            p("One method per endpoint, grouped like the API reference: `employees`, `conversations`, `customers`, `knowledge`, `workflows`, `executions`, `tools`, `analytics`, `calls`, `callLists`, `broadcasts`, `destinations`, `webhooks`, `calendar`, `wallet`, `callConsents`, `phoneNumbers`, `demoLinks` and `voices`. Every request and answer is typed from the API's contract."),
             code("Examples", "ts", `const employees = await wf.employees.list({ status: "active" });\nawait wf.customers.setMemory("CUSTOMER_ID", "plan", { value: "Gold" });\nconst run = await wf.workflows.start("WORKFLOW_ID", { input: { leadId: "8812" } });\nconst hook = await wf.webhooks.create({ url: "https://example.com/hooks", events: ["call.completed"] });`),
           ],
         },

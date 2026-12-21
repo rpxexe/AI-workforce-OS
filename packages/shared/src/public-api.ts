@@ -486,6 +486,29 @@ export const publicCallConsent = z.object({
   createdAt: timestamp.nullable(),
   revokedAt: timestamp.nullable(),
 });
+/** A time range on one local date, HH:MM in the employee's time zone. */
+export const publicSlot = z.object({ start: z.string(), end: z.string() });
+export const publicAvailability = z.object({
+  date: z.string(),
+  timeZone: z.string(),
+  /** Bookings and, when connected, the workspace's Google Calendar, Cal.com or Calendly events. */
+  busy: z.array(publicSlot),
+  /** Gaps in the employee's working hours at least `durationMinutes` long. */
+  free: z.array(publicSlot),
+});
+/** The organization's prepaid wallet (shared by all its workspaces). Amounts in rupees. */
+export const publicWallet = z.object({
+  /** As last settled: usage is taken out every few minutes, so it can lag a little. Below zero after a call ran past it. */
+  balanceInr: z.number(),
+  /** free, payg or a monthly plan's id. */
+  plan: z.string(),
+  /** Topped up by itself below `thresholdInr`; null when off or when the last automatic payment failed. */
+  autoTopUp: z.object({ thresholdInr: z.number(), amountInr: z.number() }).nullable(),
+  /** When it went below the low mark; null after a top-up. */
+  lowSince: timestamp.nullable(),
+  /** When it ran out; null after a top-up. */
+  emptySince: timestamp.nullable(),
+});
 const page = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item), nextCursor: z.string().nullable() });
 
 // ---- Requests ----
@@ -541,6 +564,21 @@ export const streamEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), error: z.object({ type: z.string(), message: z.string() }) }),
 ]);
 const idParams = z.object({ id: z.string().min(1) });
+const localDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+const localTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour");
+const bookMeetingBody = z.object({
+  title: z.string().trim().min(1).max(200),
+  /** Local date and start time in the employee's time zone. */
+  date: localDate,
+  time: localTime,
+  durationMinutes: z.number().int().min(15).max(240).default(30),
+  attendeeName: z.string().trim().max(200).optional(),
+  /** Gets a reminder email before the meeting, if the tool's reminder is on. */
+  attendeeEmail: z.email().optional(),
+  notes: z.string().trim().max(2000).optional(),
+  /** The customer the meeting is with; needed to move or cancel it later through the employee. */
+  customerId: z.string().min(1).optional(),
+});
 const paging = { limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().min(1).optional() };
 
 export const sendMessageBody = z.object({
@@ -979,6 +1017,62 @@ export const PUBLIC_ROUTES = {
     summary: "Meetings the employees booked that start in a range (at most 62 days), earliest first",
     query: calendarQuerySchema, response: z.object({ data: z.array(publicCalendarEvent) }),
   },
+  takeOverConversation: {
+    method: "POST", path: "/v1/conversations/{id}/take-over", scope: "conversations:reply", tag: "Conversations",
+    summary: "Take a conversation over from the AI: it stays silent until the conversation is given back or resolved. Reply with POST /v1/conversations/{id}/messages",
+    params: idParams, response: publicConversation,
+  },
+  assignConversation: {
+    method: "POST", path: "/v1/conversations/{id}/assign", scope: "conversations:reply", tag: "Conversations",
+    summary: "Assign a conversation to a member of the organization (by email), or with null put it back in the unassigned queue. An AI conversation is handed off to people",
+    params: idParams, body: z.object({ email: z.email().nullable() }), response: publicConversation,
+  },
+  returnConversationToAi: {
+    method: "POST", path: "/v1/conversations/{id}/return-to-ai", scope: "conversations:reply", tag: "Conversations",
+    summary: "Give a conversation people have back to the AI, which answers the customer's next message; 409 when people do not have it",
+    params: idParams, response: publicConversation,
+  },
+  pauseBroadcast: {
+    method: "POST", path: "/v1/broadcasts/{id}/pause", scope: "messages:write", tag: "Broadcasts", summary: "Pause a sending broadcast; 409 in any other state",
+    params: idParams, response: publicBroadcast,
+  },
+  resumeBroadcast: {
+    method: "POST", path: "/v1/broadcasts/{id}/resume", scope: "messages:write", tag: "Broadcasts", summary: "Resume a paused broadcast where it stopped",
+    params: idParams, response: publicBroadcast,
+  },
+  cancelBroadcast: {
+    method: "POST", path: "/v1/broadcasts/{id}/cancel", scope: "messages:write", tag: "Broadcasts",
+    summary: "Cancel a broadcast for good: messages already sent stay sent, the rest are never sent",
+    params: idParams, response: publicBroadcast,
+  },
+  getCalendarAvailability: {
+    method: "GET", path: "/v1/employees/{id}/calendar/availability", scope: "calendar:read", tag: "Calendar",
+    summary: "Free and busy times on one local date in the employee's time zone. Needs the employee's Calendar: check availability tool",
+    params: idParams, query: z.object({ date: localDate, durationMinutes: z.coerce.number().int().min(15).max(240).default(30) }), response: publicAvailability,
+  },
+  bookMeeting: {
+    method: "POST", path: "/v1/employees/{id}/calendar/events", scope: "calendar:write", tag: "Calendar",
+    summary: "Book a meeting in the employee's calendar (copied to the workspace's Google Calendar, Cal.com or Calendly when connected); 409 lists the busy times when the slot is taken. Needs the employee's Calendar: book meetings tool",
+    params: idParams, body: bookMeetingBody, response: publicCalendarEvent, status: 201, idempotent: true,
+  },
+  getCalendarEvent: {
+    method: "GET", path: "/v1/calendar/events/{id}", scope: "calendar:read", tag: "Calendar", summary: "Get a meeting",
+    params: idParams, response: publicCalendarEvent,
+  },
+  rescheduleMeeting: {
+    method: "POST", path: "/v1/calendar/events/{id}/reschedule", scope: "calendar:write", tag: "Calendar",
+    summary: "Move a meeting with a customer to a new local date and time, keeping its length; 409 lists the busy times when taken. Needs the booking employee's Calendar: reschedule tool",
+    params: idParams, body: z.object({ date: localDate, time: localTime }), response: publicCalendarEvent,
+  },
+  cancelMeeting: {
+    method: "POST", path: "/v1/calendar/events/{id}/cancel", scope: "calendar:write", tag: "Calendar",
+    summary: "Cancel a meeting with a customer (and its copy on a connected calendar). Needs the booking employee's Calendar: cancel tool",
+    params: idParams, response: publicCalendarEvent,
+  },
+  getWallet: {
+    method: "GET", path: "/v1/wallet", scope: "billing:read", tag: "Billing", summary: "The organization's prepaid wallet: balance in rupees, plan and automatic top-up",
+    response: publicWallet,
+  },
   getCallConsent: {
     method: "GET", path: "/v1/call-consents/{phone}", scope: "calls:read", tag: "Calls",
     summary: "Check whether a number has consent to promotional calls on record",
@@ -1030,6 +1124,8 @@ export type PublicKnowledgeDocument = z.output<typeof publicKnowledgeDocument>;
 export type PublicDestinationDelivery = z.output<typeof publicDestinationDelivery>;
 export type PublicWorkflowDetail = z.output<typeof publicWorkflowDetail>;
 export type PublicCalendarEvent = z.output<typeof publicCalendarEvent>;
+export type PublicAvailability = z.output<typeof publicAvailability>;
+export type PublicWallet = z.output<typeof publicWallet>;
 export type StreamEvent = z.output<typeof streamEvent>;
 
 // ---- Webhooks ----
@@ -1052,6 +1148,9 @@ export const WEBHOOK_EVENT_DATA = {
   "call_list.completed": publicCallListDetail,
   "broadcast.completed": publicBroadcast,
   "knowledge.document.processed": publicKnowledgeDocument.extend({ sourceId: id }),
+  /** Sent to every workspace of the organization; the wallet as it is when the event is found. */
+  "wallet.low": publicWallet,
+  "wallet.empty": publicWallet,
   [WEBHOOK_TEST_EVENT]: z.object({ endpointId: id, message: z.string() }),
 } as const satisfies Record<(typeof WEBHOOK_EVENTS)[number] | typeof WEBHOOK_TEST_EVENT, z.ZodType>;
 type EventData = typeof WEBHOOK_EVENT_DATA;

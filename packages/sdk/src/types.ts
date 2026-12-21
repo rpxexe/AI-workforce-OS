@@ -436,7 +436,7 @@ export type PublicWebhookEndpoint = {
   id: string;
   url: string;
   description: string;
-  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
   enabled: boolean;
   createdAt: string;
   pending: number;
@@ -677,6 +677,30 @@ export type PublicGeneratedEmployee = {
   knowledgeSourceIds: string[];
   channels: ("web_chat" | "whatsapp" | "email" | "sms" | "voice")[];
   missing: string[];
+};
+
+export type PublicAvailability = {
+  date: string;
+  timeZone: string;
+  busy: {
+    start: string;
+    end: string;
+  }[];
+  free: {
+    start: string;
+    end: string;
+  }[];
+};
+
+export type PublicWallet = {
+  balanceInr: number;
+  plan: string;
+  autoTopUp: {
+    thresholdInr: number;
+    amountInr: number;
+  } | null;
+  lowSince: string | null;
+  emptySince: string | null;
 };
 
 export type ListEmployeesQuery = {
@@ -2074,7 +2098,7 @@ export type ListWebhookEndpointsResult = {
     id: string;
     url: string;
     description: string;
-    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
     enabled: boolean;
     createdAt: string;
     pending: number;
@@ -2087,7 +2111,7 @@ export type GetWebhookEndpointResult = {
   id: string;
   url: string;
   description: string;
-  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
   enabled: boolean;
   createdAt: string;
   pending: number;
@@ -2098,7 +2122,7 @@ export type GetWebhookEndpointResult = {
 export type CreateWebhookEndpointBody = {
   url: string;
   description?: string;
-  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
 };
 
 export type CreateWebhookEndpointResult = {
@@ -2106,7 +2130,7 @@ export type CreateWebhookEndpointResult = {
     id: string;
     url: string;
     description: string;
-    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+    events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
     enabled: boolean;
     createdAt: string;
     pending: number;
@@ -2119,7 +2143,7 @@ export type CreateWebhookEndpointResult = {
 export type UpdateWebhookEndpointBody = {
   url?: string;
   description?: string;
-  events?: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  events?: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
   enabled?: boolean;
 };
 
@@ -2127,7 +2151,7 @@ export type UpdateWebhookEndpointResult = {
   id: string;
   url: string;
   description: string;
-  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed")[];
+  events: ("conversation.started" | "conversation.completed" | "message.received" | "message.sent" | "workflow.started" | "workflow.completed" | "workflow.failed" | "human.handoff" | "call.completed" | "employee.published" | "customer.updated" | "call.started" | "call_list.completed" | "broadcast.completed" | "knowledge.document.processed" | "wallet.low" | "wallet.empty")[];
   enabled: boolean;
   createdAt: string;
   pending: number;
@@ -2805,6 +2829,215 @@ export type ListCalendarEventsResult = {
   })[];
 };
 
+export type TakeOverConversationResult = {
+  id: string;
+  employeeId: string;
+  channel: string;
+  status: "ai_active" | "waiting_for_human" | "human_active" | "resolved" | "reopened";
+  title: string;
+  customerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+};
+
+export type AssignConversationBody = {
+  email: string | null;
+};
+
+export type AssignConversationResult = {
+  id: string;
+  employeeId: string;
+  channel: string;
+  status: "ai_active" | "waiting_for_human" | "human_active" | "resolved" | "reopened";
+  title: string;
+  customerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+};
+
+export type ReturnConversationToAiResult = {
+  id: string;
+  employeeId: string;
+  channel: string;
+  status: "ai_active" | "waiting_for_human" | "human_active" | "resolved" | "reopened";
+  title: string;
+  customerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+};
+
+export type PauseBroadcastResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+  };
+  status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<string, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type ResumeBroadcastResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+  };
+  status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<string, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type CancelBroadcastResult = {
+  id: string;
+  name: string;
+  employeeId: string;
+  template: {
+    name: string;
+    language: string;
+    category: "marketing" | "utility" | "authentication";
+  };
+  status: "DRAFT" | "SENDING" | "PAUSED" | "DONE" | "CANCELED";
+  pauseReason: string | null;
+  estimatedCostUsd: number;
+  dailyLimit: number;
+  counts: Record<string, number>;
+  total: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type GetCalendarAvailabilityQuery = {
+  date: string;
+  durationMinutes?: number;
+};
+
+export type GetCalendarAvailabilityResult = {
+  date: string;
+  timeZone: string;
+  busy: {
+    start: string;
+    end: string;
+  }[];
+  free: {
+    start: string;
+    end: string;
+  }[];
+};
+
+export type BookMeetingBody = {
+  title: string;
+  date: string;
+  time: string;
+  durationMinutes?: number;
+  attendeeName?: string;
+  attendeeEmail?: string;
+  notes?: string;
+  customerId?: string;
+};
+
+export type BookMeetingResult = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  attendeeName: string | null;
+  attendeeEmail: string | null;
+  notes: string | null;
+  employeeId: string;
+  customerId: string | null;
+  conversationId: string | null;
+  canceledAt: string | null;
+  meetingUrl: string | null;
+};
+
+export type GetCalendarEventResult = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  attendeeName: string | null;
+  attendeeEmail: string | null;
+  notes: string | null;
+  employeeId: string;
+  customerId: string | null;
+  conversationId: string | null;
+  canceledAt: string | null;
+  meetingUrl: string | null;
+};
+
+export type RescheduleMeetingBody = {
+  date: string;
+  time: string;
+};
+
+export type RescheduleMeetingResult = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  attendeeName: string | null;
+  attendeeEmail: string | null;
+  notes: string | null;
+  employeeId: string;
+  customerId: string | null;
+  conversationId: string | null;
+  canceledAt: string | null;
+  meetingUrl: string | null;
+};
+
+export type CancelMeetingResult = {
+  id: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  attendeeName: string | null;
+  attendeeEmail: string | null;
+  notes: string | null;
+  employeeId: string;
+  customerId: string | null;
+  conversationId: string | null;
+  canceledAt: string | null;
+  meetingUrl: string | null;
+};
+
+export type GetWalletResult = {
+  balanceInr: number;
+  plan: string;
+  autoTopUp: {
+    thresholdInr: number;
+    amountInr: number;
+  } | null;
+  lowSince: string | null;
+  emptySince: string | null;
+};
+
 export type GetCallConsentResult = {
   phone: string;
   consented: boolean;
@@ -3081,6 +3314,38 @@ export type WebhookEvent =
         chunkCount: number;
         createdAt: string;
         sourceId: string;
+      };
+    }
+  | {
+      id: string;
+      type: "wallet.low";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        balanceInr: number;
+        plan: string;
+        autoTopUp: {
+          thresholdInr: number;
+          amountInr: number;
+        } | null;
+        lowSince: string | null;
+        emptySince: string | null;
+      };
+    }
+  | {
+      id: string;
+      type: "wallet.empty";
+      createdAt: string;
+      workspaceId: string;
+      data: {
+        balanceInr: number;
+        plan: string;
+        autoTopUp: {
+          thresholdInr: number;
+          amountInr: number;
+        } | null;
+        lowSince: string | null;
+        emptySince: string | null;
       };
     }
   | {
