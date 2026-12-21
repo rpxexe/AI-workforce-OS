@@ -163,11 +163,52 @@ export function NodeSettings({
   const fields: Partial<Record<NodeType, ReactNode>> = {
     trigger: (
       <>
-        {choice("kind", "Starts when", [
-          { value: "manual", label: "Someone runs it (dashboard or API)" },
-          { value: "webhook", label: "A webhook is received" },
-          { value: "call_ended", label: "A call ends (after its summary and lead status)" },
-        ])}
+        <Field label="Starts when">
+          {(id) => (
+            <Choice
+              id={id}
+              value={str("kind")}
+              options={[
+                { value: "manual", label: "Someone runs it (dashboard or API)" },
+                { value: "webhook", label: "A webhook is received" },
+                { value: "call_ended", label: "A call ends (after its summary and lead status)" },
+                { value: "schedule", label: "On a schedule" },
+              ]}
+              // A schedule starts with every day at 9:00 in the browser's time zone, shown rather than left blank.
+              onChange={(kind) =>
+                onChange({
+                  ...node,
+                  config: kind === "schedule" && c.kind !== "schedule" ? { ...c, kind, every: "day", time: "09:00", day: "mon", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } : { ...c, kind },
+                })
+              }
+              disabled={readOnly}
+            />
+          )}
+        </Field>
+        {str("kind") === "schedule" && (
+          <>
+            {choice("every", "Every", [
+              { value: "hour", label: "Hour" },
+              { value: "day", label: "Day" },
+              { value: "week", label: "Week" },
+            ])}
+            {str("every") === "week" &&
+              choice("day", "On", [
+                { value: "mon", label: "Monday" },
+                { value: "tue", label: "Tuesday" },
+                { value: "wed", label: "Wednesday" },
+                { value: "thu", label: "Thursday" },
+                { value: "fri", label: "Friday" },
+                { value: "sat", label: "Saturday" },
+                { value: "sun", label: "Sunday" },
+              ])}
+            <Field label="At" hint={str("every") === "hour" ? "Only the minutes count: 09:15 runs at quarter past every hour." : undefined}>
+              {(id) => <Input id={id} type="time" value={str("time")} onChange={(e) => set("time", e.target.value)} disabled={readOnly} />}
+            </Field>
+            {text("timezone", "Time zone", { placeholder: "Asia/Kolkata" })}
+            <p className="text-xs text-muted-foreground">{"Fields: {{trigger.scheduledFor}} (when the run was due). A run missed by more than 15 minutes is skipped."}</p>
+          </>
+        )}
         {str("kind") === "call_ended" && (
           <>
             {/* A select item cannot have an empty value: "all" stands for "" (every employee). */}

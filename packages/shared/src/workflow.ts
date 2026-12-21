@@ -56,7 +56,17 @@ export const CONDITION_OPERATORS = [
   "is_not_empty",
 ] as const;
 
-export const WORKFLOW_TRIGGER_KINDS = ["manual", "webhook", "call_ended"] as const;
+export const WORKFLOW_TRIGGER_KINDS = ["manual", "webhook", "call_ended", "schedule"] as const;
+export const SCHEDULE_EVERY = ["hour", "day", "week"] as const;
+export const SCHEDULE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const validTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
 export type WorkflowTriggerKind = (typeof WORKFLOW_TRIGGER_KINDS)[number];
 
 /** What each node needs to run. Saving accepts anything; validation and publishing check these. */
@@ -65,10 +75,17 @@ export const nodeConfigSchemas = {
     /**
      * manual: started from the dashboard or API. webhook: started by a POST to the workflow's hook URL.
      * call_ended (Phase B): started after a call is analyzed, with the call as `trigger` (from, to, leadStatus, variables...).
+     * schedule: started every hour, day or week at `time` in `timezone`, with `trigger.scheduledFor`.
      */
     kind: z.enum(WORKFLOW_TRIGGER_KINDS).default("manual"),
     /** call_ended: only calls of this employee; empty: every employee's. */
     employeeId: z.string().default(""),
+    every: z.enum(SCHEDULE_EVERY).default("day"),
+    /** Local HH:MM; every hour uses only the minutes. */
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, 24-hour").default("09:00"),
+    /** every week: the day. */
+    day: z.enum(SCHEDULE_DAYS).default("mon"),
+    timezone: z.string().refine(validTimeZone, "Choose a time zone such as Asia/Kolkata").default("UTC"),
   }),
   ai_employee: z.object({
     employeeId,

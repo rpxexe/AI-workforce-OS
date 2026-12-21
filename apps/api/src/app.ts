@@ -89,6 +89,7 @@ import { smsSender } from "./sms.ts";
 import { toolRoutes } from "./tools.ts";
 import { placeDueCallbacks } from "./callbacks.ts";
 import { runCallLists } from "./call-list-sweep.ts";
+import { startScheduledWorkflows } from "./workflow-schedules.ts";
 import { channelSend, runBroadcasts } from "./broadcast-sweep.ts";
 import { broadcastRoutes } from "./broadcasts.ts";
 import { callBus, type CallBus } from "./voice/bus.ts";
@@ -1055,6 +1056,8 @@ export async function buildApp(
         return ids.length;
       },
     },
+    // Workflows on a schedule: each due run started once (a fixed run id per due time).
+    { id: "workflow-schedules", cron: "* * * * *", handler: (step) => step.run("start", () => startScheduledWorkflows(engine, app.log)) },
     { id: "evaluation-sweep", cron: "*/5 * * * *", handler: sweepEvaluations },
     { id: "insights-sweep", cron: "*/5 * * * *", handler: sweepInsights },
     { id: "improvement-analysis", cron: "0 6 * * *", handler: analyzeAll },
@@ -1115,6 +1118,7 @@ export async function buildApp(
         void dialCallLists().catch((err: unknown) => app.log.error({ err }, "Call list sweep failed"));
         void defaults.prepareEmbeddings(getEmbedder);
         void sendBroadcasts().catch((err: unknown) => app.log.error({ err }, "Broadcast sweep failed"));
+        void startScheduledWorkflows(engine, app.log).catch((err: unknown) => app.log.error({ err }, "Workflow schedules failed"));
       }, 60_000)
     : undefined;
 
