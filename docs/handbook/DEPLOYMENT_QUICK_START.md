@@ -7,9 +7,9 @@ Recommended production setup for AI Workforce OS (Avoxbot), checked 2026-11-30:
 | Dashboard (`apps/dashboard`, Next.js 16) | **Vercel Pro** ($20/seat; Hobby is non-commercial only) | Best Next.js hosting |
 | API (`apps/api`, Fastify) | **Render Starter** ($7/mo) or **Railway Hobby** ($5/mo incl. $5 usage) | Must be always-on: phone-call WebSockets (up to 30 min), SSE, in-process timers. Cannot run on Vercel. |
 | Database | **Neon** Postgres (pgvector on every plan) | Already the production database |
-| Background jobs | **Inngest** Free (50k executions/month) | Durable jobs; without it jobs run in the API process and are lost on restart |
+| Background jobs | **Redis** for BullMQ (e.g. a Redis service on Railway) | Durable jobs and state shared by API instances; without it jobs run in the API process and are lost on restart. Inngest was dropped on 2026-12-08: its free tier is far below the ~340k runs a month the minute schedules make |
 
-Lowest-cost alternative: API **and** dashboard as two services on Railway Hobby + Neon Free + Inngest Free (about $5-15/month). Free tiers that sleep (Render free, Railway Free plan) break phone calls and timers.
+Lowest-cost alternative: API **and** dashboard as two services on Railway Hobby (plus a Redis service there) + Neon Free (about $5-15/month). Free tiers that sleep (Render free, Railway Free plan) break phone calls and timers.
 
 ## 1. Database (Neon)
 
@@ -50,8 +50,7 @@ RESEND_API_KEY=re_xxxx                        # sign-in emails
 RESEND_FROM=Name <hello@example.com>
 OPENROUTER_API_KEY=sk-or-v1-xxxx
 AI_CREDENTIALS_KEY=<openssl rand -base64 32>   # keep forever, back it up
-INNGEST_EVENT_KEY=xxxx
-INNGEST_SIGNING_KEY=signkey-prod-xxxx
+REDIS_URL=redis://default:PASSWORD@HOST:6379   # BullMQ jobs; keep data, noeviction
 ```
 
 Check: `curl https://<api>/health` returns `{"status":"ok","db":"ok"}`.
@@ -76,9 +75,9 @@ Then set the API's `DASHBOARD_ORIGIN` to the dashboard URL (no trailing slash) a
 
 Nothing to set up outside the API: customers' accounts are in the database. Verify your sending domain in Resend, or nobody can confirm an address or reset a password. Optional "Continue with Google": an OAuth client (type Web application) with the redirect address `https://app.example.com/api/auth/callback/google`, then `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET` on the API.
 
-## 5. Inngest
+## 5. Redis (background jobs)
 
-app.inngest.com > create the app > sync `https://<api>/api/inngest`. The 15 functions (9 events, 6 schedules) should appear.
+Create a Redis 6.2+ service (on Railway: New > Database > Redis) and put its URL in the API's `REDIS_URL`. It must keep its data: turn persistence on and set `maxmemory-policy noeviction`, or queued jobs and per-customer order are lost. Avoid serverless Redis billed per command: BullMQ polls all the time. Nothing to sync: every API process registers the schedules (in UTC) when it starts. Failed jobs are logged, and the last 5,000 stay in Redis.
 
 ## 6. Optional webhooks
 
